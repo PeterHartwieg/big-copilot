@@ -1,14 +1,3 @@
-"""The board reads the game's English text and refuses another language.
-
-Recipes, station capacities and door caps are parsed from the English help
-pages, so a player who picks de.json gets German names and silently loses all
-of those. Every front door has to refuse it: BA_LOCALE on the CLI, the web
-build, and the browser (web/app.js checks the same key before it keeps a file).
-The tables here are tiny synthetic stand-ins, never a real game file.
-
-    python -m unittest tests.test_english_text
-"""
-
 from __future__ import annotations
 
 import json
@@ -58,7 +47,6 @@ class EnglishTextTests(unittest.TestCase):
         self.assertTrue(ba_save.english_text({**ENGLISH, "menu_options_others_language": " language "}))
 
     def test_a_table_without_the_key_cannot_be_judged_and_passes(self):
-        # The bundled text keeps names and help pages only.
         self.assertTrue(ba_save.english_text({"ba:itemname_gymcovercharge": "Gym Cover Charge"}))
         self.assertTrue(ba_save.english_text({}))
 
@@ -67,8 +55,6 @@ class EnglishTextTests(unittest.TestCase):
         self.assertTrue(ba_save.english_text(ba_save.load_locale(bundle)))
 
     def test_ba_locale_at_a_german_file_is_refused_not_passed_over(self):
-        # Passing over it would quietly read the install's en.json instead and
-        # hide that the override was wrong.
         german = self.write("locale", "de.json", table=GERMAN)
         english = self.write("locale", "en.json", table=ENGLISH)
         with self.patched((english,), env={"BA_LOCALE": german}):
@@ -102,8 +88,6 @@ class EnglishTextTests(unittest.TestCase):
         wiki.assert_not_called()
 
     def test_the_browser_build_leaves_a_kept_german_file_out(self):
-        # web/app.js refuses one now, but a browser may still hold a file kept
-        # before that check; the shipped names win over it.
         names = self.write("py", "gametext.json", table={"ba:itemname_gymcovercharge": "Gym Cover Charge"})
         german = self.write("data", "en.json", table=GERMAN)
         english = self.write("data2", "en.json", table=ENGLISH)
@@ -127,8 +111,6 @@ class EnglishTextTests(unittest.TestCase):
 
 class PageLanguageTests(unittest.TestCase):
     def test_the_page_declares_english(self):
-        # Both front doors come out of render(): the CLI's dashboard.html and,
-        # through build_web.page_html, the site's index.html.
         page = ba_dashboard.render(None, live=True)
         self.assertTrue(page.startswith('<!doctype html>\n<html lang="en">\n<meta charset="utf-8">\n'),
                         page[:80])
@@ -137,8 +119,6 @@ class PageLanguageTests(unittest.TestCase):
 
 
 class _Patched:
-    """Detection sees only these candidates, bundles and environment."""
-
     def __init__(self, candidates, bundled, env):
         self.patches = [
             mock.patch.object(ba_save, "_LOCALE_CANDIDATES", tuple(candidates)),

@@ -58,7 +58,6 @@ test('same build stays quiet; a later build includes expandable release notes', 
   await page.locator('#releaseTitle').click();
   assert.equal(await page.locator('#releaseSummary').innerText(), next.latest.summary);
   assert.equal(state.navigations, 1, 'updates never reload automatically');
-  // A repeated check does not collapse the notes being read.
   await check(next);
   assert.equal(await page.locator('#releaseDetails').getAttribute('open'), '');
   await check(loaded);
@@ -102,8 +101,6 @@ test('unchanged or missing notes use a generic banner; invalid manifests and out
 test('reload gets the new shell while retaining the page hash and saved browser state', async t => {
   const {page, state, check} = await setup(t);
   await check(next);
-  // Replace the assignment's block: deployed JavaScript is minified, so its
-  // whitespace and object-key quoting differ from the readable assembly.
   state.html = html.replace(/<script>\s*window\.LEDGER_RELEASE\s*=[\s\S]*?<\/script>/,
     () => `<script>window.LEDGER_RELEASE = ${JSON.stringify(next)};</script>`);
   assert.notEqual(state.html, html, 'the reload fixture replaces the release block');
@@ -135,7 +132,6 @@ for (const width of [390, 1280]) test(`banner fits landing and dashboard at ${wi
     await page.evaluate(() => new Promise(requestAnimationFrame));
     if (board) {
       await page.evaluate(() => scrollTo(0, 400));
-      // The sticky sidebar clears the banner; on a phone it is a closed drawer.
       if (await page.locator('#mast').isVisible()) {
         const banner = await page.locator('#releaseBanner').boundingBox();
         const side = await page.locator('#mast').boundingBox();

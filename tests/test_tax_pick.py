@@ -1,5 +1,3 @@
-"""_tax_pick(): Real estate's Before tax day shopping list, the subset of listings
-whose prices sum closest to the target from below, fewer buildings within the slack."""
 import itertools
 import random
 import time
@@ -101,8 +99,6 @@ class TaxPickTests(unittest.TestCase):
         self.assertEqual(outputs, [outputs[0]] * len(outputs))
 
     def test_sixteen_items_within_the_capped_budget_match_brute_force(self):
-        # A full search of 16 items is 2^17 nodes; the budget is capped at
-        # four times TAX_PICK_NODES, so these cases hold the pruning to it.
         for seed in range(30):
             rng = random.Random(16_000 + seed)
             items = [(f'k{i:02}', rng.randint(1_000_000, 40_000_000)) for i in range(16)]

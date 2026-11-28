@@ -103,43 +103,35 @@ from ba_dashboard import ASSIGN_SKILLS, STATION_SKILLS, _uniform_gaps, money, sc
 
 SCHEMA_VERSION = 5
 DEFAULT_PORT = 8322
-REFRESH_WINDOW = 15  # the mod's window for its automatic refreshes; --throttle's retryAfter
-REQUEST_WINDOW = 3  # a POST /refresh waits this long since the last refresh, as the mod from 0.4.0
+REFRESH_WINDOW = 15
+REQUEST_WINDOW = 3
 ALLOWED_ORIGINS = ("https://bigcopilot.com", "https://www.bigcopilot.com")
-# As the mod matches them (LinkHttpServer.IsAllowedOrigin): in any case.
 LOCAL_ORIGIN = re.compile(r"^http://(?:127\.0\.0\.1|localhost)(?::[0-9]{1,5})?$", re.IGNORECASE)
 EXPOSED = "ETag, X-Game-Link-Stamp, X-Game-Link-Day, X-Game-Link-Character"
 WRITE_KINDS = ("uniforms", "imports", "schedule", "hire", "marketing", "rent", "wholesale", "streetFoodRoute")
 PAIR_OUTCOMES = ("approve", "deny", "expire", "popup_open", "no_ui", "busy", "main_thread_unavailable")
-PAIR_DELAY = 1.0  # seconds before the mock's player answers the popup
-PAIR_COOLDOWNS = (10, 30, 120)  # seconds an origin waits after a denial or an expiry, then a repeat, then more
-PAIR_STRIKE_MEMORY = 10 * 60    # seconds a denial or an expiry still counts toward the next wait
-PAIR_POPUP_SECONDS = 60         # the popup's life; an unanswered request then expires
+PAIR_DELAY = 1.0
+PAIR_COOLDOWNS = (10, 30, 120)
+PAIR_STRIKE_MEMORY = 10 * 60
+PAIR_POPUP_SECONDS = 60
 PAIR_MAX_BODY = 4 * 1024
 PAIR_NAME_MAX = 40
-# Names the game would read as its own localisation keys; the mod asks its
-# Localizor, the mock keeps a few.
 LOCALE_KEYS = frozenset({"ok", "cancel", "close", "yes", "no", "back"})
 MAX_BODY = 256 * 1024
-MAX_HIRE_BODY = 2 * 1024 * 1024  # a hire carries every touched site's full week
-DRAIN_LIMIT = 4 * 1024 * 1024  # the most of a refused body read off the wire
+MAX_HIRE_BODY = 2 * 1024 * 1024
+DRAIN_LIMIT = 4 * 1024 * 1024
 ENDPOINTS = (["/health", "/save", "/facts", "/refresh"] + [f"/write/{k}" for k in (*WRITE_KINDS, "undo")]
              + ["/pair/request", "/pair/status"])
-# The refusal --refuse-write refused answers per kind when it names no rule.
 REFUSED_DEFAULT = {"uniforms": "no_locker", "imports": "locked", "schedule": "screen_open", "hire": "screen_open",
                    "marketing": "agency_closed", "rent": "villa", "wholesale": "supplier_closed", "streetFoodRoute": "vehicle_busy"}
-UNDOABLE = ("uniforms", "imports", "schedule", "hire", "marketing", "rent", "wholesale")  # hire and rent require undo features
-# What /health lists as `features` by default, as mod 0.7.0 does.
+UNDOABLE = ("uniforms", "imports", "schedule", "hire", "marketing", "rent", "wholesale")
 FEATURES = ("hire.reschedule", "hire.undo", "rent.undo", "wholesale.undo", "streetFood.routes")
 HQ_TYPE = "ba:businesstype_headquarters"
 CLEANING_STATION = "ba:itemname_cleaningstation"
 LOCKER = "ba:itemname_uniformlocker"
-# The city's marketing agencies, as the game finds them walking its buildings:
-# the board's table, as (address, name, types) in its order.
 MARKETING_AGENCIES = tuple((where, name, kinds)
                            for where, (name, kinds) in ba_dashboard.MARKETING_AGENCIES.items())
 
-# Building.GetBuildingDailyMarketRentPerSqm, game DLL build 3682.
 RENT_TYPE_MULT = {"retail": 1.0, "office": 0.75, "residential": 1.5,
                   "warehouse": 0.5, "cinema": 1.0, "theater": 1.0, "special": 0.0}
 RENT_HOOD_MULT = {"midtown": 2.2, "hellskitchen": 1.3, "murrayhill": 0.9,
@@ -162,23 +154,15 @@ def allowed_origin(origin: str | None) -> bool:
 
 
 def allowed_host(host: str | None, port: int) -> bool:
-    """As LinkHttpServer.IsAllowedHost and the watcher's BoardHandler: this
-    listener's loopback name, port required, in any case. A DNS-rebinding page
-    sends its own Host and no Origin."""
     value = (host or "").strip().lower()
     return value in (f"127.0.0.1:{port}", f"localhost:{port}")
 
 
 def origin_of(origin: str | None) -> str:
-    """The origin an approval belongs to, as the mod reads it: trimmed and
-    lower-cased, and "" for none (curl, the CLI watcher)."""
     return (origin or "").strip().lower()
 
 
 def clean_name(name: str | None) -> str:
-    """The mod's CleanName: ASCII letters, digits, space and . , - ( ) / + only,
-    runs of spaces made one, trimmed, and at most 39 characters (so a
-    localisation-key suffix keeps it within 40)."""
     out = []
     for ch in name or "":
         if not (ch.isascii() and (ch.isalnum() or ch in " .,-()/+")):
@@ -191,12 +175,11 @@ def clean_name(name: str | None) -> str:
 
 
 def new_token() -> str:
-    """32 random bytes, base64url, as the mod draws them."""
     return secrets.token_urlsafe(32)
 
 
 class BadRequest(Exception):
-    """A body the contract does not allow: 400 bad_request with this detail."""
+    pass
 
 
 def _address(value, where: str) -> tuple[str, int]:
@@ -211,7 +194,6 @@ def _wire(address: tuple[str, int]) -> dict:
 
 
 def _cli_address(text: str) -> tuple[str, int]:
-    """A flag's STREET:NUMBER as an address; the street may hold a colon."""
     street, _, number = text.rpartition(":")
     if not street or not number.isdigit():
         raise SystemExit(f"{text!r} must be STREET:NUMBER")
@@ -223,9 +205,6 @@ def _whole(value) -> bool:
 
 
 class Link:
-    """The served state: the bytes of the last refresh and its stamp, and the
-    writes applied over them."""
-
     def __init__(self, path: str, *, character: str, company: str, day: int, hour: int,
                  cash: float, build: int, schema: int, throttle: bool, refuse: str | None,
                  pair: str = "approve", writes: list | None = list(WRITE_KINDS),
@@ -237,24 +216,19 @@ class Link:
                  running_build: int | None | bool = None):
         self.path = path
         self.character, self.company = character, company
-        self._loaded = (character, company)  # what a reset puts back
+        self._loaded = (character, company)
         self.day, self.hour, self.cash, self.build = day, hour, cash, build
-        # None: this mock has one executable, so the running build is `build`.
-        # False: omit the field, as a mod before 0.8.2 does. An int is the
-        # running game, which can differ from the save stamp in `build`.
         self.running_build = self.build if running_build is None else running_build
-        self._clock = (day, hour)  # what a reset puts back
+        self._clock = (day, hour)
         self.schema, self.throttle, self.refuse = schema, throttle, refuse
-        # Approving a browser: how the mock's player answers, the open
-        # requests, and the tokens issued, each with the origin it is for.
         self.pair, self.pair_delay = pair, PAIR_DELAY
         self.pair_cooldowns = list(PAIR_COOLDOWNS)
-        self.strikes: dict = {}        # origin -> (denials and expiries within ten minutes, the last one's time)
-        self.reject_tokens = False     # /debug/config: every token turned down, as a game that forgot them all
-        self.pair_requests: dict = {}  # id -> {origin, name, at, state, token, handed}
-        self.tokens: dict = {}         # token -> origin
-        self.writes = writes  # None: the key is left out, as a 0.1.0 mod does
-        self.features = list(features or ())  # []: a mod before 0.4.0
+        self.strikes: dict = {}
+        self.reject_tokens = False
+        self.pair_requests: dict = {}
+        self.tokens: dict = {}
+        self.writes = writes
+        self.features = list(features or ())
         self.refuse_write, self.busy_writes = refuse_write, busy_writes
         self.lock = threading.Lock()
         self.data = b""
@@ -262,62 +236,45 @@ class Link:
         self.stamp = ""
         self.refreshed_at = None
         self.last_refresh = 0.0
-        self.clock = time.monotonic  # what refresh() measures its window by; tests pin it
+        self.clock = time.monotonic
         self.busy = False
         self._mtime = None
         self._last_seconds = 0
         self._parsed = (None, None)
-        # What the applies left over the bytes, and what undo would restore.
         self.applied: list[dict] = []
-        self.uniforms: dict = {}    # address -> {skill: preset id}
-        self.campaigns: dict = {}   # address -> [{type, agency, enabled}], a marketing apply's
-        self.promotions: dict = {}  # address -> the promotion a marketing apply left
-        self.rents: dict = {}      # address -> pending price and days left by a rent apply
-        # Marketing agencies forced open or closed, and contacts dropped from the
-        # phone (addresses), so the page's tests reach no_contact and agency_closed.
+        self.uniforms: dict = {}
+        self.campaigns: dict = {}
+        self.promotions: dict = {}
+        self.rents: dict = {}
         self.agency_open: set = set(agency_open or ())
         self.agency_closed: set = set(agency_closed or ())
         self.no_contact: set = set(no_contact or ())
-        self.products: dict = {}    # (contract id, item, address) -> amount
-        self.contracts: dict = {}   # contract id -> {active, repeating, nextDeliveryDay}
+        self.products: dict = {}
+        self.contracts: dict = {}
         self.order: list | None = None
-        self.schedules: dict = {}   # address -> [entries], as schedule_entries()
-        self.street_routes: dict = {}  # synthetic route overlays; source file is untouched
-        self.opened: dict = {}      # address -> the weekdays a write opened 0 to 24
+        self.schedules: dict = {}
+        self.street_routes: dict = {}
+        self.opened: dict = {}
         self.undo: dict = {}
-        # Explicit synthetic current-owner policy, never inferred from a saved report.
-        # Optional test callback receives each fresh query; no installed mod is called.
         self.mod_ownership: dict | None = None
         self.ownership_provider = None
         self.ownership_queries: list[dict] = []
-        # Hiring: where an apply put people (employee or candidate id ->
-        # address, None for unassigned), the candidates it hired, the
-        # candidates that have left the game's list since the bytes (expired,
-        # hired or discarded in the phone: /debug/config "hireGone" or
-        # --hire-gone), and whether the phone's MyEmployees app is open.
         self.moved: dict = {}
         self.hired: set = set()
         self.gone: set = set(hire_gone or ())
         self.myemployees = myemployees
-        self.bonus_used = False  # an apply hired someone: the first-employee bonus is used
-        # The sites BizMan's schedule screen is open on (addresses): a schedule
-        # or hire write touching one is refused screen_open.
+        self.bonus_used = False
         self.screen_open: set = set(screen_open or ())
-        # What the items bundle would tell the game per contract, set by
-        # /debug/config: {id: {"unitPrice": float, "cap": int}}.
         self.wholesale_contracts = None
-        self.wholesale_terms: dict = {}  # debug overrides for runtime fees, prices, caps and market events
+        self.wholesale_terms: dict = {}
         self.terms: dict = {}
         self.refresh(force=True)
 
     def refresh(self, force: bool = False) -> tuple[int, dict]:
-        """Re-read the file. Returns the status and body /refresh would answer."""
         with self.lock:
             now = self.clock()
             if self.refuse and not force:
                 return 409, {"error": "cannot_save", "reason": self.refuse}
-            # The mock's own refreshes (the file changing, an apply) are forced,
-            # so only a POST /refresh meets a window, and it is the request's.
             since = now - self.last_refresh
             if not force and (self.busy or self.throttle or since < REQUEST_WINDOW):
                 wait = REFRESH_WINDOW if self.throttle else max(1, math.ceil(REQUEST_WINDOW - since))
@@ -337,8 +294,6 @@ class Link:
         with self.lock:
             self.data = self._with_street_routes(self._with_rents(data))
             self._mtime = mtime
-            # The contract's shape, kept distinct even inside one second: the
-            # stamp is opaque, but two refreshes must never share one.
             seconds = max(int(time.time()), self._last_seconds + 1)
             self._last_seconds = seconds
             self.stamp = f"{self.day}-{self.hour}-{seconds}"
@@ -354,7 +309,6 @@ class Link:
         return 202, {"accepted": True, "stamp": before}
 
     def follow(self, interval: float = 2.0) -> None:
-        """Re-read when the file on disk changes, the way the mod refreshes after a game save."""
         while True:
             time.sleep(interval)
             try:
@@ -362,9 +316,7 @@ class Link:
             except OSError:
                 continue
             if mtime != self._mtime:
-                time.sleep(0.75)  # the game may still be writing
-                # A newer game save holds the rent as it stands: the applied
-                # rent (and its undo) is not laid over it.
+                time.sleep(0.75)
                 with self.lock:
                     self.rents = {}
                     self.street_routes = {}
@@ -389,15 +341,12 @@ class Link:
             return body
 
     def paired(self, header: str | None, origin: str | None) -> bool:
-        """A Bearer token (the scheme in any case) the game issued to this origin."""
         text = (header or "").strip()
         token = text[7:].strip() if text[:7].lower() == "bearer " else ""
         with self.lock:
             return bool(token) and not self.reject_tokens and self.tokens.get(token) == origin_of(origin)
 
-    # --- approving a browser (the mod's ApprovalService) ---------------------------
     def pair_request(self, origin: str | None, body: dict) -> tuple[int, dict]:
-        """POST /pair/request: open the game's popup, as far as a mock has one."""
         origin = origin_of(origin)
         if origin and not allowed_origin(origin):
             return 403, {"error": "origin_not_allowed"}
@@ -407,7 +356,7 @@ class Link:
         name = clean_name(name)
         with self.lock:
             if self.pair in ("busy", "main_thread_unavailable"):
-                return 503, {"error": self.pair}  # the main thread did not take it: no popup
+                return 503, {"error": self.pair}
             now = time.monotonic()
             self._settle(now)
             pending = next((r for r in self.pair_requests.values() if r["state"] == "pending"), None)
@@ -420,10 +369,9 @@ class Link:
                 return 409, {"error": "cannot_pair", "reason": self.pair}
             if self.pair.startswith("cannot:"):
                 return 409, {"error": "cannot_pair", "reason": self.pair.split(":", 1)[1]}
-            # Nameless: a browser page is "a browser"; a program with no origin gets no name.
             if not name and origin:
                 name = "a browser"
-            if name in LOCALE_KEYS:  # would show as the game's text for that key
+            if name in LOCALE_KEYS:
                 name += "_"
             rid = secrets.token_hex(8)
             self.pair_requests[rid] = {"origin": origin, "name": name, "at": now, "state": "pending",
@@ -431,8 +379,6 @@ class Link:
             return 202, {"requestId": rid, "expiresIn": PAIR_POPUP_SECONDS}
 
     def _settle(self, now: float) -> None:
-        """The mock's player answers a pending popup once pair_delay has passed;
-        one nobody answers expires after its 60 s, as the mod's pump ends it."""
         for request in self.pair_requests.values():
             if request["state"] != "pending":
                 continue
@@ -447,8 +393,6 @@ class Link:
                 self._end(request, "denied" if self.pair == "deny" else "expired", now)
 
     def _end(self, request: dict, state: str, now: float) -> None:
-        """A request ends unapproved, and its origin waits, longer on each repeat
-        within ten minutes."""
         request["state"] = state
         count, at = self.strikes.get(request["origin"], (0, 0.0))
         if now - at > PAIR_STRIKE_MEMORY:
@@ -463,7 +407,6 @@ class Link:
         return max(0.0, self.pair_cooldowns[step] - (now - at))
 
     def pair_status(self, rid: str | None) -> tuple[int, dict]:
-        """GET /pair/status?id=: the answer, the token exactly once."""
         with self.lock:
             self._settle(time.monotonic())
             request = self.pair_requests.get(rid or "")
@@ -474,17 +417,10 @@ class Link:
                 answer["token"], request["handed"] = request["token"], True
             return 200, answer
 
-    # --- the save, as ba_save reads it ---------------------------------------
     RENT_KEYS = {key: b"\x01" + struct.pack("<i", len(key)) + key.encode("utf-16-le")
                  for key in ("pendingPricePerSqm", "daysUntilUpdatingPricePerSqm")}
 
     def _with_rents(self, data: bytes) -> bytes:
-        """The save's bytes with every applied rent write in them, as the game
-        would write its next save: each realEstate entry's pendingPricePerSqm
-        and daysUntilUpdatingPricePerSqm, patched in place (a float, double or
-        int32 keeps its size). The other writes stay in memory only; rent shows
-        in /save because the board reads its pending prices from the bytes.
-        Entries are matched by order: the keys occur once per realEstate entry."""
         rents = getattr(self, "rents", None)
         if not rents or not data:
             return data
@@ -504,7 +440,7 @@ class Link:
                 if len(found) != len(order):
                     print(f"mock: rent not written into the save ({key} {len(found)} times for "
                           f"{len(order)} buildings); serving it unpatched", file=sys.stderr)
-                    return data  # not one per entry: leave the bytes alone
+                    return data
                 at[key] = found
             for n, address in enumerate(order):
                 state = rents.get(address)
@@ -531,11 +467,6 @@ class Link:
                                          sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
     def _with_street_routes(self, data):
-        """Refresh synthetic mod blocks, including review revisions, in served bytes.
-
-        A fixture must already contain the fresh-provider marker. Real disk
-        saves without it never masquerade as a live Street Food provider.
-        """
         import ba_street_food as sf
         try:
             raw = gzip.decompress(data)
@@ -610,7 +541,6 @@ class Link:
         added = [{"day": native_day, "spotKey": f"mock:{s['x']}:{s['z']}", "x": s["x"], "z": s["z"], "y": s["y"],
                   "heading": s["heading"], "openAt": s["open"], "closeAt": s["close"]} for s in after]
         schedule["stops"] = sorted(kept + added, key=lambda s: ((s["day"] + 6) % 7, s["openAt"]))
-        # Validate the full week's overnight boundary, including Sunday/Monday.
         active = [s for s in schedule["stops"] if s["day"] not in schedule.get("closed", [])]
         spans = sorted((((s["day"] + 6) % 7) * 1440 + s["openAt"], ((s["day"] + 6) % 7) * 1440 + s["closeAt"]) for s in active)
         if any(b[0] < a[1] for a, b in zip(spans, spans[1:])) or (spans and spans[-1][1] > spans[0][0] + 10080):
@@ -624,12 +554,8 @@ class Link:
                      "rows": [{"vehicleId": vehicle["vehicleId"], "weekday": day, "before": before, "after": after, "changed": before != after}]}
 
     def _save(self) -> ba_save.Save:
-        """The bytes served now, parsed once per stamp. Bytes that do not parse
-        read as an empty company: every address is then not_found."""
         if self._parsed[0] != self.stamp:
             try:
-                # ba_save reads a path; the served bytes can be newer than the
-                # file on disk is old, so they are parsed as they are.
                 reader = ba_save._Reader(gzip.decompress(self.data))
                 if reader.u8() != 0x02:
                     raise ba_save.SaveFormatError("not an Easy Save 3 stream")
@@ -654,9 +580,7 @@ class Link:
             return "not_rented"
         return None
 
-    # --- writes ----------------------------------------------------------------
     def write(self, kind: str, body: dict) -> tuple[int, dict]:
-        """One POST /write/<kind> with a parsed, paired body."""
         dry = body.get("dryRun", False)
         if not isinstance(dry, bool):
             raise BadRequest("dryRun must be true or false")
@@ -665,7 +589,7 @@ class Link:
                 self.busy_writes -= 1
                 return 503, {"error": "busy"}
             if kind == "undo" and body.get("kind") == "hire" and "hire.undo" not in self.features:
-                return 409, {"error": "no_undo"}  # a mod before 0.4.0 never undoes a hire
+                return 409, {"error": "no_undo"}
             if kind == "undo" and body.get("kind") == "rent" and "rent.undo" not in self.features:
                 return 409, {"error": "no_undo"}
             if kind == "undo" and body.get("kind") == "wholesale" and "wholesale.undo" not in self.features:
@@ -681,7 +605,7 @@ class Link:
                 self.applied.append({"kind": kind, "body": body, "answer": answer})
                 before = self.stamp
         if applied:
-            self.refresh(force=True)  # as the mod refreshes after an apply
+            self.refresh(force=True)
             answer["stamp"] = before
         return status, answer
 
@@ -710,7 +634,6 @@ class Link:
         return True
 
     def _ownership(self, operation, phase, targets):
-        """Simulate the native fresh query at the mutation boundary. Saved reports grant no authority."""
         policy = self.mod_ownership
         if policy is None:
             return None
@@ -737,7 +660,6 @@ class Link:
             if not isinstance(current, dict) or current.get("providerPresent") is not True:
                 responses = [unknown]
             elif current.get("api") == "legacy":
-                # Config represents a fresh callback result, not the stored /save report.
                 report = current.get("report")
                 captured = {"character": self.character, "day": self.day, "hour": self.hour,
                             "minute": int(self._save().root.get("Minute") or 0)}
@@ -825,8 +747,6 @@ class Link:
                 "itemIds": sorted({item["item"] for row in (before, after) if row for item in row["items"]})}
 
     def _forced_agency(self, rule: str) -> dict:
-        """The agency a forced no_contact or agency_closed names: the billboard
-        agency, and for closed, tomorrow at 8."""
         if rule not in ("no_contact", "agency_closed"):
             return {"agency": None, "opens": None}
         where, name, _ = MARKETING_AGENCIES[1]
@@ -844,20 +764,16 @@ class Link:
         if error == "cannot_write":
             return 409, {"error": "cannot_write", "reason": detail or "saving"}
         if error in ("changed", "refused") and kind == "hire":
-            # One row for the first site the call names, refused alike.
             sites = body.get("sites") if isinstance(body.get("sites"), list) else []
             where = next((s.get("address") for s in sites if isinstance(s, dict)), None)
             rule = "changed" if error == "changed" else detail or REFUSED_DEFAULT[kind]
             return 409, {"error": error, "rows": [{"scope": "site", "address": where, "error": rule}]}
         if error in ("changed", "refused") and kind == "undo" and body.get("kind") == "hire":
-            # As the hire write's refusal: one row for the first site the undo
-            # would restore, refused alike.
             record = self.undo.get("hire")
             where = _wire(next(iter(record["sites"]))) if record and record["sites"] else None
             rule = "changed" if error == "changed" else detail or REFUSED_DEFAULT["hire"]
             return 409, {"error": error, "rows": [{"scope": "site", "address": where, "error": rule}]}
         if error in ("changed", "refused") and kind in WRITE_KINDS:
-            # The rows the dry run of this body answers, each refused alike.
             _, answer = getattr(self, "_" + kind)(self._save(), body, True)
             rule = "changed" if error == "changed" else detail or REFUSED_DEFAULT[kind]
             rows = answer.get("rows", [])
@@ -869,31 +785,25 @@ class Link:
                 if kind == "marketing":
                     row.update(self._forced_agency(rule), waiting=[])
                 if rule == "locked":
-                    # The mod's ReopenDay(): Monday 08:00, tomorrow on a Sunday.
                     row["reopens"] = {"day": self._imminent_monday(), "hour": 8}
                 if kind == "rent":
-                    # A refused row is the building as it stands (RentWrite.Answer):
-                    # nothing planned, null where there is no building to read.
                     before = row.get("before")
                     for key in ("pricePerSqm", "pendingPricePerSqm", "daysUntilUpdatingPricePerSqm"):
                         row[key] = before[key] if before else None
                     days = before["daysUntilUpdatingPricePerSqm"] if before else 0
                     row.update(set=False, clamped=False, appliesOnDay=self.day + days if days > 0 else None)
-            if kind == "rent":  # the mod's refusal is its whole answer, its error from the rows
+            if kind == "rent":
                 top = "changed" if any(row.get("error") == "changed" for row in rows) else "refused"
                 return 409, dict(answer, ok=False, dryRun=False, error=top, rows=rows)
             return 409, {"error": error, "rows": rows}
         if error in ("changed", "refused") and kind == "undo":
-            # As the mod's undo of that kind answers (UniformWrite, ImportWrite,
-            # ScheduleWrite, MarketingWrite, RentWrite .Undo): a uniforms, marketing or rent undo is
-            # only ever refused as changed.
             target = body.get("kind")
             rule = "changed" if error == "changed" else detail or REFUSED_DEFAULT.get(target, "screen_open")
             head = {"error": "changed" if rule == "changed" else "refused", "ok": False, "kind": target,
                     "dryRun": False, "undo": True}
             if target in ("uniforms", "rent"):
                 return 409, dict(head, error="changed", rows=[{"error": "changed"}])
-            if target == "marketing":  # an undo is only ever refused as changed
+            if target == "marketing":
                 return 409, dict(head, error="changed",
                                  rows=[dict({"error": "changed", "waiting": []}, **self._forced_agency("changed"))])
             if target == "schedule":
@@ -904,7 +814,6 @@ class Link:
             return 409, dict(head, rows=[row])
         return 409, {"error": error}
 
-    # uniforms ---------------------------------------------------------------------
     def _uniforms(self, save, body, dry):
         sites = body.get("sites")
         if not isinstance(sites, list):
@@ -928,7 +837,6 @@ class Link:
             if wanted is not None and not isinstance(wanted, str):
                 raise BadRequest("sites[].presetId must be null or a string")
             if other_save:
-                # Another company's building at that address, if any: never touched.
                 rows.append({"address": _wire(address), "business": None, "presetId": None,
                              "presetName": None, "set": [], "skipped": [], "error": "changed"})
                 continue
@@ -956,11 +864,9 @@ class Link:
                 row["error"] = error
                 continue
             row["presetId"], row["presetName"] = preset["id"], preset["name"]
-            # An empty preset id is no uniform, as the mod's HasUniform reads it.
             have = {e.get("$k") for e in save.items(reg.get("uniformsBySkill")) if e.get("$v")}
             have |= set(self.uniforms.get(address, {}))
             offered = self._offered(save, reg, address)
-            # null asks for every offered skill; a list is a filter over them.
             for skill in dict.fromkeys(offered if skills is None else skills):
                 if skill not in offered:
                     row["skipped"].append({"skill": skill, "reason": "not_offered"})
@@ -977,7 +883,6 @@ class Link:
             return 409, {"error": "changed" if other_save else "refused", "rows": rows}
         for address, skills, preset_id in writes:
             self.uniforms.setdefault(address, {}).update({skill: preset_id for skill in skills})
-        # An apply that sets nothing leaves nothing to undo.
         if any(row["set"] for row in rows):
             self.undo["uniforms"] = {"rows": [dict(row) for row in rows]}
         else:
@@ -985,8 +890,6 @@ class Link:
         return 200, answer
 
     def _other_save(self, body) -> bool:
-        """The save the page planned from, as /health names it (mod 0.3.1): each
-        field of `expect` sent is compared, one left out is not."""
         expect = body.get("expect")
         if expect is not None and not isinstance(expect, dict):
             raise BadRequest("expect must be an object")
@@ -999,12 +902,6 @@ class Link:
 
     @staticmethod
     def _offered(save, reg, address) -> list:
-        """The skills the site's Uniforms window offers, as far as the bytes
-        tell: the game builds the list from the business type and the
-        building, neither of which the save holds, so the skills of the
-        stations installed here stand in for it, and the roles on shift
-        without a uniform (the board's uniformGapSkills) where no station
-        names one."""
         offered = {}
         for holder in save.items(reg.get("itemInstances")):
             item = save.deref(holder.get("$v")) if isinstance(holder, dict) else None
@@ -1017,16 +914,11 @@ class Link:
                 if save.address(e.get("assignedAddress")) == address]
         return _uniform_gaps(save, reg, crew, None)
 
-    # marketing ------------------------------------------------------------------
     def _marketing_types(self) -> tuple:
-        """(name, $ a day, reach) per Entities.MarketingTypeName id: the board's
-        own table, read when a marketing write first needs it."""
         from ba_dashboard import MARKETING_TYPES
         return tuple((r["name"], r["price"], r["reach"]) for r in self.facts["marketingTypes"]) if self.facts and self.facts.get("marketingTypes") else MARKETING_TYPES
 
     def _campaigns(self, save, reg, address) -> list:
-        """The site's campaigns as {type, agency, enabled}: what an apply left,
-        else what the save holds, in the save's order."""
         if address in self.campaigns:
             return [dict(c) for c in self.campaigns[address]]
         out = []
@@ -1038,8 +930,6 @@ class Link:
         return out
 
     def _contact_addresses(self, save) -> set:
-        """The addresses the phone's contacts are linked to (Contact.Address),
-        less the ones /debug/config "noContact" drops. The write never adds one."""
         held = {(c.get("streetName"), c.get("streetNumber")) for c in save.items(save.root.get("Contacts"))
                 if isinstance(c, dict) and c.get("streetName")}
         return held - self.no_contact
@@ -1057,15 +947,10 @@ class Link:
         return [((a["street"], a["number"]), "", tuple(names.index(t) for t in a["types"])) for a in self.facts["agencies"]]
 
     def _agency_for(self, kind: int):
-        """The first agency that sells this type, as the game's walk finds it."""
         return next((where for where, _name, kinds in self._agencies() if kind in kinds), None)
 
     @staticmethod
     def _open_at(save, reg, day: int, hour: int) -> bool:
-        """BusinessHelper.IsBusinessOpen over the registration's own week: today's
-        ScheduleDay (weekday Monday 1 to Sunday 7, TimeHelper.GetDayOfWeek) open,
-        and the hour inside one of its opening slots. Temporarily closed is the
-        caller's."""
         weekday = (day - 1) % 7 + 1
         today = next((d for d in save.items(reg.get("scheduleDays"))
                       if isinstance(d, dict) and d.get("day") == weekday), None)
@@ -1075,9 +960,6 @@ class Link:
                    for s in save.items(today.get("openingHourSlots")))
 
     def _agency_check(self, save, agency, contacts, cache) -> dict:
-        """{error, name, opens} for an agency, now: a phone contact, and open by
-        its registration's week and temporarilyClosed at the mock's clock (the
-        live game's, which /health reports), unless /debug/config forces it."""
         if agency in cache:
             return cache[agency]
         check = {"error": None, "name": self._agency_name(save, agency), "opens": None}
@@ -1096,14 +978,11 @@ class Link:
                         check["opens"] = {"day": day, "hour": hour}
                         break
             elif agency in self.agency_closed:
-                # Forced closed: the next hour its week opens, else tomorrow at 8.
                 check["opens"] = {"day": self.day + 1, "hour": 8}
         cache[agency] = check
         return check
 
     def _promotion(self, save, reg, address, on) -> dict | None:
-        """{trafficIndex, marketing, total} for the site running `on` (type ids),
-        by the board's model; None where the building table has no row for it."""
         from ba_dashboard import hood_key, load_buildings, marketing_score
         held = self.promotions.get(address) or save.deref(reg.get("promotion")) or {}
         traffic = held.get("trafficIndex", 0) or 0
@@ -1117,7 +996,6 @@ class Link:
         return {"trafficIndex": traffic, "marketing": marketing, "total": total}
 
     def _promotion_now(self, save, reg, address) -> dict | None:
-        """The promotion the registration holds: an apply's, else the save's."""
         if address in self.promotions:
             return dict(self.promotions[address])
         held = save.deref(reg.get("promotion"))
@@ -1126,8 +1004,6 @@ class Link:
         return {key: held.get(key, 0) for key in ("trafficIndex", "marketing", "total")}
 
     def _marketing_state(self, campaigns) -> tuple[list, float]:
-        """(running type names in enum order, $ a day): GetDailyMarketingExpenses
-        counts every enabled campaign."""
         types = self._marketing_types()
         running = sorted({c["type"] for c in campaigns if c["enabled"]})
         return [types[k][0] for k in running], float(sum(types[c["type"]][1] for c in campaigns if c["enabled"]))
@@ -1155,8 +1031,6 @@ class Link:
         }
 
     def _refused_row(self, save, reg, address, campaigns, error, check=None) -> dict:
-        """A refused row: the site as it is, nothing planned, and the agency a
-        no_contact or agency_closed names."""
         row = self._marketing_row(save, reg, address, campaigns, campaigns, [],
                                   promotion_after=self._promotion_now(save, reg, address))
         row.update(turnedOn=[], turnedOff=[], campaigns=[], waiting=[], error=error)
@@ -1166,8 +1040,6 @@ class Link:
         return row
 
     def _blocking(self, save, changes, contacts, cache):
-        """The first agency, in type order, that a new entry needs and the player
-        may not use now: (error, check), or (None, None)."""
         for c in sorted(changes, key=lambda c: c["type"]):
             check = self._agency_check(save, c["agency"], contacts, cache)
             if check["error"]:
@@ -1217,7 +1089,7 @@ class Link:
         rows, plans = [], []
         for address, on, was, prediction in parsed:
             if other_save or not supported:
-                rows.append(self._marketing_blank(address, error="changed"))  # another company's building
+                rows.append(self._marketing_blank(address, error="changed"))
                 continue
             reg = self._registration(save, address)
             if reg is None:
@@ -1240,9 +1112,6 @@ class Link:
             if error:
                 rows.append(self._refused_row(save, reg, address, before, error))
                 continue
-            # Each type on at one agency (the one the site already uses) and off
-            # elsewhere; the set-up adds a disabled entry only where the player may
-            # use the agency now.
             after, added, waiting = [dict(c) for c in before], [], []
             for kind in range(len(names)):
                 mine = [c for c in after if c["type"] == kind]
@@ -1252,8 +1121,6 @@ class Link:
                     if agency is None and kind in on:
                         agency = sellers[0]
                     if agency is None:
-                        # Not wanted, and no seller usable now: the switch waits for
-                        # the first agency that sells it.
                         if sellers:
                             check = self._agency_check(save, sellers[0], contacts, cache)
                             waiting.append({"type": names[kind],
@@ -1267,8 +1134,6 @@ class Link:
                 for c in mine:
                     c["enabled"] = c is keep and kind in on
             was_on = [c["enabled"] for c in before] + [None] * len(added)
-            # Only a new entry needs its agency usable now; an existing switch is
-            # flipped any time, as the phone does.
             new = [c for c, w in zip(after, was_on) if w is None]
             error, check = self._blocking(save, new, contacts, cache)
             if error:
@@ -1282,7 +1147,6 @@ class Link:
                     promotion is None or any(promotion[k] != prediction[k] for k in ("marketing", "total"))):
                 rows[-1] = self._refused_row(save, reg, address, before, "changed")
                 continue
-            # What undo restores: each campaign whose flag the write switched.
             flips = [{"type": c["type"], "agency": c["agency"], "before": bool(w), "after": c["enabled"]}
                      for c, w in zip(after, was_on) if bool(w) != c["enabled"]]
             plans.append((address, reg.get("BusinessName"), after, promotion, flips))
@@ -1303,13 +1167,10 @@ class Link:
         if undo:
             self.undo["marketing"] = {"sites": undo}
         else:
-            self.undo.pop("marketing", None)  # an apply that switches nothing leaves nothing to undo
+            self.undo.pop("marketing", None)
         return 200, answer
 
     def _undo_marketing(self, record, dry):
-        """Each switched flag back, where it still holds what the write left. It
-        only flips existing entries, which the phone does any time: no agency
-        check."""
         from ba_facts import marketing_supported
         supported = marketing_supported(self.facts)
         save = self._save()
@@ -1348,7 +1209,6 @@ class Link:
                     self.promotions[address] = promotion
         return 200, answer
 
-    # rent -----------------------------------------------------------------------
     def _rent_state(self, save, address):
         entry = next((e for e in save.items(save.root.get("realEstate"))
                       if save.address(e.get("address")) == address), None)
@@ -1360,11 +1220,8 @@ class Link:
         return state, entry.get("totalSqm", 0) or 0
 
     def _rent_row(self, address, before, after, asked, market, total, *, error=None, clamped=False, set_price=False):
-        # Python and Mathf.RoundToInt both round half to even. The game's float32
-        # versus the mock's float64 can differ by a cent at an exact half.
         low = round(0.8 * market * 100) / 100 if market is not None else None
         high = round(1.2 * market * 100) / 100 if market is not None else None
-        # No building to read (not owned, another save): every field about it is null.
         after = after or {"pricePerSqm": None, "pendingPricePerSqm": None, "daysUntilUpdatingPricePerSqm": None}
         total = total if before is not None else None
 
@@ -1426,7 +1283,7 @@ class Link:
                 low, high = round(0.8 * market * 100) / 100, round(1.2 * market * 100) / 100
                 bounded = max(low, min(asked, high))
                 result = round(bounded * 100) / 100
-                clamped = abs(bounded - asked) >= 0.005  # as the mod: moved by the slider's ends, to the cent
+                clamped = abs(bounded - asked) >= 0.005
                 set_price = abs(result - before["pendingPricePerSqm"]) >= 0.005
                 if set_price:
                     after.update(pendingPricePerSqm=result, daysUntilUpdatingPricePerSqm=7)
@@ -1482,9 +1339,7 @@ class Link:
                 self.rents[address] = {k: after[k] for k in ("pendingPricePerSqm", "daysUntilUpdatingPricePerSqm")}
         return 200, answer
 
-    # wholesale -----------------------------------------------------------------
     def _wholesale_state(self, save):
-        # Like import writes, an in-memory overlay. Only rent patches /save bytes.
         if self.wholesale_contracts is None:
             self.wholesale_contracts = []
             for c in save.items(save.root.get("DeliveryContracts")):
@@ -1537,7 +1392,6 @@ class Link:
         if business.get("n"):
             offered.add("ba:itemname_paperbag")
         stock = {save.deref(h.get("$v", h)).get("itemName") for h in save.items((site or {}).get("itemInstances")) if isinstance(h, dict)}
-        # The mod's test: a piece tagged as business storage (store rules `x`).
         furniture = rules.get("furniture", {})
         storage = terms.get("storage", any("storage" in (furniture.get(n) or {}).get("x", ()) for n in stock))
         error = None
@@ -1649,18 +1503,15 @@ class Link:
                 contracts[index] = record["before"]
         return 200, answer
 
-    # imports --------------------------------------------------------------------
     def _lock_window(self) -> bool:
         weekday = self.day % 7
         return (weekday == 0 and self.hour >= 20) or (weekday == 1 and self.hour < 8)
 
     def _monday(self) -> int:
-        """The Monday of the next delivery, as the game's Start picks it."""
         monday = self.day + ((1 - self.day) % 7 or 7)
         return monday + 7 if self._lock_window() and self.day % 7 == 0 else monday
 
     def _imminent_monday(self) -> int:
-        """The Monday whose delivery the lock window closes."""
         return self.day + (1 - self.day) % 7
 
     def _contract_state(self, contract) -> dict:
@@ -1675,18 +1526,12 @@ class Link:
         return self.products.get(key, product.get("amount", 0))
 
     def _product_address(self, product):
-        # A real save stores the warehouse as a reference to an Address held
-        # elsewhere in the file, so it goes through the save's deref.
         return self._save().address(product.get("assignedWarehouse"))
 
     def _allowed(self, cap: int, ordered: int) -> int:
-        """What the importer still allows for the delivery an amount is for:
-        the whole cap inside the lock window, whose delivery comes after the
-        week's count resets; else the cap less this week's orders."""
         return cap if self._lock_window() else max(0, cap - ordered)
 
     def _contract_row(self, save, cid, contract) -> dict:
-        """A contract's answer row before any product, as the game holds it."""
         row = {"id": cid, "importer": None, "active": None, "repeating": None,
                "reactivated": False, "nextDeliveryDay": None, "nextDeliveryTotal": None,
                "error": None, "reopens": None, "reordered": False, "products": []}
@@ -1765,7 +1610,6 @@ class Link:
                 elif (line["cap"] is not None and not line["smart"]
                       and (want["amount"] != before or row["reactivated"])
                       and want["amount"] > self._allowed(line["cap"], line["orderedThisWeek"])):
-                    # A Smart Delivery amount is a stock level, never over the cap.
                     line["error"] = "over_cap"
                     line["max"] = self._allowed(line["cap"], line["orderedThisWeek"])
                 else:
@@ -1773,7 +1617,6 @@ class Link:
             named = {(line["itemName"], (line["warehouse"]["street"], line["warehouse"]["number"]))
                      for line in row["products"]}
             if row["reactivated"]:
-                # The game's Start refuses a product with no warehouse, named or not.
                 for product in save.items(contract.get("products")):
                     where = self._product_address(product)
                     if (product.get("itemName"), where) in named:
@@ -1785,8 +1628,6 @@ class Link:
                             "before": amount, "amount": amount, "smart": bool(contract.get("isTarget")),
                             "unitPrice": None, "cap": None, "orderedThisWeek": product.get("amountOrderedThisWeek", 0),
                             "error": "no_warehouse", "max": None})
-            # What the contract would hold: the amounts asked for, refused or not,
-            # and the rest as they stand.
             asked_for = {(line["itemName"], (line["warehouse"]["street"], line["warehouse"]["number"])): line["amount"]
                          for line in row["products"]
                          if line["before"] is not None and line["error"] != "bad_amount" and _whole(line["amount"])}
@@ -1798,20 +1639,15 @@ class Link:
             first = next((line["error"] for line in row["products"] if line["error"]), None)
             edits = any(line["before"] is not None and line["error"] != "bad_amount" and line["amount"] != line["before"]
                         for line in row["products"])
-            # The mod's precedence: changed, screen_open, no_agent, locked,
-            # no_amounts, then the first product error, which the row repeats
-            # so it can be judged without reading its products.
             if any(line["error"] == "changed" for line in row["products"]):
                 row["error"] = "changed"
             elif not contract.get("employeeInstanceId") and (row["reactivated"] or edits):
-                row["error"] = "no_agent"  # only a contract the write touches
+                row["error"] = "no_agent"
             elif (state["active"] and edits and self._lock_window()
                   and state["nextDeliveryDay"] == self._imminent_monday()):
                 row["error"] = "locked"
                 row["reopens"] = {"day": state["nextDeliveryDay"], "hour": 8}
             elif (row["reactivated"] or (state["active"] and edits)) and not any(written):
-                # Start refuses nothing to order: a restart, and a running
-                # contract whose every amount goes to 0 (Cancel, edit, Start).
                 row["error"] = "no_amounts"
             elif first:
                 row["error"] = first
@@ -1820,8 +1656,6 @@ class Link:
             changes.append((ask["id"], state, after, amounts))
         new_order = None
         if order is not None:
-            # Every id in `order` answers a row: a contract moved by order alone
-            # too, with no products and no agent needed.
             for cid in order:
                 if cid not in asked:
                     rows.append(self._contract_row(save, cid, contracts.get(cid)))
@@ -1830,7 +1664,6 @@ class Link:
                 new_order = list(current)
                 for slot, cid in zip(slots, order):
                     new_order[slot] = cid
-                # Reordered, all of them, when their relative sequence changes.
                 moved = [cid for cid in current if cid in order] != list(order)
                 for row in rows:
                     if row["id"] in order:
@@ -1853,7 +1686,6 @@ class Link:
         moved = new_order is not None and new_order != current
         if new_order is not None:
             self.order = new_order
-        # An apply that changes nothing leaves nothing to undo.
         if moved or any(state != after or any(b != a for b, a in amounts.values())
                         for _cid, state, after, amounts in changes):
             self.undo["imports"] = {"rows": rows, "state": undo}
@@ -1861,11 +1693,8 @@ class Link:
             self.undo.pop("imports", None)
         return 200, answer
 
-    # people ---------------------------------------------------------------------
     @staticmethod
     def _character(save, instance) -> dict:
-        """A person's name, skills and age: `characterData` where the save has
-        it, else the instance's own top-level fields (older saves)."""
         data = save.deref(instance.get("characterData"))
         return data if isinstance(data, dict) and data else instance
 
@@ -1874,13 +1703,10 @@ class Link:
                 if isinstance(k, dict)}
 
     def _candidates(self, save) -> dict:
-        """The game's candidate list now: the bytes' CandidateEmployeeInstances,
-        less those an apply hired and those gone since the bytes."""
         return {c.get("id"): c for c in save.items(save.root.get("CandidateEmployeeInstances"))
                 if isinstance(c, dict) and c.get("id") not in self.hired and c.get("id") not in self.gone}
 
     def _people(self, save) -> dict:
-        """Everyone employed now: the bytes' employees and the candidates an apply hired."""
         people = {e.get("id"): e for e in save.items(save.root.get("EmployeeInstances")) if isinstance(e, dict)}
         for c in save.items(save.root.get("CandidateEmployeeInstances")):
             if isinstance(c, dict) and c.get("id") in self.hired:
@@ -1888,25 +1714,20 @@ class Link:
         return people
 
     def _where(self, save, who, person) -> tuple | None:
-        """Where a person works now: as an apply left them, else as the bytes have it."""
         if who in self.moved:
             return self.moved[who]
         return save.address(person.get("assignedAddress")) if person else None
 
     def _entries(self, save, reg, address) -> list:
-        """A business's shifts now: as an apply left them, else as the bytes have them."""
         return self.schedules.get(address, schedule_entries(save, reg))
 
     def _names(self, save) -> dict:
-        """Everyone's name by id, candidates included."""
         return {p.get("id"): self._character(save, p).get("name")
                 for key in ("EmployeeInstances", "CandidateEmployeeInstances")
                 for p in save.items(save.root.get(key)) if isinstance(p, dict)}
 
-    # schedule -------------------------------------------------------------------
     @staticmethod
     def _parse_days(days) -> list:
-        """`days` as the schedule write takes it: (weekday, index, shift) per shift."""
         if not isinstance(days, list):
             raise BadRequest("days must be a list")
         shifts = []
@@ -1922,10 +1743,6 @@ class Link:
 
     @staticmethod
     def _check_shifts(save, reg, address, shifts, where, skills) -> tuple[list, list]:
-        """The grid's rules over a week of shifts at one business: the refused
-        rows ({d, i, error}) and the entries that pass. `where(id)` is where
-        that person works (None when nobody by that id works anywhere),
-        `skills(id)` their skills."""
         stations = {h.get("$k"): (save.deref(h.get("$v")) or {}).get("itemName")
                     for h in save.items(reg.get("itemInstances")) if isinstance(h, dict)}
         rows, after, taken = [], [], []
@@ -1936,10 +1753,9 @@ class Link:
             if where(who) != address:
                 error = "not_assigned"
             elif stations.get(post) not in STATION_SKILLS:
-                # No such item here, or one nobody works at, as far as the bytes tell.
                 error = "no_station"
             elif not skills(who) & set(STATION_SKILLS[stations[post]]):
-                error = "no_skill"  # HasSkillForWorkstation, read off the station's skills
+                error = "no_skill"
             elif not (_whole(f) and _whole(t) and 0 <= f < t <= 24 and t - f <= 12):
                 error = "bad_hours"
             elif any(d == d2 and f < t2 and f2 < t and who == w2 for d2, f2, t2, w2, _p in taken):
@@ -1967,8 +1783,6 @@ class Link:
                   "business": reg.get("BusinessName") if reg else None, "before": None, "after": None,
                   "removed": 0, "added": 0, "openedHours": False, "leftWithout": [], "warnings": [],
                   "siteError": self._site_error(reg), "rows": []}
-        # not_found first (there is nothing to compare without the building),
-        # then `changed`, then every other rule, the site's own included.
         if reg is None:
             return self._schedule_refused(answer, dry)
         before = self._entries(save, reg, address)
@@ -1979,8 +1793,6 @@ class Link:
         if answer["siteError"]:
             return self._schedule_refused(answer, dry)
         if reg.get("businessTypeName") == HQ_TYPE:
-            # The game ties a headquarters' shifts to its opening slot and clears
-            # plans and contracts when someone is unassigned there: never written.
             answer["siteError"] = "headquarters"
             return self._schedule_refused(answer, dry)
         if address in self.screen_open:
@@ -1992,11 +1804,7 @@ class Link:
             lambda who: self._where(save, who, people[who]) if who in people else None,
             lambda who: self._skills(save, people[who]))
         answer["ok"] = answer["siteError"] is None and not answer["rows"]
-        # With openAllHours the write opens the days not open 0 to 24 already;
-        # a day already open stays the player's, and openedHours says whether
-        # any was opened.
         opens = {d for d in self._days(reg) if not self._all_day(reg, address, d)} if open_all else set()
-        # openedHours only for a write that would go through.
         self._schedule_answer(answer, self._names(save), before, after, bool(opens) and answer["ok"],
                               self._open_days(reg, address, open_all))
         if answer["ok"]:
@@ -2012,24 +1820,20 @@ class Link:
             self.undo["schedule"] = {"address": address, "before": before, "after": after,
                                      "opened": sorted(opens), "business": answer["business"]}
         else:
-            self.undo.pop("schedule", None)  # nothing changed, nothing to undo
+            self.undo.pop("schedule", None)
         return 200, answer
 
     @staticmethod
     def _schedule_refused(answer, dry):
-        """A dry run's 200, or an apply's 409 whose rows hold the shift errors
-        and, as a row with no d and i, the site's own."""
         if dry or answer["ok"]:
             return 200, answer
         rows = ([{"error": answer["siteError"]}] if answer["siteError"] else []) + answer["rows"]
         return 409, {"error": "refused", "rows": rows}
 
     def _days(self, reg) -> dict:
-        """The business's schedule days as the bytes hold them, by weekday."""
         return {(sd.get("day") or 0) % 7: sd for sd in self._save().items((reg or {}).get("scheduleDays"))}
 
     def _all_day(self, reg, address, d) -> bool:
-        """Open with one slot, 0 to 24, as the bytes have the day or a write left it."""
         if d in self.opened.get(address, set()):
             return True
         sd = self._days(reg).get(d) or {}
@@ -2038,9 +1842,6 @@ class Link:
             and slots[0].get("endingHour") == 24
 
     def _open_days(self, reg, address, open_all) -> set:
-        """The weekdays the business is open after the write: every day it
-        holds when it opens all hours; else the days the bytes open, and those
-        a write opened."""
         days = self._days(reg)
         if open_all:
             return set(days)
@@ -2048,9 +1849,6 @@ class Link:
 
     @staticmethod
     def _schedule_answer(answer, names, before, after, open_all, open_days, moved=()):
-        """The schedule answer's fields from the shifts before and after;
-        `names` by id. Someone in `moved` (a hire write's moves) has left for
-        another site, not been left without work."""
         answer["before"] = {"shifts": len(before), "print": shift_print(before)}
         answer["after"] = {"shifts": len(after), "print": shift_print(after)}
         answer["removed"], answer["added"] = len(before), len(after)
@@ -2062,17 +1860,10 @@ class Link:
         hours = {}
         for d, f, t, who, _post, _type in after:
             hours[(who, d)] = hours.get((who, d), 0) + t - f
-        # GetOverworkedDays counts the days the business is open.
         answer["warnings"] = [{"type": "overworked", "employeeId": who, "name": names.get(who), "d": d, "hours": h}
                               for (who, d), h in sorted(hours.items()) if h > 14 and d in open_days]
 
-    # hire ---------------------------------------------------------------------------
     def _accepts(self, save, reg) -> set | None:
-        """The skills a business takes a person for (the game's assign check:
-        the business type's primary skills, cleaning, security, delivery):
-        ASSIGN_SKILLS, the table the page reads from the game's type data. For
-        a type the table does not know, the skills of the stations installed
-        here stand in; None (anyone) only when neither says anything."""
         skills = set(ASSIGN_SKILLS.get(reg.get("businessTypeName"), ()))
         if skills:
             return skills
@@ -2083,10 +1874,6 @@ class Link:
 
     @staticmethod
     def _parse_hire(body, reschedule: bool = False) -> tuple[list, list, list]:
-        """The hire write's body, checked for shape: (sites, hires, moves),
-        each row with its address(es) parsed. Anything the contract does not
-        allow is a BadRequest. With `reschedule` (the hire.reschedule
-        feature) a site no hire or move touches may be named with its week."""
         sites, hires, moves = body.get("sites"), body.get("hires"), body.get("moves")
         if not (isinstance(sites, list) and isinstance(hires, list) and isinstance(moves, list)):
             raise BadRequest("sites, hires and moves must be lists")
@@ -2148,7 +1935,6 @@ class Link:
         if untouched and not reschedule:
             raise BadRequest("sites[] names a site no hire or move touches")
         if any(s["shifts"] is None for s in parsed_sites if s["address"] in untouched):
-            # A reschedule-only site with no week would do nothing.
             raise BadRequest("sites[] names a site no hire or move touches with days null")
         return parsed_sites, parsed_hires, parsed_moves
 
@@ -2157,7 +1943,6 @@ class Link:
         sites, hires, moves = self._parse_hire(body, "hire.reschedule" in self.features)
         blocked = self.myemployees
         if blocked and not dry:
-            # The phone's MyEmployees app would show a stale candidate list.
             return 409, {"error": "cannot_write", "reason": "myemployees"}
         regs = {s["address"]: self._registration(save, s["address"]) for s in sites}
         names = self._names(save)
@@ -2170,7 +1955,6 @@ class Link:
             return reg.get("BusinessName") if reg else None
 
         def refused(reg):
-            """A target the game's assign filter would not offer, or no building."""
             if reg is None:
                 return "not_found"
             if not reg.get("RentedByPlayer"):
@@ -2184,7 +1968,6 @@ class Link:
             accepts = self._accepts(save, reg) if reg is not None and not refused(reg) else None
             return accepts is None or bool(accepts & skills)
 
-        # Moves: not_found, changed (not where the bytes had them), in_training, no_skill.
         moved = []
         for move in moves:
             person = people.get(move["id"])
@@ -2194,7 +1977,7 @@ class Link:
             elif self._where(save, move["id"], person) != move["from"]:
                 error = "changed"
             elif person.get("trainingSession"):
-                error = "in_training"  # the game's move turns them away
+                error = "in_training"
             elif street_food_reserved(save, person):
                 error = "changed"
             elif not takes(move["to"], self._skills(save, person)):
@@ -2204,14 +1987,11 @@ class Link:
                 continue
             source = move["from"]
             cleared = 0
-            # The game's move (UnassignEmployeeFromAllWorkshifts) clears no shift of
-            # someone who can drive a delivery vehicle: theirs stay where they were.
             if source is not None and "ba:skill_deliverydriver" not in self._skills(save, person):
                 reg = self._registration(save, source)
                 cleared = sum(1 for e in (self._entries(save, reg, source) if reg else []) if e[3] == move["id"])
             moved.append({"employeeId": move["id"], "name": names.get(move["id"]), "from": business(source),
                           "to": business(move["to"]), "shiftsCleared": cleared, "_move": move})
-        # Hires: gone (never a refusal), changed (the wage), no_skill.
         hired, skipped, gone = [], [], set()
         for hire in hires:
             candidate = candidates.get(hire["id"])
@@ -2223,7 +2003,7 @@ class Link:
             error = None
             wage = candidate.get("hourlyWage") or 0
             if abs(wage - hire["wage"]) > 0.005:
-                error = "changed"  # equal to the cent, or the page re-plans
+                error = "changed"
             elif not takes(hire["address"], self._skills(save, candidate)):
                 error = "no_skill"
             if error:
@@ -2232,7 +2012,6 @@ class Link:
             info = save.deref(candidate.get("candidateInfo")) or {}
             hired.append({"candidateId": hire["id"], "name": names.get(hire["id"]), "business": business(hire["address"]),
                           "wage": money(wage), "hoursLeft": info.get("hoursUntilExpiring"), "_hire": hire})
-        # Where everyone would work once the moves and hires are done.
         after_call = {m["_move"]["id"]: m["_move"]["to"] for m in moved}
         after_call.update({h["candidateId"]: h["_hire"]["address"] for h in hired})
         skills_of = {**{who: self._skills(save, p) for who, p in people.items()},
@@ -2250,7 +2029,6 @@ class Link:
                       "before": None, "after": None, "removed": 0, "added": 0, "openedHours": False,
                       "leftWithout": [], "warnings": [], "siteError": None}
             answers.append(answer)
-            # not_found, then changed (the print), then the site's own rules.
             error = "not_found" if reg is None else None
             if error is None and site["shifts"] is not None:
                 before = self._entries(save, reg, address)
@@ -2260,14 +2038,13 @@ class Link:
             if error is None and site["shifts"] is not None and reg.get("businessTypeName") == HQ_TYPE:
                 error = "headquarters"
             if error is None and address in self.screen_open:
-                error = "screen_open"  # assign-only sites too, as the mod's CheckSite
+                error = "screen_open"
             if error:
                 answer["siteError"] = error
                 rows.append({"scope": "site", "address": _wire(address), "error": error})
                 continue
             if site["shifts"] is None:
-                continue  # assign only: the week is left as it is
-            # A gone candidate's shifts are dropped, their hours left empty.
+                continue
             shifts = []
             for d, i, shift in site["shifts"]:
                 if shift.get("employeeId") in gone:
@@ -2318,12 +2095,7 @@ class Link:
         if rows:
             error = "changed" if any(row["error"] == "changed" for row in rows) else "refused"
             return 409, {"error": error, "rows": rows}
-        # What the undo will need (hire.undo), read before anything changes:
-        # the week of every site the call writes, its own and the move sources
-        # whose entries the move clears, as they stand now.
         record = {"day": self.day, "sites": {}, "moves": [], "hires": [],
-                  # The game's once-only first-employee bonus comes with the first
-                  # hire (HireCandidate): an undo cannot give it back, so it refuses.
                   "grantedBonus": bool(hired) and not self._first_bonus_used(save)}
         for address, _after, opens in writes:
             record["sites"][address] = {"before": list(self._entries(save, regs[address], address)),
@@ -2338,7 +2110,6 @@ class Link:
                                     "was": self.moved.get(m["_move"]["id"]),
                                     "from": source, "to": m["_move"]["to"]})
         record["hires"] = [{"id": h["candidateId"], "to": h["_hire"]["address"]} for h in hired]
-        # Apply, in the game's order: moves, hires, then each site's week.
         written = set()
         for m in moved:
             move = m["_move"]
@@ -2354,31 +2125,23 @@ class Link:
             self.schedules[address] = after
             self.opened.setdefault(address, set()).update(opens)
             written.add(address)
-        # The schedule kind's undo is cleared for every site this call wrote.
         if self.undo.get("schedule", {}).get("address") in written:
             self.undo.pop("schedule")
         if "hire.undo" in self.features:
             for address, site in record["sites"].items():
                 site["after"] = list(self.schedules[address])
-            # As the mod's KeepUndo: a week the call left as it was, opening
-            # nothing, is not the undo's to put back.
             record["sites"] = {address: site for address, site in record["sites"].items()
                                if site["opened"] or sorted(site["after"]) != sorted(site["before"])}
-            # An apply that changed nothing leaves nothing to undo.
             if record["moves"] or record["hires"] or record["sites"]:
                 self.undo["hire"] = record
             else:
                 self.undo.pop("hire", None)
-            # A call that granted the once-only first-employee bonus is kept, and
-            # refused, but never offered as undoable (HireWrite: undoable).
             result["undoable"] = "hire" in self.undo and not record["grantedBonus"]
         if hired:
-            self.bonus_used = True  # the game's usedHappinessModifiers now holds it
+            self.bonus_used = True
         return 200, result
 
     def _first_bonus_used(self, save) -> bool:
-        """The game's once-only first-employee bonus used (usedHappinessModifiers,
-        or an apply's first hire since the bytes), or happiness switched off."""
         if self.bonus_used:
             return True
         variables = save.deref(save.root.get("gameVariables")) or {}
@@ -2386,7 +2149,6 @@ class Link:
             return True
         return "ba:happinessmodifier_first_employee" in set(save.items(save.root.get("usedHappinessModifiers")))
 
-    # undo -----------------------------------------------------------------------
     def _undo(self, body, dry):
         kind = body.get("kind")
         if kind not in UNDOABLE:
@@ -2399,12 +2161,11 @@ class Link:
         if kind in ("marketing", "rent", "wholesale"):
             status, answer = getattr(self, "_undo_" + kind)(record, dry)
             if status == 200 and not dry:
-                del self.undo[kind]  # an undo is not itself undoable
+                del self.undo[kind]
             return status, answer
-        rows = json.loads(json.dumps(record.get("rows", [])))  # a dry run leaves the record alone
+        rows = json.loads(json.dumps(record.get("rows", [])))
         if kind == "uniforms":
             rows = [dict(row, skipped=[]) for row in rows]
-            # Only where every skill it set still holds the preset it set.
             if any(self.uniforms.get((row["address"]["street"], row["address"]["number"]), {}).get(skill)
                    != row["presetId"] for row in rows for skill in row["set"]):
                 return 409, {"error": "changed"}
@@ -2434,8 +2195,6 @@ class Link:
                 self.order = state["order"]
         else:
             address = record["address"]
-            # The shifts come back only if they would pass as a write: a person
-            # moved away or a station sold since is the game having moved on.
             save = self._save()
             reg = self._registration(save, address)
             staff = self._people(save)
@@ -2447,11 +2206,9 @@ class Link:
                 return 409, {"error": "changed"}
             answer = {"ok": True, "kind": kind, "dryRun": dry, "undo": True, "address": _wire(address),
                       "business": record["business"], "siteError": None, "rows": []}
-            # Open after the undo: the days the write opened go back as they were.
             reopened = self.opened.get(address, set()) - set(record["opened"])
             self._schedule_answer(answer, self._names(save), record["after"], record["before"], False,
                                   {d for d, sd in self._days(reg).items() if sd.get("isOpen")} | reopened)
-            # True only when the undo restores opening hours the write opened.
             answer["openedHours"] = bool(record["opened"])
             refusal = self._ownership("schedule", "undo", [self._ownership_week(save, address, record["before"], reopened)])
             if refusal:
@@ -2460,13 +2217,10 @@ class Link:
                 self.schedules[address] = record["before"]
                 self.opened[address] = reopened
         if not dry:
-            del self.undo[kind]  # an undo is not itself undoable
+            del self.undo[kind]
         return 200, answer
 
     def _undo_hire(self, record, dry):
-        """POST /write/undo {"kind": "hire"} (hire.undo): the last applied hire
-        call taken back, all or nothing, where the mock can tell that nothing
-        has moved on since."""
         if self.myemployees and not dry:
             return 409, {"error": "cannot_write", "reason": "myemployees"}
         save = self._save()
@@ -2480,8 +2234,6 @@ class Link:
             return reg.get("BusinessName") if reg else None
 
         def where_after(who):
-            """Where a person works once the undo is done: a mover back at their
-            source, a hire nowhere, everyone else where they are."""
             for m in moves:
                 if m["id"] == who:
                     return m["from"]
@@ -2493,8 +2245,6 @@ class Link:
         if self.day != record["day"]:
             rows.append({"scope": "day", "error": "changed"})
         def holds_unrestored(who, target):
-            """Hours at a site whose week the undo does not put back: the mod refuses
-            (HireWrite.Undo), since clearing them would leave nothing to restore."""
             if target in record["sites"]:
                 return False
             reg = self._registration(save, target)
@@ -2518,22 +2268,18 @@ class Link:
             if reg is None or shift_print(now) != shift_print(site["after"]):
                 error = "changed"
             elif not set(site["opened"]) <= self.opened.get(address, set()):
-                error = "changed"  # a day it opened is no longer open 0 to 24
+                error = "changed"
             else:
                 shifts = [(e[0], i, {"f": e[1], "t": e[2], "employeeId": e[3], "itemInstanceId": e[4]})
                           for i, e in enumerate(site["before"])]
                 refused, _ = self._check_shifts(save, reg, address, shifts, where_after,
                                                 lambda who: self._skills(save, people[who]) if who in people else set())
-                # As the mod's CheckPost: who works here, the station, the skill. The
-                # hours and overlaps were the game's own week (a 13-hour shift a
-                # save holds from an older build goes back as it was).
                 if any(r["error"] in ("not_assigned", "no_station", "no_skill") for r in refused):
-                    error = "changed"  # a person moved away or a station sold since
+                    error = "changed"
             if address in self.screen_open and reg is not None:
-                error = "screen_open"  # before changed, and in site order, as the mod has them
+                error = "screen_open"
             if error:
                 rows.append({"scope": "site", "address": _wire(address), "error": error})
-        # The answer: the people it un-hires and moves back, and each week restored.
         candidates = {c.get("id"): c for c in save.items(save.root.get("CandidateEmployeeInstances"))
                       if isinstance(c, dict)}
         hired = []
@@ -2546,7 +2292,6 @@ class Link:
         for m in moves:
             reg = self._registration(save, m["to"])
             held = found.get(m["to"], self._entries(save, reg, m["to"]) if reg is not None else [])
-            # As the forward move: the game clears none of a driver's shifts.
             driver = m["id"] in people and "ba:skill_deliverydriver" in self._skills(save, people[m["id"]])
             moved.append({"employeeId": m["id"], "name": names.get(m["id"]), "from": business(m["to"]),
                           "to": business(m["from"]),
@@ -2561,7 +2306,7 @@ class Link:
             self._schedule_answer(answer, names, found[address], site["before"], False,
                                   {d for d, sd in self._days(reg).items() if sd.get("isOpen")} | reopened,
                                   moved=leaving)
-            answer["openedHours"] = bool(site["opened"])  # it closes days the call opened
+            answer["openedHours"] = bool(site["opened"])
             answer["siteError"] = next((r["error"] for r in rows if r.get("address") == _wire(address)), None)
             sites.append(answer)
         result = {"ok": not rows and not self.myemployees, "kind": "hire", "dryRun": dry, "undo": True,
@@ -2589,7 +2334,6 @@ class Link:
         if rows:
             error = "changed" if any(row["error"] == "changed" for row in rows) else "refused"
             return 409, {"error": error, "rows": rows}
-        # Apply: each week back, the moves reversed, the hires back among the candidates.
         for address, site in record["sites"].items():
             if site["fromBytes"]:
                 self.schedules.pop(address, None)
@@ -2604,15 +2348,13 @@ class Link:
         for h in hires:
             self.hired.discard(h["id"])
             self.moved.pop(h["id"], None)
-        del self.undo["hire"]  # an undo is not itself undoable
+        del self.undo["hire"]
         return 200, result
 
     def configure(self, body: dict) -> dict:
-        """POST /debug/config: the error switches, changed while the mock runs."""
         with self.lock:
-            # Rent writes are in the served bytes (_with_rents()): a reset reads them afresh.
             patched = bool(body.get("reset")) and bool(self.rents)
-            if body.get("reset"):  # forget every apply, as a reloaded city would
+            if body.get("reset"):
                 self.applied, self.undo, self.order = [], {}, None
                 self.uniforms, self.products, self.contracts, self.schedules = {}, {}, {}, {}
                 self.street_routes = {}
@@ -2641,7 +2383,7 @@ class Link:
                 self.day = int(body["day"])
             if "hour" in body:
                 self.hour = int(body["hour"])
-            if "character" in body:  # another save loaded, the bytes left as they are
+            if "character" in body:
                 self.character = str(body["character"])
             if "company" in body:
                 self.company = str(body["company"])
@@ -2651,32 +2393,32 @@ class Link:
                 self.busy_writes = int(body["busyWrites"] or 0)
             if "writes" in body:
                 self.writes = body["writes"]
-            if "features" in body:  # what /health lists as features; [] for a mod before 0.4.0
+            if "features" in body:
                 features = body["features"] or []
                 if not (isinstance(features, list) and all(isinstance(f, str) for f in features)):
                     raise BadRequest("features must be a list of strings")
                 self.features = list(features)
-            if "pair" in body:  # how the mock's player answers the next popup
+            if "pair" in body:
                 self.pair = body["pair"] or "approve"
             if "pairDelay" in body:
                 self.pair_delay = float(body["pairDelay"])
-            if "pairCooldowns" in body:  # the waits after a denial or an expiry, in seconds
+            if "pairCooldowns" in body:
                 self.pair_cooldowns = [float(v) for v in body["pairCooldowns"]]
             if "rejectTokens" in body:
                 self.reject_tokens = bool(body["rejectTokens"])
-            if "tokens" in body:  # approvals already given: {token: origin}
+            if "tokens" in body:
                 self.tokens = dict(body["tokens"] or {})
-            if "hireGone" in body:  # candidate ids that have left the game's list since the bytes
+            if "hireGone" in body:
                 self.gone = set(body["hireGone"] or ())
-            if "myEmployees" in body:  # the phone's MyEmployees app open, or closed
+            if "myEmployees" in body:
                 self.myemployees = bool(body["myEmployees"])
-            if "screenOpen" in body:  # the sites BizMan's schedule screen is open on
+            if "screenOpen" in body:
                 self.screen_open = {_address(a, "screenOpen[]") for a in body["screenOpen"] or ()}
-            if "agencyOpen" in body:  # marketing agencies open whatever their hours say
+            if "agencyOpen" in body:
                 self.agency_open = {_address(a, "agencyOpen[]") for a in body["agencyOpen"] or ()}
-            if "agencyClosed" in body:  # marketing agencies closed whatever their hours say
+            if "agencyClosed" in body:
                 self.agency_closed = {_address(a, "agencyClosed[]") for a in body["agencyClosed"] or ()}
-            if "noContact" in body:  # agencies the phone's contacts do not hold, whatever the save says
+            if "noContact" in body:
                 self.no_contact = {_address(a, "noContact[]") for a in body["noContact"] or ()}
             state = {"refuseWrite": self.refuse_write, "busyWrites": self.busy_writes,
                      "writes": self.writes, "features": self.features, "applied": len(self.applied)}
@@ -2713,9 +2455,6 @@ class Handler(http.server.BaseHTTPRequestHandler):
         return self.path.split("?")[0].rstrip("/") or "/"
 
     def _bad_host(self) -> bool:
-        """As the mod from 0.8.3: a Host other than 127.0.0.1:<port> or
-        localhost:<port> is turned away before any route, including OPTIONS.
-        No CORS headers. True when the 403 has been sent."""
         port = self.server.server_address[1]
         if allowed_host(self.headers.get("Host"), port):
             return False
@@ -2731,11 +2470,6 @@ class Handler(http.server.BaseHTTPRequestHandler):
         return True
 
     def _foreign(self) -> bool:
-        """As the mod from 0.3.1: an Origin off the allowlist is turned away
-        before any work, on every method but OPTIONS. A request with no Origin
-        (curl, the CLI watcher) is served when its Host was allowed. The host
-        check runs first, on this path and on OPTIONS. True when the 403 has
-        been sent."""
         if self._bad_host():
             return True
         origin = origin_of(self.headers.get("Origin"))
@@ -2804,8 +2538,6 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self._other_method()
 
     def do_HEAD(self):
-        # A HEAD answer carries no body, or the next request on a kept-alive
-        # connection reads the leftover bytes as its status line.
         if self._foreign():
             return
         status = 405 if self._route() in ("/", *ENDPOINTS) else 404
@@ -2857,7 +2589,6 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self._other_method()
 
     def _pair_body(self) -> dict | None:
-        """A pair request's body: none, or only whitespace, is a request with no name."""
         length = int(self.headers.get("Content-Length") or 0)
         raw = self.rfile.read(length) if length else b""
         if not raw.strip():
@@ -2872,7 +2603,6 @@ class Handler(http.server.BaseHTTPRequestHandler):
         return body
 
     def _body(self) -> dict | None:
-        """The JSON object in the request, or None with a 400 already sent."""
         try:
             length = int(self.headers.get("Content-Length") or 0)
             body = json.loads(self.rfile.read(length) or b"null")
@@ -2884,9 +2614,6 @@ class Handler(http.server.BaseHTTPRequestHandler):
         return body
 
     def _drain(self) -> None:
-        """Read and drop a body the answer does not look at, up to a bound. A
-        body left unread when the socket closes can reset the connection, and
-        the client would see the reset instead of the answer."""
         left = min(int(self.headers.get("Content-Length") or 0), DRAIN_LIMIT)
         while left > 0:
             chunk = self.rfile.read(min(left, 65536))
@@ -2895,9 +2622,6 @@ class Handler(http.server.BaseHTTPRequestHandler):
             left -= len(chunk)
 
     def _write(self, kind: str):
-        # Refused before the body is parsed, as the mod does. The body is read
-        # off the wire and dropped, and the connection closed: anything past
-        # the bound would be the next request on it.
         if not self.link.paired(self.headers.get("Authorization"), self.headers.get("Origin")):
             self._drain()
             self.close_connection = True
@@ -2950,8 +2674,6 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
 
 class MockServer:
-    """The listener, for the CLI and for tests: start(), stop(), .url."""
-
     def __init__(self, link: Link, port: int = DEFAULT_PORT):
         handler = type("LinkHandler", (Handler,), {"link": link})
         self.server = http.server.ThreadingHTTPServer(("127.0.0.1", port), handler)
@@ -3020,7 +2742,7 @@ def main() -> None:
     writes = [k for k in args.writes.split(",") if k] if args.writes else None
     features = [f for f in args.features.split(",") if f]
     if not features and writes is not None and args.writes == ap.get_default("writes"):
-        writes = [k for k in writes if k not in ("marketing", "rent", "wholesale")]  # unavailable on an older mod
+        writes = [k for k in writes if k not in ("marketing", "rent", "wholesale")]
     link = Link(args.save, character=args.character, company=args.company, day=args.day, hour=args.hour,
                 cash=args.cash, build=args.build, schema=args.schema, throttle=args.throttle, refuse=args.refuse,
                 pair=args.pair, writes=writes, refuse_write=args.refuse_write, busy_writes=args.busy_writes,

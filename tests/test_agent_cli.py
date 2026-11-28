@@ -1,15 +1,3 @@
-"""Regression checks for credential scoping and instruction injection.
-
-Uses fake CLIs on PATH, so no network access and no real secrets are involved.
-The fake ``claude`` is deliberately split in two: npm installs ``claude`` as a
-PowerShell script that forwards to ``claude.exe``, and it is that native call
-which Windows PowerShell 5.1 rewrites -- dropping empty arguments and stripping
-double quotes. A single-script fake would receive the arguments losslessly and
-would therefore prove nothing about the launcher's quoting.
-
-Every case runs under each supported shell that is installed, so a machine with
-both Windows PowerShell 5.1 and PowerShell 7 checks both encoders.
-"""
 import json
 import os
 from pathlib import Path
@@ -23,14 +11,9 @@ LAUNCHER = Path(__file__).resolve().parents[1] / 'tools' / 'Invoke-ZaiClaude.ps1
 
 OP_SUCCEEDS = "Write-Output 'fixture-only-token'\nexit 0\n"
 OP_FAILS = 'exit 1\n'
-# Leaves a marker, so a test can show 1Password was never consulted.
 OP_RECORDS = ("Set-Content -LiteralPath (Join-Path $PSScriptRoot 'op-was-called') -Value 'yes'\n"
               + OP_SUCCEEDS)
 
-# npm's claude.ps1 runs in the launcher's own process and calls claude.exe from
-# there, so the encoder under test is always the launcher's host. @SHELL@ is the
-# shell running that subtest, which keeps the receiving end matched to it too
-# rather than pinning every run to 5.1.
 CLAUDE_SHIM = '''
 & "@SHELL@" -NoProfile -ExecutionPolicy Bypass -File "$PSScriptRoot/claude-impl.ps1" $args
 exit $LASTEXITCODE
@@ -50,8 +33,6 @@ Write-Output $json
 exit 0
 '''
 
-# Help text as current Claude Code prints it: the file form appears only in the
-# --bare summary, spelled --append-system-prompt[-file].
 CLAUDE_IMPL = '''
 if ($args -contains '--help') {
     Write-Output '  --append-system-prompt <prompt>  Append a system prompt to the default system prompt'
@@ -60,8 +41,6 @@ if ($args -contains '--help') {
 }
 ''' + REPORT
 
-# Help text from a build that has no file form at all, which must drive the
-# launcher onto the inline --append-system-prompt fallback.
 CLAUDE_IMPL_NO_FILE_FLAG = '''
 if ($args -contains '--help') {
     Write-Output '  --append-system-prompt <prompt>  Append a system prompt to the default system prompt'
@@ -76,14 +55,12 @@ CLAUDE_REFUSES = "throw 'Claude must not start'\n"
 @unittest.skipUnless(SHELLS and os.name == 'nt', 'Windows PowerShell launcher')
 class LauncherTests(unittest.TestCase):
     def for_each_shell(self, body):
-        """Run body(shell, root) once per installed shell, in a fresh fixture directory."""
         for shell in SHELLS:
             with self.subTest(shell=Path(shell).stem):
                 with tempfile.TemporaryDirectory(prefix='wiki-agent-cli-') as folder:
                     body(shell, Path(folder))
 
     def fixtures(self, shell, root, op=OP_SUCCEEDS, impl=CLAUDE_IMPL):
-        """Put fake op and claude commands on a PATH that shadows the real ones."""
         (root / 'op.ps1').write_text(op, encoding='utf-8')
         (root / 'claude.ps1').write_text(CLAUDE_SHIM.replace('@SHELL@', shell), encoding='utf-8')
         (root / 'claude-impl.ps1').write_text(impl, encoding='utf-8')
@@ -95,13 +72,11 @@ class LauncherTests(unittest.TestCase):
         return subprocess.run(command, env=env, capture_output=True, text=True)
 
     def reported(self, root):
-        """The arguments claude.exe actually received, read back losslessly."""
         report = root / 'claude-args.json'
         self.assertTrue(report.exists(), 'claude did not run')
         return json.loads(report.read_text(encoding='utf-8'))
 
     def round_trip(self, shell, root, value):
-        """Send value as the prompt and return what claude.exe received."""
         prompt_file = root / 'task.md'
         prompt_file.write_text(value, encoding='utf-8', newline='')
         result = self.launch(shell, self.fixtures(shell, root), '-PromptFile', str(prompt_file),
@@ -148,8 +123,6 @@ if ($env:CLAUDE_CODE_OAUTH_TOKEN -ne 'original-fixture-oauth') { throw 'OAuth no
                                  '-NoTools', '-OutputFormat', 'json')
             self.assertEqual(result.returncode, 0, result.stderr)
             arguments = self.reported(root)['args']
-            # The joined form survives both encoders; a separate '' argument would be
-            # dropped by 5.1 and the next flag read as its value.
             self.assertIn('--setting-sources=', arguments)
             self.assertIn('--tools=', arguments)
             self.assertNotIn('--setting-sources', arguments)
@@ -165,14 +138,12 @@ if ($env:CLAUDE_CODE_OAUTH_TOKEN -ne 'original-fixture-oauth') { throw 'OAuth no
         self.for_each_shell(body)
 
     def test_trailing_backslashes_are_not_doubled_or_lost(self):
-        # A value is wrapped in quotes only when it holds whitespace outside a
-        # quoted run, and only then does a trailing backslash need doubling.
         values = [
-            'C:\\repo\\',                       # no whitespace: must not gain a backslash
-            'C:\\my repo\\',                    # whitespace: wrapped, so doubling is required
-            'He said "stop" in C:\\my repo\\',   # quotes and whitespace and a trailing backslash
-            '"quoted"C:\\repo\\',                # quotes, no whitespace
-            'C:\\repo\\\\\\',                   # a run of trailing backslashes
+            'C:\\repo\\',
+            'C:\\my repo\\',
+            'He said "stop" in C:\\my repo\\',
+            '"quoted"C:\\repo\\',
+            'C:\\repo\\\\\\',
             'C:\\my repo\\\\\\',
         ]
 
@@ -183,8 +154,6 @@ if ($env:CLAUDE_CODE_OAUTH_TOKEN -ne 'original-fixture-oauth') { throw 'OAuth no
         self.for_each_shell(body)
 
     def test_value_the_shell_cannot_encode_is_refused_not_corrupted(self):
-        # Every space follows an odd number of quotes, so Windows PowerShell leaves
-        # the value unwrapped and splits it. PowerShell 7.3+ encodes it correctly.
         def body(shell, root):
             prompt_file = root / 'task.md'
             prompt_file.write_text('"hello world"', encoding='utf-8', newline='')
@@ -192,15 +161,11 @@ if ($env:CLAUDE_CODE_OAUTH_TOKEN -ne 'original-fixture-oauth') { throw 'OAuth no
             result = self.launch(shell, env, '-PromptFile', str(prompt_file),
                                  '-WorkingDirectory', str(root), '-NoTools', '-OutputFormat', 'json')
             if Path(shell).stem.lower() == 'powershell':
-                # 5.1 provably cannot encode this, so refusing is the only right answer.
                 self.assertNotEqual(result.returncode, 0, 'Windows PowerShell 5.1 must refuse')
                 self.assertIn('cannot pass this value', result.stderr)
                 self.assertFalse((root / 'claude-args.json').exists())
-                # The arguments are encoded before the credential block, so a run that
-                # cannot start never prompts 1Password.
                 self.assertFalse((root / 'op-was-called').exists(), '1Password was consulted')
             elif result.returncode == 0:
-                # 7.3+ passes it verbatim.
                 arguments = self.reported(root)['args']
                 self.assertEqual(arguments[arguments.index('-p') + 1], '"hello world"')
             else:

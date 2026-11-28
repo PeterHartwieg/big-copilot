@@ -1,15 +1,3 @@
-"""Build a progress dashboard from a Big Ambitions save game.
-
-This module reads a save into the board's payload (build_core(), the sections,
-extract()) and renders the page around it (render()). The in-browser board
-calls it through browser_build(), browser_section() and browser_name().
-
-The command line, the save catalogue, the watch server and the game-link
-client are in ba_cli.py, which `python ba_dashboard.py` runs; the Pyodide
-worker never fetches that file. `python ba_dashboard.py --help` lists the
-options.
-"""
-
 from __future__ import annotations
 
 import collections
@@ -30,14 +18,9 @@ import sys
 import time
 from html import escape as html_escape
 
-# Only a local run prints a planner failure's traceback (_plan_failed()); the
-# browser keeps the one line, so the import is left out there.
 if sys.platform != "emscripten":
     import traceback
 
-# `python ba_dashboard.py` runs this file as __main__. Registered under its
-# name too, so a module that imports it by name, ba_cli.py or ba_alerts.py,
-# gets this run of it rather than reading and executing a second copy.
 if __name__ == "__main__":
     sys.modules.setdefault("ba_dashboard", sys.modules[__name__])
 
@@ -45,8 +28,6 @@ from ba_save import (
     Names, NotEnglishText, Save, _plain, bundled_locale, english_text, house_number, load_best_locale,
     load_locale, load_save,
 )
-# The message layer is ba_msg.py's. Each name is re-exported (`X as X`) for
-# the importers and tests that read it off ba_dashboard.
 from ba_msg import (
     MSG_FIELD as MSG_FIELD, MSG_FIXED as MSG_FIXED, NAME_TOKEN as NAME_TOKEN, WEEKDAYS as WEEKDAYS,
     Msg as Msg, _half_away as _half_away, _js_round as _js_round, _msg_format as _msg_format,
@@ -58,142 +39,98 @@ ba_economy = ba_mods.ba_economy
 
 
 class ModRules:
-    """What the mods change about one save's rules, as the adapters say it.
-
-    ba_mods and the adapters it loads (ba_economy, ba_street_food, ba_facts)
-    make the decisions; this is the one place the planners ask them, so they
-    need not know the adapters' names.
-
-    Build.mod_rules is the one a build passes down. A function called without
-    one (a test, mostly) makes its own over the same save: the adapters keep
-    their own state per save, so both read alike. Each answer is asked for the
-    first time it is needed, never at construction.
-    """
-
     def __init__(self, save: Save):
         self.save = save
 
-    # --- ba_mods: the models a mod leaves unknown, vehicle prices, the seasons
     @functools.cached_property
     def capabilities(self) -> dict:
-        """{capability: [reason, ...]} for each planning model a mod leaves unknown."""
         return ba_mods.capabilities(self.save)
 
     def detect(self) -> dict:
-        """The `mods` payload key: the adapters this save needs, {} for a vanilla save."""
         return ba_mods.detect(self.save)
 
     @functools.cached_property
     def occupancy(self) -> dict | None:
-        """EE's estimated lease and occupancy inputs, absent for other saves."""
         if "economyExpansion" not in self.detect():
             return None
         return ba_mods.ee_inputs(self.save, load_buildings(self.save), _rent_estimate)
 
     @functools.cached_property
     def occupancy_records(self):
-        """EE's saved bills and active plans, absent unless detected."""
         return ba_mods.ee_records(self.save)
 
     def office_capacity(self, addr, business_type, capacity):
         return ba_mods.ee_office_capacity(self.save, addr, business_type, capacity)
 
     def vehicle_prices(self, motor: dict, non_motor) -> tuple[dict, bool]:
-        """The vehicle prices wealth counts, and whether every model has one."""
         return ba_mods.vehicle_prices(self.save, motor, non_motor)
 
     @functools.cached_property
     def seasons(self) -> dict | None:
-        """The Alcware Seasons calendar, None without one."""
         return ba_mods.seasons(self.save)
 
     def sales_ratio(self, ratio: float, item: str, day: int) -> float:
-        """A product's sales ratio on `day` under the seasons; the game's without them."""
         return ba_mods.sales_ratio(ratio, item, self.seasons, day) if self.seasons else ratio
 
-    # --- Street Food
     @property
     def street_food(self) -> dict | None:
-        """ba_street_food's read of the save, None for a save without the mod."""
         return ba_street_food.read(self.save)
 
     @property
     def street_food_days(self) -> list:
-        """The fleet's recorded days of sales."""
         return ba_street_food.days(self.save)
 
     def is_commissary_expense(self, key) -> bool:
-        """Whether a deductible expense is the fleet's shared commissary label."""
         return key == ba_street_food.COMMISSARY_EXPENSE
 
-    # --- the economy mods' public reports (ba_economy), by provider
     def report(self, provider: str) -> dict | None:
-        """A provider's report ("rlo", "hart"), None when the save has none."""
         return ba_economy.report(self.save, provider)
 
     def module(self, provider: str, name: str) -> dict:
-        """One module of a provider's report, with its `status`."""
         return ba_economy.module(self.save, provider, name)
 
     def data(self, provider: str, name: str):
-        """A ready module's data, else None."""
         return ba_economy.data(self.save, provider, name)
 
     @property
     def planner(self) -> dict | None:
-        """What the planners' sections carry of the reports, None for no report."""
         return ba_economy.planner(self.save)
 
     def tables(self, rules: dict, prices: dict) -> tuple[dict, dict]:
-        """The store rules and item prices with the mod's registered amounts."""
         return ba_economy.tables(self.save, rules, prices)
 
     def price_unavailable(self, identifiers) -> list:
-        """The items among `identifiers` that a mod's or the game link's price
-        catalogue lacks; [] where neither replaces the game's prices."""
         return ba_economy.price_unavailable(self.save, identifiers)
 
     def deduction(self, label):
-        """"recurring", "once" or "unknown" for a deduction label RLO reports,
-        None where it makes no claim."""
         return ba_economy.deduction(self.save, label)
 
     @property
     def footfall(self) -> dict:
-        """RLO's reported footfall per address, each row checked against the save."""
         return ba_economy.footfall(self.save)
 
     def promotion(self, addr, own):
-        """The promotion RLO writes for a site whose campaigns give `own`, None
-        where its report cannot say."""
         return ba_economy.promotion(self.save, addr, own)
 
     def city_amount(self, amount):
-        """A cost at RLO's current city price factor."""
         return ba_economy.city_amount(self.save, amount)
 
     def outside(self, addr):
-        """RLO's rows kept outside the game's statements for one site, None
-        without them."""
         return ba_economy.outside(self.save, addr)
 
     def closures(self, addr):
-        """RLO's recorded closures of one site, None without them."""
         return ba_economy.closures(self.save, addr)
 
     def native_economy(self, name: str):
-        """One table of the game link's native economy facts, None without them."""
         import ba_facts
         return ba_facts.native_economy(getattr(self.save, "facts", None), name)
 
     @staticmethod
     def address(row: dict) -> tuple:
-        """A report row's address as (street, number)."""
         return ba_economy.address(row)
 
     @staticmethod
     def amount(value):
-        """A catalogue amount as a number."""
         import ba_facts
         return ba_facts.catalogue_amount(value)
 
@@ -201,66 +138,30 @@ SAVE_ROOT = os.path.join(
     os.environ.get("USERPROFILE", ""),
     r"AppData\LocalLow\Hovgaard Games\Big Ambitions\SaveGames\Big Ambitions",
 )
-VERIFIED_BUILD = 3682  # the game build every number here was last checked against
-MIN_BUILD = 3540  # saves older than this lack fields the board relies on (checked over 57 saves)
+VERIFIED_BUILD = 3682
+MIN_BUILD = 3540
 
-# Everywhere the footer points. They live here, not in build_web.py, because the
-# same footer is built twice from one function below: once into the board (and so
-# into the dashboard.html the CLI writes, which travels on its own) and once into
-# the site's landing screen. One list, so the two cannot drift apart.
 REPO_URL = "https://github.com/PeterHartwieg/big-copilot"
-# "Support the project" goes to Big Copilot's own PayPal donation page, which
-# returns supporters to bigcopilot.com. The same PayPal account has a RentenWiki
-# page whose purpose text names RentenWiki; never link that one here.
 DONATE_URL = "https://www.paypal.com/donate/?hosted_button_id=Q8KVURCRBFLQN"
-# The channel the Big Copilot shorts go on, as YouTube's own oEmbed reports it.
 YOUTUBE_URL = "https://www.youtube.com/@PeterHartwieg"
 SUBREDDIT_URL = "https://www.reddit.com/r/bigambitions/"
-# The project's own Discord. Never-expiring invite codes, not vanity URLs: if
-# one ever stops resolving the invite was revoked, and a fresh one that also
-# never expires belongs here. The second was made from inside the support
-# channel, so it lands a new arrival there rather than on the default channel,
-# and it is where bug reports go instead of the repo's issue tracker: far more
-# players have a Discord account than a GitHub one.
 DISCORD_URL = "https://discord.gg/TxHaVpSkNg"
 FEEDBACK_URL = "https://discord.gg/EdjRzkxQTu"
-# The Big Copilot Link mod on the Steam Workshop (mod/BigCopilotLink/README.md).
 WORKSHOP_URL = "https://steamcommunity.com/sharedfiles/filedetails/?id=3806322395"
-# Who made the game, and where a visitor who has never heard of it can go and look.
 GAME_NAME = "Big Ambitions"
 GAME_MAKER = "Hovgaard Games"
 GAME_URL = "https://store.steampowered.com/app/1331550/Big_Ambitions/"
 GAME_MAKER_URL = "https://hovgaard.com/"
-# This board is a fan project: it reads saves and is not the game's, so it says so
-# once in every footer, and again in the site's Impressum.
 COLOPHON = (
     f"Fan-made companion for {GAME_NAME}. Not affiliated with, endorsed by or "
     f"supported by {GAME_MAKER}."
 )
 
-# The footer, built once and placed twice. `landing=True` adds the landing's own
-# "Where saves live" toggle and leaves out the ids the board's script fills
-# (#footFile, #footBuild), because both footers are in the one document until the
-# board replaces the landing and ids may not be shared.
-#
-# After mockup canvas "Big Copilot Footer" (18 Sep 2026): a hairline with the orb
-# on it, two cards, three link columns including the canvas's light/dark/auto
-# switch, then the bottom bar.
-#
-# Every class is prefixed sf- or scoped under .sitefoot: the canvas called them
-# .door, .cta, .seg and .mono, which are exactly the kind of bare names the
-# board's global stylesheet has collided with before.
 _ARROW = '<svg class="sf-ic sf-ext" viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path d="M8 16l8-8M9.5 8H16v6.5"/></svg>'
 
 
 def _sf_out(href: str, text: str, icon: str = "", title: str = "", feature: str = "",
             key: str = "", attrs: str = "") -> str:
-    """One outbound footer link, with the little corner arrow.
-
-    ``feature`` gives it the New badge of that feature id, which following the
-    link dismisses, as every other entry point of the feature does. ``key`` is
-    the link's translation key: ``key.text`` its words, ``key.tip`` its title; a link without one
-    is a name (YouTube, the studio) and is marked translate="no"."""
     tip = f' title="{title}"' if title else ""
     if title and key:
         tip = f' data-tt-title="{key}.tip"' + tip
@@ -275,39 +176,11 @@ def _sf_out(href: str, text: str, icon: str = "", title: str = "", feature: str 
 
 
 def footer_html(landing: bool = False, site: bool = False) -> str:
-    """The footer. ``site`` is true only for the pages build_web.py writes.
-
-    The Impressum and the privacy notice ride along only there. They sit beside
-    those pages, so a self-hosted copy reaches its own; nowhere else are they
-    beside the page, since the CLI writes dashboard.html next to the saves and
-    the watch server answers an allowlist that has never held them. A board on
-    someone's own disk publishes nothing and owes no notice, so it gets no link
-    rather than two that 404. This is not the same split as ``landing``, which
-    both site pages share.
-    """
-    # The supporters page is a file under web/ like the legal pages, so only
-    # the site links it.
     supporters = ('\n            <a class="sf-card-more" href="supporters.html" target="_blank" rel="noopener" '
                   'data-tt="foot.support.list">See who keeps Big Copilot running</a>') if site else ""
     legal = ('<a href="impressum.html" target="_blank" rel="noopener" data-tt="foot.impressum">Impressum</a>'
              '<a href="privacy.html" target="_blank" rel="noopener" data-tt="foot.privacy">Privacy</a>') if site else ""
-    # The landing shows its save-folder box itself, so no footer link leads to
-    # the same help (declutter L3); the board's footer has no help to toggle.
-    # The board's script writes the save's name and the game build into these two.
-    # The landing has no save yet, so it states the build the page was checked on.
-    # On the site the source strip under the masthead already names the save, so
-    # only the CLI's page, which has no strip, repeats it down here.
     file_slot = "" if landing or site else '<span class="sf-meta" id="footFile"></span>'
-    # The language: Big Copilot's own words (web/i18n/) and the game's names
-    # (web/names/). The tables sit beside the site's page, so only the site
-    # offers the choice; a local page gets its language from --lang instead.
-    # The board script wires every copy. The control is a button and a listbox
-    # the board script hangs off <body> (gnOpen()), drawn like the Theme switch
-    # beside it. The choices are the hidden list inside it, one per entry of
-    # GAME_NAME_LANGS, the languages the whole page comes in first (UI_LANGS,
-    # data-group="page") and those that change only the game's names after
-    # (data-group="names"): the script reads them from there, so a choice is
-    # added here and nowhere else.
     names = ""
     if site:
         head = f"gnHead{'L' if landing else ''}"
@@ -331,17 +204,9 @@ def footer_html(landing: bool = False, site: bool = False) -> str:
                  f'<span class="gn-cur" lang="{code}" translate="no">{html_escape(word)}</span>'
                  '<svg class="sf-ic gn-chev" viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path d="M7 10l5 5 5-5"/></svg>'
                  f'</button><ul class="gn-opts" hidden>{options}</ul></div>\n        {note}\n      </div>\n      ')
-    # The board script writes the words (tt("foot.build")) into every
-    # [data-foot-build], so the landing's follows the UI language too.
     build = (f'<span class="sf-meta" data-foot-build="{VERIFIED_BUILD}">Game build {VERIFIED_BUILD}</span>' if landing
              else '<span class="sf-meta" id="footBuild"></span>'
-                  # The difficulty chip, shown here at 1500 px and under; wider
-                  # than that it ends the masthead clock's last line.
                   '<span class="fv-footdiff" id="footDiff"></span>')
-    # The bug report form (web/report.js) needs web/app.js, which loads it, and
-    # the site's /api/report, so only the site's pages carry its control; the
-    # CLI's dashboard.html keeps the plain Discord link beside it. Marked by
-    # attribute: Help & feedback on the board copies it (pxHelpHtml()).
     report = ('<button type="button" class="sf-link sf-btn" data-bug-report aria-haspopup="dialog">'
               '<span data-tt="foot.report">Report a bug</span></button>\n        ' if site else "")
     theme = f'''<div class="sf-col sf-theme">
@@ -452,11 +317,6 @@ def footer_html(landing: bool = False, site: bool = False) -> str:
   </div>
 </footer>'''
 
-# A neighbourhood is known by the game's own key, ba:neighborhood_<id>, which is
-# what the save names and what the payload carries; the building table stores
-# the <id> alone (its "h"). The name a player reads is the page's business, so
-# nothing that identifies a neighbourhood depends on the words for it. The
-# player tags each business with its neighbourhood, e.g. "[MT] Costco 38 1stAV".
 HOOD_PREFIX = "ba:neighborhood_"
 HOOD_IDS = {
     "MT": "midtown",
@@ -467,12 +327,8 @@ HOOD_IDS = {
     "IC": "industrycity",
     "HA": "thehamptons",
 }
-# Tag -> key, for a shop only its name prefix places.
 NEIGHBOURHOODS = {tag: HOOD_PREFIX + hood for tag, hood in HOOD_IDS.items()}
 
-# Key -> the English name, for Python's own sentences and for the English
-# tables written by name (RENT_RATES, the demand history's snapshot keys). The
-# page reads a name from the payload's `names`, with this as its fallback.
 HOOD_LABEL = {
     NEIGHBOURHOODS["MT"]: "Midtown",
     NEIGHBOURHOODS["HK"]: "Hell's Kitchen",
@@ -483,17 +339,10 @@ HOOD_LABEL = {
     NEIGHBOURHOODS["HA"]: "The Hamptons",
 }
 
-# A neighbourhood's key back to its tag, so a shop the building table places
-# can wear the same two letters and colour a prefix would have given it.
 HOOD_TAG = {key: tag for tag, key in NEIGHBOURHOODS.items()}
 
 
-# Game names in a sentence (tok(), plain()) and Big Copilot's own sentences
-# (msg(), Msg, _wire_msgs()) are ba_msg.py's, imported at the top.
 
-
-# The display names the page is sent, by key prefix. build_web.py ships the
-# same keys of the locale in gametext.json.
 NAME_PREFIXES = (
     "ba:itemname_",
     "ba:businesstype_",
@@ -504,15 +353,6 @@ NAME_PREFIXES = (
 )
 
 
-# The importers, by their pier's number: the game names each by its building's
-# business name (SpecialService.businessName), which its text carries as
-# `importertypename_<id>` with no `ba:` head (pier 5 is the Casino Boat, no
-# importer). Checked against the installed game's help pages, which link each
-# importer's page to its pier (tools/build_wiki_data.py,
-# canonical_importer_names()), on 11 Oct 2026. The payload and the name tables
-# carry the key as `ba:importertypename_<id>` (IMPORTER_HEAD), so a token and
-# the page's name swap treat it like any other game name; the English here is
-# the fallback for a text that lacks the key.
 IMPORTER_TEXT = "importertypename_"
 IMPORTER_HEAD = "ba:" + IMPORTER_TEXT
 IMPORTERS = {
@@ -525,9 +365,6 @@ PIER_STREET = "ba:street_pier"
 
 
 def _name_text(locale: dict) -> dict:
-    """{payload key: name} for every display name a locale holds, descriptions
-    left out: the NAME_PREFIXES keys as they are, and the importers' names
-    under IMPORTER_HEAD."""
     out = {k: v for k, v in locale.items()
            if isinstance(k, str) and k.startswith(NAME_PREFIXES) and not k.endswith("_description")
            and isinstance(v, str) and v}
@@ -537,7 +374,6 @@ def _name_text(locale: dict) -> dict:
 
 
 def importer_key(address) -> str | None:
-    """The game key of the importer at a pier address, or None for any other place."""
     if not address or address[0] != PIER_STREET:
         return None
     try:
@@ -548,9 +384,6 @@ def importer_key(address) -> str | None:
 
 
 def _importer_name(names, address) -> str:
-    """How the board names an importer: the game's own name for it, as a token
-    so the page writes it in the player's language; a pier the table does not
-    know keeps its address."""
     key = importer_key(address)
     if not key:
         return names.addr(address)
@@ -559,12 +392,6 @@ def _importer_name(names, address) -> str:
 
 
 def _game_names(names) -> dict:
-    """{key: name} for every display name in the text, descriptions left out.
-
-    A neighbourhood the text does not name (no game text at all) still gets
-    its English name, since the page reads every neighbourhood by key, and so
-    does an importer.
-    """
     out = dict(sorted(_name_text(names.locale).items()))
     for key, label in HOOD_LABEL.items():
         out.setdefault(key, label)
@@ -573,13 +400,6 @@ def _game_names(names) -> dict:
     return out
 
 
-# The languages the game ships besides its English, by the code of their locale
-# file, each named in its own words for the "Game names" picker, English first.
-# The page swaps the game's own names (items, business types, neighbourhoods,
-# stations, skills, job demands) for one of these; everything the board writes
-# itself stays English. build_web.py writes web/names/<code>.json for every
-# language here but English, and stops when the game's locale.json lists a
-# language this table has no autonym for, or one falls under NAME_COVERAGE.
 GAME_NAME_LANGS = {
     "en": "English", "cs": "Čeština", "da": "Dansk", "de": "Deutsch", "es": "Español",
     "fr": "Français", "it": "Italiano", "lt": "Lietuvių", "hu": "Magyar",
@@ -587,18 +407,6 @@ GAME_NAME_LANGS = {
     "fi": "Suomi", "tr": "Türkçe", "el": "Ελληνικά", "ru": "Русский", "uk": "Українська",
     "ja": "日本語", "ko": "한국어", "zh-cn": "简体中文", "zh-tw": "繁體中文",
 }
-# The languages Big Copilot's own text comes in, one i18n/<lang>.json each
-# but English, in GAME_NAME_LANGS' order (which names each in its own words).
-# This is the one table: every other list of them is read off it or held to
-# it. Each language has
-#   locale   the number locale the page formats in (TT_NUM_LOCALES in
-#            web/i18n.js, whose TT_LANGS lists these codes in this order)
-#   plurals  its CLDR plural categories (PLURALS in tools/i18n.py reads them)
-#   drafted  still mostly machine-drafted (its draft marks in i18n/base.json): the footer
-#            says so under the picker, with a link to help check it
-# tests/test_i18n_languages.py holds web/i18n.js, i18n/ and Intl's plural rules
-# to it. The footer's Language list shows these first, as "Whole page"; every
-# other entry of GAME_NAME_LANGS changes only the game's names.
 UI_LANGUAGES = {
     "en": {"locale": "en-US", "plurals": ("one", "other"), "drafted": False},
     "de": {"locale": "de-DE", "plurals": ("one", "other"), "drafted": False},
@@ -612,83 +420,54 @@ UI_LANGUAGES = {
 }
 UI_LANGS = tuple(UI_LANGUAGES)
 UI_LANGS_DRAFTED = tuple(code for code, lang in UI_LANGUAGES.items() if lang["drafted"])
-# A language whose file names fewer of the English name keys than this is left
-# out rather than shown half in English (the game's ar.json names none).
 NAME_COVERAGE = 0.5
 
 
 def _name_keys(english: dict[str, str]) -> list[str]:
-    """The keys of the English text that the payload's `names` carries."""
     return sorted(_name_text(english))
 
 
 def name_coverage(english: dict[str, str], other: dict[str, str]) -> float:
-    """The share of the English name keys that another language's text names."""
     keys, theirs = _name_keys(english), _name_text(other)
     named = sum(1 for k in keys if theirs.get(k, "").strip())
     return named / len(keys) if keys else 0.0
 
 
 def name_table(english: dict[str, str], other: dict[str, str]) -> dict[str, str]:
-    """One language's game names by key, for the page to lay over `names`.
-
-    Only the keys `names` carries, and only where the language words it
-    differently: a key left out reads as English, which is also what the page
-    does for a key the language has no word for.
-    """
     ours, theirs = _name_text(english), _name_text(other)
     return {k: theirs[k] for k in sorted(ours)
             if theirs.get(k, "").strip() and theirs[k] != ours[k]}
 
 
 def hood_key(row: dict | None) -> str | None:
-    """A building-table row's neighbourhood as the game's key, or None."""
     hood = row.get("h") if row else None
     return HOOD_PREFIX + hood if hood else None
 
 
 def hood_label(key: str | None, default: str = "") -> str:
-    """A neighbourhood key's English name, for Python's own sentences."""
     if not key:
         return default
     return HOOD_LABEL.get(key) or _plain(key.removeprefix(HOOD_PREFIX))
 
 
 def _load_data(name: str, shape, empty, catch: tuple) -> dict:
-    """A table this module ships beside itself, shaped by `shape`, or `empty()`.
-
-    Tries the copy beside this file, then /data/ (where the browser worker puts
-    it). `catch` is the caller's exception policy: an exception it names, raised
-    opening, parsing or shaping a copy, moves on to the next place; any other
-    propagates. Neither place usable gives `empty()`.
-    """
     for path in (
         os.path.join(os.path.dirname(os.path.abspath(__file__)), name),
-        "/data/" + name,  # where the worker puts it in a browser
+        "/data/" + name,
     ):
         try:
             with open(path, encoding="utf-8") as fh:
                 loaded = json.load(fh)
             return shape(loaded)
         except catch:
-            continue  # not here, or unreadable: try the next place
+            continue
     return empty()
 
 
-# Every building in the city, from the game's fixed map: make_buildings.py
-# generates ba_buildings.json beside this file, and the browser worker writes it
-# to /data/. A missing table is not an error — the [XX] prefix in the business
-# name is then the only neighbourhood signal, as before the table existed.
 _buildings = None
 
 
 def load_buildings(save=None) -> dict:
-    """ba_buildings.json as {(street slug, number): row}, read once.
-
-    Row keys are single letters to keep the file small: s street slug, n number,
-    h neighbourhood, t building type, z size code, m square metres, x traffic,
-    v building version (absent from a table made before versions were read).
-    """
     if save is not None:
         import ba_facts
         if not hasattr(save, "_resolved_buildings"):
@@ -696,7 +475,6 @@ def load_buildings(save=None) -> dict:
         return save._resolved_buildings
     global _buildings
     if _buildings is None:
-        # No AttributeError here, unlike the other tables: a malformed row raises.
         _buildings = _load_data(
             "ba_buildings.json", lambda rows: {(r["s"], r["n"]): r for r in rows}, dict,
             catch=(OSError, ValueError),
@@ -704,24 +482,10 @@ def load_buildings(save=None) -> dict:
     return _buildings
 
 
-# The game's own arrival curves, from its Addressables bundles:
-# make_demand_curves.py generates ba_demand_curves.json beside this file and the
-# browser worker writes it to /data/, exactly as with the building table. Read it
-# lazily, never at import time: in Pyodide nothing is on the virtual filesystem
-# when this module is imported.
 _demand_curves = None
 
 
 def load_demand_curves() -> dict:
-    """ba_demand_curves.json as {"types": {...}, "items": {...}}, read once.
-
-    Per business type: `d` the seven day multipliers indexed by the board's
-    weekday, `h` the twenty-four hour multipliers, `p` the type's primary
-    products. Per item name: its productSalesRatio, non-zero ones only, so a
-    name that is absent sells nothing. A missing file is not an error — the
-    arrival ceiling is simply unavailable, and every number the board states
-    comes off the measured hour grid regardless.
-    """
     global _demand_curves
     if _demand_curves is None:
         _demand_curves = _load_data(
@@ -736,22 +500,10 @@ def load_demand_curves() -> dict:
     return _demand_curves
 
 
-# The game's furniture prices and wall and floor materials, from its bundles:
-# make_item_prices.py generates ba_item_prices.json beside this file and the
-# browser worker writes it to /data/, as with the curves. Read lazily, never at
-# import time.
 _item_prices = None
 
 
 def load_item_prices() -> dict:
-    """Furniture, materials and rival layout valuations, read once.
-
-    Per item name: `p` Item.defaultMarketPrice, `t` its type bit flags. Per
-    material uuid (the MaterialID a save's interiorDesigns slots hold): `t` 1
-    floor or 2 wall, `p` InteriorMaterialPreset.price, `b` whether it can be
-    bought. A missing file is not an error: an item then counts at what the
-    save says was paid for it, and materials at nothing.
-    """
     global _item_prices
     if _item_prices is None:
         _item_prices = _load_data(
@@ -767,18 +519,6 @@ def load_item_prices() -> dict:
     return _item_prices
 
 
-# ---------------------------------------------------------------- game tables
-# Business types that sell to walk-in customers; the rest are support sites.
-# Every physical retail floor the game documents with an F1 help page (the
-# handful of pure office agencies — law firm, travel agency and the like — say
-# outright that "customers are handled digitally and are not physically
-# present", so they stay out). This used to carry six slugs that do not exist
-# anywhere in the game's own type registry — "grocerystore", "restaurant",
-# "cafe", "bar", "fastfood", "hairsalon" — which silently misclassified every
-# jewelry, bookstore, florist, theater, nightclub, fast food, coffee shop,
-# fruit/veg, and hairdresser business as "support", so none of them ever got a
-# satisfaction, no-staff, or amenity alert. Checked against
-# BigAmbitions_Data/StreamingAssets/locale/en.json.
 RETAIL_TYPES = {
     "ba:businesstype_bookstore",
     "ba:businesstype_cinema",
@@ -798,23 +538,9 @@ RETAIL_TYPES = {
     "ba:businesstype_theater",
 }
 
-# Tickets a cinema or theater issues at the kiosk or booth: sold like a product,
-# but nothing imports, makes or shelves them, so no plan, top-up, pressure or
-# on-hand figure applies to them. Their concessions (a cinema's popcorn, cotton
-# candy and slushies, a theater's martini, whisky and cheese platter) are stock
-# like any shop's: supply, the factory view and the Growth planner count them
-# line by line, by item, never by the business type.
 ISSUED_ITEMS = {"ba:itemname_cinematicket", "ba:itemname_theaterticket"}
-# Handed out at the register with every sale. A shop stocks it like a product,
-# but the game never lists it among what customers can buy there.
 PAPER_BAG = "ba:itemname_paperbag"
 
-# The office agencies left out of RETAIL_TYPES above. Their customers are digital,
-# so nothing a shop floor needs (amenities, uniforms, shelves) applies, but they
-# trade like a shop in every other way: each sells one hourly fee that the city's
-# demand grid tracks per neighbourhood like any product, and each keeps the same
-# hour-by-hour customer reports, served by professionals posted at computers
-# rather than by service staff at registers. They get status "office".
 OFFICE_TYPES = {
     "ba:businesstype_eventplanningagency",
     "ba:businesstype_graphicdesigner",
@@ -823,33 +549,20 @@ OFFICE_TYPES = {
     "ba:businesstype_webdevelopmentagency",
 }
 
-# Sites that exist to carry cost for the rest of the chain.
 OVERHEAD_TYPES = {
     "ba:businesstype_headquarters",
     "ba:businesstype_warehouse",
     "ba:businesstype_distributioncenter",
 }
 
-# Cost centres: most of what a factory makes leaves as goods for the shops rather
-# than as sales, so its books run negative by design. Overhead sites likewise.
-# A red line at any of these is the plan working, not a problem to report.
 COST_CENTRE_TYPES = OVERHEAD_TYPES | {
     "ba:businesstype_factory",
     "ba:businesstype_foodfactory",
     "ba:businesstype_electronicsfactory",
 }
 
-STOCK_COVER_DAYS = 7  # window used for the average daily sales rate
+STOCK_COVER_DAYS = 7
 
-# The per-type product range used to live here as a hand-typed table. It now
-# comes straight from the game's own F1 help pages instead — see
-# _type_catalogue_from_help() — so there is nothing to maintain by hand.
-
-# Every customer-facing amenity the game itself checks for, keyed by what
-# cachedFulfilledCustomerDemands calls it when present. The uniform demand is
-# read from the save's own roster instead — see _uniform_gaps() — because the
-# cached answer is a snapshot of one moment and cannot be trusted either way.
-# Registry: "A finding kind" (only if: see the checklist).
 AMENITY_DEMANDS = {
     "ba:customerdemand_toilet": ("bathroom", msg("f.amenity.bathroom", "No customer bathroom here")),
     "ba:customerdemand_toiletprivacy": (
@@ -864,18 +577,6 @@ AMENITY_DEMANDS = {
     ),
 }
 
-# The demands a business type's customers never make, covering the uniform one
-# as well as the AMENITY_DEMANDS above. The game keeps the list per type in
-# BusinessType.customerDemandSets and only ever caches a fulfilled demand that is
-# on it, so one the type never makes is absent from the cache for good — warning
-# about it is noise the player cannot act on. Thirteen of the sixteen RETAIL_TYPES
-# ask for all six, so only the three exceptions are listed here; read from the
-# game's own defaultlocalgroup_assets_businesstypes bundle at build 3680. A type
-# added to RETAIL_TYPES later would default to asking for everything, so
-# test_every_retail_type_was_checked_against_the_games_own_table pins the sixteen
-# that were read off the bundle. That test only catches the list changing; it
-# cannot tell whether a later game build changed a type's demands, which is what
-# the bundle re-read in docs/game-update.md ("The game tables") is for.
 DEMANDS_NOT_MADE = {
     "ba:businesstype_hairdresser": {"ba:customerdemand_employeeuniforms"},
     "ba:businesstype_florist": {"ba:customerdemand_music"},
@@ -884,15 +585,6 @@ DEMANDS_NOT_MADE = {
 
 UNIFORM_DEMAND = "ba:customerdemand_employeeuniforms"
 
-# The skills a shift can be worked with at each station, in the game's own
-# order — which matters, because EmployeeUniformsCustomerDemand.Fulfilled takes
-# the first of these the worker actually has and stops there. Every item with a
-# suitableSkills list at build 3680, read from the defaultlocalgroup_assets_items
-# bundle. A station missing from the table asks for no uniform, so a game that
-# adds one goes quiet here rather than guessing at a role — which is why the
-# bundle is re-read as part of docs/game-update.md ("The game tables"). The row
-# count is pinned in tests/test_uniform_alerts.py, but that only catches this
-# table being edited, not the game growing a station it does not have.
 OFFICE_SKILLS = (
     "ba:skill_lawyer",
     "ba:skill_purchasingagent",
@@ -941,13 +633,6 @@ STATION_SKILLS = {
     "ba:itemname_securityguardlocker": ("ba:skill_securityguard",),
 }
 
-# Every demand the game can give an employee (up to three each, in
-# EmployeeInstances[].demands), as (kind, setting, priority). The save keeps no
-# record of which are met, so each kind below repeats the game's own Fulfilled()
-# check (Entities.Employee.JobDemands.Requirements in BigAmbitions.dll). The item
-# lists, hour windows and priorities are not in the help text: they were read
-# from the game's jobdemands Addressables bundle at build 3680. Priority is the
-# game's own: 0 Nice to have, 1 Important, 2 Critical.
 JOB_DEMANDS = {
     "ba:jobdemand_fulltime": ("hours", (30, 50), 2),
     "ba:jobdemand_parttime": ("hours", (10, 30), 2),
@@ -992,41 +677,25 @@ JOB_DEMANDS = {
     "ba:jobdemand_peacefulworkenvironment": ("happiness", 50, 0),
     "ba:jobdemand_cleanworkplace": ("clean", 80, 1),
 }
-# Demands only the owner can settle for everybody at once: health insurance comes
-# through an HR manager's plan, and a happy boss is the player's own happiness.
 COMPANY_DEMAND_KINDS = {"insurance", "happiness"}
-# A demanded item that can display products counts only while it holds some
-# (HasItemInBuilding.CheckIfItemIsInBuildingAndIsFilled). Of the items above, the
-# game's item data gives display slots to the industrial coffee machine alone;
-# fridges keep food as cargo but have none, so an empty fridge still counts.
 DISPLAY_ITEMS = {"ba:itemname_industrialcoffeemachine"}
 
-# --- the board's own thresholds, not read from the game ---------------------
-
-# Idle stock thresholds: enough weeks of cover, and enough units, to be worth saying.
 IDLE_WEEKS = 4.0
 IDLE_UNITS = 500
-DEAD_UNITS = 1000  # held but with nothing flowing out at all
+DEAD_UNITS = 1000
 
-# Materiality. A finding with a dollar figure on it has to be worth a fraction of
-# a day's profit before it is worth a line; below that it is counted, not read
-# out. The floor keeps the gate meaningful on a day when profit is near zero.
 MATERIAL_SHARE = 0.005
 MATERIAL_FLOOR = 500.0
 
-NEW_SITE_DAYS = 7  # "just opened" — old enough to judge starts here
-MIN_TRADE_DAYS = 5  # trading days a shelf needs behind it before it is judged
-GRAPH_MIN_STOCK = 100  # below this a holding is a drawer, not a depot
-HYPE_BASELINE_DAYS = 3  # trading days needed before a wave to call it a baseline
-TREND_MIN_DAYS = 14  # a week-on-week comparison needs two full weeks behind it
-TREND_MOVE = 0.15  # how far a site's week has to move before it is news
-PROMOTION_CAP = 100  # promotion and marketing both stop counting here
-PROMOTION_GAP = 10  # a shortfall smaller than this is an opportunity, not a warning
+NEW_SITE_DAYS = 7
+MIN_TRADE_DAYS = 5
+GRAPH_MIN_STOCK = 100
+HYPE_BASELINE_DAYS = 3
+TREND_MIN_DAYS = 14
+TREND_MOVE = 0.15
+PROMOTION_CAP = 100
+PROMOTION_GAP = 10
 
-# --- marketing campaigns (docs/dashboard-reference.md, "Promotion") ---------
-# The six campaign types, indexed by the game's enum id (Entities.MarketingTypeName):
-# (name, $ a day, reach in m²). Hard-coded in MarketingTypeSettings..cctor in
-# BigAmbitions.dll, build 3680; no bundle carries them.
 MARKETING_TYPES = (
     ("SmallInternet", 100, 20),
     ("MediumInternet", 250, 40),
@@ -1036,9 +705,6 @@ MARKETING_TYPES = (
     ("LargeBillboard", 6000, 600),
 )
 MARKETING_IDS = {name: i for i, (name, _price, _reach) in enumerate(MARKETING_TYPES)}
-# NeighborhoodData.marketingStrength per neighbourhood key, read from the game's
-# defaultlocalgroup_assets_neighborhoods bundle at build 3682
-# (tools/game_update/bundles.py compares it). "global" is no place a site stands.
 MARKETING_STRENGTH = {
     HOOD_PREFIX + "midtown": 0.5,
     HOOD_PREFIX + "hellskitchen": 0.7,
@@ -1048,20 +714,8 @@ MARKETING_STRENGTH = {
     HOOD_PREFIX + "lowermanhattan": 1.0,
     HOOD_PREFIX + "thehamptons": 1.0,
 }
-# BuildingTypeData.marketingReachMultiplier for the building types tagged
-# ba:buildingtypetag_hasmarketingpromotion, keyed by the building table's "t";
-# from the defaultlocalgroup_assets_buildingtypes bundle at build 3682. A
-# warehouse, residential or special building has no such tag, and no promotion
-# from campaigns.
 MARKETING_REACH = {"retail": 1.0, "office": 1.0, "cinema": 2.0, "theater": 2.0}
-# Headquarters sit in office buildings and have a promotion, but no customers:
-# the plan covers the shops and offices a player runs (RETAIL_TYPES, OFFICE_TYPES).
 MARKETING_ALL = frozenset(range(len(MARKETING_TYPES)))
-# The city's marketing agencies and the types each sells
-# (MarketingAgencySettings.marketingTypesAvailable in the buildings bundle at
-# build 3682: McCainseMarketingSettings [0, 1, 2], CityAdsSettings [3, 4, 5]).
-# The map is the same in every save; the name is the fallback for a save whose
-# registration has none.
 MARKETING_AGENCIES = {
     ("ba:street_thirdavenue", 17): ("McCain's eMarketing", (0, 1, 2)),
     ("ba:street_secondavenue", 5): ("CityAds", (3, 4, 5)),
@@ -1069,7 +723,6 @@ MARKETING_AGENCIES = {
 
 
 def _marketing_building(type_slug: str) -> str | None:
-    """A building type ("retail") as it is, or a business type's building type."""
     if type_slug in MARKETING_REACH:
         return type_slug
     if type_slug in ("ba:businesstype_cinema", "ba:businesstype_theater"):
@@ -1082,24 +735,10 @@ def _marketing_building(type_slug: str) -> str | None:
 
 
 def _f32(x: float) -> float:
-    """x as a C# float holds it: the nearest single-precision value."""
     return struct.unpack("f", struct.pack("f", x))[0]
 
 
 def marketing_score(traffic, on_ids, sqm, type_slug, neighbourhood, rules=None) -> tuple[int, int]:
-    """(marketing, promotion total) the game gives a site running `on_ids`.
-
-    BuildingRegistration.GetMarketingEfficiency and BusinessHelper.UpdatePromotion:
-    marketing = round(min(1, reach × multiplier / m²) × 100), then
-    total = min(100, round(traffic + marketing × neighbourhood strength)).
-    Unity's RoundToInt rounds half to even, as Python's round() does. The IL
-    works in float (conv.r4) throughout, so each step is rounded to single
-    precision here: in double, 45 × 0.7 is 31.499…, in float 31.5, and the two
-    round apart. No stored promotion in any save seen sits on such a case, so
-    the saves cannot tell them apart; the IL decides.
-    `type_slug` is a building type or a business type; an unknown one, or an
-    unknown neighbourhood, raises KeyError rather than guess.
-    """
     building = _marketing_building(type_slug)
     if building is None and rules is None:
         raise KeyError(type_slug)
@@ -1114,18 +753,6 @@ def marketing_score(traffic, on_ids, sqm, type_slug, neighbourhood, rules=None) 
 
 
 def marketing_plan(traffic, was_ids, sqm, type_slug, neighbourhood, free_ids=None, rules=None, *, promotion_fn=None, cost_fn=None) -> dict:
-    """The cheapest mix of campaigns for one site, from all 64.
-
-    The cheapest mix that brings promotion to 100; when none can, the cheapest
-    that brings marketing to 100 (or, in a building too big for that, to the
-    most it can reach). No tolerance: 99 is short. Ties go to fewer campaigns,
-    then to the mix the site runs now (`was_ids`): docs/dashboard-reference.md,
-    "What a shop's and an office's page adds".
-    `free_ids` are the types the plan may use (every type when None): the ones
-    the site has a switch for and the ones a contacted agency sells
-    (_marketing()). They hold every type running now, so a type outside them
-    is one the plan leaves off; one running outside them would stay on.
-    """
     types = [(r["name"], r["price"], r["reach"]) for r in rules["types"]] if rules else MARKETING_TYPES
     was = frozenset(was_ids)
     free = MARKETING_ALL if free_ids is None else frozenset(free_ids)
@@ -1164,12 +791,6 @@ def weekday(day: int) -> str:
     return WEEKDAYS[day % 7]
 
 
-# Recipe identity only; rates and ingredients still come from _recipes(names).
-# Source (MIT stated in README; no upstream LICENSE file), pinned for review:
-# https://github.com/tiagovitorin/BigAmbitionsCompanion/blob/5db2e6a07145db9b19239efddc63c101be7346d6/data/normalized/recipes.json
-# Originally imported from that source; all 62 identities independently checked
-# against installed game assets on 2026-10-22 with tools/game_update/recipes.py.
-# Bundle fingerprint: docs/dashboard-reference.md, "Which recipe a machine runs".
 RECIPE_ITEMS = {
     'Vqbpzomo9k67pEjqY+aXag==': 'ba:itemname_apple',
     'AKSV3auI1UySifPRajzUhQ==': 'ba:itemname_banana',
@@ -1236,16 +857,6 @@ RECIPE_ITEMS = {
 }
 
 
-# --- what the game's own help text knows -------------------------------
-# The save stores ids and counts; the rules behind them live in the locale
-# file the game ships. Both are parsed here rather than written down, so a
-# patch that changes a recipe changes the dashboard with it.
-
-# "**Bacon** is a special *employee station* that requires employees with
-# [Customer Service](skill-customerservice) skill." Every one of those serves a
-# queue, whatever skill it asks for — a fitness planning board is as much a
-# serving station as a checkout counter, and the link names the skill it wants.
-# Fridges and shelves carry a Customer Capacity too and must never be summed.
 _STATION_RE = re.compile(
     r"special \*employee station\* that requires employees with"
     r" \[([^\]]+)\]\(skill-([a-z0-9_]+)\)"
@@ -1253,9 +864,7 @@ _STATION_RE = re.compile(
 _CAPACITY_RE = re.compile(r"\*\*Customer Capacity:\*\*\s*([\d,]+)")
 _ITEM_HELP_RE = re.compile(r"^help_(ba:itemname_[a-z0-9_]+)_content$")
 
-# "* 40 X [Cheese](products-cheese)" against "* 200 [Burger](products-burger)"
 _INGREDIENT_RE = re.compile(
-    # Every recipe writes "150 X" but Hair Care Product's Water line, "150 x".
     r"^\*\s*([\d,]+)\s*[Xx]\s*\[([^\]]+)\]\(products-([a-z0-9_]+)\)", re.M
 )
 _OUTPUT_RE = re.compile(r"^\*\s*([\d,]+)\s*\[([^\]]+)\]\(products-([a-z0-9_]+)\)", re.M)
@@ -1263,11 +872,6 @@ _WORKSTATION_RE = re.compile(r"\[([^\]]+)\]\(furniture-([a-z0-9_]+)workstation\)
 _FURNITURE_RE = re.compile(r"\[([^\]]+)\]\(furniture-([a-z0-9_]+)\)")
 _RECIPE_LINK_RE = re.compile(r"\[([^\]]+)\]\(recipes-([a-z0-9_]+)\)")
 
-# A business type's F1 help page — the same text the in-game help menu shows —
-# splits its range into "primarily sell" (or, for a one-product type, "can
-# sell") and a separate "can additionally sell" for cross-sell extras. Goods
-# link as [Label](products-slug), service fees as [Label](fees-slug); both use
-# the same ba:itemname_ slug underneath.
 _BUSINESS_HELP_RE = re.compile(r"^help_(ba:businesstype_[a-z0-9_]+)_content$")
 _SELLS_HEADER_RE = re.compile(r"Businesses of this type (?:primarily sell|can sell):")
 _EXTRAS_HEADER_RE = re.compile(r"can additionally sell:")
@@ -1275,17 +879,11 @@ _SOLD_ITEM_RE = re.compile(r"\[([^\]]+)\]\((?:products|fees)-([a-z0-9_]+)\)")
 
 SERVICE_SKILL = "ba:skill_customerservice"
 CLEANING_SKILL = "ba:skill_cleaning"
-CLEANING_SHIFT = 0  # a roaming cleaning-station duty
-STATION_SHIFT = 1  # a post at one named station
+CLEANING_SHIFT = 0
+STATION_SHIFT = 1
 
-# An office customer is one billed hour of one professional's time. No help page
-# gives the figure: it was measured, on a law firm at build 3680, whose hour
-# reports matched the lawyers posted at computers one for one (1, 2, 33 and 50
-# alike) while the fee's demand reading stood at 66. Re-check after a game update.
 OFFICE_POST_RATE = 1
 
-# "Options include: * [Laptop](furniture-laptop)" on the Computer Options page:
-# the computers a Computer Workstation is built around, where office shifts post.
 COMPUTER_GROUP_HELP = "help_ba:itemname_computergroup_content"
 
 
@@ -1294,13 +892,6 @@ def _int(text: str) -> int:
 
 
 def _service_stations(names: Names) -> dict:
-    """Which furniture serves a customer queue, the skill it asks for, and how many an hour.
-
-    Every *employee station* with a Customer Capacity is here, not just the
-    Customer Service ones: a gym's fitness planning boards, a hairdresser's
-    chairs and a theatre's booths all hold a queue of their own, and a site
-    whose stations want different skills is only as fast as its slowest role.
-    """
     out = {}
     for key, text in names.locale.items():
         match = _ITEM_HELP_RE.match(key)
@@ -1313,25 +904,10 @@ def _service_stations(names: Names) -> dict:
     return out
 
 
-# The fees a station's help page says its employee can charge for, from the
-# "At this station, employees can do the following" list.
 _STATION_FEE_RE = re.compile(r"\]\(fees-([a-z0-9_]+)\)")
 
 
 def _station_roles(stations: dict, names: Names | None) -> dict:
-    """The role each serving station belongs to: its skill, unless that skill's
-    stations do different work.
-
-    A hairdresser's chairs and its head wash both ask for a Hair Stylist, but
-    the chair cuts, styles and colours while the head wash only shampoos. A
-    head wash cannot give a haircut, so the two are separate queues, each
-    planned against the site's demand, and pooling them let the head wash's 10
-    an hour stand in for the chairs. Stations of one skill are split by the
-    fees their help pages list; the group holding the alphabetically first
-    station keeps the bare skill as its key, so every site whose skill does one
-    kind of work keeps the key it always had. Hair Stylists stay one pool of
-    people either way: the key splits the queue, not the hiring.
-    """
     if names is None:
         return {slug: skill for slug, (skill, _rate) in stations.items()}
     work = collections.defaultdict(lambda: collections.defaultdict(list))
@@ -1348,23 +924,6 @@ def _station_roles(stations: dict, names: Names | None) -> dict:
 
 
 def _requirement_roles(type_slug: str | None, stations: dict) -> dict:
-    """{station slug: role key} for a cinema or a theatre, whose queues are its
-    business requirements rather than its skills.
-
-    The game caps a shop's hour at the smallest of its requirement groups, each
-    the sum of its manned stations (RetailBusinessSimulator
-    .GetMaxCustomerCapacityThisHour over ItemHelper.GetItemsSortedByCapacity,
-    build 3682), and never sums two groups. A theatre's ticket booths and its
-    concessions stand register are two requirements both worked by Customer
-    Service, and its costume, lighting and sound booths three worked by Stage
-    Crew, so one booth of each holds a theatre to 100 an hour, not 300. Each
-    requirement is its own role here, keyed the way _station_roles() keys a
-    split skill: the group holding the alphabetically first station keeps the
-    bare skill, and the others are skill|first station. The requirement lists
-    are ba_store_rules.json's (`rq`). Every other type keeps the key
-    _station_roles() gives it ({} here). A venue's station that no requirement
-    lists is in no capacity group, and _hourly() leaves it out of the grid.
-    """
     if type_slug not in VENUE_TYPES:
         return {}
     rules = ((load_store_rules().get("types") or {}).get(type_slug) or {}).get("rq") or ()
@@ -1385,23 +944,19 @@ def _requirement_roles(type_slug: str | None, stations: dict) -> dict:
 
 
 def _role_key(role: dict):
-    """A role's own key: its skill, or the split key _station_roles() gave it."""
     return role.get("key", role["skill"])
 
 
 def _station_role(station: dict):
-    """The role key a grid station belongs to, as _role_key() reads a role's."""
     return station.get("role", station["skill"])
 
 
 def _office_posts(names: Names) -> set:
-    """The computers an office professional is posted to, from Computer Options."""
     _head, _, options = names.locale.get(COMPUTER_GROUP_HELP, "").partition("Options include:")
     return {"ba:itemname_" + slug for _label, slug in _FURNITURE_RE.findall(options)}
 
 
 def _recipes(names: Names) -> dict:
-    """Every recipe the game documents, keyed by the product it makes."""
     out = {}
     for key, text in names.locale.items():
         if not (key.startswith("help_recipes_") and key.endswith("_content")):
@@ -1430,13 +985,6 @@ def _recipes(names: Names) -> dict:
 
 
 def _type_catalogue_from_help(names: Names) -> dict:
-    """The primary range for each business type, straight from its own F1 help page.
-
-    That page also lists what it "can additionally sell" — a florist's spare
-    umbrellas, a gift shop's headphones — and that part is deliberately left
-    out: those extras belong to whichever type sells them as its main line,
-    not to every type that happens to carry a few on the side.
-    """
     out = {}
     for key, text in names.locale.items():
         match = _BUSINESS_HELP_RE.match(key)
@@ -1453,10 +1001,6 @@ def _type_catalogue_from_help(names: Names) -> dict:
 
 
 def _type_ranges(names: Names) -> tuple:
-    """Each business type's whole price list as the game fills it in: what it
-    primarily sells and what it can additionally sell, goods and fees alike
-    ({type: {item}}); and every item any type sells as goods (a product link,
-    not a fee: a fee is charged for work, never stocked)."""
     ranges, goods = {}, set()
     for key, text in names.locale.items():
         match = _BUSINESS_HELP_RE.match(key)
@@ -1480,7 +1024,6 @@ def _type_ranges(names: Names) -> tuple:
 
 
 def _workstations(names: Names) -> dict:
-    """Which machines make up each workstation, and what it can run."""
     out = {}
     for key, text in names.locale.items():
         match = re.match(r"^help_factory_workstation_([a-z0-9]+)_content$", key)
@@ -1502,76 +1045,42 @@ def site_key(address) -> str:
     return f"{address[0]}#{address[1]}" if address else ""
 
 
-RHYTHM_MIN_DAYS = 10  # below this there is not enough to separate cycle from noise
-RHYTHM_MIN_WEEKS = 2  # every weekday needs at least this many observations
-# Steady growth is fine — the centred mean tracks it. A jump this large between
-# neighbouring baselines is a level shift (a shop opening, a hype spike), and a
-# weekly cycle cannot be told apart from one.
+RHYTHM_MIN_DAYS = 10
+RHYTHM_MIN_WEEKS = 2
 RHYTHM_MAX_STEP = 1.6
-# Two-sided t at 95% by sample size. Two observations of a weekday say very
-# little, eight say a good deal, and the threshold should reflect that rather
-# than treating every sample as if it were large.
 T_95 = {2: 12.71, 3: 4.30, 4: 3.18, 5: 2.78, 6: 2.57, 7: 2.45, 8: 2.36, 9: 2.31}
-# The company's own week, as the Daily result chart's By weekday draws it, reads
-# only the last four weeks: a company that opened a new line of shops a month
-# ago has a different week now, and eight weeks would mostly describe the old one.
 RHYTHM_RECENT_DAYS = 28
 
 
-# Consumption is measured, not declared, so two figures this close are the same
-# figure. Below the first band it is rounding; below the second it is worth
-# knowing but not worth an alarm.
 FIT_NOISE = 0.01
 FIT_TIGHT = 0.05
-FIT_ORDER = ["ok", "tight", "short"]  # a verdict's severity, mildest first
-FIT_FLOOR = 5  # units, so tiny lines are not judged on fractions
-# A holding that empties a few hours before its delivery is an order sized to
-# consumption, which is what a well set-up chain looks like.
+FIT_ORDER = ["ok", "tight", "short"]
+FIT_FLOOR = 5
 COVER_NOISE_DAYS = 0.5
-# Every site keeps its last sixty delivery transactions. Averaged over the days
-# a logistics round actually ran, that log is the draw as it happened; below
-# this many days it is an anecdote.
 SHIPPED_WINDOW = 7
-DELIVERY_LOG_SIZE = 60  # transactions a site's log keeps before the oldest go
-PRICE_DAYS = 7  # days of goods cost and deliveries a unit price is read over
+DELIVERY_LOG_SIZE = 60
+PRICE_DAYS = 7
 SHIPPED_MIN_DAYS = 3
-LINE_STARVED = 0.75  # a line fed less than this share of its need is losing hours
-# The week's arrivals are measured backwards; the need is counted from the
-# machines standing there today. A recipe switched on yesterday has six days of
-# zeroes behind it and nothing wrong with it, so an input drawn on fewer than
-# this share of the window is read from its last completed round instead of
-# from an average that describes a factory which no longer exists.
+LINE_STARVED = 0.75
 FEED_SETTLED = 0.7
-FEED_SLACK = 0.02  # a top-up within this of the need is sized to it
-# A line held by its Produce up to limit sits at the limit, or just under it
-# while the machines make back what the morning round took. Never more than
-# this share of the limit under it: further down, the limit is not what stops it.
+FEED_SLACK = 0.02
 LIMIT_SLACK = 0.25
-PILE_DAYS = 3  # output held beyond this many days of making it is piling up
-STAFF_HOURS = 168  # a machine runs only while a factory worker is posted to it
-STAFF_CRITICAL = 0.5  # below this share of the week a line is barely running
+PILE_DAYS = 3
+STAFF_HOURS = 168
+STAFF_CRITICAL = 0.5
 WS_PREFIX = "ba:factoryworkstationtype_"
 FLAT_WEEK = {wd: 1.0 for wd in range(7)}
-# One margin over the whole chain, import to sale, applied once and never per
-# hop: what the ends use, plus this share, is what a top-up or an import has
-# to bring. 24/7 factory sizing takes the machines' rated capacity instead,
-# with no margin; Demand sizing takes the ends' use plus it, capped at
-# capacity. Every figure the board suggests is rounded up to SUPPLY_ROUND_TO.
 SUPPLY_MARGIN = 0.15
 SUPPLY_ROUND_TO = 10
-WHOLESALE_HOUR = 8  # a wholesale drop lands at 08:00 on its day (DeliveryHelper.DeliveryHour)
-# A standing supply that is missing is always said; what is held only grades
-# how soon it bites: stock lasting under this many days is critical.
+WHOLESALE_HOUR = 8
 LASTS_WEEK = 7
-LASTS_CAP = 60  # days: a holding lasting longer is said as "over 60 days"
-SIZING_MODES = ("cap", "dem")  # 24/7 and Demand; the board's switch picks one
-# The goods-flow panel's three-way fit, from a fact's status word.
+LASTS_CAP = 60
+SIZING_MODES = ("cap", "dem")
 NODE_FIT = {"short": "short", "paused": "short", "noplan": "short",
             "tight": "tight", "stalled": "tight"}
 
 
 def _fit(need: float, provision: float) -> str:
-    """Whether a standing order covers a cycle: 'ok', 'tight' or 'short'."""
     if not need or not provision:
         return "ok"
     gap = need - provision
@@ -1581,20 +1090,6 @@ def _fit(need: float, provision: float) -> str:
 
 
 def _weekday_profile(points: list, last: int | None = None, end: int | None = None) -> list | None:
-    """How each weekday compares with its own week, as a percentage.
-
-    A business that grew tenfold over the sample would otherwise make late
-    weekdays look strong purely because they happened later. Each day is divided
-    by a centred seven-day mean first, which cancels the trend and leaves the
-    weekly cycle behind.
-
-    ``last`` keeps only the days in that many calendar days before ``end``
-    (the latest day of the series by default): 28 give every weekday at most
-    four readings, and a series with gaps (profit leaves out the loss days) gets
-    fewer rather than reaching back into older weeks. ``end`` itself is left
-    out because it has no days after it to centre a week on. The days before
-    the window still serve as neighbours for the means.
-    """
     values = {day: float(value) for day, value in points}
     if len(values) < RHYTHM_MIN_DAYS:
         return None
@@ -1602,7 +1097,7 @@ def _weekday_profile(points: list, last: int | None = None, end: int | None = No
     baselines = {}
     for day, value in values.items():
         window = [values[d] for d in range(day - 3, day + 4) if d in values]
-        if len(window) >= 5:  # enough neighbours to say what a normal week looked like
+        if len(window) >= 5:
             baseline = sum(window) / len(window)
             if baseline > 0:
                 baselines[day] = baseline
@@ -1626,15 +1121,9 @@ def _weekday_profile(points: list, last: int | None = None, end: int | None = No
     if min(len(v) for v in indexed.values()) < RHYTHM_MIN_WEEKS:
         return None
 
-    # Signal against noise: the gap between the best and worst weekday has to
-    # clear the uncertainty in those weekday averages, or the pattern is drift
-    # dressed up as a cycle. Standard error is used rather than raw spread so
-    # that a long, noisy history is not penalised for simply having more of it.
     means = {wd: sum(v) / len(v) for wd, v in indexed.items()}
     signal = max(means.values()) - min(means.values())
     errors = [
-        # The sample standard deviation, as statistics.stdev() gives it
-        # (importing statistics costs a quarter of a second in the browser).
         math.sqrt(sum((x - means[wd]) ** 2 for x in v) / (len(v) - 1)) / math.sqrt(len(v))
         for wd, v in indexed.items()
         if len(v) > 1
@@ -1655,12 +1144,10 @@ def _weekday_profile(points: list, last: int | None = None, end: int | None = No
 
 
 def _weeks(profile: list | None) -> int:
-    """How many observations back the thinnest weekday of a profile."""
     return min((p["n"] for p in profile), default=0) if profile else 0
 
 
 def _swing(profile: list | None) -> int:
-    """How far the best weekday sits above the worst, in points."""
     if not profile:
         return 0
     return max(p["index"] for p in profile) - min(p["index"] for p in profile)
@@ -1675,43 +1162,23 @@ def money(x: float) -> float:
 
 
 def _configured_price(value):
-    """Keep unset prices distinct from explicit zero, including in old saves."""
     return (round(value, 2) if type(value) in (int, float)
             and math.isfinite(value) and value >= 0 else None)
 
 
 def _in_order(keys) -> list:
-    """Keys in one order on every run: set order follows the per-process hash
-    seed. Saves hold some items with no name, so None sorts last, not first."""
     return sorted(keys, key=lambda k: (k is None, str(k)))
 
 
 def _frozen(table):
-    """`table` as plain dicts all the way down. A defaultdict built in a loop
-    and read by key after it is frozen with this, so a read of a key it does
-    not hold adds nothing, and cannot change its size while a walk iterates it."""
     if isinstance(table, dict):
         return {key: _frozen(value) for key, value in table.items()}
     return table
 
 
-# ------------------------------------------------------------------ premises
-# Every building in the city, so the map can answer "which available premises
-# are best right now?". The save only carries rent and door capacity for a
-# building somebody already occupies, so both are reconstructed here: rent from
-# a formula fitted to observed leases, capacity from the game's own help page.
-
 EMPTY_TYPE = "ba:businesstype_empty"
-# Buildings the player can never take: the game's fixtures and other people's
-# flats. They read "unavailable" whatever else the registration says.
 UNRENTABLE_BUILDINGS = ("residential", "special")
 
-# rent_per_day = m2 x (30 + traffic) x district rate x (1.033 in an office)
-#
-# Fitted to real non-residential leases (docs/dashboard-reference.md, "Estimated rent").
-# Residential leases do not follow it and are never estimated. A game patch can rebalance rents, so the
-# payload carries a live check against the player's own current leases and the
-# page can say how far the estimate is off today.
 RENT_TRAFFIC_OFFSET = 30
 RENT_RATES = {
     "Midtown": 0.02482,
@@ -1724,31 +1191,12 @@ RENT_RATES = {
 }
 RENT_OFFICE_FACTOR = 1.033
 
-# Taking a lease costs a deposit upfront, which is what actually stops an early
-# character signing. The game bills it as a transaction and never stores it
-# against the building, so it too is a multiple of the daily rent, fitted to
-# real lease deposits (docs/dashboard-reference.md, "Deposit").
-# A deposit transaction can also be a building purchase (about 1000x the rent
-# and more) or one of the small deposits the game takes for something that is
-# not a lease, so only the band between these two factors is read as a lease.
 DEPOSIT_FACTORS = {"lease": 62.84, "warehouse": 93.61}
 DEPOSIT_ROUNDING = 10
 DEPOSIT_MIN_FACTOR = 30
 DEPOSIT_MAX_FACTOR = 300
 DEPOSIT_TRANSACTION = "ba:transaction_deposit"
 
-# The door capacity each size buys, per building type. Read from the game's help
-# page, which travels with the bundled game text (a player's own en.json wins over
-# it); this is the same table as builds 3675 and 3680 ship, and it stands for any
-# category the page does not yield. A local run without the game reads the page
-# from the bundle, so this is reached only when there is no game text at all. A
-# letter whose layouts all seat the same crowd is keyed by the letter (C: 30); one
-# whose layouts differ, the cinema's and the theater's, by each layout code (S1:
-# 150), which a building row's size and version (`z`, `v`) name. The saves agree
-# with the layout's number: every player cinema reads customerCapacity exactly its
-# layout's (4 Broadway S1 150, 5 Sixth Street S2 125, 15 Third Avenue S3 100) once
-# it is fitted out, and no rival cinema or theater reads above its own layout's
-# (docs/dashboard-reference.md, "Building capacity").
 CAP_CATEGORIES = ("retail", "office", "cinema", "theater")
 FALLBACK_CAPS = {
     "retail": {"A": 15, "C": 30, "D": 40, "M": 75},
@@ -1760,7 +1208,6 @@ _CAP_SECTION_RE = re.compile(r"^\*\*([A-Za-z][A-Za-z /]*)\*\*$")
 _CAP_SIZE_RE = re.compile(
     r"^\*\s*\*\*([A-Z]+)(\d+)\*\*:.*?/\s*([\d,]+)\s*customer capacity", re.I
 )
-# Types whose own building class is neither a shop floor nor an office.
 VENUE_TYPES = {
     "ba:businesstype_cinema": "cinema",
     "ba:businesstype_theater": "theater",
@@ -1768,9 +1215,6 @@ VENUE_TYPES = {
 
 
 def _cap_rows(names: Names):
-    """(category, size letter, layout code, customer capacity) for each size row
-    of help_building_types_content, in a CAP_CATEGORIES section: the parse
-    _door_caps() reads."""
     section = None
     for line in (names.locale.get("help_building_types_content") or "").split("\n"):
         line = line.strip()
@@ -1785,15 +1229,6 @@ def _cap_rows(names: Names):
 
 
 def _door_caps(names: Names) -> dict:
-    """{building type: {size: capacity}} from help_building_types_content.
-
-    The page lists a code per layout. C1 and C2 are both 225 m2 retail floors
-    that seat 30, so a letter whose codes agree collapses to the letter, which
-    is what ba_buildings.json records as `z`. A cinema's and a theatre's three
-    layouts seat different crowds, so a letter whose codes disagree keeps each
-    code as its own key (S1: 150) and no letter key: _size_cap() reads the
-    row's `z` and `v` for it.
-    """
     found: dict[str, dict[str, dict[str, int]]] = {}
     for section, letter, code, cap in _cap_rows(names):
         found.setdefault(section, {}).setdefault(letter, {})[code] = cap
@@ -1810,11 +1245,6 @@ def _door_caps(names: Names) -> dict:
 
 
 def _size_cap(row: dict, caps: dict):
-    """The customer capacity a building row's size buys, out of _door_caps():
-    its layout's own (S1 150) where the type keys its layouts, else its size
-    letter's. None for a type or size the table does not know, and for a row
-    of a split letter with no version, which could be any of its layouts.
-    """
     if "layoutCapacity" in row:
         return row["layoutCapacity"]
     kind = caps.get(row.get("t"), {})
@@ -1826,13 +1256,9 @@ def _size_cap(row: dict, caps: dict):
 
 
 def _rent_estimate(row: dict, occupancy: dict | None = None, owned: bool = False) -> int | None:
-    """Estimated rent per day for one building, from the static table's row."""
     if occupancy and owned:
         return 0
-    # The rates were fitted and written down by neighbourhood name.
     rate = RENT_RATES.get(HOOD_LABEL.get(hood_key(row)))
-    # The casino boat is the one row with no floor area: the table does not
-    # know how big it is, so there is nothing to price.
     if rate is None or not row.get("m") or row.get("t") == "residential":
         return None
     rent = row["m"] * (RENT_TRAFFIC_OFFSET + row["x"]) * rate
@@ -1844,7 +1270,6 @@ def _rent_estimate(row: dict, occupancy: dict | None = None, owned: bool = False
 
 def _deposit_estimate(row: dict, rent: int | None, occupancy: dict | None = None,
                       owned: bool = False) -> int | None:
-    """The upfront deposit a lease asks for, to the nearest ten dollars."""
     if occupancy and owned:
         return 0
     if occupancy and rent is not None and occupancy["rent"]["rebalance"]:
@@ -1856,12 +1281,6 @@ def _deposit_estimate(row: dict, rent: int | None, occupancy: dict | None = None
 
 
 def _deposit_check(save: Save, table: dict, occupancy: dict | None = None) -> dict:
-    """The estimate against every lease deposit this character has actually paid.
-
-    A deposit transaction can also be a building purchase, or one of the small
-    deposits the game takes for something other than a lease, so only the band
-    the leases sit in counts.
-    """
     worst, paid_count = 0.0, 0
     owned = set()
     if occupancy:
@@ -1891,14 +1310,6 @@ def _deposit_check(save: Save, table: dict, occupancy: dict | None = None) -> di
 
 
 def _rival_numbers(save: Save) -> dict:
-    """Each rival company's id as a stable 1-based number.
-
-    The save never writes a rival's name against a building. The names appear
-    only in event text, and addresses change hands, so there is no id-to-name
-    map to be had and the board does not invent one: it numbers the companies
-    in the order ``rivalStates`` lists them, which holds for a character, so
-    "rival 3" is the same company on every card and after every reload.
-    """
     return {
         state["rivalId"]: number
         for number, state in enumerate(save.items(save.root.get("rivalStates")), 1)
@@ -1906,33 +1317,17 @@ def _rival_numbers(save: Save) -> dict:
     }
 
 
-# The four story rivals carry the same ids in every save. Their names are in
-# the message keys the game has sent, but a rival who has not written yet has
-# no key, so the pairs are kept here too.
 SPECIAL_RIVAL_NAMES = {
     "yXNH9hTIv0KhI5OI8be0A==": "Huang Guo",
     "jTnQhoNwhkuGDTnL6K0Sxw==": "Ingrid Schneider",
     "HJFtA8Jq+kOZ6KHWfS8PQ==": "Jessica Johnson",
     "ju1yVbREcE2B5ymg6q5tyA==": "Thierry Laurent Moreau",
 }
-# rivals_thierry_laurent_moreau_entrance -> thierry laurent moreau
 _RIVAL_MESSAGE_RE = re.compile(r"^rivals_(.+)_[a-z0-9]+$")
-OPENING_EVENT = 0  # "{rival} opened {business} at {address}"
+OPENING_EVENT = 0
 
 
 def _rival_names(save: Save, numbers: dict) -> dict:
-    """{rival number: name} for every rival company the save lets us name.
-
-    Two sources. The four story rivals are named by their fixed ids, and a
-    story rival the table lacks by the message keys it has sent: a rival's list
-    can hold another rival's keys, so the first match is only a fallback.
-    Everybody else is named by their own opening announcement: a market
-    event of type 0 carries the rival's name, the business's name and its
-    address, and the registration still standing at that address, opened on the
-    same day and under the same name, carries the owner's id. A name is kept
-    only where every announcement for that id agrees, so a business that has
-    since closed and been replaced cannot rename its owner.
-    """
     found = {}
     for state in save.items(save.root.get("specialRivalStates")):
         rival = state.get("rivalId")
@@ -1977,30 +1372,17 @@ def _rival_names(save: Save, numbers: dict) -> dict:
 
 
 def _premises_status(reg: dict, row: dict) -> str:
-    """Whether the player could take this building today."""
     if reg.get("RentedByPlayer"):
         return "mine"
     kind = reg.get("businessTypeName")
-    # A bank, a wholesaler, the hospital or the IRS belongs to the city itself:
-    # the registration names a business but no rival owns it, so there is
-    # nobody to buy out. Only a business with an owner is a takeover target.
-    # Somebody else's flat is nobody's business either way.
     if kind and kind != EMPTY_TYPE and row.get("t") != "residential":
         return "rival" if reg.get("businessOwnerRivalId") else "service"
     if row.get("t") in UNRENTABLE_BUILDINGS:
         return "unavailable"
-    # Vacancy is exact: every empty retail, office, cinema and theater building
-    # says so itself. Nothing else is ever read as vacant.
     return "vacant" if reg.get("AvailableForRent") else "unavailable"
 
 
 def _premises_demand(market: dict) -> dict:
-    """The Market grid's by-type rows, turned inside out into one list per hood.
-
-    The page ranks a building on its neighbourhood's demand for a type, so it
-    wants the grid by neighbourhood; the grid itself is by type. Same numbers,
-    no second reading.
-    """
     hoods = market.get("hoods") or []
     out: dict[str, list] = {hood: [] for hood in hoods}
     for band in (market.get("types") or [], market.get("offices") or []):
@@ -2018,7 +1400,6 @@ def _premises_demand(market: dict) -> dict:
                         "type": row["type"],
                         "demand": cell["demand"],
                         "providers": cell["providers"],
-                        # Whether one of those providers is the player's own.
                         "mine": bool(cell.get("here")),
                         "category": category,
                     }
@@ -2026,30 +1407,16 @@ def _premises_demand(market: dict) -> dict:
     return {hood: rows for hood, rows in out.items() if rows}
 
 
-# The kinds whose buildings the finder shows a floor plan for. A layout is the
-# building's size code plus its version ("C2"), which is how the game picks the
-# interior (BuildingSizeInfo(size, version)); the type is not part of it, so an
-# office C2 is the same shell as a shop C2. make_floor_plans.py draws one plan
-# for each layout these kinds use.
 FLOOR_PLAN_KINDS = ("retail", "office", "warehouse", "cinema", "theater")
 
 
 def _layout(row: dict) -> str | None:
-    """A building's layout code, or None when it has no plan or no version."""
     if row.get("layoutKnown") is False or row.get("t") not in FLOOR_PLAN_KINDS or row.get("v") is None:
         return None
     return f"{row['z']}{row['v']}"
 
 
 def _takeover_estimate(save: Save, reg: dict, row: dict) -> float | None:
-    """BizMan's estimated business valuation, not the rival's accepted offer.
-
-    CompetitionHelper.CalculateAiOwnedValuation (installed build 3682):
-    max(average dailyIncomes * daysPerYear * 3, 0) + layout.GetValuation().
-    The latter sums new furniture prices; it is unrelated to the building's
-    real-estate value or lease deposit. Unknown/modded layouts and missing
-    income history stay unknown rather than promising a partial price.
-    """
     if _premises_status(reg, row) != "rival":
         return None
     facts = load_item_prices().get("takeover") or {}
@@ -2069,8 +1436,6 @@ def _takeover_estimate(save: Save, reg: dict, row: dict) -> float | None:
     if not finite(days) or days <= 0:
         return None
     try:
-        # LINQ Average(float) accumulates in double and returns float. The
-        # remaining arithmetic in the game also rounds at each float step.
         earnings = _f32(_f32(_f32(sum(incomes) / len(incomes)) * _f32(days)) * 3)
         value = _f32(max(earnings, 0) + furniture)
     except OverflowError:
@@ -2117,29 +1482,21 @@ def _premises(save: Save, names: Names, market: dict, estate: dict | None = None
         rent = (quote["rentCents"] / 100 if quote else None) if "newLease" in row else _rent_estimate(row)
         deposit = (quote["depositCents"] / 100 if quote else None) if "newLease" in row else _deposit_estimate(row, rent)
         if occupancy:
-            # EE's own adapter owns its quotes; a native pre-hook quote is not
-            # an EE quote. Keep the unmodified baseline for live board overrides.
             rent = _rent_estimate(row, occupancy, addr in bought or reg.get("BuildingOwnedByPlayer", False))
             deposit = _deposit_estimate(row, rent, occupancy, addr in bought or reg.get("BuildingOwnedByPlayer", False))
         if "newLease" not in row and ba_economy.report(save, "hart") is not None:
             rent_module = ba_economy.module(save, "hart", "rent")
-            # A fitted historic quote is not the unpatched native baseline.
-            # It cannot safely be multiplied when leases predate today's rules.
             if rent_module["status"] != "disabled" and not (rent_module["status"] == "ready" and rent_module["data"]["state"]["effective"] is False):
                 rent, deposit = None, None
         status = _premises_status(reg, row)
         kind = reg.get("businessTypeName")
         occupant = None
-        # Somebody else's flat is still "unavailable", but the card says who is
-        # in there, so every occupied building names its occupant.
         if kind and kind != EMPTY_TYPE:
             occupant = {
                 "name": reg.get("BusinessName") or "",
                 "type": names.label(kind, ""),
                 "typeSlug": kind,
             }
-        # Who the rent goes to: you once you have bought the building, a rival
-        # landlord, or the city, which owns everything nobody else does.
         landlord = reg.get("buildingOwnerRivalId")
         owner = "you" if addr in bought else ("rival" if landlord else "city")
         buildings.append(
@@ -2178,7 +1535,6 @@ def _premises(save: Save, names: Names, market: dict, estate: dict | None = None
                 "occupantRival": rivals.get(reg.get("businessOwnerRivalId")),
             }
         )
-        # How far the formula is from what the player is actually billed today.
         paid = reg.get("RentPerDay") or 0
         if reg.get("RentedByPlayer") and rent and paid > 0 and (not occupancy or addr in ee_leases):
             deviations.append(abs(rent - paid) / paid)
@@ -2215,8 +1571,6 @@ def _premises(save: Save, names: Names, market: dict, estate: dict | None = None
 
     return {
         "buildings": buildings,
-        # How many companies the numbering runs over, so the page can say which
-        # of how many a card means, and the ones it can put a name to.
         "rivals": len(rivals),
         "rivalNames": _rival_names(save, rivals),
         "forSale": for_sale,
@@ -2224,7 +1578,6 @@ def _premises(save: Save, names: Names, market: dict, estate: dict | None = None
         "rent": {
             **({"economyExpansion": occupancy} if occupancy else {}),
             "constant": RENT_TRAFFIC_OFFSET,
-            # By the neighbourhood's key, as everything the page reads is.
             "rates": {key: RENT_RATES[label] for key, label in HOOD_LABEL.items() if label in RENT_RATES},
             "officeFactor": RENT_OFFICE_FACTOR,
             "check": {
@@ -2240,81 +1593,33 @@ def _premises(save: Save, names: Names, market: dict, estate: dict | None = None
     }
 
 
-# --------------------------------------------------------------- real estate
-# Buildings the player owns outright, and buildings to buy (Real estate). The
-# rules are the game's own code on build 3682 (docs/dashboard-reference.md,
-# "Real estate"), read from
-# Buildings.Building, RealEstateHelper and TaxHelper, and the Addressables
-# NeighborhoodData and BuildingTypeData (research/real-estate-2026-10-12/rules.md):
-#
-#   market price per m2  = 20554 x type multiplier x neighbourhood multiplier x traffic factor
-#   market value         = the building's total m2 (ba_buildings.json `q`) x market price per m2
-#   market rent per m2   = market price per m2 x 0.00056, a day
-#   income a day         = price per m2 x total m2 x occupancy %, paid at midnight
-#
-# Priced a cent or more under market rent, nobody moves out and occupancy climbs
-# to full; at or over it, 7% of days lose 2-7 points. So the best price is the
-# highest cent strictly below market rent: the most income that stays full.
-REAL_ESTATE_BASE = 20554          # NeighborhoodData.baseBuildingPricePerSqm, every neighbourhood
-REAL_ESTATE_RENT = 0.00056        # NeighborhoodData.rentMultiplierPerSqmPrice, every neighbourhood
-# NeighborhoodData.realEstateMultiplier, by the neighbourhood id ba_buildings.json keeps.
+REAL_ESTATE_BASE = 20554
+REAL_ESTATE_RENT = 0.00056
 REAL_ESTATE_HOODS = {
     "midtown": 2.2, "hellskitchen": 1.3, "murrayhill": 0.9, "garmentdistrict": 0.65,
     "lowermanhattan": 0.55, "industrycity": 0.5, "thehamptons": 0.5,
 }
-# BuildingTypeData.buildingPriceMultiplier. Special buildings cannot be bought.
 REAL_ESTATE_TYPES = {
     "retail": 1.0, "office": 0.75, "residential": 1.5, "warehouse": 0.5,
     "cinema": 1.0, "theater": 1.0, "special": 0.0,
 }
-# The Hamptons villas (size T) earn no rent: the daily update skips them.
 VILLA_SIZE = "T"
-PROPERTY_TAX_PER_SQM = 3.5        # RealEstate.TaxesAmount per tax year, x type and neighbourhood multipliers
-UNLISTED_OFFER = 1.01             # an unlisted building sells at 1.01 x market value
-# Just under market rent a day brings tenants with a 21% chance, +2..+7 points
-# (4.5 on average): the fill estimate's step.
+PROPERTY_TAX_PER_SQM = 3.5
+UNLISTED_OFFER = 1.01
 FILL_STEP = 0.21 * 4.5
-# A building is off its best price when the change gains this much a day, as a
-# share of what it earns now and in dollars, or when it is full at or above
-# market rent (the move-out risk).
 GAIN_SHARE, GAIN_FLOOR = 0.05, 100
-# Income tax (TaxCalculationHelper): only these building types are deducted
-# in full when bought (BusinessHelper.IsTaxDeductibleBusinessBuilding).
 TAX_DEDUCTIBLE_TYPES = frozenset({"retail", "office", "cinema", "theater", "warehouse"})
-TAX_THRESHOLD = 150_000           # PlayerShouldDoTaxes: under this in sales nothing is assessed
-# The running-cost rows of currentTaxPeriodDeductibleExpenses, whose period
-# total grows with the days; every other row (a boat, a vehicle, a building, a
-# one-off bill) counts once. Wages, rent, marketing, imports, fees, and
-# Economy Expansion's utilities.
-#
-# The keys real saves hold (build 3682, ten characters; docs/dashboard-reference.md,
-# "Before tax day"):
-# running costs econoview_row_salaries, tax_import, tax_marketing, tax_rent,
-# ba:transaction_licensingfee_label, _healthinsurance_label,
-# _replacementwage_label, _replacementfee_label, _privatedriver_label,
-# _employeetraining_label, _employeebonus_label, ba:transaction_taxiride and
-# _subwayride; once: tax_vehicle, boattypename_LuxuryYacht, an address ("9 7th Avenue",
-# deposits, buildings, renovations), a vendor ("Metro Wholesale", "Square
-# Appliances", "Stonegood Architecture"), a person, mods' own rows
-# ("foodtrucks:transaction_commissary_label"). A wholesale bill can recur,
-# but it is small next to the rest and there is no telling it apart.
-# tax_vehicle is a vehicle bought (ContractVehicleForSale.Purchase,
-# ShowcaseVehicleController.Purchase, VehicleDeliveryHelper), so once.
+TAX_THRESHOLD = 150_000
 TAX_RECURRING_PREFIXES = ("tax_", "econoview_", "ba:transaction_", "oc:tax_expense_")
 TAX_ONCE_KEYS = ("tax_vehicle",)
 
 
 def _recurring_deduction(key) -> bool:
-    """Whether a currentTaxPeriodDeductibleExpenses row is a running cost."""
     key = str(key or "")
     return key.startswith(TAX_RECURRING_PREFIXES) and not key.startswith(TAX_ONCE_KEYS)
 
 
-# The shopping list's sum may sit this share of the target further from it to
-# save a building: a purchase is a trip in the game.
 TAX_PICK_SLACK = 0.002
-# The tax-eve finding waits for a list that saves at least this share of cash,
-# or this many dollars, whichever is less.
 TAX_EVE_SHARE, TAX_EVE_FLOOR = 0.01, 10_000
 
 
@@ -2322,23 +1627,10 @@ _F32 = struct.Struct("<f")
 
 
 def _f32(value: float) -> float:
-    """`value` rounded to single precision, as the game stores a float."""
     return _F32.unpack(_F32.pack(value))[0]
 
 
 def _estate_market(row: dict) -> float | None:
-    """Market price per m2 for a building-table row, or None where it has no price.
-
-    Building.GetMarketPricePerSqm as the game's Mono runtime works it out, so a
-    price can be compared with it exactly as the game compares it: its float
-    fields and constants are single precision, the arithmetic between them runs
-    in double, and a value is rounded back to single where the IL stores it in
-    a local or returns it. Checked on every never-repriced building in the
-    saves at hand (their price is the market rent they were bought at): one
-    rounded after every operation instead is a unit in the last place off for
-    24 Twelfth Street, which the game then reads as under market, and its
-    occupancy history shows tenants leaving.
-    """
     kind = REAL_ESTATE_TYPES.get(row.get("t"))
     hood = REAL_ESTATE_HOODS.get(row.get("h"))
     traffic = row.get("x")
@@ -2346,25 +1638,21 @@ def _estate_market(row: dict) -> float | None:
         return None
     price = _f32(_f32(REAL_ESTATE_BASE) * _f32(kind))
     price = _f32(price * _f32(hood))
-    if row.get("t") == "residential":  # the type tagged lowerrentforhightraffic
+    if row.get("t") == "residential":
         return _f32(price - _f32(price * min(traffic - 30, 0) / 100.0))
     return _f32(price * (_f32(1.3) - (100 - traffic) / 100.0))
 
 
 def _market_rent(row: dict) -> float | None:
-    """Building.GetBuildingDailyMarketRentPerSqm in single precision, or None."""
     price = _estate_market(row)
     return _f32(price * _f32(REAL_ESTATE_RENT)) if price else None
 
 
 def _below_market(price: float, market_rent: float) -> bool:
-    """Whether the game sees `price` under market rent: (m - price) / m > 0 in
-    single precision, which is price < m with both rounded to it."""
     return _f32(price) < market_rent
 
 
 def _best_price(market_rent: float) -> float:
-    """The highest cent the game sees strictly under `market_rent`."""
     cents = math.floor(market_rent * 100) + 1
     while cents > 0 and not _below_market(cents / 100, market_rent):
         cents -= 1
@@ -2372,7 +1660,6 @@ def _best_price(market_rent: float) -> float:
 
 
 def _property_tax_day(row: dict, sqm: float, per_year: int) -> float:
-    """RealEstate.TaxesAmount spread over the tax year's days."""
     return (sqm * REAL_ESTATE_TYPES.get(row.get("t"), 0) * REAL_ESTATE_HOODS.get(row.get("h"), 0)
             * PROPERTY_TAX_PER_SQM / (per_year or DAYS_PER_YEAR))
 
@@ -2382,15 +1669,12 @@ def _is_villa(row: dict) -> bool:
 
 
 def _fill_days(occupancy: float, ceiling: int = 100) -> int:
-    """About how many days a building just under market rent takes to fill."""
     if occupancy >= ceiling:
         return 0
     return int(5 * round((ceiling - occupancy) / FILL_STEP / 5))
 
 
 def _listing_income(row: dict, mult: float) -> float:
-    """A building's rent a day at the best price, full, times the save's rent
-    multiplier; 0 for a villa or a building the table cannot price."""
     rent = _market_rent(row)
     if _is_villa(row) or not rent or not row.get("q"):
         return 0.0
@@ -2398,21 +1682,11 @@ def _listing_income(row: dict, mult: float) -> float:
 
 
 def _estate_payback(price, income: float, saves: float, tax: float) -> int | None:
-    """Days for a purchase to pay for itself: rent at the best price, full, plus
-    any rent it ends, less property tax. None when it never does."""
     net = income + saves - tax
     return round(price / net) if price and net > 0 else None
 
 
 def _rent_multiplier(save: Save, owned: list, last: dict | None, mods: dict) -> dict:
-    """How the save's rent income relates to the game's formula.
-
-    Measured where possible: the last financial summary's realEstateStatements
-    against price x m2 x occupancy for every building that earned (the median).
-    Economy Expansion pays five times the formula (its income detour), and the
-    statements show it; without a statement to measure, its presence says x5.
-    Else 1.
-    """
     ratios = []
     for entry, _row, sqm, occ, _ceiling in owned:
         paid = (last or {}).get(save.address(entry.get("address")))
@@ -2430,13 +1704,6 @@ def _rent_multiplier(save: Save, owned: list, last: dict | None, mods: dict) -> 
 
 
 def _estate_owned(save: Save, names: Names, mods: dict) -> dict:
-    """The owned buildings' rent, best price, gain and history (Real estate › My buildings).
-
-    Core, because the sidebar's count and the rent finding read it; it is one
-    pass over the owned buildings and the 61 financial summaries. Returns
-    {rows, villas, mult, histFrom, histTo}; the rows are private until
-    _real_estate() ships them.
-    """
     root = save.root
     table = load_buildings(save)
     per_year = _days_per_year(save.deref(root.get("gameVariables")))
@@ -2460,8 +1727,6 @@ def _estate_owned(save: Save, names: Names, mods: dict) -> dict:
             villas += 1
             continue
         sqm = entry.get("totalSqm") or row.get("q") or 0
-        # MaxOccupancy: the player's own unit counts against it, once it is
-        # at least half the building (RoundToInt of unit over total).
         unit = row.get("m") or 0
         ceiling = 100 - (round(unit / sqm) if addr in rented and sqm else 0)
         occ = min(round(entry.get("occupancy") or 0), ceiling)
@@ -2475,19 +1740,13 @@ def _estate_owned(save: Save, names: Names, mods: dict) -> dict:
         price = entry.get("pricePerSqm") or 0
         days = entry.get("daysUntilUpdatingPricePerSqm") or 0
         pending = entry.get("pendingPricePerSqm") if days > 0 else None
-        # A pending price counts as set: the gain is measured from it.
         holds = pending if pending is not None else price
         market = _market_rent(row)
         best = _best_price(market)
         now = price * sqm * occ / 100 * k
         at_holds = holds * sqm * occ / 100 * k
         full = best * sqm * ceiling / 100 * k
-        # A building never repriced keeps the market rent it was bought at:
-        # at market, so tenants may leave (the game's own comparison).
         over = not _below_market(holds, market)
-        # Under market a building fills on its own (nobody moves out), so only
-        # the cents up to the best price count; at or over market the whole
-        # move to the best price, full, counts.
         gain = full - at_holds if over else (best - holds) * sqm * ceiling / 100 * k
         tax = _property_tax_day(row, sqm, per_year)
         paid = entry.get("purchasePrice")
@@ -2499,8 +1758,6 @@ def _estate_owned(save: Save, names: Names, mods: dict) -> dict:
             value = None
             if amount is not None and price > 0 and sqm:
                 share = amount / (price * sqm * k) * 100
-                # Whole numbers while the price was today's; a day priced
-                # otherwise reads as a fraction and is left out.
                 if abs(share - round(share)) < 0.01 and 0 <= round(share) <= 100:
                     value = int(round(share))
             hist.append(value)
@@ -2509,11 +1766,7 @@ def _estate_owned(save: Save, names: Names, mods: dict) -> dict:
             "type": row.get("t"), "size": row.get("z"), "sqm": sqm,
             "occ": occ, "max": ceiling,
             "price": round(price, 2), "pending": round(pending, 2) if pending is not None else None,
-            # The save's pendingPricePerSqm as it stands, also with no change
-            # waiting (0, or the last price set): the rent write's `expect`.
             "pendingRaw": round(entry.get("pendingPricePerSqm") or 0, 2),
-            # Whether the price that will hold (the pending one, else today's)
-            # is under market rent as the game compares them: it fills there.
             "under": not over,
             "days": days if pending is not None else 0,
             "market": round(market, 4), "best": best,
@@ -2532,26 +1785,6 @@ def _estate_owned(save: Save, names: Names, mods: dict) -> dict:
 
 
 def _tax_period(save: Save, mod_rules: ModRules | None = None) -> dict:
-    """This tax period's sales and deductions, so far and projected to tax day.
-
-    Mirrors TaxHelper.GenerateTaxes at the midnight the day becomes a multiple
-    of daysPerYear (tax day): the sales are every businessIncomeStatement of
-    the financial summaries numbered tax day - daysPerYear + 1 to tax day
-    (GetBusinessIncome over GetBusinessSalesByAddress, whatever the business),
-    which by then run to the day before tax day; the deductions are the
-    period's running list, currentTaxPeriodDeductibleExpenses (the game takes
-    their size), which ResetCurrentTaxPeriod clears at each tax day. The game
-    keeps daysPerYear + 1 summaries (CleanupOldSummaries, right after writing
-    yesterday's), so the whole period is still there at tax time, whatever the
-    year's length.
-
-    The projection adds the average day for each day still to come, from the
-    first summary with a business statement in it (days before the first
-    business opened would only dilute it),
-    and scales the running costs over the period's midnights; a one-off
-    purchase counts once. On tax day itself the new period has just begun:
-    nothing is projected (`fresh`).
-    """
     mod_rules = mod_rules or ModRules(save)
     root = save.root
     gv = save.deref(root.get("gameVariables")) or {}
@@ -2596,7 +1829,6 @@ def _tax_period(save: Save, mod_rules: ModRules | None = None) -> dict:
         label = (row or {}).get("key")
         semantic = mod_rules.deduction(label)
         if mod_rules.is_commissary_expense((row or {}).get("key")):
-            # The shared label includes goods, fees and fines: scale paid rent only.
             rent = min(amount, food_rent)
             recurring += rent
             once += amount - rent
@@ -2609,18 +1841,12 @@ def _tax_period(save: Save, mod_rules: ModRules | None = None) -> dict:
                     and (semantic == "unknown" or (semantic is None
                                                    and not str(label or "").startswith(TAX_ONCE_KEYS)))):
                 unclassified_mod_deductions.append(str(label or ""))
-    # The summaries the period has had so far are its first day to yesterday,
-    # the ones still to come today to the day before tax day; running costs
-    # are booked each midnight, today's the period's (day - start + 1)th and
-    # tax day's own its last.
-    fresh = day < start  # tax day: the period began at today's midnight, after its costs
+    fresh = day < start
     midnights = day - start + 1
     if fresh:
         sales_end, deduct_end = sales, recurring + once
     else:
         days = sum(1 for n in held if trading and n >= min(trading))
-        # Today's whole day is already in the projection. Keep partial fleet
-        # takings in sales so far, but do not add them again to that forecast.
         finished_sales = sales - food_today
         sales_end = finished_sales + (finished_sales / days * (tax_day - day) if days else 0.0)
         deduct_end = once + recurring * per_year / midnights
@@ -2647,23 +1873,10 @@ def _tax_period(save: Save, mod_rules: ModRules | None = None) -> dict:
     return result
 
 
-# The shopping list's search budget, in nodes: about 20 ms in CPython for a
-# thousand listings.
 TAX_PICK_NODES = 20_000
 
 
 def _tax_pick(items, target, slack):
-    """The (key, price) items whose prices sum closest to `target` from below:
-    (keys, total), the keys by price, highest first, then by key.
-
-    Among the subsets found, the fewest items whose total is within `slack` of
-    the best total wins, then the larger total. Every single item and the
-    best pair are found exactly (a two-pointer pass), a greedy fill seeds the
-    larger counts, and a depth-first search over prices, highest first, runs
-    to TAX_PICK_NODES nodes (four times that for 16 items or fewer; 2^17 would
-    be a full search, and the tests hold 16-item cases to a brute force), so it stays
-    quick in Pyodide whatever the listings.
-    """
     if target == 0 or not items or slack >= target:
         return [], 0
     ordered = sorted((item for item in items if item[1] <= target),
@@ -2677,7 +1890,6 @@ def _tax_pick(items, target, slack):
         suffix[i] = suffix[i + 1] + prices[i]
 
     if suffix[0] <= target:
-        # The largest k prices give the greatest possible total for that count.
         threshold = suffix[0] - slack
         total = 0
         keys = []
@@ -2688,7 +1900,6 @@ def _tax_pick(items, target, slack):
             total += price
         return keys, total
 
-    # Paths are linked tuples, so branching never copies a long shopping list.
     totals = [-1] * (n + 1)
     paths = [None] * (n + 1)
     totals[0] = 0
@@ -2748,13 +1959,6 @@ def _tax_pick(items, target, slack):
 
 
 def _tax_shelter(save: Save, period: dict, candidates: list) -> dict:
-    """Before tax day: deductible buildings to buy so the bill shrinks.
-
-    The target is the smaller of cash (end as near $0 as possible) and the
-    projected taxable base (past it a purchase saves nothing). The list is the
-    listed deductible buildings whose prices sum closest to it from below
-    (_tax_pick()). Nothing is listed when sales stay under the threshold.
-    """
     cash = save.root.get("Money") or 0
     base_now = max(0.0, period["sales"] + period["gambling"] - period["deductions"])
     base = max(0.0, period["salesEnd"] + period["gambling"] - period["deductionsEnd"])
@@ -2783,7 +1987,6 @@ def _tax_shelter(save: Save, period: dict, candidates: list) -> dict:
 
 
 def _rent_paid(save: Save) -> dict:
-    """{address: rent a day} for every building the player rents in."""
     rent = {}
     for reg in save.items(save.root.get("BuildingRegistrations")):
         if reg.get("RentedByPlayer") and (reg.get("RentPerDay") or 0) > 0:
@@ -2792,12 +1995,6 @@ def _rent_paid(save: Save) -> dict:
 
 
 def _estate_buy(save: Save, names: Names, estate: dict) -> list:
-    """Buildings to buy: every listing plus every building the player rents in.
-
-    A listing at its asking price; a building rented in but not listed at the
-    game's offer rule, 1.01 x market value. Income is at the best price, full,
-    times the save's rent multiplier; `saves` is the rent a purchase ends.
-    """
     root = save.root
     table = load_buildings(save)
     k, per_year = estate["mult"]["value"], estate["perYear"]
@@ -2813,7 +2010,7 @@ def _estate_buy(save: Save, names: Names, estate: dict) -> list:
         row = table.get(addr)
         price_sqm = _estate_market(row) if row else None
         if not price_sqm or not row.get("q"):
-            continue  # special buildings, and any the table cannot price
+            continue
         sqm = row["q"]
         villa = _is_villa(row)
         price = listed[addr] if addr in listed else sqm * price_sqm * UNLISTED_OFFER
@@ -2832,16 +2029,12 @@ def _estate_buy(save: Save, names: Names, estate: dict) -> list:
 
 
 def _tax_eve(tax: dict | None) -> bool:
-    """The last day before tax day, with a shopping list worth a trip: it saves
-    at least 1% of cash or TAX_EVE_FLOOR. The tax-eve finding and Buy a
-    building's sidebar count both ask this."""
     if not tax or tax["left"] != 1 or tax["spend"] <= 0:
         return False
     return tax["saves"] >= min(TAX_EVE_SHARE * max(tax["cash"], 0), TAX_EVE_FLOOR)
 
 
 def _estate_counts(estate: dict) -> dict:
-    """The small numbers the sidebar reads on every board (core)."""
     rows = [r for r in estate["rows"] if r["flag"]]
     return {
         "owned": len(estate["rows"]),
@@ -2852,10 +2045,6 @@ def _estate_counts(estate: dict) -> dict:
 
 
 def _estate_notes(estate: dict | None) -> list:
-    """Real estate's two findings: the buildings priced off their best rent, as
-    one grouped line (an opportunity), and on the last day before tax day the
-    buildings to buy (a warning: it is gone tomorrow). Neither has a business
-    of its own; the board draws their place as Real estate."""
     if not estate:
         return []
     out = []
@@ -2873,9 +2062,6 @@ def _estate_notes(estate: dict | None) -> list:
         out.append(_finding(
             "info", msg("f.site.estate", "Real estate"), "rentprice", text,
             worth=gain,
-            # The Overview's picture (rent now against at the best prices) and
-            # its Details (the three largest changes): the section that holds
-            # the rows is not loaded there.
             ev={"now": money(sum(r["now"] for r in rows)), "full": money(sum(r["full"] for r in rows)),
                 "n": len(flagged),
                 "top": [{"key": r["key"], "address": r["address"], "hood": r["hood"],
@@ -2892,7 +2078,6 @@ def _estate_notes(estate: dict | None) -> list:
                              "other": "Tax day tomorrow: buy {n} buildings for {spend:$}, tax −{saves:$}. "
                                       "Cash {cash:$}, {after:$} left after"},
                 n=n, spend=tax["spend"], saves=tax["saves"], cash=tax["cash"], after=tax["after"]),
-            # Time-boxed: it is never counted away under the materiality gate.
             always=True,
             ev={"bound": tax["bound"], "day": tax["taxDay"]},
         ))
@@ -2900,8 +2085,6 @@ def _estate_notes(estate: dict | None) -> list:
 
 
 def _real_estate(save: Save, names: Names, estate: dict, mod_rules: ModRules | None = None) -> dict:
-    """Real estate's two views: the buildings owned and the buildings to buy,
-    with the multiplier rent is paid at and the Before tax day plan."""
     buy = estate.get("buy")
     if buy is None:
         buy = estate["buy"] = _estate_buy(save, names, estate)
@@ -2915,37 +2098,14 @@ def _real_estate(save: Save, names: Names, estate: dict, mod_rules: ModRules | N
     }
 
 
-# ------------------------------------------------------------------ rivalry
-# The Rivals leaderboard as the game ranks it (docs/dashboard-reference.md,
-# "The Rivals leaderboard"), read against build
-# 3682's IL: RivalLeaderboard.Load() makes one row per rival in rivalStates plus
-# the player, sorts them by weekly income, highest first, and numbers them by
-# position. Defeated rivals keep their place in the order (they show no rank of
-# their own), so they count here too.
-#
-# A rival's weekly income (RivalData.WeeklyIncome) is the last seven entries of
-# dailyIncomes summed over every business it owns in a building type tagged
-# canbeownedbyrival -- retail, office, cinema and theater in the
-# defaultlocalgroup_assets_buildingtypes bundle at build 3682 -- and 0 when any
-# retail or office one among them has no dailyIncomes list at all.
 RIVAL_BUILDING_TYPES = frozenset({"retail", "office", "cinema", "theater"})
 RIVAL_NULL_TYPES = frozenset({"retail", "office"})
-RIVAL_WINDOW = 7  # days in a weekly income, the player's and a rival's alike
-# Closer than this is a tie. List.Sort is not stable, so a tie can put either
-# side first, and the game sums in single precision: a dollar either way is
-# the same place on the board's terms.
+RIVAL_WINDOW = 7
 RIVALRY_TIE = 1.0
-# Days of the record the page draws as a strip, enough to see a run of fifteen.
 RIVALRY_STRIP = 15
 
 
 def _rival_building_type(reg: dict, table: dict) -> str | None:
-    """The building type of a registration, as the building table names it.
-
-    A registration the table does not place falls back on its business type:
-    an office type is an office, a cinema or theater its own venue type,
-    any other trading type retail.
-    """
     row = table.get(_address_of(reg))
     if row:
         return row.get("t")
@@ -2958,13 +2118,10 @@ def _rival_building_type(reg: dict, table: dict) -> str | None:
 
 
 def _rival_weekly_incomes(save: Save) -> dict:
-    """{rival id: weekly income} for every company in rivalStates, as the game
-    reckons it today (RivalData.WeeklyIncome)."""
     table = load_buildings(save)
     owned = collections.defaultdict(list)
     for reg in save.items(save.root.get("BuildingRegistrations")):
         rival = reg.get("businessOwnerRivalId")
-        # RefreshRivals() drops the owner of a building the player rents.
         if not rival or reg.get("RentedByPlayer"):
             continue
         kind = _rival_building_type(reg, table)
@@ -2986,29 +2143,10 @@ def _rival_weekly_incomes(save: Save) -> dict:
 
 
 def _player_weekly_income(profits: dict, day: int) -> float:
-    """The player's weekly income on the leaderboard on `day`: totalProfit
-    summed over the seven days before it, a day with no statement counting as
-    nothing (FinancialSummaryHelper.GetLastFinancialSummaries). Recomputed from
-    the statements rather than read from playerWeeklyIncomeHistory, which the
-    game writes before mods that settle the day on onNewDay have booked it."""
     return float(sum(profits.get(day - back, 0) for back in range(1, RIVAL_WINDOW + 1)))
 
 
 def _trusted_rival_history(save: Save, state: dict) -> tuple[dict, bool]:
-    """({day: weekly income} the game's RunDaily wrote, whether the list was
-    ever filled in) for one rival.
-
-    RunDaily appends one entry a day, so its entries run in day order. Opening
-    a rival in the game's Rivals app with fewer than seven entries fills the
-    missing days of the week with random figures within 20% of today's and
-    sorts the whole list newest first. Such a newest-first run is the mark of a
-    fill: its first entry (the day it was opened) is real, the rest of it may
-    be invented, and whatever RunDaily appended after it is real again.
-    RunDaily prunes by day (everything older than six days back), never by
-    position, so the newest-first run loses its oldest days first and its
-    first entry, the day of the fill, stays real for as long as it is kept.
-    RunDaily writes every rival in rivalStates, defeated ones included.
-    """
     entries = []
     for entry in save.items(state.get("weeklyIncomeHistory")):
         day, value = entry.get("m_Item1"), entry.get("m_Item2")
@@ -3022,9 +2160,6 @@ def _trusted_rival_history(save: Save, state: dict) -> tuple[dict, bool]:
 
 
 def _rival_standing(you: float, rivals: dict, numbers: dict) -> dict:
-    """The player's place among `rivals` ({rival id: weekly income}): rank,
-    rivals level with the player, and the best rival with the gap to it
-    (positive when the player leads)."""
     above = sum(1 for v in rivals.values() if v - you >= RIVALRY_TIE)
     tied = sum(1 for v in rivals.values() if abs(v - you) < RIVALRY_TIE)
     best = min(rivals, key=lambda r: (-rivals[r], numbers.get(r, 0), r)) if rivals else None
@@ -3041,17 +2176,9 @@ def _rival_standing(you: float, rivals: dict, numbers: dict) -> dict:
 
 
 def _rivalry_backfill(save: Save, profits: dict, day: int, numbers: dict) -> dict:
-    """{day: standing} for the days of the past week the save can still tell.
-
-    Each rival's own record keeps a week of weekly incomes; the player's are
-    recomputed from the statements. A day is left out when a rival's figure
-    for it may be one the Rivals app invented, or when a rival has no figure
-    for it and its record does not show it arrived later.
-    """
     rivals_seen = [(state["rivalId"], _trusted_rival_history(save, state))
                    for state in save.items(save.root.get("rivalStates")) if state.get("rivalId")]
     out = {}
-    # Day 1 has no RunDaily behind it, and no statement before it.
     for past in range(max(2, day - RIVAL_WINDOW + 1), day):
         rivals, known = {}, True
         for rival, (trusted, filled) in rivals_seen:
@@ -3060,25 +2187,17 @@ def _rivalry_backfill(save: Save, profits: dict, day: int, numbers: dict) -> dic
             elif filled or (trusted and min(trusted) < past):
                 known = False
                 break
-            # Otherwise the rival's record starts after this day, or it has
-            # none yet: it was not in the city then.
-        # A day no rival has a figure for is a save with no record at all, not
-        # a city without rivals.
         if known and rivals:
             out[past] = _rival_standing(_player_weekly_income(profits, past), rivals, numbers)
     return out
 
 
 def _rivalry_record(standing: dict, source: str) -> dict:
-    """What the history keeps of one day's standing."""
     return {"rank": standing["rank"], "tied": standing["tied"], "first": standing["first"],
             "gap": standing["gap"], "src": source}
 
 
 def _rivalry(save: Save, summaries: list, history, character: str, day: int) -> dict | None:
-    """The player on the Rivals leaderboard today, the days in a row at the top
-    and the recent record, kept in the history so the run can outlast the
-    week the save remembers (History.rivalry())."""
     weekly = _rival_weekly_incomes(save)
     if not weekly:
         return None
@@ -3088,8 +2207,6 @@ def _rivalry(save: Save, summaries: list, history, character: str, day: int) -> 
     earlier = {d: _rivalry_record(s, "save")
                for d, s in _rivalry_backfill(save, profits, day, numbers).items()}
     record = {r["day"]: r for r in history.rivalry(character, day, _rivalry_record(today, "live"), earlier)}
-    # Days in first place running back from today; the run is "at least" this
-    # long when it reaches a day nothing on record can tell.
     streak, at_least = 0, False
     while True:
         rec = record.get(day - streak)
@@ -3113,7 +2230,6 @@ def _rivalry(save: Save, summaries: list, history, character: str, day: int) -> 
 
 
 def _rival_intel_layout(reg: dict, building: dict, rules: dict) -> dict | None:
-    """The exact layout EstimatedWeeklyIncomeHelper reads, not placed furniture."""
     size, version = building.get("z"), building.get("v")
     if not size or version is None or not reg.get("Layout"):
         return None
@@ -3124,12 +2240,6 @@ def _rival_intel_layout(reg: dict, building: dict, rules: dict) -> dict | None:
 
 def _rival_intel_costs(save: Save, reg: dict, building: dict, layout: dict,
                        rules: dict) -> tuple | None:
-    """Exact daily market rent and weekly wages, or unknown (never estimates).
-
-    CalculateWeeklyWages averages wages by primary skill, then pays that
-    average for every matching workstation skill for all opening hours.
-    Empty aiEmployees causes the game to generate random people: withhold it.
-    """
     rent_rule = rules.get("buildings", {}).get(building.get("t"), {})
     sqm = rules.get("sizes", {}).get("ba:buildingsize_" + str(building.get("z") or "").lower())
     per_sqm = _market_rent(building)
@@ -3172,7 +2282,6 @@ def _rival_intel_costs(save: Save, reg: dict, building: dict, layout: dict,
 
 def _rival_intel_available(save: Save, reg: dict, item: str, hood: str,
                           day: int, rules: dict) -> float | None:
-    """DaysFromLastWeekThatTheItemWasNotSoldDueToMarketEvents, build 3682."""
     special = {s.get("rivalId") for s in save.items(save.root.get("specialRivalStates")) if s.get("rivalId")}
     if reg.get("buildingOwnerRivalId") in special or reg.get("buildingOwnerRivalId") in SPECIAL_RIVAL_NAMES:
         return 1.0
@@ -3204,7 +2313,6 @@ def _rival_intel_available(save: Save, reg: dict, item: str, hood: str,
 
 
 def _rival_intel_shares(products: list) -> list:
-    """Normalise the private revenue/margin weights and remove those weights."""
     revenue = sum(p["_revenue"] for p in products)
     margin = sum(p["_margin"] for p in products)
     products.sort(key=lambda p: (-p["_revenue"], p["item"]))
@@ -3218,7 +2326,6 @@ def _rival_intel_shares(products: list) -> list:
 
 def _rival_intel_site(save: Save, reg: dict, building: dict, day: int,
                      defended: set, demand: dict, indices: dict, calendar: dict | None = None) -> dict:
-    """One rival shop's exact per-customer split, scaled by its saved net income."""
     incomes = save.items(reg.get("dailyIncomes"))
     daily = float(incomes[-1] or 0) if incomes else 0.0
     hood = hood_key(building) or ""
@@ -3237,8 +2344,6 @@ def _rival_intel_site(save: Save, reg: dict, building: dict, day: int,
     variables = save.deref(save.root.get("gameVariables")) or {}
     multiplier = variables.get("marketPriceMultiplier", 1)
     physical = rules.get("buildings", {}).get(building.get("t"), {}).get("physical")
-    # GetProductBenefit() reads the first price listed for an item, and
-    # CalculateProductsIncome() counts the item once for every time it is listed.
     listed, first = collections.Counter(), {}
     for price in save.items(reg.get("retailPrices")):
         item = price.get("itemName")
@@ -3248,14 +2353,13 @@ def _rival_intel_site(save: Save, reg: dict, building: dict, day: int,
     for item, price in first.items():
         product = all_rules.get("products", {}).get(item)
         if not product:
-            return site  # an unknown item may be a service; never silently omit its income
+            return site
         if not (product.get("s") or item in layout.get("p", [])):
             continue
         available = 1.0 if product.get("s") else _rival_intel_available(save, reg, item, hood, day, rules)
         if available is None or (product.get("d") and physical is None):
-            return site  # unknown eligibility cannot become a zero-weight product
+            return site
         quantity = maximum if maximum <= 1 else (1 + maximum) / 2 if item in primary else 1
-        # Alcware Seasons rescales the sales ratio day by day (ba_mods.sales_ratio()).
         ratio = product.get("r", 0)
         if calendar and ba_mods:
             ratio = ba_mods.sales_ratio(ratio, item, calendar, day)
@@ -3269,8 +2373,6 @@ def _rival_intel_site(save: Save, reg: dict, building: dict, day: int,
                      "_revenue": retail * factor, "_margin": (retail - wholesale) * factor})
     costs = _rival_intel_costs(save, reg, building, layout, rules)
     benefit = sum(p["_margin"] for p in rows)
-    # A shop priced under wholesale has a negative benefit; its customer
-    # count is still recoverable, only a zero one is not.
     if costs is not None and incomes and benefit:
         rent, wages = costs
         customers = (daily * 7 + rent * 7 + wages) / benefit
@@ -3289,7 +2391,6 @@ def _rival_intel_median(values: list) -> float:
 
 
 def _rival_intel(save: Save) -> dict:
-    """Product income and recent business changes; no history or core mutation."""
     day = int(save.root.get("Day") or 0)
     numbers = _rival_numbers(save)
     names = _rival_names(save, numbers)
@@ -3300,7 +2401,7 @@ def _rival_intel(save: Save) -> dict:
     defenses = collections.defaultdict(set)
     for state in save.items(save.root.get("specialRivalStates")):
         for defense in save.items(state.get("defenseStates")):
-            if defense.get("defensiveMechanic") == 3:  # DefensiveMechanic.PriceReduction
+            if defense.get("defensiveMechanic") == 3:
                 defenses[state.get("rivalId")].update(save.items(defense.get("affectedItems")))
     demand, indices = {}, {}
     for entry in save.items(save.root.get("productMarketEntries")):
@@ -3327,8 +2428,6 @@ def _rival_intel(save: Save) -> dict:
                  and reg.get("businessTypeName") != EMPTY_TYPE
                  and _rival_building_type(reg, table) in RIVAL_BUILDING_TYPES]
         sites.sort(key=lambda site: (-site["daily"], site["address"], site["name"]))
-        # Your price rides on every shop's rows too: a rival's own total can be
-        # withheld below while its shops' tables still show.
         for site in sites:
             for product in site["products"]:
                 product["yourPrice"] = _rival_intel_median(own[product["item"]]) if product["item"] in own else None
@@ -3336,8 +2435,6 @@ def _rival_intel(save: Save) -> dict:
         for site in sites:
             for product in site["products"]:
                 groups[product["item"]].append(product)
-        # A per-customer share from two shops cannot be added: they may serve
-        # different numbers of customers. Withhold that total if a scale is unknown.
         known = all(site["products"] and all(p["revenue"] is not None for p in site["products"])
                     for site in sites)
         products = []
@@ -3358,8 +2455,6 @@ def _rival_intel(save: Save) -> dict:
                        "buildings": sum(reg.get("buildingOwnerRivalId") == rival for reg in regs),
                        "top": products[0]["item"] if products else None,
                        "products": products, "sites": sites})
-    # Names on historical events are authoritative. Associate only an unambiguous
-    # current company name; an address since taken over cannot identify its old owner.
     by_name = collections.defaultdict(list)
     for number, name in names.items():
         by_name[name].append(number)
@@ -3368,7 +2463,6 @@ def _rival_intel(save: Save) -> dict:
         if event.get("type") not in (0, 1):
             continue
         address = save.address(event.get("address"))
-        # Older builds stored the street as a number, which names no street today.
         if address and not isinstance(address[0], str):
             address = None
         name = event.get("rivalName") or None
@@ -3384,12 +2478,6 @@ def _rival_intel(save: Save) -> dict:
     return {"day": day, "rivals": rivals, "events": events[:60]}
 
 
-# ---------------------------------------------------------------- extraction
-# The payload's top-level keys, in the order the page has always been sent
-# them. Each is the core's (computed on every build) or one section's
-# (SECTIONS, computed when a page asks for it); materialize_all() puts every
-# one back in this order, so the CLI's page and the watch server's data.json
-# are what one build with every section computed gives.
 PAYLOAD_KEYS = (
     "meta", "mods", "kpi", "daily", "businesses", "ownedBuildings", "homes", "products", "staff",
     "loans", "supply", "rhythm", "market", "premises", "chains", "payback", "openStore",
@@ -3398,14 +2486,10 @@ PAYLOAD_KEYS = (
     "skillNames", "marketingAgencies", "cashFlow", "ledgerDays", "alerts", "minor",
     "alertsDemand", "goals", "rivalry", "rivalIntel", "realEstateCounts", "realEstate", "sitesGone", "wholesale", "streetFood",
 )
-# Keys only some saves carry: `mods` is there only for a save a mod adapter
-# reads (ba_mods.detect()), so a vanilla save's payload is what it was.
 OPTIONAL_KEYS = frozenset({"mods"})
 
 
 
-# Three planning stages only: locale, effective tables and the predecessor world
-# are inputs too. Bump this when placement semantics or capsule shape changes.
 PLANNING_CACHE_VERSION = 4
 _PLANNING_CACHE_RULES = (
     "ALL_DAY_OPEN", "ASSIGN_SKILLS", "AT_CAP", "CAPPED_INITIAL_BUILD",
@@ -3420,7 +2504,6 @@ _PLANNING_CACHE_RULES = (
 
 
 def _planning_typed(value):
-    """Canonical values, retaining key types, list order and Msg parameters."""
     if isinstance(value, Msg):
         return ["msg", str(value), _planning_typed(value.key), _planning_typed(value.p)]
     if value is None:
@@ -3455,12 +2538,6 @@ def _planning_bytes(value):
 
 
 def _planning_size(value):
-    """Conservative deep Python object bytes, without serializing the capsule.
-
-    Count shared objects once within a capsule, and include Msg metadata. Strings
-    shared by separate capsules are counted again, favoring a conservative bound.
-    Object IDs are only local traversal markers, never dependency keys or storage.
-    """
     total = 0
     seen = set()
     stack = [value]
@@ -3484,8 +2561,6 @@ def _planning_size(value):
 
 
 class PlanningCache:
-    """Bounded private capsules; never hold a Save, Build or caller-owned rows."""
-
     def __init__(self, max_entries=6, max_bytes=16 * 1024 * 1024, min_compute_seconds=0.25):
         self.max_entries = max(0, max_entries)
         self.max_bytes = max(0, max_bytes)
@@ -3504,7 +2579,6 @@ class PlanningCache:
         return any(len(key) == 3 and key[:2] == (stage, namespace) for key in self.entries)
 
     def put(self, key, capsule, *, owned=False):
-        """Publish a capsule; owned=True transfers an already-private stage copy."""
         try:
             if not self.max_entries or not self.max_bytes:
                 return
@@ -3522,8 +2596,6 @@ class PlanningCache:
                 remaining = self.bytes - old_size
                 del self.entries[old_key]
                 self.bytes = remaining
-            # Prepare allocating arithmetic before publishing. Each preceding
-            # eviction also prepares its count before removing the entry.
             resulting_bytes = self.bytes + size
             self.entries[key] = (stored, size)
             self.bytes = resulting_bytes
@@ -3533,12 +2605,6 @@ class PlanningCache:
 
 
 def _planning_raw_inputs(save):
-    """Transitive raw reads of the three producers and their schedule helpers.
-
-    Keep whole registrations/employees conservatively, including their reachable
-    referenced records. Unreachable recruitment/financial records are excluded.
-    Day remains an input to open-day averaging; cash and clock do not.
-    """
     roots = {k: save.root.get(k) for k in
              ("BuildingRegistrations", "EmployeeInstances", "Day", "buildNumberAtStart")}
     refs = {}
@@ -3560,9 +2626,6 @@ def _planning_raw_inputs(save):
 
 
 def _planning_rule(value):
-    # A few placer rules include module-level lambdas alongside numeric knobs.
-    # Fingerprint their code/constants as well; ordinary algorithms still require
-    # the explicit cache version bump. No function object enters a capsule.
     if callable(value):
         code = value.__code__
         return {"ruleCode": code.co_code.hex(), "constants": code.co_consts,
@@ -3582,7 +2645,6 @@ def _planning_namespace(build):
 
 
 def _planning_invariant(build):
-    """Accepted Build inputs are fixed; fingerprint their common parts once."""
     if build._planning_invariant is None:
         shared = build.shared
         pieces = (
@@ -3623,13 +2685,6 @@ def _planning_failed(value):
 
 
 def _cached_planning(build, stage, world, produce):
-    """Cache before _take_hires; each restore binds private hires to NEW rows.
-
-    An unadmitted stage runs its normal scratch world first, without copying or
-    hashing. Only measured expensive work pays for first insertion. Its original
-    input still lives in the immutable predecessor, before the producer's wrapper
-    commits this stage. Planners read people and mutate only scratch bench/weeks.
-    """
     cache = build.planning_cache
     if cache is None or not cache.max_entries or not cache.max_bytes:
         return produce(world), world
@@ -3670,19 +2725,6 @@ def _cached_planning(build, stage, world, produce):
 
 
 class Build:
-    """One save's build: the core payload, and what its sections are computed from.
-
-    `core` is the part of the payload every build computes: the warnings and
-    everything they read (docs/architecture.md, "Sections"), wired
-    (_wire_msgs()) and ready to send. `shared` holds the intermediates a
-    section reads, `private` the parts that never reach the payload (a
-    factory line's machines, `posts`; every plan row's `_hire` part, `hires`,
-    by the row's identity; the market's `catalogue`), and `sections` each
-    section computed so far, by name. A section is computed at most once per
-    build, over the objects the core built, so nothing parses the save twice.
-    `generation` is the worker's number for the build (browser_build()).
-    """
-
     def __init__(self, save: Save, names: Names, generation=None, planning_cache=None):
         self.save = save
         self.names = names
@@ -3694,21 +2736,14 @@ class Build:
         self.shared: dict = {}
         self.private: dict = {}
         self.sections: dict = {}
-        # What the mods change about this save's rules, asked once per build.
         self.mod_rules = ModRules(save)
 
 
 def extract(save: Save, names: Names, history_path: str | None = None, *, planning_cache=None) -> dict:
-    """The whole payload: the core and every section (materialize_all())."""
     return materialize_all(build_core(save, names, history_path, planning_cache=planning_cache))
 
 
 def materialize_all(build: Build) -> dict:
-    """Every section of `build` computed, and the payload in PAYLOAD_KEYS order.
-
-    The one path the CLI's dashboard.html, the watch server and extract() take,
-    over the same registry the browser reads a section at a time.
-    """
     for name in SECTIONS:
         section(build, name)
     values = dict(build.core)
@@ -3718,11 +2753,6 @@ def materialize_all(build: Build) -> dict:
 
 
 def section(build: Build, name: str) -> dict:
-    """Section `name` of `build` as {key: value}, its needs computed before it.
-
-    Computed once per build and kept. A section never writes the history,
-    which the core alone records.
-    """
     if name not in build.sections:
         spec = SECTIONS[name]
         for need in spec["needs"]:
@@ -3745,12 +2775,6 @@ def section(build: Build, name: str) -> dict:
 
 
 def _take_posts(factories: dict) -> dict:
-    """Each factory line's `_posts` (its machines' item ids), taken off the line.
-
-    Keyed as _factory_staffing() reads them: ("line" or "unnamed", the site's
-    `s`, the line's place in its list), so two lines making one item keep theirs;
-    ("off", `s`) holds the site's switched-off machines as {id, item, slot}.
-    """
     posts = {}
     for site in factories.get("sites", []):
         for i, line in enumerate(site["lines"]):
@@ -3762,13 +2786,6 @@ def _take_posts(factories: dict) -> dict:
 
 
 def _take_hires(rows) -> dict:
-    """Each plan row's private `_hire` part, taken off it: {id(part): hire}.
-
-    A shop's row carries one on itself, on its `fullCover` and on its
-    `openCover`; an office has its row and optional `openCover`, and a
-    factory's is on the row. _hiring() reads them by the row, which the build
-    keeps alive.
-    """
     out = {}
     for row in rows:
         for part in (row, (row or {}).get("fullCover"), (row or {}).get("openCover")):
@@ -3778,7 +2795,6 @@ def _take_hires(rows) -> dict:
 
 
 def _planning_world(build: Build, previous: str | None = None) -> dict:
-    """Return the planning world with a copied bench and weeks, sharing read-only people."""
     with _collector_paused():
         if previous is None:
             if "world" not in build.shared:
@@ -3791,7 +2807,6 @@ def _planning_world(build: Build, previous: str | None = None) -> dict:
 
 
 def _staffing_section(build: Build) -> dict:
-    """Section staffing: shop plans over the initial planning world."""
     shared = build.shared
     world = _planning_world(build)
     with _collector_paused():
@@ -3804,7 +2819,6 @@ def _staffing_section(build: Build) -> dict:
 
 
 def _office_staffing_section(build: Build) -> dict:
-    """Section officeStaffing: office plans over the bench and weeks the shops left."""
     shared = build.shared
     world = _planning_world(build, "staffing")
     with _collector_paused():
@@ -3817,7 +2831,6 @@ def _office_staffing_section(build: Build) -> dict:
 
 
 def _factory_staffing_section(build: Build) -> dict:
-    """Section factoryStaffing: factory lines over the bench and weeks the offices left."""
     shared = build.shared
     world = _planning_world(build, "officeStaffing")
     with _collector_paused():
@@ -3831,7 +2844,6 @@ def _factory_staffing_section(build: Build) -> dict:
 
 
 def _hiring_section(build: Build) -> dict:
-    """Section hiring: the Staff page's key and the headhunters' candidates, from every plan."""
     with _collector_paused():
         hiring = _hiring(build.save, build.shared["businesses"],
                          build.sections["staffing"]["staffing"],
@@ -3842,7 +2854,6 @@ def _hiring_section(build: Build) -> dict:
 
 
 def _products_section(build: Build) -> dict:
-    """Section products: company product totals and their weekly rhythm."""
     products = _products(build.private["product_businesses"])
     rhythm = _product_rhythm(build.save, build.shared["buildings"])
     for entry in products:
@@ -3854,25 +2865,21 @@ def _products_section(build: Build) -> dict:
 
 
 def _wholesale_section(build: Build) -> dict:
-    """Section wholesale: purchases now and recurring amounts for existing shops."""
     return {"wholesale": _wholesale_shopping(build.save, build.names, build.shared["businesses"])}
 
 
 def _premises_section(build: Build) -> dict:
-    """Section premises: buildings for the location finder."""
     return {"premises": _premises(build.save, build.names, build.shared["market"], build.shared["estate"], build.mod_rules)}
 
 
 def _real_estate_section(build: Build) -> dict:
-    """Section realEstate: owned buildings, buildings to buy and Before tax day."""
     estate = build.shared["estate"]
-    if estate is None:  # the core's attempt failed: try again here, where a failure shows
+    if estate is None:
         estate = build.shared["estate"] = _estate_owned(build.save, build.names, build.mod_rules.detect())
     return {"realEstate": _real_estate(build.save, build.names, estate, build.mod_rules)}
 
 
 def _open_store_section(build: Build) -> dict:
-    """Section openStore: store planning facts, including the available premises."""
     s = build.shared
     return {"openStore": _open_store(build.save, build.names, s["buildings"], s["businesses"],
                                     build.sections["premises"]["premises"], s["all_grids"],
@@ -3880,19 +2887,11 @@ def _open_store_section(build: Build) -> dict:
 
 
 def _open_factory_section(build: Build) -> dict:
-    """Section openFactory: factory costs and opening requirements."""
     s = build.shared
     return {"openFactory": _open_factory(build.save, build.names, s["buildings"],
                                         s["businesses"], s["recipes"], s["staff"], build.mod_rules)}
 
 
-# The section registry: each section's payload keys, the sections it needs
-# first and its producer. The page draws its own words while a section is
-# worked out (odWords() in the board script); section() only restarts the
-# page's inactivity clock, with the section's name. Planning keeps its order:
-# planning world -> shops -> offices -> factory lines -> hiring.
-# Each stage plans over a copy of the bench and weeks the stage before left,
-# kept per stage in build.shared["planning"]. Nothing a warning reads is here.
 SECTIONS = {
     "streetFood": {"keys": ("streetFood",), "needs": (),
                    "produce": lambda b: {"streetFood": ba_street_food.planner(b.save, b.names, load_buildings(b.save), _open_hours)}},
@@ -3924,33 +2923,20 @@ SECTIONS = {
 
 
 def section_metadata() -> dict:
-    """Public section keys/dependencies for both HTML front doors.
-
-    Producers stay Python-only. Preserve registry and dependency order; the
-    browser uses it for planning and readiness checks.
-    """
     return {name: {"keys": list(spec["keys"]), "needs": list(spec["needs"])}
             for name, spec in SECTIONS.items()}
 
 
-# The browser worker's progress callback (set_progress()): say(stage, detail).
-# None outside the browser. A JavaScript timer cannot fire while Python runs,
-# so the page's inactivity clock (LOAD_TIMEOUT_MS in web/app.js) hears from a
-# long build or section only through this.
 _PROGRESS = {"say": None, "at": 0.0}
 PROGRESS_EVERY_S = 2.0
 
 
 def set_progress(say) -> None:
-    """Hand Python the worker's say(stage, detail); None takes it away."""
     _PROGRESS["say"] = say
     _PROGRESS["at"] = 0.0
 
 
 def _progress(detail: str = "", force: bool = False) -> None:
-    """Tell the page the build is still working: every PROGRESS_EVERY_S at most,
-    or now with `force`. Cheap enough for the placer's inner loop when nobody
-    listens."""
     say = _PROGRESS["say"]
     if say is None:
         return
@@ -3963,19 +2949,6 @@ def _progress(detail: str = "", force: bool = False) -> None:
 
 def build_core(save: Save, names: Names, history_path: str | None = None,
                generation=None, *, planning_cache=None) -> Build:
-    """The core of one build: every key the warnings need, the history recorded.
-
-    The rest of the payload is SECTIONS, computed from what this keeps on the
-    Build. History-recording producers, the warnings and everything they read
-    stay eager. ownedBuildings and homes stay here because the map's layers and
-    home site panel read them; staff stays because Today's fixed-cost tile reads
-    the payroll. All three cost nothing. sitesGone stays beside businesses
-    because the Portfolio's footer sums both. plan stays core because Today reads its
-    recipes and item names (factoryView, sbDeps, the supply strip and finding
-    pills), and every page reads itemName; it costs about 4 ms and 65 KB on the
-    largest measured save. Page-only producers have no history
-    side effects and leave the core whole.
-    """
     build = Build(save, names, generation, planning_cache)
     root = save.root
     day = root["Day"]
@@ -3990,8 +2963,6 @@ def build_core(save: Save, names: Names, history_path: str | None = None,
     stations = _service_stations(names)
     recipes = _recipes(names)
     staff_by_addr, staff = _staff(save, names)
-    # Every skill a person holds, the top one first: a station is held by
-    # anyone with its skill, not only by those whose best skill it is.
     crew_skill = {p["id"]: [p["skill"], *(s for s in p.get("skills", ()) if s != p["skill"])]
                   for p in staff}
     residential = _residential_addresses(save, summaries, buildings)
@@ -4006,8 +2977,6 @@ def build_core(save: Save, names: Names, history_path: str | None = None,
             continue
         row = _business(save, names, b, addr, latest, stmt_history, staff_by_addr, day, agencies,
                         build.mod_rules)
-        # The game's own switch that shuts a site's doors, which the
-        # not-trading finding names as a reason of its own.
         row["closed"] = bool(b.get("temporarilyClosed"))
         if build.mod_rules.report("rlo") is not None:
             accounting = build.mod_rules.outside(addr)
@@ -4028,9 +2997,6 @@ def build_core(save: Save, names: Names, history_path: str | None = None,
 
     daily = _daily_series(save, summaries)
     loans = _loans(save, names)
-    # The unrounded totals (_sold, _takings) are the products section's
-    # alone: a private copy keeps them for it, and they come off the lines
-    # before businesses ships.
     build.private["product_businesses"] = [{"lines": [dict(line) for line in b["lines"]]}
                                             for b in businesses]
     for b in businesses:
@@ -4041,9 +3007,6 @@ def build_core(save: Save, names: Names, history_path: str | None = None,
     character = root.get("characterId") or "default"
     rhythm = _chain_rhythm(save, buildings, daily, day)
     supply = _supply(save, names, businesses, day, rhythm, recipes, history, character)
-    # Supply > Plans & contracts: the plans and contracts as the game holds
-    # them. Core because Supply's nav badge counts their flags on every
-    # board, and it is a few small lists.
     supply["roles"] = _supply_roles(save, names, businesses, supply.get("factories"))
     _order_says(businesses, supply)
     market = _market(save, names, businesses, day, history, character)
@@ -4057,23 +3020,15 @@ def build_core(save: Save, names: Names, history_path: str | None = None,
     rent_total = sum(b["rent"] for b in businesses)
     wage_total = sum(b["wages"] for b in businesses)
 
-    # A rolling seven-day profit line, so the purchase calendar's sawtooth does
-    # not read as trading moving up and down.
     for i, row in enumerate(daily):
         window = [d["profit"] for d in daily[max(0, i - 6) : i + 1]]
         row["profit7"] = money(sum(window) / len(window))
 
     trends = _site_trends(businesses, day)
     chains = _chains(save, businesses, trends)
-    # Before history.write(): it remembers bills and break-even days.
     payback = _payback(save, names, buildings, businesses, chains, stmt_history, history, character)
     hype = _hype_exposure(businesses, market)
 
-    # Every trading site, measured or not. The page's hour grid takes only the
-    # sites with reports behind them, as it always has -- an empty grid says
-    # nothing -- while the roster builder plans an unmeasured site too, because
-    # its cleaning and security cover and its hiring lines do not wait on a
-    # measurement.
     all_grids = _hourly(
         save, buildings, businesses, stations, _office_posts(names), crew_skill, names
     )
@@ -4082,7 +3037,6 @@ def build_core(save: Save, names: Names, history_path: str | None = None,
              for grid in all_grids if grid["reported"]]
     service_wage = _service_wages(staff, {b["key"]: b["status"] for b in businesses})
     hour_findings = _hour_findings([g for g in all_grids if g["reported"]], businesses, service_wage)
-    # The market's catalogue is the plan's alone; it never ships.
     build.private["catalogue"] = market.pop("catalogue")
     plan = _plan(
         save,
@@ -4103,22 +3057,13 @@ def build_core(save: Save, names: Names, history_path: str | None = None,
     if root.get("NetWorth") is not None:
         entry["netWorth"] = money(root["NetWorth"])
     ledger = history.ledger(character, day, entry)
-    # Before history.write(): the run in first place outlasts the save's week.
     rivalry = _rivalry(save, summaries, history, character, day)
     history.write()
     gate = max(profit_avg7 * MATERIAL_SHARE, MATERIAL_FLOOR)
     factories = supply.get("factories", {})
     build.private["posts"] = _take_posts(factories)
     build.private["hires"] = {}
-    # The mod adapters in use and their inputs (ba_mods.py); none on a vanilla save.
     mods = build.mod_rules.detect()
-    # Real estate's owned buildings: core, for the sidebar's count and the
-    # rent finding; the buy list and the tax plan wait for the page, but on
-    # the last day before tax day the count needs the plan too.
-    # Never a reason for the board not to load: on a failure the sidebar counts
-    # nothing, and the section works it out again, so the page says what broke.
-    # The owned rows and the tax plan fail apart: a broken plan leaves the
-    # rows (and the rent multiplier the finder prices at) in place.
     try:
         estate = _estate_owned(save, names, mods)
     except Exception:
@@ -4137,18 +3082,11 @@ def build_core(save: Save, names: Names, history_path: str | None = None,
                         recipes=recipes, planning={}, estate=estate,
                         base_promotion=(save.deref(root.get("gameVariables")) or {}).get(
                             "baseCustomerPromotionMultiplier", HOUSE_RULE_NORMAL["baseCustomerPromotionMultiplier"]))
-    # The second result is the same findings with factory lines sized on
-    # demand, for the board's Demand switch: the supply findings again over the
-    # facts already built, not a second supply model, and every other finding
-    # shared.
     alerts, alerts_demand = _alerts(
         businesses, supply, chains, trends, hype, hour_findings, grids, day, gate, ("cap", "dem"),
         agencies=agencies, estate=estate,
     )
 
-    # Every sentence written with msg() carries its key and params to the page
-    # in the row's "i18n" field, in one pass at the end; a section's when it
-    # is computed (section()).
     core = _wire_msgs({
         "meta": {
             "character": character,
@@ -4159,8 +3097,6 @@ def build_core(save: Save, names: Names, history_path: str | None = None,
             "cityDate": _city_date(save, day),
             "build": root.get("buildNumberAtLastSave"),
             "verifiedBuild": VERIFIED_BUILD,
-            # Names alone can be shipped with the page; recipes and station
-            # capacities only come from the game's own help pages.
             "locale": any(k.startswith("help_") for k in names.locale),
             "difficulty": _difficulty(save)["label"],
             "houseRules": _difficulty(save),
@@ -4192,48 +3128,30 @@ def build_core(save: Save, names: Names, history_path: str | None = None,
         },
         "daily": daily,
         "businesses": businesses,
-        # Core beside businesses: the Portfolio's footer reads both.
         "sitesGone": sites_gone,
-        # The map's layers and home site panel read these on every draw;
-        # they cost nothing (under 1 ms and 1 KB), so Map needs no section.
         "ownedBuildings": _owned_buildings(save, names),
         "homes": _homes(buildings, residential, names, save),
-        # Today's fixed-cost tile reads the payroll; it costs nothing.
         "staff": _staff_summary(staff, businesses),
         "loans": loans,
         "supply": supply,
         "rhythm": rhythm,
         "market": market,
         "chains": chains,
-        # Investment, profit so far and break-even, per site and per chain
-        # (_payback(), docs/dashboard-reference.md, "Payback").
         "payback": payback,
         "trends": trends,
         "hypeExposure": hype,
         "hours": grids,
         "hourFindings": hour_findings,
         "plan": plan,
-        # Every game name the text knows -- items, business types,
-        # neighbourhoods, stations, skills, job demands -- by the game's own
-        # key, so the page names anything the payload identifies by key, and a
-        # material no recipe or shop line mentions is still named.
         "names": _game_names(names),
-        # The game's name for every skill a station can ask for, so the write
-        # dialogs never spell a role from its slug ("Securityguard").
         "skillNames": {skill: names.label(skill) for skill in sorted({s for v in STATION_SKILLS.values() for s in v})},
-        # The city's marketing agencies: which are phone contacts, what each
-        # sells and when each is open, for the marketing write.
         "marketingAgencies": agencies,
         "cashFlow": _cash_flow(ledger, daily, day),
         "ledgerDays": len(ledger),
-        # The Rivals leaderboard (_rivalry()): core because it writes the
-        # history its days-in-first-place run is counted from.
         "rivalry": rivalry,
         "alerts": alerts["lines"],
         "minor": alerts["minor"],
         "alertsDemand": {"lines": alerts_demand["lines"], "minor": alerts_demand["minor"]},
-        # Real estate's sidebar numbers (_estate_counts()); the page itself is
-        # the realEstate section.
         "realEstateCounts": estate_counts,
     })
     if mods:
@@ -4243,14 +3161,6 @@ def build_core(save: Save, names: Names, history_path: str | None = None,
 
 
 def _net_worth(root: dict, history, character: str, day: int) -> dict:
-    """Net worth, or the last one the game told us.
-
-    Build 3672 dropped ``NetWorth`` from the save (``midnightBankBalances``
-    appeared in its place). There is no honest way to recompute the game's own
-    figure from what is left, so the last recorded one is carried forward and
-    labelled with the day it came from rather than passed off as today's. A
-    day after this save's own is from a later save, so it is never the one.
-    """
     live = root.get("NetWorth")
     if live is not None:
         return {"value": money(live), "asOf": None}
@@ -4261,18 +3171,11 @@ def _net_worth(root: dict, history, character: str, day: int) -> dict:
 
 
 def _city_date(save: Save, day: int) -> str:
-    """In-game day number rendered as a year/day-of-year, using the save's calendar."""
     per_year = _days_per_year(save.deref(save.root.get("gameVariables")))
     year = (day - 1) // per_year + 1
     return f"Year {year}, day {(day - 1) % per_year + 1} of {per_year}"
 
 
-# The custom-game sliders: the unit each is shown in, its value on the game's
-# Normal preset, and the direction that makes the game harder. Names are the
-# main_menu_custom_* titles in the locale, shortened; "Tax rate" is the board's
-# own, and the effects paraphrase the game's tooltips. Normal's values come from the game's
-# DifficultySetting assets at VERIFIED_BUILD, and Normal is not ×1 across the
-# board: its urgent wholesale fee is ×0.2 and its tax rate 5%.
 HOUSE_RULES = [
     ("marketPriceMultiplier", "Public prices", "×", 0.7, "up",
      "cost of wholesale and imported goods, hospital fees and the like"),
@@ -4295,37 +3198,22 @@ HOUSE_RULES = [
     ("taxPercentage", "Tax rate", "%", 5, "up", "annual rate from the IRS"),
 ]
 
-# Normal's value of each slider, for a save that does not hold the setting.
 HOUSE_RULE_NORMAL = {key: normal for key, _name, _unit, normal, _harder, _what in HOUSE_RULES}
-# GameVariables.daysPerYear on every preset: the tax year, and the year the
-# calendar and the loans count in.
 DAYS_PER_YEAR = 60
 
 
 def _house_rule(gv: dict, key: str) -> float:
-    """The save's custom-game setting `key`, or Normal's when it holds none (or 0)."""
     return (gv or {}).get(key) or HOUSE_RULE_NORMAL[key]
 
 
 def _days_per_year(gv: dict) -> int:
-    """The save's year length in days, DAYS_PER_YEAR when it holds none."""
     return (gv or {}).get("daysPerYear") or DAYS_PER_YEAR
 
 
-# The game's Difficulty enum, which is what the save's ``difficulty`` holds.
 DIFFICULTY_SLOTS = {0: "Custom", 1: "Easy", 2: "Normal", 3: "Hard"}
 
 
 def _difficulty(save: Save) -> dict:
-    """The difficulty the game is played on, and how its settings compare with Normal.
-
-    The stored ``difficulty`` slot is trustworthy: in game, a preset game can
-    only switch to another preset, and the sliders can only be moved on a custom
-    game (slot 0). The settings are still read off the save, because a preset's
-    values can change between builds and an older game keeps the ones it got.
-    A slot the enum does not know, such as a preset added by a later build, is
-    "Unknown" rather than a guess.
-    """
     gv = save.deref(save.root.get("gameVariables")) or {}
     rules = []
     for key, name, unit, normal, harder, what in HOUSE_RULES:
@@ -4333,8 +3221,6 @@ def _difficulty(save: Save) -> dict:
         if value is None:
             continue
         value = round(value, 3)
-        # An unset multiplier reads as 0 in older saves; that is absence, not a
-        # setting. Rival attacks at 0 are switched off, and a 0% tax rate is real.
         if not value and key not in ("rivalsDifficultyMultiplier", "taxPercentage"):
             continue
         if value == normal:
@@ -4357,12 +3243,6 @@ def _difficulty(save: Save) -> dict:
 
 
 def _residential_addresses(save: Save, summaries: list, buildings: list = ()) -> set:
-    """Apartments are billed as residences, not businesses.
-
-    A home rented today, or a new character's first one, has no statement
-    yet, so a rented building the building table calls residential is a home
-    too: nobody can run a business in one.
-    """
     table = load_buildings(save) if buildings else {}
     out = {
         _address_of(b, strict=True) for b in buildings
@@ -4389,14 +3269,6 @@ def _statement_history(save: Save, summaries: list) -> list:
 
 
 def _character(save: Save, instance: dict) -> dict:
-    """Who an employee or a candidate is: name, age in days and skills.
-
-    Current saves keep these on the instance's `characterData`; older ones keep
-    `name`, `ageInDays` and `skills` on the instance itself. One reader for both,
-    so a name never reads "?" only because the save is older. `skills` is in the
-    save's order, each `{"skill", "level"}`, and a skill the save has without a
-    value counts at 0.
-    """
     char = save.deref(instance.get("characterData"))
     source = char if isinstance(char, dict) else instance
     return {
@@ -4411,7 +3283,6 @@ def _character(save: Save, instance: dict) -> dict:
 
 
 def _wage_basis(save, complete=True):
-    """Ordinary hourly estimates exclude overtime, sickness and future absence."""
     if not complete:
         return {"wageUnavailable": True, "wageBasis": "native-base-only"}
     return {"wageBasis": "ordinary-hourly"} if ba_economy.report(save, "rlo") is not None else {}
@@ -4430,8 +3301,6 @@ def _staff(save: Save, names: Names):
             "name": char["name"] if char["name"] is not None else "?",
             "role": names.label(top["name"]) if top else "-",
             "skill": top["name"] if top else None,
-            # Every skill, not just the top one: a character carries one or two,
-            # and a uniform is owed for whichever of them works the station.
             "skills": [s["name"] for s in skills],
             "level": round(top["value"], 0) if top else 0,
             "wage": money(hourly),
@@ -4454,16 +3323,11 @@ def _staff(save: Save, names: Names):
 
 
 def _skill_rows(char: dict) -> list:
-    """A character's skills, highest first, levels rounded as _staff() rounds them.
-
-    Ties keep the save's order, which is a list and so a promise.
-    """
     ordered = sorted(enumerate(char["skills"]), key=lambda e: (-e[1]["level"], e[0]))
     return [{"skill": s["skill"], "level": int(round(s["level"]))} for _i, s in ordered]
 
 
 def _candidate_source(save: Save, info: dict) -> str:
-    """Where a candidate came from: a headhunter, the job board, an agency."""
     if info.get("sourceHeadhunterId"):
         return "headhunter"
     if info.get("fromJobBoard"):
@@ -4474,16 +3338,6 @@ def _candidate_source(save: Save, info: dict) -> str:
 
 
 def _candidates(save: Save) -> list:
-    """The people the game offers to hire, one row each, best first.
-
-    From GameInstance.CandidateEmployeeInstances; an older save marks a finished
-    offer `hired` or `declined` rather than dropping it, and those are left out.
-    Ordered by top skill level (highest first), then wage (cheapest first),
-    then id, so the list is the same on every run. `hoursLeft` is the game's
-    countdown as of the save; a candidate leaves the list at 0. `age` is in the
-    game's years (ageInDays over gameVariables.daysPerYear, as the game counts
-    retirement), None when the save has no year length.
-    """
     root = save.root
     per_year = (save.deref(root.get("gameVariables")) or {}).get("daysPerYear")
     rows = []
@@ -4514,12 +3368,6 @@ def _candidates(save: Save) -> list:
 
 
 def _cleanliness(save: Save, building: dict) -> float:
-    """A building's cleanliness as the game scores it, from its saved dirt spots.
-
-    BuildingCleanliness.GetCleanliness: 100 with no spots, or with no spot dirty
-    enough to see (5 or more); otherwise 100 less the mean of the visible dirt and
-    the mean of all dirt, whole points, never below 0.
-    """
     dirt = [spot.get("dirtiness") or 0 for spot in save.items(building.get("dirtSpots"))]
     visible = sum(x for x in dirt if x >= 5)
     if not dirt or not visible:
@@ -4528,8 +3376,6 @@ def _cleanliness(save: Save, building: dict) -> float:
 
 
 def _item_instances(save: Save, instances):
-    """The items an itemInstances collection holds, each one dereferenced. An
-    empty or unreadable slot is skipped."""
     for holder in save.items(instances):
         item = save.deref(holder.get("$v")) if isinstance(holder, dict) else None
         if item:
@@ -4537,7 +3383,6 @@ def _item_instances(save: Save, instances):
 
 
 def _items_by_name(save: Save, registration: dict) -> dict:
-    """A building's items, as lists by item name."""
     held = collections.defaultdict(list)
     for item in _item_instances(save, registration.get("itemInstances")):
         if item.get("itemName"):
@@ -4546,8 +3391,6 @@ def _items_by_name(save: Save, registration: dict) -> dict:
 
 
 def _holds_demanded_item(save: Save, here: dict, setting) -> bool:
-    """Whether a building holds one of a "building" demand's items, as the game
-    counts it: an item that displays products only while it holds some."""
     for slug in setting:
         for item in here.get("ba:itemname_" + slug, ()):
             if item["itemName"] not in DISPLAY_ITEMS or any(
@@ -4568,29 +3411,6 @@ def _ee_demand_label(slug):
 
 
 def _job_demands(save: Save, names: Names, businesses: list) -> dict:
-    """Which staff demands go unmet at each site, written onto its business row.
-
-    Returns those same failures by employee id for the Crew people, with the
-    scope and any worked-over cause used to explain them. staffDemands is one
-    row per unmet demand with how many staff there hold it,
-    highest priority first; company rows (health insurance, a happy boss) are
-    marked, since no site can settle them. staffLacking, staffLackingCompany and
-    staffLackingAny count the people behind the site rows, the company rows and
-    either, and quitWarnings the people with anything unmet who have already
-    warned they will quit. An hours or days row whose roster is right for some of
-    them, who fail only on what they have already worked this week, carries
-    workedOver: how many, and the most hours or days the demand allows. A demand
-    the table does not know, from a newer game, is left out rather than guessed at.
-
-    Somebody given no hours at the site holds no demand here at all, a chance to
-    run with fewer people rather than a warning (docs/dashboard-reference.md,
-    "Staff demands"): a full-time or four-day demand is only unmet once
-    they have a week, and a desk, a building or insurance only matter while
-    they work, and a quit warning from one of them is somebody the site can
-    do without leaving. Their ids are listed as staffIdle instead, the people
-    the site could move or let go; the board keeps those the plan on screen
-    gives no week either (spSpareIds()).
-    """
     root = save.root
     by_key = {b["key"]: b for b in businesses}
     regs = {
@@ -4618,7 +3438,6 @@ def _job_demands(save: Save, names: Names, businesses: list) -> dict:
         return held[key]
 
     def shifts(key, employee_id):
-        """The employee's shifts on the days the building opens."""
         for day in save.items(regs[key].get("scheduleDays")):
             if day.get("isOpen"):
                 for shift in save.items(day.get("workShifts")):
@@ -4626,14 +3445,12 @@ def _job_demands(save: Save, names: Names, businesses: list) -> dict:
                         yield shift
 
     def rostered(e, kind, setting):
-        """Whether the hours or days assigned meet an hours or days demand."""
         if kind == "hours":
             low, high = setting
             return low <= (e.get("assignedWeeklyHours") or 0) <= high
         return len(save.items(e.get("assignedWeeklyDays"))) == setting
 
     def worked_over(e, kind, setting):
-        """Whether the hours or days worked so far this week pass the demand's top."""
         if kind == "hours":
             return (e.get("workedHoursThisWeek") or 0) > setting[1]
         return (e.get("workedDays") or 0) > setting
@@ -4674,18 +3491,13 @@ def _job_demands(save: Save, names: Names, businesses: list) -> dict:
                 return True
             office = ba_mods.ee_office(save, _address_of(regs[key]), regs[key].get("businessTypeName", ""))
             if office is None:
-                return True  # Unmatched EE location: no evidence this demand is unmet.
+                return True
             category, tier = setting
             return (category == "software" and not office["required"]) or office[category] >= tier
         raise ValueError(kind)
 
     unmet = collections.defaultdict(collections.Counter)
-    # Of those, the people whose roster meets an hours or days demand and who
-    # fail it only on what they have already worked this week.
     worked = collections.defaultdict(collections.Counter)
-    # People, not demands: how many at each site lack something the site can
-    # give, how many lack something only the owner can, and how many of those
-    # with anything unmet have warned they will quit.
     people = collections.defaultdict(collections.Counter)
     idle = collections.defaultdict(list)
     unmet_by_id = collections.defaultdict(list)
@@ -4697,7 +3509,7 @@ def _job_demands(save: Save, names: Names, businesses: list) -> dict:
             idle[key].append(e.get("id"))
             continue
         lacks = set()
-        for slug in dict.fromkeys(save.items(e.get("demands"))):  # one person, one count
+        for slug in dict.fromkeys(save.items(e.get("demands"))):
             rule = rules.get(slug)
             if rule and not met(e, key, rule[0], rule[1]):
                 unmet[key][slug] += 1
@@ -4750,15 +3562,11 @@ def _job_demands(save: Save, names: Names, businesses: list) -> dict:
 
 
 def _station_shifts(save: Save, b: dict, crew: list):
-    """(shift, person) for every station shift on an open day worked by someone
-    on the staff: the shifts the game's uniform demand walks."""
     by_id = {p["id"]: p for p in crew if p.get("id") is not None}
     for schedule_day in save.items(b.get("scheduleDays")):
         if not schedule_day.get("isOpen"):
             continue
         for shift in save.items(schedule_day.get("workShifts")):
-            # The game asks for a Default shift by type, not for "not cleaning",
-            # so a type a later build adds is left out rather than counted in.
             if shift.get("type") != STATION_SHIFT:
                 continue
             person = by_id.get(shift.get("employeeId"))
@@ -4767,27 +3575,9 @@ def _station_shifts(save: Save, b: dict, crew: list):
 
 
 def _uniform_gaps(save: Save, b: dict, crew: list, names: Names) -> list:
-    """The skill ids working this floor that have no uniform, as the game scores it.
-
-    EmployeeUniformsCustomerDemand.Fulfilled walks the staff on shift at that
-    instant, takes for each the first of their station's suitableSkills they
-    have, and wants uniformsBySkill to hold every skill it collected. The game
-    only ever runs it at a moment — at midnight, or when the player moves an
-    item or a worker — so its cached answer says "fine" for any shop whose floor
-    happened to be empty then, and flips back to "not set" the next time an
-    uncovered role is on. The same rule over the whole week gives the player the
-    one answer that holds at every such moment: cover these skills and the
-    demand is met whenever it is checked.
-
-    Cleaning shifts are left out, as the game leaves them out. Whether anyone is
-    absent today is not considered: absence passes on its own, and the uniform
-    is still owed for the shift.
-    """
     if not crew:
-        return []  # no staff, no uniforms owed: the game returns fulfilled
+        return []
     uniforms = {entry.get("$k") for entry in save.items(b.get("uniformsBySkill"))}
-    # Keyed the way the game looks a station up, by the itemInstances key that
-    # a shift's itemInstanceId names.
     stations = {}
     for holder in save.items(b.get("itemInstances")):
         item = save.deref(holder.get("$v")) if isinstance(holder, dict) else None
@@ -4800,16 +3590,11 @@ def _uniform_gaps(save: Save, b: dict, crew: list, names: Names) -> list:
             if skill in held:
                 if skill not in uniforms:
                     gaps.add(skill)
-                break  # the game checks the first match and stops
-    # A set decides these, so sort before they reach the payload. The caller
-    # labels them; the ids stay for a write that sets the uniforms.
+                break
     return sorted(gaps)
 
 
 def schedule_entries(save: Save, registration: dict) -> list:
-    """A business's shifts as the shift print reads them: (weekday, from, to,
-    employee id, station id, type), every field at its default when the save
-    leaves it out."""
     return [
         (
             (scheduled.get("day") or 0) % 7,
@@ -4825,13 +3610,6 @@ def schedule_entries(save: Save, registration: dict) -> list:
 
 
 def shift_print(entries) -> str:
-    """The schedule write's compare-and-set: docs/game-link-api.md, "Shift print".
-
-    The mod computes the same from live state, so this is the contract's
-    algorithm to the letter: one line per shift, sorted by ordinal string order,
-    joined with newlines, FNV-1a 32-bit over the UTF-8 bytes. No shifts at all
-    is the print of the empty string, 811c9dc5.
-    """
     lines = sorted(
         "|".join((str(int(d)), str(int(f)), str(int(t)), e, s, str(int(k))))
         for d, f, t, e, s, k in entries
@@ -4844,12 +3622,6 @@ def shift_print(entries) -> str:
 
 def _business(save, names, b, addr, latest, history, staff_by_addr, day, agencies=None,
               mod_rules: ModRules | None = None) -> dict:
-    # The address keeps its takings after a business closes: a statement from
-    # before this business opened (or from a day it did not exist) is the old
-    # tenant's, not this one's. The game still counts it in the day's business
-    # profit (the lease's rent while it stood empty, or an earlier business
-    # there), so the row keeps it apart as `profitBefore` and the Portfolio's
-    # footer shows it, and the sites still add up to the company's figure.
     since = b.get("creationDay", 0)
     booked = latest.get(addr, {})
     st = booked if not history or history[-1][0] >= since else {}
@@ -4858,18 +3630,11 @@ def _business(save, names, b, addr, latest, history, staff_by_addr, day, agencie
     if name and name.startswith("[") and "]" in name:
         tag = name[1 : name.index("]")]
 
-    # The city is fixed, so the building table knows the neighbourhood from the
-    # address alone; the name prefix only covers an address it does not list.
     building = load_buildings(save).get(addr)
     neighbourhood = hood_key(building) if building else NEIGHBOURHOODS.get(tag, "")
 
     orders = save.items(b["orderHistory"])
-    # Every day the order history still holds, zeros included: a shop that
-    # served nobody on Sunday measured that, and the fortnight spark has to
-    # tell it apart from a day the history no longer reaches.
     customer_by_day = {e["dayNumber"]: e.get("totalCustomers", 0) for e in orders}
-    # The weekday profile is a shape, and a closed day is not part of it, so
-    # that one keeps to the days somebody came.
     customer_days = [(day, seen) for day, seen in customer_by_day.items() if seen]
     revenue_days = [
         (dayno, by_addr[addr]["TotalSales"])
@@ -4883,8 +3648,6 @@ def _business(save, names, b, addr, latest, history, staff_by_addr, day, agencie
 
     units_sold = collections.Counter()
     revenue_by_item = collections.Counter()
-    # Units booked at no price: a hairdresser's Hair Care Product used in a
-    # service while nobody watches (HairdresserBusinessSimulator).
     free = lambda sale: sum(p.get("amount", 0) for p in save.items(sale.get("itemSoldBreakdownEntries"))
                             if isinstance(p, dict) and not p.get("price"))
     free_sold = collections.Counter()
@@ -4895,19 +3658,11 @@ def _business(save, names, b, addr, latest, history, staff_by_addr, day, agencie
             free_sold[sale["itemName"]] += free(sale)
     span = max(len(recent), 1)
 
-    # A trading day is one after the opening day with somebody through the
-    # door: the opening day is partial, and a closed day or a day before the
-    # shop opened says nothing about how fast it sells; today is not over. The
-    # rate the supply figures read is the last week of trading days, not of
-    # calendar days, so a shop open four days is not judged at four sevenths
-    # of its pace.
     opened = b.get("creationDay", 0)
     trading = [e for e in orders
                if opened < e.get("dayNumber", 0) < day and e.get("totalCustomers", 0) >= 1]
     trade_window = trading[-STOCK_COVER_DAYS:]
     week_trading = sum(1 for e in trading if e.get("dayNumber", 0) >= day - 7)
-    # The days of the last seven since the site first traded: the days before
-    # it (the opening day, an empty day or two) are no week it could sell in.
     first_trade = trading[0].get("dayNumber", day - 7) if trading else day - 7
     open_days = min(7, max(1, day - first_trade))
     trade_sold, trade_free = collections.Counter(), collections.Counter()
@@ -4915,8 +3670,6 @@ def _business(save, names, b, addr, latest, history, staff_by_addr, day, agencie
         for sale in save.items(entry.get("itemSales")):
             trade_sold[sale["itemName"]] += sale.get("amountSold", 0)
             trade_free[sale["itemName"]] += free(sale)
-    # A site under a week old keeps its trading days, so Demand sizing can fit
-    # a line through them and read the coming week off it (_coming_week).
     young = day - opened < NEW_SITE_DAYS
     sold_days = collections.defaultdict(list)
     if young:
@@ -4938,29 +3691,14 @@ def _business(save, names, b, addr, latest, history, staff_by_addr, day, agencie
     prices = {
         p["itemName"]: p["price"] for p in save.items(b["retailPrices"]) if p
     }
-    # What customers can buy here now, by the game's own list. A shop taken
-    # over and changed to another type keeps the old type's stock, prices and
-    # last week of sales, none of which it can sell or reprice any more (issue
-    # #493). A product the list does not hold is `retired`: no shelf to plan.
-    # The list follows the furniture, not the type, so soda the new type could
-    # sell from a fridge it does not have is retired too; a product stocked but
-    # not sold yet is on it already. An empty list (a shop not scored yet) says
-    # nothing, and the paper bag and the issued tickets are never on it.
     offered = {i for i in save.items(b.get("cachedAvailableProducts")) if isinstance(i, str)}
     if offered:
         offered |= {PAPER_BAG} | ISSUED_ITEMS
 
     lines = []
-    # Rows that tie on cover would otherwise reshuffle between runs and page loads.
     for item in _in_order(set(stock) | set(units_sold) | set(prices)):
         rate = units_sold[item] / span
-        # With no trading day on record (a depot, or a site nobody has come to
-        # yet) the calendar rate is all there is.
         trade_rate = trade_sold[item] / len(trade_window) if trade_window else rate
-        # A week of it: the trading-day rate on the days the shop traded in the
-        # last seven, so a shop open two days a week sells two days' worth. A
-        # site open less than a week spreads its week over the days it has
-        # been open, not over days before it opened.
         week_sold = (trade_rate * week_trading * 7 / open_days) if trade_window else rate * 7
         week_free = (trade_free[item] / len(trade_window) * week_trading * 7 / open_days) if trade_window \
             else free_sold[item] / span * 7
@@ -4978,17 +3716,12 @@ def _business(save, names, b, addr, latest, history, staff_by_addr, day, agencie
                 "price": money(prices.get(item, 0)),
                 "configuredPrice": _configured_price(prices.get(item)),
                 "revenue": money(revenue_by_item[item] / span),
-                # What a unit sold for over the window: the takings over the
-                # units, both unrounded (a slow line's rounded rate would
-                # skew it); None where nothing sold.
                 "soldPrice": (round(revenue_by_item[item] / units_sold[item], 2)
                               if units_sold[item] > 0 else None),
                 "soldPerDay": round(units_sold[item] / span),
                 "soldPerWeek": round(units_sold[item] / span * 7),
                 **({"issued": True} if item in ISSUED_ITEMS else {}),
                 **({"retired": True} if offered and item not in offered else {}),
-                # Unrounded, for _products() alone; build_core() takes them
-                # off the payload: a price from rounded units is no price.
                 "_sold": units_sold[item] / span,
                 "_takings": revenue_by_item[item] / span,
             }
@@ -5004,10 +3737,6 @@ def _business(save, names, b, addr, latest, history, staff_by_addr, day, agencie
                     "day": dayno,
                     "profit": money(s["TotalProfit"]),
                     "revenue": money(s["TotalSales"]),
-                    # The same day's door count, so a site can draw a fortnight
-                    # of shoppers beside its fortnight of takings. The order
-                    # history is shorter than the takings history, so a day it
-                    # no longer covers has no reading — None, never a zero.
                     "customers": customer_by_day.get(dayno),
                 }
             )
@@ -5034,13 +3763,6 @@ def _business(save, names, b, addr, latest, history, staff_by_addr, day, agencie
     else:
         status = "support"
 
-    # What customers currently find when they walk in. The game caches only the
-    # demands it found fulfilled, so an absent one has either failed or is never
-    # asked for here at all — and a demand this type's customers never make is
-    # absent for good, which is why it is dropped rather than reported. A shop
-    # too new to have been scored yet is held back by the not-trading gate in
-    # _alerts() instead. The uniform demand is worked out from the roster rather
-    # than read here at all.
     demands = set(save.items(b.get("cachedFulfilledCustomerDemands")))
     not_made = DEMANDS_NOT_MADE.get(btype, ())
     missing_amenities = (
@@ -5073,8 +3795,6 @@ def _business(save, names, b, addr, latest, history, staff_by_addr, day, agencie
         "name": name or "Vacant lease",
         "tag": tag,
         "neighbourhood": neighbourhood,
-        # The badge's two letters: the player's own prefix, or the canonical
-        # one for a neighbourhood only the table knows.
         "code": tag or HOOD_TAG.get(neighbourhood, ""),
         "type": names.label(btype, "Empty"),
         "typeSlug": btype,
@@ -5108,15 +3828,9 @@ def _business(save, names, b, addr, latest, history, staff_by_addr, day, agencie
            and (not reported_promotion or reported_promotion["status"] != "ready") else {}),
         "traffic": promo.get("trafficIndex", 0),
         "marketingIndex": promo.get("marketing", 0),
-        # The campaigns as the game holds them, and the cheapest mix for a shop
-        # or an office (None elsewhere, or where a figure is unknown).
         "campaigns": campaigns,
         "marketingPlan": marketing,
         "missingAmenities": missing_amenities,
-        # The same walk, amenity by amenity: True is the game cached the demand
-        # as fulfilled, False is looked for and missed. A demand the type never
-        # makes has no row at all, so a florist has no music key — and an office
-        # is never asked, so it carries no dict and the panel draws no lamps.
         "amenities": (
             {
                 group: slug in demands
@@ -5126,21 +3840,11 @@ def _business(save, names, b, addr, latest, history, staff_by_addr, day, agencie
             if status == "retail"
             else None
         ),
-        # The roles on this floor with no uniform set for them, named, and the
-        # same skills as the game's ids, in the same order.
         "uniformGaps": [names.label(skill) for skill in uniform_gaps],
         "uniformGapSkills": uniform_gaps,
-        # What a schedule write sends as `expect`: the shifts as these bytes
-        # hold them, printed the way the mod prints its live ones.
         "shiftPrint": shift_print(schedule_entries(save, b)),
-        # The locker is what the player manages uniforms from, so it is checked
-        # directly rather than through any demand; one still in cargo is boxed.
-        # A type whose customers never ask about uniforms needs neither.
         "missingUniformLocker": wants_uniforms and not has_uniform_locker,
-        # Shifts at a named station: without one no uniform is asked for yet.
         "stationShifts": sum(1 for _ in _station_shifts(save, b, crew)),
-        # Whether the shop has ever booked a sale: the last statement alone is
-        # zero on a day the shop stood closed.
         "hasTraded": revenue > 0
         or any(dayno >= since and by_addr.get(addr, {}).get("TotalSales", 0) > 0 for dayno, by_addr in history),
         "staff": len(crew),
@@ -5154,24 +3858,16 @@ def _business(save, names, b, addr, latest, history, staff_by_addr, day, agencie
         "swing": _swing(rhythm or customer_rhythm),
         "peakDay": _peak_day(rhythm or customer_rhythm),
         "customers": customers,
-        # customerCapacity is how many shoppers fit inside at once, not a daily
-        # figure, so spend per visit is the honest derived number here.
         "basket": round(revenue / customers, 2) if customers else None,
         "security": round(b.get("securityLevelPercentage", 0)),
         "lines": lines,
         "series": series,
         "daysOpen": max(day - b.get("creationDay", day), 1),
-        # Days after opening with at least one customer, all the order history
-        # holds: under MIN_TRADE_DAYS a shelf is too young to judge.
         "tradeDays": len(trading),
     }
 
 
 def _open_hours(save, reg) -> list:
-    """A registration's opening slots per board weekday (0 is Sunday), [] shut.
-
-    ScheduleDay.day is the game day modulo 7, with 7 for Sunday's 0.
-    """
     hours = [[] for _ in range(7)]
     for scheduled in save.items(reg.get("scheduleDays")):
         if not scheduled.get("isOpen") or not isinstance(scheduled.get("day"), int):
@@ -5184,16 +3880,10 @@ def _open_hours(save, reg) -> list:
 
 
 def open_at(hours, closed, day, hour) -> bool:
-    """BusinessHelper.IsBusinessOpen at a game day and whole hour (build 3682
-    IL): not temporarily closed, and the hour inside one of that weekday's
-    slots, start included and end excluded. Minutes are never looked at, and
-    no slot runs past midnight."""
     return not closed and any(start <= hour < end for start, end in hours[day % 7])
 
 
 def next_open(hours, closed, day, hour) -> dict | None:
-    """The first whole hour from (day, hour) on at which the place is open,
-    as {day, hour}; None when it is temporarily closed or never opens."""
     if closed:
         return None
     for step in range(8 * 24):
@@ -5204,14 +3894,6 @@ def next_open(hours, closed, day, hour) -> dict | None:
 
 
 def _marketing_agencies(save, names=None) -> list:
-    """The city's marketing agencies, as the board plans and writes with them.
-
-    Per agency: its site key and name, whether it is a phone contact (the
-    player has visited it once; the write works only through those), the
-    types it sells, its opening slots per board weekday and whether it is
-    temporarily closed, and, at the save's clock, whether it is open now and
-    when it next opens (the write works only while it is open).
-    """
     root = save.root
     contacts = {(c.get("streetName"), c.get("streetNumber"))
                 for c in save.items(root.get("Contacts")) if isinstance(c, dict)}
@@ -5243,27 +3925,6 @@ def _marketing_agencies(save, names=None) -> list:
 
 def _marketing(save, b, building, status, neighbourhood, promo, agencies=None,
                mod_rules: ModRules | None = None) -> tuple[list, dict | None]:
-    """A site's campaigns, and its cheapest mix (marketing_plan()).
-
-    `campaigns` is one row per entry the game holds: the type's enum name, the
-    agency's site key and whether it runs. The plan is for a shop or an office
-    in a building whose type carries a promotion, with its m² and neighbourhood
-    known; anything else gets None. `on` and `was` are enum names, as the write
-    sends them.
-
-    The plan may switch the types the site already has an entry for (a switch
-    in BizMan) and the types a contacted agency sells; any other stays off
-    (docs/dashboard-reference.md, "What a shop's and an office's page adds").
-    With no type free and a change wanted the plan's `on` is None.
-    `visit` names the agencies, not contacts yet, whose types would make a
-    better plan (a higher promotion, or the same for less); `visitRaises`, that
-    it would be higher, not only cheaper. `setupTypes` and
-    `setupAgencies` are the switches a contacted agency could add and who
-    sells them. `agencies` are the agencies the plan needs a NEW switch from,
-    each of which must be open at the write; flipping an existing switch needs
-    none. `needsSetup`: a type a contacted agency sells has no entry, so
-    BizMan does not show its switch yet.
-    """
     mod_rules = mod_rules or ModRules(save)
     campaigns = []
     unknown_campaign = False
@@ -5293,8 +3954,6 @@ def _marketing(save, b, building, status, neighbourhood, promo, agencies=None,
     was = {MARKETING_IDS[c["type"]] for c in campaigns if c["enabled"]}
     entered = {MARKETING_IDS[c["type"]] for c in campaigns}
     contact = {a["key"] for a in agencies if a["contact"]}
-    # The agency a new entry of a type comes from: the first that sells it,
-    # as the mod walks them.
     seller = {}
     for a in agencies:
         for t in a["types"]:
@@ -5327,8 +3986,6 @@ def _marketing(save, b, building, status, neighbourhood, promo, agencies=None,
     unavailable = bool(unknown_campaign or building.get("factsUnavailable") or
         best["modelNow"] != [promo.get("marketing", 0), promo.get("total", 0)] or
         (rules and [r["name"] for r in rules["types"]] != [r[0] for r in MARKETING_TYPES]))
-    # With no switch to flip and no agency to book through, a site that needs
-    # a change has no plan.
     if not free and set(best["on"]) != was:
         plan = None
     better = plan is None or (best["promotion"], -best["cost"]) > (plan["promotion"], -plan["cost"])
@@ -5350,19 +4007,15 @@ def _marketing(save, b, building, status, neighbourhood, promo, agencies=None,
         "promotionPlan": plan["promotion"] if plan else None,
         "target": plan["target"] if plan else None,
         "needsSetup": bool(setup),
-        # The switches a contacted agency could still add, and who sells
-        # them: one is added only while its agency is open.
         "setupTypes": name(setup),
         "setupAgencies": sorted({seller[t] for t in setup}),
         "agencies": sorted({seller[t] for t in fresh}),
         "visit": visit,
-        # Whether those visits would raise promotion, not only save money.
         "visitRaises": bool(visit) and (plan is None or best["promotion"] > plan["promotion"]),
     }
 
 
 def _crew(crew: list) -> list:
-    """Who works here, folded into roles."""
     roles = collections.OrderedDict()
     for person in sorted(crew, key=lambda c: (c["role"], -c["level"])):
         entry = roles.setdefault(
@@ -5383,11 +4036,6 @@ def _crew(crew: list) -> list:
 
 
 def _people(crew: list, unmet_by_id: dict | None = None) -> list:
-    """The same crew one person at a time, so a site can name who works it.
-
-    A character without a name — the save permits it, and _staff then reads
-    "?" — still gets a stable label: its role plus a number within the role.
-    """
     seen = collections.Counter()
     out = []
     for person in sorted(crew, key=lambda c: (c["role"], c["name"])):
@@ -5411,7 +4059,6 @@ def _people(crew: list, unmet_by_id: dict | None = None) -> list:
 
 
 def _chain_rhythm(save: Save, buildings: list, daily: list, day: int) -> dict:
-    """The weekly cycle across the whole chain, in revenue and in footfall."""
     customers = collections.Counter()
     for b in buildings:
         for entry in save.items(b["orderHistory"]):
@@ -5423,8 +4070,6 @@ def _chain_rhythm(save: Save, buildings: list, daily: list, day: int) -> dict:
         ),
         "customers": _weekday_profile(sorted(customers.items())),
     }
-    # What today and yesterday are normally worth, so a single day's figure can
-    # be read against its own weekday rather than a flat average.
     reference = profiles["customers"] or profiles["revenue"]
     by_name = {p["day"]: p["index"] for p in reference} if reference else {}
     today = WEEKDAYS[day % 7]
@@ -5432,10 +4077,6 @@ def _chain_rhythm(save: Save, buildings: list, daily: list, day: int) -> dict:
     profiles["today"] = {"day": today, "index": by_name.get(today)}
     profiles["yesterday"] = {"day": yesterday, "index": by_name.get(yesterday)}
     profiles["basis"] = "customers" if profiles["customers"] else "revenue"
-    # The same three series over the last four weeks only, for the chart. The
-    # full-length ones above stay what the supply sizing reads.
-    # The window is counted in calendar days back from the last finished day,
-    # the same for all three, so a series with gaps reads fewer weeks.
     end = daily[-1]["day"] if daily else None
     profiles["recent"] = {
         "days": RHYTHM_RECENT_DAYS,
@@ -5449,8 +4090,6 @@ def _chain_rhythm(save: Save, buildings: list, daily: list, day: int) -> dict:
 
 
 def _product_rhythm(save: Save, buildings: list) -> dict:
-    """Which weekday each product peaks on, across every shop that sells it,
-    by the item's key."""
     units = collections.defaultdict(collections.Counter)
     for b in buildings:
         for entry in save.items(b["orderHistory"]):
@@ -5470,13 +4109,6 @@ def _product_rhythm(save: Save, buildings: list) -> dict:
 
 
 def _sites_gone(save: Save, names: Names, latest: dict, rented: set, residential: set) -> list:
-    """The last finished day's statements at sites the player no longer rents.
-
-    A lease given up or a business sold today has no Portfolio row, while the
-    game still counts its statement in the day's business profit. Each such
-    site, by its business name if the registration keeps one, else its
-    address, with that day's profit, so the Portfolio's footer can add up.
-    """
     regs = {}
     for b in save.items(save.root.get("BuildingRegistrations")):
         addr = _address_of(b)
@@ -5516,11 +4148,6 @@ def _daily_series(save: Save, summaries: list) -> list:
                 "marketing": money(marketing),
                 "theft": money(theft),
                 "loans": money(-s.get("totalLoanExpenses", 0)),
-                # The company's own costs, which no site's statement carries:
-                # with the loans, less the real estate and salary income below,
-                # they are the gap between `business` (the Portfolio total) and
-                # `profit`. The game books residential expenses as a positive
-                # number and the rest as negative ones; both incomes are positive.
                 "insurance": money(-s.get("totalHealthInsuranceExpenses", 0)),
                 "homes": money(s.get("totalResidentialExpenses", 0)),
                 "parking": money(-s.get("parkingFees", 0)),
@@ -5551,8 +4178,6 @@ def _loans(save: Save, names: Names) -> list:
         out.append(
             {
                 "bank": names.addr(bank),
-                # The bank's site key, as openStore.finance names each bank: a
-                # plan's loan is looked up by it (Open a store, step 6).
                 "key": site_key(bank),
                 "total": total,
                 "remaining": remaining,
@@ -5570,14 +4195,9 @@ def _products(businesses: list) -> list:
     )
     for b in businesses:
         for line in b["lines"]:
-            # The day's takings and units before rounding: a line selling 0.4
-            # a day is not nothing, and its share of the average price is not
-            # free. _business() leaves them for this and nothing else.
             sold, takings = line.get("_sold"), line.get("_takings")
             if not line["revenue"] and not line["units"]:
                 continue
-            # By key: two items can share a name, and the page names a row
-            # from its key.
             rec = agg[line["slug"]]
             rec["item"] = line["item"]
             rec["revenue"] += line["revenue"] if takings is None else takings
@@ -5598,7 +4218,6 @@ def _staff_summary(staff: list, businesses: list) -> dict:
     cost_by_role = collections.Counter()
     for s in staff:
         cost_by_role[s["role"]] += s["daily"]
-    # By site key, not name: two shops can share a name.
     by_site = collections.Counter()
     site_name = {}
     for b in businesses:
@@ -5629,14 +4248,6 @@ def _staff_summary(staff: list, businesses: list) -> dict:
 
 
 def _openable_types(names: Names) -> list[str]:
-    """Every business type a player can open, as the game's own F1 pages list them.
-
-    The locale also carries display names for types nobody can open — empty,
-    notimplemented, the IRS, the government, the hospital — so the raw
-    businesstype_* keys overcount. A type gets a help page only where the
-    player can actually run one: the sixteen retail floors, the five
-    agencies, the factory, the warehouse and the headquarters.
-    """
     found = set()
     for key in names.locale:
         match = _BUSINESS_HELP_RE.match(key)
@@ -5646,7 +4257,6 @@ def _openable_types(names: Names) -> list[str]:
 
 
 def _owned_buildings(save: Save, names: Names) -> list[dict]:
-    """Purchased real estate, independent of rented business registrations."""
     result = []
     for entry in save.items(save.root.get("realEstate")):
         address = save.address(entry.get("address"))
@@ -5660,13 +4270,6 @@ def _owned_buildings(save: Save, names: Names) -> list[dict]:
 
 
 def _homes(buildings: list, residential: set, names: Names, save=None) -> list[dict]:
-    """Rented homes: registrations the save bills as residences, never businesses.
-
-    Size and neighbourhood come from the static building table, read here and
-    not at import time: in the browser nothing is on the virtual filesystem
-    until the worker has written it. An address the table does not carry gets
-    None for both, never a zero — the flat has a size, it is just not known.
-    """
     table = load_buildings(save)
     result = []
     for b in buildings:
@@ -5684,13 +4287,6 @@ def _homes(buildings: list, residential: set, names: Names, save=None) -> list[d
 
 
 def _goals(save: Save, names: Names, businesses: list) -> dict:
-    """Career totals, with a denominator where the save carries one.
-
-    The save lists every diploma the player can study and every story rival,
-    so those two read "n of total". The personal goals list holds only the
-    completed ones and the achievement counters have no target, so the rest
-    are bare totals.
-    """
     ach = save.deref(save.root.get("achievementsData")) or {}
     diplomas = save.items(save.root["PlayerDiplomas"])
     rivals = save.items(save.root.get("specialRivalStates"))
@@ -5703,10 +4299,6 @@ def _goals(save: Save, names: Names, businesses: list) -> dict:
         "rivalsTotal": len(rivals),
         "goodsProduced": ach.get("goodsProducedInFactories", 0),
         "taxesPaid": money(ach.get("taxesPaid", 0)),
-        # Types the player runs versus the types the game offers, and buildings
-        # bought outright (root realEstate, each with its purchase day) versus
-        # every building in the city's table. The goals carry no total: the
-        # save stores only the ids of the ones already completed.
         "typesRun": len({b["typeSlug"] for b in businesses if b["status"] in ("retail", "office")}),
         "typesTotal": len(_openable_types(names)),
         "buildingsOwned": len(save.items(save.root.get("realEstate"))),
@@ -5716,28 +4308,7 @@ def _goals(save: Save, names: Names, businesses: list) -> dict:
     }
 
 
-# --------------------------------------------------------------------- supply
 def _deepest_use(per_day, weekly, day, until, left_today, rounds=False, extra=None, steady=None, drop=True):
-    """The most a walk from now to the start of `until` has used at any point.
-
-    A day's use can be negative (a route's surplus beyond it stays on the
-    shelf), so this is the deepest the running total goes, not where it ends:
-    a quiet Sunday does not refill a shelf emptied on Saturday.
-
-    Shop-style (`rounds` False): the rest of today, charged for the hours it
-    has left, then whole days up to `until`, whose drop supplies that day. A
-    depot served by a morning logistics round (`rounds` True) is emptied a
-    round at a time, not an hour at a time: `left_today` is then 1 or 0 (0
-    once today's round is in the log), and the delivery day's own round is
-    charged too, because it leaves before the import lands. `extra` {day:
-    units} is added to a day's draw (the depot rows' routes to depots whose
-    own import has not landed yet). `steady` (units a day, today's share) is
-    a draw that runs round the clock whatever the rounds do, the site's own
-    factory lines: charged flat for the hours left today and each whole day
-    before `until`, never on the delivery day, whose drop feeds them. With
-    `drop` False nothing lands at `until` (a paused line walked a week), so
-    the steady draw is charged on `until` too.
-    """
     extra = extra or {}
     used = deepest = 0.0
     for ahead in range(max(0, until - day + (1 if rounds else 0))):
@@ -5749,8 +4320,6 @@ def _deepest_use(per_day, weekly, day, until, left_today, rounds=False, extra=No
 
 
 def _steady_on(steady, ahead, before_drop=True):
-    """What a round-the-clock draw (`steady`: units a day, today's share)
-    takes on the day `ahead` days from now; nothing from the drop on."""
     if not steady or not before_drop:
         return 0.0
     return steady[0] * (steady[1] if ahead == 0 else 1.0)
@@ -5758,34 +4327,11 @@ def _steady_on(steady, ahead, before_drop=True):
 
 def _import_catch_up(stock, per_day, weekly, day, arrives, left_today, rounds=False, extra=None, steady=None,
                      drop=True):
-    """Extra whole units needed until the scheduled delivery lands.
-
-    Use the same weekday demand and partial current day (or whole rounds) as
-    the coverage walk; the drop itself is supplied by the recurring order, not
-    this one-off. With a route's surplus days it is the deepest shortfall on
-    the way (_deepest_use), not the net over the stretch.
-    """
     return max(0, math.ceil(
         _deepest_use(per_day, weekly, day, arrives, left_today, rounds, extra, steady, drop) - stock))
 
 
 def _import_setting(supply: dict) -> dict:
-    """How a depot line's imports are set in game, for the page to show.
-
-    `smart` and `target` say whether the line runs on Smart Delivery and the
-    level of the contract that holds it, named by `levelImporter` and
-    `levelId` (_import_level); `levelName` is how the page names it, the
-    importer, with the contract's number where that importer has several. `plain` is what plain contracts on the line
-    bring a week: `plainBefore` of it is delivered before that level and
-    counts toward it, `plainAfter` comes after it, on top. `pass` is the
-    counted contracts in delivery order and `levelAt` the named one's place in
-    it, so the page can replay the pass with another level (importLevelFor).
-    `arrivedLastWeek` sums every contract's amountOrderedLastWeek, paused ones
-    too, since those goods did arrive. `contracts` lists each contract on the
-    line in the order the game delivers them.
-    """
-    # A hand-built supply (tests of the factory view) may carry only the
-    # weekly figures; it reads as plain contracts with nothing more known.
     return {
         "smart": supply.get("smart", False),
         "target": supply.get("target"),
@@ -5803,11 +4349,6 @@ def _import_setting(supply: dict) -> dict:
 
 
 def _import_ranks(save: Save, partnerships: list) -> list:
-    """Each contract's place in the game's delivery pass, by plan position.
-
-    DoAllDeliveries goes importer by importer, each importer in the place of
-    its first contract in importPartnerships, and its contracts in plan order.
-    """
     first_of = {}
     for order, partnership in enumerate(partnerships):
         first_of.setdefault(save.address(partnership.get("importAddress")), order)
@@ -5818,12 +4359,6 @@ def _import_ranks(save: Save, partnerships: list) -> list:
 
 
 def _contract_list(contracts: list) -> list:
-    """A line's contracts in the order the game delivers them.
-
-    The rank (importer group first) orders the list and is then dropped; each
-    contract keeps its raw place in importPartnerships as `order`, which is
-    what a later reorder writes.
-    """
     return [
         {k: v for k, v in c.items() if k != "rank"}
         for c in sorted(contracts, key=lambda c: c["rank"])
@@ -5831,17 +4366,6 @@ def _contract_list(contracts: list) -> list:
 
 
 def _import_level(drops: list) -> dict:
-    """Which Smart Delivery contract holds a line's level, and the plain around it.
-
-    `drops` is in delivery order, as _import_drop() walks them. The contract
-    named (`at`, its index) is the last Smart Delivery one that still brings
-    something into an empty depot: a later level finds the depot already at
-    or above it and brings nothing. Where none brings anything, because plain
-    amounts delivered first already pass every level, the last one is named.
-    `plainBefore` is the plain amount delivered before it, which counts toward
-    its level (the top-up is only what is missing); `plainAfter` is delivered
-    after it and comes on top. A line with no level has `smart` False.
-    """
     stock, holds, last = 0, None, None
     for i, drop in enumerate(drops):
         if drop["smart"]:
@@ -5861,21 +4385,10 @@ def _import_level(drops: list) -> dict:
 
 
 def _import_pass(drops: list, at: int, level) -> float:
-    """What one delivery brings into an empty depot with the contract at `at`
-    set to `level`: the pass _import_drop() makes, replayed."""
     return _import_drop(0, [dict(d, amount=level) if i == at else d for i, d in enumerate(drops)])
 
 
 def _level_for(drops: list, at: int, need) -> int:
-    """The smallest level, in steps of SUPPLY_ROUND_TO, for the contract at
-    `at` whose pass brings `need`.
-
-    Found by replaying the pass, not by arithmetic on the plain amounts: a
-    plain amount delivered before the level counts toward it, one after it
-    comes on top, and a later level may take over. The pass only grows with
-    the level and brings at least the level itself, so `need` rounded up to
-    the step always suffices and a halving search finds the least.
-    """
     step = SUPPLY_ROUND_TO
     lo, hi = 0, math.ceil(max(need, 0) / step)
     while lo < hi:
@@ -5888,10 +4401,6 @@ def _level_for(drops: list, at: int, need) -> int:
 
 
 def _raise_import(supply: dict, need) -> int:
-    """What to raise a line's import to so a week brings `need`: the named
-    level, replayed through the pass, for Smart Delivery; the week rounded up
-    to SUPPLY_ROUND_TO for a plain order. A Smart Delivery line with no pass
-    (a hand-built one) takes off what comes after the level."""
     if supply.get("smart") and supply.get("pass") and supply.get("levelAt") is not None:
         return _level_for(supply["pass"], supply["levelAt"], need)
     if supply.get("smart"):
@@ -5900,16 +4409,6 @@ def _raise_import(supply: dict, need) -> int:
 
 
 def _level_name(contracts: list, importer, order):
-    """How the page names the contract holding a level: its importer, and,
-    where that importer has several contracts on the line, which of them
-    ("Jet Cargo Imports, its 2nd of 2 contracts here").
-
-    `contracts` is every contract on the line, paused and zero ones too, in
-    delivery order, each with its `importer` and its `order` in
-    importPartnerships; `order` names the one holding the level. Only that
-    importer's own contracts are counted, from that one full list, so the
-    Logistics and Plan pages give the same contract the same number.
-    """
     if importer is None:
         return None
     own = [c["order"] for c in contracts if c["importer"] == importer]
@@ -5920,9 +4419,6 @@ def _level_name(contracts: list, importer, order):
 
 
 def _ordinal_msg(n: int) -> Msg:
-    """1st, 2nd, 3rd, 4th ... 11th, 12th, 13th, 21st, as a message: the
-    suffix is picked the English way, one key per suffix, so a translation
-    writes its own ordinal ("2.") for each."""
     if 10 <= n % 100 <= 20:
         return msg("sb.py.ord.th", "{n}th", n=n)
     last = n % 10
@@ -5936,9 +4432,6 @@ def _ordinal_msg(n: int) -> Msg:
 
 
 def _smart_words(level, plain_after, plain_before=0):
-    """A Smart Delivery setting in words, as the findings say it (a msg()). A
-    plain amount delivered first that already reaches the level leaves the
-    level nothing to bring, and says so."""
     said = dict(level=level, before=plain_before, after=plain_after)
     if plain_before and plain_before > level:
         if plain_after:
@@ -5964,15 +4457,6 @@ def _smart_words(level, plain_after, plain_before=0):
 
 
 def _import_drop(stock, drops):
-    """Units one delivery day brings to one depot line, the game's way.
-
-    DeliveryHelper walks the contracts in delivery order. A plain contract brings
-    its amount. A Smart Delivery one (isTarget) brings what tops the depot up
-    to its amount, max(0, amount - stock), and counts what an earlier contract
-    delivered the same morning. So two Smart Delivery contracts on one item
-    hold the larger of their two levels, not the sum. `drops` is in delivery
-    order (_import_ranks).
-    """
     brought = 0
     for drop in drops:
         if drop.get("smart"):
@@ -5984,23 +4468,6 @@ def _import_drop(stock, drops):
 
 def _scheduled_import_gap(stock, per_day, weekly, day, deliveries, left_today, rounds=False, added=None,
                           steady=None):
-    """Project stock through the last upcoming drop, retaining each quantity.
-
-    The maximum running deficit is the one-off amount that bridges every gap;
-    a small early drop must not make a much larger later shipment arrive early.
-    The last delivery day itself is excluded, as in _import_catch_up.
-
-    A Smart Delivery drop brings only what tops the depot up to its level, so
-    extra stock brought in now makes that drop smaller: the one-off amount is
-    then the least that keeps every day of the walk above zero, found by search.
-
-    With `rounds` the depot is emptied by a morning round, as in _deepest_use:
-    each day's round leaves before that day's drop lands, so the walk charges
-    the round first, and the last delivery day's round is part of it.
-    `added` {day: units} is added to a day's draw, as in _deepest_use()'s
-    `extra`; `steady` is its round-the-clock draw, charged after a day's
-    drop has landed and not on the last delivery day.
-    """
     added = added or {}
     drops = collections.defaultdict(list)
     for delivery in deliveries:
@@ -6032,8 +4499,6 @@ def _scheduled_import_gap(stock, per_day, weekly, day, deliveries, left_today, r
             if when in drops and rounds:
                 remaining += _import_drop(remaining, drops[when])
             if eat:
-                # A round-fed site's own lines eat through the day, after
-                # the morning's round and drop.
                 if eat > remaining and cover is None:
                     cover = elapsed + share * max(remaining, 0) / eat
                     runs_out = when
@@ -6045,8 +4510,6 @@ def _scheduled_import_gap(stock, per_day, weekly, day, deliveries, left_today, r
     cover, runs_out, deficit = walk(0)
     catch_up = math.ceil(deficit)
     if deficit > 0 and any(d.get("smart") for same_day in drops.values() for d in same_day):
-        # Enough to cover every day with no delivery at all always works,
-        # counting no day's use below nothing.
         lo, hi = 0, math.ceil(sum(
             max(0.0, (per_day * weekly[when % 7] + added.get(when, 0.0)) * (left_today if when == day else 1.0))
             + _steady_on(steady, when - day, when < until)
@@ -6064,9 +4527,6 @@ def _scheduled_import_gap(stock, per_day, weekly, day, deliveries, left_today, r
 
 
 def _coming_week(points: list, day: int) -> float | None:
-    """The average day of the coming week on a straight line fitted through
-    a young site's trading days ([[day, units], ...]), never below nothing;
-    None with fewer than two days to draw a line through."""
     if len(points) < 2:
         return None
     xs = [p[0] for p in points]
@@ -6074,28 +4534,11 @@ def _coming_week(points: list, day: int) -> float | None:
     mx, my = sum(xs) / len(xs), sum(ys) / len(ys)
     spread = sum((x - mx) ** 2 for x in xs)
     slope = sum((x - mx) * (y - my) for x, y in zip(xs, ys)) / spread if spread else 0.0
-    # Today to six days on: the middle of that week is three days ahead.
     return max(0.0, my + slope * (day + 3 - mx))
 
 
 def _plan_dag(edges: dict, index: dict, supplied, uses=lambda _site, _item: False,
               surplus=lambda _site, _item: 0.0) -> dict:
-    """The logistics plans with every loop cut the same way whatever order the
-    sites are read in: {source: [(dest, item, target), ...]} as `edges`.
-
-    Two sites can top each other up with the same item (a factory and the
-    warehouse that feeds it, say). Goods going round a loop are no new need,
-    so inside each strongly connected set of sites (per item) a plan counts
-    only where it runs away from the supply and toward the use: from a site
-    with a supply of its own (`supplied(site, item)`: an import, a wholesale
-    delivery, a line making it) to one without; then from the site whose own
-    supply leaves more over after its own use (`surplus(site, item)`) to the
-    one short of it, so two importing depots topping each other up count the
-    way the goods have to go; then from fewer hops from such a site to more; then from further from the use (a site using it
-    itself, `uses(site, item)`, or sending it out of the loop) to nearer;
-    then by the site key, so a tie always breaks the same way. A plan to an
-    address not the company's is kept as it is.
-    """
     by_item = collections.defaultdict(lambda: collections.defaultdict(set))
     for source, legs in edges.items():
         if source not in index:
@@ -6103,10 +4546,9 @@ def _plan_dag(edges: dict, index: dict, supplied, uses=lambda _site, _item: Fals
         for dest, item, _target in legs:
             if dest in index and dest != source:
                 by_item[item][source].add(dest)
-    dropped = set()  # (source, dest, item)
+    dropped = set()
     for item in _in_order(by_item):
         graph = by_item[item]
-        # Tarjan's strongly connected components, iteratively.
         order, low, on, stack, comps, counter = {}, {}, set(), [], [], [0]
         nodes = _in_order(set(graph) | {d for ds in graph.values() for d in ds})
         for root in nodes:
@@ -6159,7 +4601,6 @@ def _plan_dag(edges: dict, index: dict, supplied, uses=lambda _site, _item: Fals
                             hops[d] = hops[m] + 1
                             nxt_frontier.append(d)
                 frontier = nxt_frontier
-            # How far each is from the use, walking the plans backwards.
             back = collections.defaultdict(set)
             for m in members:
                 for d in graph.get(m, ()):
@@ -6189,10 +4630,6 @@ def _plan_dag(edges: dict, index: dict, supplied, uses=lambda _site, _item: Fals
 
 
 def _share_out(total: float, weights: dict, caps: dict) -> dict:
-    """`total` split between senders by `weights`; a sender whose part would
-    pass its cap (a factory's capacity; None for no cap) is held to it and
-    the rest goes to the others, again by weight, as long as any has room.
-    Returns {sender: part}."""
     parts, left, active = {}, total, {s: w for s, w in weights.items() if w > 0}
     while active and left > 1e-9:
         whole = sum(active.values())
@@ -6211,14 +4648,6 @@ def _share_out(total: float, weights: dict, caps: dict) -> dict:
 
 
 def _share_with_room(total: float, weights: dict, caps: dict, own: float = 0.0) -> dict:
-    """`total` split between senders by `weights`, a sender held to its cap
-    (caps: sender -> most it can take; absent for no cap) handing the rest to
-    those with room (_share_out()). The routes come first: what none has room
-    for is the site's `own` supply's (its import or wholesale delivery) to
-    bring, as far as it goes, and what is left beyond that stays where the
-    weights put it, so the sender that cannot bring it is still the one
-    asked. Returns {sender: part}. The one routine the chain's walk and Demand
-    sizing both share a site's need out with."""
     parts = _share_out(total, weights, caps)
     left = max(0.0, total - sum(parts.values()) - own)
     whole = sum(w for w in weights.values() if w > 0)
@@ -6229,22 +4658,14 @@ def _share_with_room(total: float, weights: dict, caps: dict, own: float = 0.0) 
     return parts
 
 
-HAND_ON_PASSES = 50  # the most passes a hand-on is solved in
+HAND_ON_PASSES = 50
 
 
 def _pooled_level(room: float, wants: list) -> float | None:
-    """The level a sender's room fills its shares up to, water-filling: at
-    each site it tops up beside others it takes what it would be given there
-    (`desired`, what is left once the others with room have theirs, never
-    past the route's target) or `level` times its weighted share there,
-    whichever is less, and the level is set so that together that is its
-    `room`. Room a site does not use goes to the sites that need it. `wants`
-    [(share, desired)]; None where its room holds all it would be given."""
     if sum(desired for _share, desired in wants) <= room:
         return None
     room = max(0.0, room)
     left, level = room, 0.0
-    # Sites by the level at which they stop drawing on it.
     open_sites = sorted((desired / share, share, desired) for share, desired in wants if share > 0)
     weight = sum(share for _stop, share, _desired in open_sites)
     for stop, share, desired in open_sites:
@@ -6257,21 +4678,6 @@ def _pooled_level(room: float, wants: list) -> float | None:
 
 
 def _held_levels(sites: dict, limits: dict, fixed: dict, route_caps: dict | None = None) -> dict:
-    """How far each sender with a known supply holds its shares down at the
-    sites it tops up beside other senders, the one allocation the chain's
-    walk and Demand sizing both share a site's need out with. `sites`
-    {site: (need, {sender: weight}, own)}: what the site needs, how its
-    senders split it by target, and what its own supply brings (its import:
-    the routes come first, and it brings what their room leaves, so a site
-    with one sender and an import of its own counts as shared); `limits` {sender: what it
-    can send a day, or None where unknown}; `fixed` {sender: what it is asked
-    where it is the only sender, and its own use}, which comes first, as no
-    one else can bring it; `route_caps` {(sender, site): the most its round
-    brings there}. What is left of a sender's limit fills
-    its shares by _pooled_level(); what it cannot bring goes to the others
-    with room (_share_with_room()). Solved by passes over the senders until
-    no level moves. Returns {sender: level}: its part at a site is at most
-    level x residual x weight."""
     route_caps = route_caps or {}
     shared = {site: (residual, {s: w for s, w in weights.items() if w > 0})
               for site, (residual, weights, own) in sites.items()
@@ -6311,8 +4717,6 @@ def _held_levels(sites: dict, limits: dict, fixed: dict, route_caps: dict | None
 
 
 def _solve_linear(rows: list, rhs: list) -> list:
-    """x with rows x = rhs, by Gaussian elimination with partial pivoting.
-    `rows` is square and is changed."""
     n = len(rhs)
     rhs = list(rhs)
     for col in range(n):
@@ -6338,7 +4742,7 @@ def _solve_linear(rows: list, rhs: list) -> list:
     return out
 
 
-LEAST_LOAD_STEPS = 200  # the most Newton steps _least_load_flow() takes
+LEAST_LOAD_STEPS = 200
 # The most times _splits() solves a chain on its own hold-down's draws, and
 # the most for a chain past ROUTE_POLISH_SITES sites. Raising the large cap
 # from 50 to 150 added ~0.14-0.29 s native / ~0.4 s Pyodide at 31-32 sites,
@@ -6350,68 +4754,28 @@ LEAST_LOAD_STEPS = 200  # the most Newton steps _least_load_flow() takes
 # cap the last split stands as approximate, and stderr and the board are told.
 CHAIN_DRAW_PASSES = 300
 CHAIN_DRAW_PASSES_LARGE = 150
-# How far past its capacity, as a share of it, a line's need may read and
-# still count as fitting (_line_use()). The passes stop where two agree to
-# 1e-7, which on a chain closing in slowly leaves the split further than that
-# from its fixed point: at a need of exactly the capacity, the settled fuzz
-# runs above read up to 5.1e-7 past it.
 LINE_FULL_SLACK = 1e-6
-MERGE_SHARE_SLACK = 1e-9  # how near nothing or all a site's own share is read as that (merges())
-ROUTE_POLISH_SITES = 30  # the most sites _least_load_flow() solves the routes' tie-break again for
+MERGE_SHARE_SLACK = 1e-9
+ROUTE_POLISH_SITES = 30
 
-# What extraction has told stderr already, so a watch server rebuilding every
-# autosave says each once.
 _SAID_ONCE: set = set()
 
 
 def _agree(new, old, rel: float = 1e-7) -> bool:
-    """Whether two passes' figures (dicts with the same keys, or lists in
-    the same order) agree to `rel` of each figure, or of one unit where the
-    figure is under one."""
     pairs = ((new[k], old[k]) for k in old) if isinstance(old, dict) else zip(new, old)
     return all(abs(a - b) <= rel * max(1.0, abs(b)) for a, b in pairs)
 
 
 def _said_once(text: str) -> None:
-    """Tell stderr `text` the first time it comes up (in the browser,
-    Pyodide's console)."""
     if text not in _SAID_ONCE:
         _SAID_ONCE.add(text)
         print(text, file=sys.stderr, flush=True)
 
 
 def _least_load_flow(draws: dict, producers: list, routes: list, reach: dict) -> tuple | None:
-    """The flow through a chain that loads its producers least: the one
-    least sum of each producer's output squared over its capacity, which
-    loads them all the same where nothing else binds. `draws` {site: what is
-    drawn there a day}; `producers` [(site, capacity)], what makes or brings
-    it at a site; `routes` [(sender, site, most a day or None, weight)], the
-    weight a tie-break only, so that a route split no producer's load
-    decides follows the plans' shares; `reach` {site: the most all its
-    routes bring a day together}. A cap holds unless the draw cannot be met
-    within it (a site that makes nothing, drawing past what its routes
-    bring): the rest then passes it at a cost no other choice outweighs.
-
-    The producers' outputs at the optimum are unique, so they do not
-    depend on the order of the inputs; the routes' flows are what the
-    tie-break picks among the routings that give those outputs. It is
-    found exactly, by Newton's method on the dual (each site's price; a
-    flow follows the price difference along it, clamped to its bounds)
-    with an exact line search, then solved outright on the bounds that
-    finds (_polished()), and the routes' tie-break solved once more with
-    each producer held at its output, at its own scale. Where that pass
-    does not settle or balance, or the chain has more than
-    ROUTE_POLISH_SITES sites, the first answer's routes stand: the same
-    outputs, with routes whose last places can follow the order of the
-    inputs. None where Newton's method does not balance every site to a
-    part in 10^8 of the draw within LEAST_LOAD_STEPS steps, or the first
-    polish does not settle, so no unsettled answer is published. Returns
-    ([each producer's output], [each route's flow]), in the inputs'
-    order."""
     total = sum(draws.values())
     if total <= 0 or not producers:
         return ([0.0] * len(producers), [0.0] * len(routes)) if total <= 0 else None
-    # In units of the whole draw, so the prices are near 1 whatever the size.
     at = {site: i for i, site in enumerate(draws)}
     count = len(at)
     inner = {}
@@ -6421,8 +4785,6 @@ def _least_load_flow(draws: dict, producers: list, routes: list, reach: dict) ->
     least = min(c for _s, c in producers) / total
     tie = 1e-5 * total / max(c for _s, c in producers)
     penalty = 4.0 / least + 1.0
-    # Edges (from, to, curvature, cost a unit, upper bound), -1 the source:
-    # each costs curvature x flow^2 + cost x flow.
     edges, owner, routes_at = [], [], set()
     for k, (site, capacity) in enumerate(producers):
         edges.append((-1, at[site], total / capacity, 0.0, math.inf))
@@ -6473,8 +4835,6 @@ def _least_load_flow(draws: dict, producers: list, routes: list, reach: dict) ->
         gap = balance(x)
         if max(abs(g) for g in gap) <= 1e-8:
             break
-        # The Newton step: the prices' Laplacian over the edges inside their
-        # bounds (at a bound counts as inside).
         rows = [[0.0] * count for _ in range(count)]
         for (a, b, curve, _cost, up), v in zip(edges, z):
             if 0.0 <= v <= up:
@@ -6488,8 +4848,6 @@ def _least_load_flow(draws: dict, producers: list, routes: list, reach: dict) ->
         for i in range(count):
             rows[i][i] += ridge
         step = _solve_linear(rows, gap)
-        # Exact line search: the dual's slope along the step is piecewise
-        # linear and falls; find where it reaches zero.
         rate = [((step[b]) - (0.0 if a < 0 else step[a])) / (2 * curve)
                 for a, b, curve, _cost, _up in edges]
         through = [(step[b]) - (0.0 if a < 0 else step[a]) for a, b, *_rest in edges]
@@ -6520,13 +4878,6 @@ def _least_load_flow(draws: dict, producers: list, routes: list, reach: dict) ->
     x = _polished(edges, need, count, point(price), routes_at)
     if x is None:
         return None
-    # The routes' tie-break, ten million times weaker than the loads there,
-    # leaves its own part of that answer to the arithmetic's last places;
-    # solved again with each producer held at its output, it is decided at
-    # its own scale (the outputs are the optimum's whatever the routes).
-    # Past ROUTE_POLISH_SITES sites that pass moves a bound a round through
-    # a system that grows with the chain, and runs out of rounds before it
-    # settles: the first answer's routes stand there without it.
     if len(draws) <= ROUTE_POLISH_SITES:
         made_at = {e: x[e] for e, tag in enumerate(owner) if tag and tag[0] == "made"}
         on_bounds = [-1.0 if f <= 0.0 else e[4] + 1.0 if f >= e[4] else f for f, e in zip(x, edges)]
@@ -6542,23 +4893,10 @@ def _least_load_flow(draws: dict, producers: list, routes: list, reach: dict) ->
     return made, routed
 
 
-POLISH_ROUNDS = 50  # the most bound changes _polished() makes
+POLISH_ROUNDS = 50
 
 
 def _polished(edges: list, need: list, count: int, z: list, weak: set, pinned: dict | None = None) -> list | None:
-    """The same flow solved exactly on the bounds the Newton steps found
-    (each edge at 0, at its cap, or between), with the routes' tie-break
-    10^7 times weaker, so it shifts no load: the KKT system solved outright,
-    an edge moved between its bound and free while one breaks its bound or
-    the prices say it should move. None where that does not settle.
-
-    `pinned` {edge: flow} holds those edges where they are, so the rest is
-    solved on its own terms: what the producers' outputs, pinned, leave the
-    routes' tie-break to decide, at its own scale. With nothing joining the
-    sites to the source left free, a site's price is fixed only up to a
-    constant, so each site's balance gives way by a part in 10^9 of the
-    flow its price would move, which pins it; refining the answer against
-    the balance proper then takes that give back out."""
     fixed = dict(pinned or {})
     for e, ((_a, _b, _c, _cost, up), v) in enumerate(zip(edges, z)):
         if e in fixed:
@@ -6620,7 +4958,7 @@ def _polished(edges: list, need: list, count: int, z: list, weak: set, pinned: d
             curve *= 1e-7 if e in weak else 1.0
             gain = price[b] - (price[a] if a >= 0 else 0.0) - cost - 2 * curve * f
             if pinned:
-                gain /= 2 * curve  # in flow, as the bounds are: the tie-break's prices are small
+                gain /= 2 * curve
             if (gain if f == 0.0 else -gain) > worst:
                 worst, move = abs(gain), (e, None)
         if move is None:
@@ -6639,8 +4977,6 @@ def _polished(edges: list, need: list, count: int, z: list, weak: set, pinned: d
 
 
 def _max_flow(caps: dict, source, sink) -> float:
-    """The most that can flow from `source` to `sink` a day, `caps` {(from,
-    to): the most an edge carries}: augmenting paths, shortest first."""
     left = collections.defaultdict(lambda: collections.defaultdict(float))
     for (a, b), most in caps.items():
         left[a][b] += most
@@ -6671,69 +5007,6 @@ def _max_flow(caps: dict, source, sink) -> float:
 
 def _supply_walk(index: dict, edges: dict, leaves: dict, eats: dict, steady: dict,
                  drops: dict, unknown: set, routed=None) -> dict:
-    """The goods' flow worked out from the sources, never from the delivery log.
-
-    Need flows up the logistics plans from the ends; supply flows down from
-    the imports and the factories. Every figure is a day's.
-
-    `leaves` {(site, item): (use, need)} is what a shop sells a day (its
-    week's sales, `need` with SUPPLY_MARGIN on top: the one place the margin
-    is added), or its top-up target where it has sold none yet. A plan to an
-    address not the company's (an export) is no leaf: it takes the surplus.
-    `eats` {(site, item): (use, need)} is what the factory lines there draw,
-    in the sizing mode at hand. `steady` {(site, item): units} is what arrives
-    whatever the stock: a wholesale delivery's week, a factory line's output
-    in the sizing mode at hand. `drops` {(site, item): [drop, ...]} are an
-    import line's active contracts in delivery order, replayed through
-    _import_drop() against the stock the routes into the site keep there: a
-    Smart Delivery level at or under a route's target brings nothing, a plain
-    amount always its amount. `unknown` holds the (site, item) pairs a site
-    whose lines the board cannot read (a recipe it cannot name) holds: what
-    it sends of those is taken as made there.
-
-    Loops in the plans are cut first (_plan_dag()), the same way whatever the
-    order the sites are read in.
-
-    `routed(site, item)`, given, is {sender: its part of all the site hands
-    on and uses} where Demand sizing solved the split of a chain the site is
-    in (_DemandSizing.walk_split(), docs/dashboard-reference.md, "The supply
-    chain view"), else None. Such a site asks each
-    route for that part of its need and its own supply (its lines, its
-    import) brings the rest: a top-up route brings what the site's stock
-    lost, and the lines making it there run steadily, so the routes bring
-    what those leave. Elsewhere the routes come first, as below.
-
-    A site's need is its own (`lines`, what its factory lines draw; `sites`,
-    what its shelves sell) plus, for every plan that tops another site up,
-    that site's need beyond what its own supply brings, split between the
-    sites topping it up by their targets (among those with anything coming
-    in, where any has). No second margin is added on the way up.
-
-    A route brings what the site it tops up needs of it, never more than its
-    target a day (a morning round tops the line up to the target), and no
-    more than the sender can spare. Two routes into one line do not add up:
-    each round tops the line up to its own target, so the second finds the
-    first's stock there and the line never holds more than the highest
-    target; together they bring no more than that a day. What a sender can
-    spare is its own supply and what routes bring it, less its own use,
-    shared between its routes by what they ask; what they could bring with
-    the imports beside them set aside (`potential`) is shared the same way,
-    so a sender's output is never counted twice. What the sender merely holds
-    is no supply: stock runs out, a standing order does not. A site the board
-    cannot read is taken to bring what is asked.
-
-    Returns {(site, item): node} with `use`, `need`, `lines` and `sites`
-    ((use, need) each), `own` (what its own supply brings a day), `credit`
-    (what the routes into it bring a day, capped by their targets),
-    `supplied` (the same without the targets' cap: what the senders could
-    send), `potential` (what the routes alone could bring, the import aside),
-    `covered` (they bring all it uses), `inbound` (a route from a site of
-    yours tops it up), `targets` (the highest target of a sender with anything
-    coming in), `reach` (the highest of all their targets), `senders` (their
-    site keys), `passing` (those with nothing coming in, which only pass on
-    what they hold), `demand` {sender: (use, need)}, what it asks of each,
-    and `asked` {site: (use, need)}, what each site it tops up asks of it.
-    """
     def supplied(site, item):
         n = (site, item)
         return bool(drops.get(n) or steady.get(n) or n in unknown)
@@ -6745,28 +5018,21 @@ def _supply_walk(index: dict, edges: dict, leaves: dict, eats: dict, steady: dic
 
     edges = _plan_dag(edges, index, supplied,
                       lambda site, item: (site, item) in leaves or (site, item) in eats, surplus)
-    senders = collections.defaultdict(list)  # (dest, item) -> [(source, target)]
+    senders = collections.defaultdict(list)
     for source, legs in edges.items():
         if source not in index:
             continue
         for dest, item, target in legs:
             if dest in index and dest != source:
                 senders[(dest, item)].append((source, target or 0))
-    # Frozen once built, as every table below that the closures read by key:
-    # a read of a missing key adds nothing while another walk iterates it.
     senders = dict(senders)
     nodes = set(leaves) | set(eats) | set(steady) | set(drops) | set(senders)
     nodes |= {(s, item) for (_d, item), legs in senders.items() for s, _t in legs}
 
     def capable(sender, item):
-        """Whether `sender` has anything coming in to send on: an import, a
-        wholesale delivery, a line making it, a route bringing it, or lines
-        the board cannot read. What it merely holds does not count."""
         return bool(supplied(sender, item) or senders.get((sender, item)))
 
     def reach(n):
-        """The most the routes into `n` keep there: the highest target of a
-        sender with anything coming in."""
         return max((t for s, t in senders.get(n, ()) if capable(s, n[1])), default=0)
 
     def own(n):
@@ -6774,10 +5040,6 @@ def _supply_walk(index: dict, edges: dict, leaves: dict, eats: dict, steady: dic
         return brought + steady.get(n, 0.0)
 
     def shares(n):
-        """How `n`'s need beyond its own supply is split between the sites
-        topping it up: by their targets, among those with anything coming in
-        (one that only holds stock brings nothing for long), or among all of
-        them where none has."""
         legs = senders.get(n, ())
         able = [(s, t) for s, t in legs if capable(s, n[1])] or legs
         total = sum(t for _s, t in able)
@@ -6786,27 +5048,16 @@ def _supply_walk(index: dict, edges: dict, leaves: dict, eats: dict, steady: dic
             weight[s] += t / total if total else 1 / len(able)
         return dict(weight)
 
-    need_memo, asked = {}, {}  # asked[sender node][dest] = (use, need)
-    asked_raw = {}  # the same before the route's target caps it
+    need_memo, asked = {}, {}
+    asked_raw = {}
     route_cap = {}
     for source, legs in edges.items():
         for dest, item, target in legs:
             route_cap[(source, dest, item)] = max(route_cap.get((source, dest, item), 0), target or 0)
 
-    # How far each sender's share of a site's need is held down because it
-    # cannot supply all it is asked across its routes: {sender node: k}.
-    # 1 until the first pass below finds a sender asked for more than it has.
     scale = {}
 
     def portion(d, need):
-        """How `d`'s need is split between its senders, as a share of it: by
-        their targets (shares()), except that a sender asked for more than it
-        has in all (`scale`) is held to its part of what it has, the rest
-        going to the others with room, then to the site's own supply (its
-        import or wholesale delivery: the routes come first), and only what
-        none of them brings back to the senders (_share_with_room()). A
-        site of a solved chain asks its senders the solve's parts
-        (`routed`)."""
         solved = routed(*d) if routed else None
         if solved is not None:
             return solved
@@ -6819,13 +5070,12 @@ def _supply_walk(index: dict, edges: dict, leaves: dict, eats: dict, steady: dic
         return {s: part / need for s, part in parts.items()}
 
     portions, residual_at = {}, {}
-    solved_at = set()  # the sites whose senders are asked the solve's parts (`routed`)
+    solved_at = set()
 
     def total(n, seen=frozenset()):
-        """(lines use, lines need, sites use, sites need) a day at `n`."""
         if n in need_memo:
             return need_memo[n]
-        if n in seen:  # the plans are a DAG once cut; this is only a guard
+        if n in seen:
             return (0.0, 0.0, 0.0, 0.0)
         key, item = n
         lu, ln = eats.get(n, (0.0, 0.0))
@@ -6845,12 +5095,6 @@ def _supply_walk(index: dict, edges: dict, leaves: dict, eats: dict, steady: dic
                     solved_at.add(d)
             f = portions[d].get(key, 0.0)
             asked_raw.setdefault(n, {})[dest] = dneed * f
-            # A round a day brings no more than the route's target. Where the
-            # site has a supply of its own, what it needs beyond the target is
-            # that supply's to bring, and is not asked of this one as well
-            # (the top-up finding says to raise the target instead). A shop
-            # or a depot with nothing else is asked for all of it: raising
-            # the target then needs the supply behind it.
             cap = route_cap.get((key, dest, item), 0)
             if dneed * f > cap > 0 and supplied(dest, item):
                 f *= cap / (dneed * f)
@@ -6860,22 +5104,9 @@ def _supply_walk(index: dict, edges: dict, leaves: dict, eats: dict, steady: dic
         return need_memo[n]
 
     def alone(d):
-        """Whether `d` is a site its one sender alone tops up, with no supply
-        of its own: its sender answers for it first (_held_levels() `fixed`)."""
         return own(d) <= 0 and sum(1 for w in shares(d).values() if w > 0) <= 1
 
     def has(sender_node, memo=None, seen=frozenset()):
-        """What a sender can send a day at most: its own supply, plus what
-        the routes into it can bring, never past the route's target and
-        together never past the highest target, less its own use. A sender
-        topping it up brings its own throughput less what the other sites
-        only it tops up take (they come first, as in _held_levels(); where
-        they and this one together ask for more than it has, they share it
-        by what they ask); where this one is a site it shares with other
-        senders (or one with a supply of its own), it brings no more than
-        its part here as the last pass allocated it, the sender's split
-        solved first. None where it is, or draws on, a line the board cannot
-        read. `memo` is a pass's."""
         memo = {} if memo is None else memo
         if sender_node in memo:
             return memo[sender_node]
@@ -6899,11 +5130,8 @@ def _supply_walk(index: dict, edges: dict, leaves: dict, eats: dict, steady: dic
             else:
                 bring = max(0.0, there - other)
                 if (key, item) in solved_at:
-                    # A site of a solved chain brings no more than it asks.
                     bring = min(bring, asked.get((source, item), {}).get(key, (0.0, 0.0))[1])
                 elif key not in first and (source, item) in scale and (key, item) in residual_at:
-                    # Its part as allocated: its level of its share here,
-                    # not what is left with it when no one else brings it.
                     bring = min(bring, scale[(source, item)] * residual_at[(key, item)]
                                 * shares((key, item)).get(source, 0.0))
             target = route_cap.get((source, key, item), 0)
@@ -6913,13 +5141,6 @@ def _supply_walk(index: dict, edges: dict, leaves: dict, eats: dict, steady: dic
         memo[sender_node] = max(0.0, own(sender_node) + inbound - own_need)
         return memo[sender_node]
 
-    # A sender asked for more than it has, across all its routes, hands the
-    # rest to the other senders of the sites it tops up, as far as they have
-    # room (_held_levels(), the allocation Demand sizing shares out by too).
-    # A pass can change what the sites further up are asked, so passes run
-    # until no sender's level moves; a sender that is the only one topping
-    # its sites up has no one to hand to and never holds anything down.
-    # HAND_ON_PASSES only bounds it.
     last_limits = {}
     for _pass in range(HAND_ON_PASSES):
         for n in _in_order(nodes):
@@ -6932,15 +5153,10 @@ def _supply_walk(index: dict, edges: dict, leaves: dict, eats: dict, steady: dic
         for n in _in_order(asked):
             limits[n] = has(n, through)
             if senders.get(n) and limits[n] is not None and n in last_limits:
-                # A routed sender's limit follows its senders' split, which
-                # follows what it is asked: halfway each pass, so the two
-                # settle rather than swing round each other.
                 limits[n] = (limits[n] + last_limits[n]) / 2
             for dest, (_use, need) in asked[n].items():
                 d = (dest, n[1])
                 if d in solved_at:
-                    # The solve's part is asked of it whatever else it is
-                    # asked: a chain's site is held down nowhere (demand()).
                     fixed[n] += need
                 elif own(d) > 0 or sum(1 for w in shares(d).values() if w > 0) > 1:
                     cap = route_cap.get((n[0], dest, n[1]), 0)
@@ -6949,8 +5165,6 @@ def _supply_walk(index: dict, edges: dict, leaves: dict, eats: dict, steady: dic
                 else:
                     fixed[n] += need
         levels = _held_levels(sites, limits, fixed, caps_at)
-        # A routed sender's damped limit still moving is a change too: it may
-        # hold no level yet while its limit is still coming down to its ask.
         moved = any(n in last_limits and abs(v - last_limits[n]) > 1e-6 * max(1.0, v)
                     for n, v in limits.items() if v is not None and senders.get(n))
         last_limits = {n: v for n, v in limits.items() if v is not None}
@@ -6964,11 +5178,6 @@ def _supply_walk(index: dict, edges: dict, leaves: dict, eats: dict, steady: dic
         asked.clear()
         asked_raw.clear()
         portions.clear()
-    # How many passes the last walk took, for the tests to hold it to. A walk
-    # that used every one of HAND_ON_PASSES stopped before it settled (a
-    # damped limit or a level still moving): its figures are the last pass's,
-    # and `capped` says so for debugging; the tests hold the synthetic chains
-    # well inside the bound.
     _supply_walk.passes = _pass + 1
     _supply_walk.capped = _pass + 1 == HAND_ON_PASSES and changed
     for n in _in_order(nodes):
@@ -6977,9 +5186,6 @@ def _supply_walk(index: dict, edges: dict, leaves: dict, eats: dict, steady: dic
     spare_memo, out_memo = {}, {}
 
     def spare(n, seen=frozenset()):
-        """What `n` can send on a day: its own supply and what routes bring
-        it, less what it uses itself. None where it is a site the board
-        cannot read and nothing known brings it: taken to make it."""
         if n in spare_memo:
             return spare_memo[n]
         if n in seen:
@@ -6996,12 +5202,6 @@ def _supply_walk(index: dict, edges: dict, leaves: dict, eats: dict, steady: dic
         return spare_memo[n]
 
     def sends(source, item, seen=frozenset()):
-        """{dest: (credit, supplied, potential)} a day on every route from
-        `source` of `item`, out of one budget, its spare: first what each
-        asks (its need beyond its own supply), then what is left over, shared
-        by what each still lacks of its whole need, for what the routes alone
-        could bring (an import beside them then a backup). Never more in all
-        than the sender has."""
         s_node = (source, item)
         if s_node in out_memo:
             return out_memo[s_node]
@@ -7028,8 +5228,6 @@ def _supply_walk(index: dict, edges: dict, leaves: dict, eats: dict, steady: dic
             lack = {d: max(0.0, min(legs[d], whole[d]) - credit[d]) for d in legs}
             lacking = sum(lack.values())
             extra = 1.0 if lacking <= 0 else min(1.0, left / lacking)
-            # What the sender could send with no target in the way: whether
-            # its supply, not the route's target, is what falls short.
             raws = sum(raw.values())
             could = 1.0 if raws <= 0 else min(1.0, have / raws)
             for d in legs:
@@ -7050,17 +5248,12 @@ def _supply_walk(index: dict, edges: dict, leaves: dict, eats: dict, steady: dic
         covered = bool(legs) and use > 0 and potential >= use * (1 - FIT_TIGHT)
         brings = min(top, sum(g[0] for g in got))
         if covered:
-            # The routes could bring all of it: the import beside them is a
-            # backup, and the routes are what brings the week.
             brings = max(brings, min(potential, ln + sn))
         out[n] = {
             "use": use, "need": ln + sn, "lines": (lu, ln), "sites": (su, sn),
             "own": own(n),
             "credit": brings,
             "supplied": sum(g[1] for g in got),
-            # What each sender has room to send this line a day: its spare
-            # less what its other routes ask of it (None: a site the board
-            # cannot read, taken to send what is asked).
             "room": {s: (None if spare((s, n[1])) is None else max(0.0, spare((s, n[1])) - sum(
                          a[1] for d, a in asked.get((s, n[1]), {}).items() if d != n[0])))
                      for s in _in_order({s for s, _t in legs})},
@@ -7069,33 +5262,17 @@ def _supply_walk(index: dict, edges: dict, leaves: dict, eats: dict, steady: dic
             "inbound": bool(legs),
             "targets": top,
             "reach": max((t for _s, t in legs), default=0),
-            # Each sender's own target into it: what its round brings at most.
             "routeTargets": {s: max(t for s2, t in legs if s2 == s) for s, _t in legs},
             "senders": _in_order({s for s, _t in legs}),
             "passing": _in_order({s for s, _t in legs if not capable(s, n[1])}),
             "demand": {s: asked.get((s, n[1]), {}).get(n[0], (0.0, 0.0)) for s, _t in legs},
-            # What each sender's round brings it a day out of its budget.
             "brings": {s: g[0] for s, g in from_each.items()},
             "asked": dict(asked.get(n, {})),
         }
     return out
 
 
-# --- supply, stage 1: the save's facts --------------------------------------
-# _supply() works in stages, each a function of what the stage before it
-# returned; the boundaries are in docs/architecture.md, "Supply stages". This
-# stage reads the save and nothing else: the plans and their targets, the
-# imports, the wholesale contracts and the delivery log. Nothing here sizes.
-
 def _supply_plans(save: Save, businesses: list) -> tuple:
-    """The distribution network as the logistics plans set it: (`edges`,
-    `target_at`). `edges` {source site: [(dest site, item, target), ...]} is
-    every plan's stock target in the save's order, a pier or another company's
-    address included; `target_at` {(dest, item): (target, source)} is the one
-    target that counts where several plans top a line up. `businesses` only
-    says what each site holds, which decides between the targets."""
-    # The distribution graph: factory -> warehouse -> shop, with a stock target
-    # on every edge.
     edges = collections.defaultdict(list)
     target_at = {}
     for plan in save.items(save.root["logisticsManagerPlans"]):
@@ -7106,20 +5283,13 @@ def _supply_plans(save: Save, businesses: list) -> tuple:
                 item, amount = target["itemName"], target["targetAmount"]
                 edges[source].append((dest_key, item, amount))
                 target_at.setdefault((dest_key, item), []).append((amount, source))
-    edges = dict(edges)  # read by key from here on; its values are lists, so one level is all
-    # Where several plans top one line up, the one that counts is the highest
-    # target of a site that has the item to send (it holds some, imports it,
-    # is routed it, or is a factory that may make it); failing any, the
-    # highest of all. Ties go to the site key, so plan order never decides.
+    edges = dict(edges)
     imported = {(site_key(save.address(product.get("assignedWarehouse"))), product.get("itemName"))
                 for partnership in save.items(save.root["importPartnerships"])
                 if partnership.get("isActive")
                 for product in save.items(partnership.get("products")) if product.get("amount")}
     routed_to = {(d, i) for legs in edges.values() for d, i, _a in legs}
     held_here = {(b["key"], line["slug"]) for b in businesses for line in b["lines"] if line["units"] > 0}
-    # What a factory's machines make, as far as the recipe table names them:
-    # a factory is a sender of that, not of everything (a line the table
-    # cannot name makes at most what the factory holds, counted above).
     makes_here = set()
     for building in save.items(save.root["BuildingRegistrations"]):
         if not building.get("RentedByPlayer"):
@@ -7141,15 +5311,6 @@ def _supply_plans(save: Save, businesses: list) -> tuple:
 
 
 def _supply_wholesale(save: Save, index: dict, day: int, spent_today: float) -> dict:
-    """{(shop key, item): {weekly, day, days}}: each repeating wholesale
-    delivery to a site of the company's (`index`), as _supply() reads it.
-    `spent_today` is the part of today already gone, which the days to the
-    next drop are counted from."""
-    # A shop can also be fed by a wholesale store: a repeating delivery
-    # contract (DeliveryContracts) brings `amount` of each item on its
-    # delivery day, once a week. A one-off or urgent order, or a disabled
-    # contract, is no standing supply. {(shop key, item): {weekly, day, days}}:
-    # what a week brings, the weekday it lands and the days from now to it.
     wholesale = {}
     for contract in save.items(save.root.get("DeliveryContracts")):
         if not contract.get("enabled") or not contract.get("repeatingOrder") or contract.get("isUrgentOrder"):
@@ -7171,12 +5332,6 @@ def _supply_wholesale(save: Save, index: dict, day: int, spent_today: float) -> 
 
 
 def _wholesale_buy(need: float, stock: float, deliveries: list) -> float:
-    """Extra stock needed now over seven days, including gaps before each drop.
-
-    Consumption follows the measured weekly average, with the same margin as
-    supply. A later delivery cannot repair an earlier shortage. Quantities
-    are rounded to purchasable boxes by the caller, after this calculation.
-    """
     received, extra = 0.0, 0.0
     for days, amount in sorted(deliveries):
         extra = max(extra, need * days / 7 - stock - received)
@@ -7185,14 +5340,6 @@ def _wholesale_buy(need: float, stock: float, deliveries: list) -> float:
 
 
 def _wholesale_shopping(save: Save, names: Names, businesses: list) -> dict:
-    """Wholesale purchases and weekly setup amounts; existing supply is unchanged.
-
-    Only known physical products at open shops are listed. Daily logistics
-    and direct imports are identified, never treated as missing supply.
-    Wholesale contracts keep their individual dates: an early small drop
-    cannot stand in for a larger drop later in the week. An outstanding drop
-    without a future date makes Buy now unknown until the player checks it.
-    """
     products = load_store_rules().get("products") or {}
     contacts = {(c.get("streetName"), c.get("streetNumber")) for c in save.items(save.root.get("Contacts"))}
     live_suppliers = {(s["street"], s["number"]): s for s in (getattr(save, "facts", None) or {}).get("wholesalers", [])}
@@ -7217,11 +5364,7 @@ def _wholesale_shopping(save: Save, names: Names, businesses: list) -> dict:
             continue
         key = site_key(save.address(contract.get("businessAddress")))
         due = contract.get("nextDeliveryDay")
-        # A rushed repeating contract stays weekly. Its next Monday drop is not
-        # counted: after a mid-week drop the game cuts the amount to what is
-        # left of the product's weekly wholesale limit, which no save records.
         recurring = bool(contract.get("repeatingOrder"))
-        # Every drop lands at 08:00 on its day.
         days = due + WHOLESALE_HOUR / 24 - now if isinstance(due, (int, float)) and math.isfinite(due) else None
         for entry in save.items(contract.get("items")):
             slug, amount = entry.get("itemName"), entry.get("amount") or 0
@@ -7233,10 +5376,6 @@ def _wholesale_shopping(save: Save, names: Names, businesses: list) -> dict:
             continue
         lines = {line["slug"]: line for line in business["lines"] if line.get("slug")}
         care = "ba:itemname_haircareproduct"
-        # One Hair Care Product per service. While nobody watches, the game
-        # books each one as a free sale beside the bottles customers buy, so
-        # the use is the paid bottles (the sales less the free ones, over the
-        # same trading days) plus every service.
         service_use = sum(_week_sold(business, line) for slug, line in lines.items()
                           if products.get(slug, {}).get("s") and not line.get("retired")) \
             if business.get("typeSlug") == "ba:businesstype_hairdresser" else 0
@@ -7249,7 +5388,6 @@ def _wholesale_shopping(save: Save, names: Names, businesses: list) -> dict:
             stock = max(0, line["units"])
             week = max(0.0, _week_sold(business, line))
             if slug == care and service_use:
-                # Free units past the services are bottles given away at a $0 price.
                 week = max(0.0, week - min(line.get("weekFree", 0), service_use)) + service_use
             deals = contracts.get((business["key"], slug), [])
             managed = "route" if (targets.get((business["key"], slug), (0,))[0] or 0) > 0 else \
@@ -7276,21 +5414,6 @@ def _wholesale_shopping(save: Save, names: Names, businesses: list) -> dict:
 
 
 def _supply_imports(save: Save, names: Names, day: int) -> tuple:
-    """The import contracts, line by line: (`imports`, `configured`,
-    `next_day`). `imports` {(depot, item): supply} holds every line an import
-    brings or brought last week, with its contracts in the game's delivery
-    order; `configured` the lines whose every contract is at zero and brought
-    nothing, listed so the page can show them; `next_day` the first day an
-    active contract lands, None where none does."""
-    # --- imports: what lands weekly, and when
-    # A contract is plain or Smart Delivery (isTarget; the save leaves out a
-    # false one). Plain brings its amount every Monday. Smart Delivery's amount
-    # is a stock level: the purchasing agent brings what tops the depot up to
-    # it, so a week can use at most that level. `weekly` is therefore what one
-    # delivery brings into an empty depot, the most a week can draw on: the
-    # sum of plain amounts, the level of a Smart Delivery one, and the game's
-    # own sequence where a depot mixes the two. Deliveries run importer by
-    # importer, each importer in the place of its first contract in the plan.
     imports = {}
     contracts_at = collections.defaultdict(list)
     next_day = None
@@ -7311,12 +5434,6 @@ def _supply_imports(save: Save, names: Names, day: int) -> tuple:
             amount = product.get("amount", 0)
             if not warehouse:
                 continue
-            # Every contract on the line, for the page to list and a later
-            # write to address; after a delivery a contract stays on only if
-            # it repeats, so a paused one may be a finished one-off. `group`
-            # (the importer's place: its first contract in the plan) and
-            # `product` (this product's place in the contract) finish the
-            # game's delivery order, which the write's cap budget follows.
             contracts_at[(warehouse, product["itemName"])].append({
                 "order": order, "group": rank[0], "product": place, "rank": rank,
                 "id": partnership.get("id"), "importer": who,
@@ -7326,9 +5443,6 @@ def _supply_imports(save: Save, names: Names, day: int) -> tuple:
             })
             if not (amount or ordered):
                 continue
-            # Current settings establish a route even before its first delivery.
-            # Several importers can supply the same holding; inactive contracts
-            # and zero orders must never replace or inflate its active supply.
             supply = imports.setdefault((warehouse, product["itemName"]), {
                 "weekly": 0, "lastWeek": 0, "arrived": 0, "arrives": arrives,
                 "active": False, "from": "",
@@ -7362,9 +5476,6 @@ def _supply_imports(save: Save, names: Names, day: int) -> tuple:
         supply["from"] = ", ".join(supply["suppliers"][group])
         if group == "paused":
             supply["active"] = False
-        # How the line is set in game: Smart Delivery where any contract of the
-        # group that counts is, at the highest level, which is the one that
-        # holds, and what plain contracts deliver on top of it.
         lead = supply["drops"][group]
         holds = _import_level(lead)
         supply["smart"], supply["target"] = holds["smart"], holds["level"]
@@ -7377,10 +5488,6 @@ def _supply_imports(save: Save, names: Names, day: int) -> tuple:
         supply["levelName"] = _level_name(
             supply["contracts"], named.get("importer"), named["rank"][1] if named else None)
 
-    # A line whose every contract is set to zero and brought nothing last
-    # week supplies nothing, so it stays out of the sums above; the page still
-    # lists it, at zero, so a contract set up but never filled in is not read
-    # as no contract at all.
     configured = {
         line: _contract_list(contracts)
         for line, contracts in contracts_at.items() if line not in imports
@@ -7388,15 +5495,6 @@ def _supply_imports(save: Save, names: Names, day: int) -> tuple:
     return imports, configured, next_day
 
 
-# How many delivery locations one vehicle in a warehouse's or a factory's
-# parking reaches: VehicleType.destinationsThatCanDeliver, read out of the
-# installed game's vehicle-type bundle (defaultlocalgroup_assets_vehicletypes)
-# on 11 Oct 2026. A slot counts only with both a vehicle and a driver
-# (VehicleSlot.DestinationsThatCanDeliver), and a plan's vehicle limit is twice
-# the sum (LogisticsManagerPlan.GetMaxPossibleDestinations): past it the game
-# warns "The extra delivery locations will not receive deliveries". Every type
-# the bundle lists is here, those that reach none (the limo, the Petrolls
-# Fanton, the Mersaidi MGA GT, a scooter, a hand truck, a flatbed) at 0.
 VEHICLE_DESTINATIONS = {
     "ba:vehicletype_freighttruckt1": 4, "ba:vehicletype_deliverytruck": 3, "ba:vehicletype_vordv150": 2,
     "ba:vehicletype_mersaididash": 2, "ba:vehicletype_umcnunavut": 2, "ba:vehicletype_umcdesert": 2,
@@ -7411,35 +5509,6 @@ PURCHASING_SKILL = "ba:skill_purchasingagent"
 
 
 def _supply_roles(save: Save, names: Names, businesses: list, factories: dict) -> dict:
-    """Supply › Plans & contracts: every Logistics Manager's delivery plan and
-    every Purchasing Agent's import contract, as the game holds them, in the
-    game's order, before _supply_plans() picks one target per line.
-
-    `managers`: one row per plan (`plan` its id; `who`, `id`, `skill` of the manager; `s`
-    and `key` its pick-up site, `where` its address for a site not the
-    company's, `factory`; `vehicles` at that site, each
-    `{type, name, driver, reach}`, `reach` the plan's vehicle limit, 2 x the
-    slots' reach; `dests` in delivery order, each `{s, key, kind, name,
-    targets}`, `kind` shop, wh, fac, pier (an export, named by its importer;
-    `pier` its address) or other, `targets` the stock targets as set, in the
-    game's order). Then the sites no plan picks up from that need one: a
-    factory whose make another of the company's sites holds or sells
-    (`gap: "factory"`, `needed` those products), and a warehouse holding
-    stock (`gap: "warehouse"`, `holds` its units). Then every Logistics
-    Manager on no plan (`idle`); a plan with no pick-up site and no stop is
-    one of those, with its `plan` id. A manager being replaced still shows on
-    the plan: the game's "not assigned" is checked for agents only.
-
-    `agents`: one row per contract (`contract` its id; `who`, `id`, `skill`, None for all three
-    where the agent is gone or being replaced: the game then cancels the
-    order; `importer` the game's name for the importer as a token,
-    `importerKey`, `pier` its address for a tip and `pierKey` its site key
-    (the Goods flow node is "import:" + it); `smart`, `repeating`,
-    `urgent`, `active`, `next` the next delivery day; `products` each `{slug,
-    item, s, key, where, amount, last}` (`where` the warehouse's address), a product with no designated warehouse
-    included with `s` and `key` None). Then every Purchasing Agent on no
-    contract (`idle`).
-    """
     root = save.root
     index = {b["key"]: s for s, b in enumerate(businesses)}
     people = {}
@@ -7498,9 +5567,6 @@ def _supply_roles(save: Save, names: Names, businesses: list, factories: dict) -
             planned.add(pid)
         src = save.address(plan.get("targetAddress"))
         if not src and not save.items(plan.get("destinations")):
-            # A plan the game holds with no pick-up site and no stop: the
-            # manager has nothing to run, as one on no plan.
-            # With nobody on it either, there is nothing to show.
             if pid:
                 managers.append({"plan": plan.get("id"), "who": who, "id": pid, "skill": skill, "idle": True})
             continue
@@ -7535,9 +5601,6 @@ def _supply_roles(save: Save, names: Names, businesses: list, factories: dict) -
                          "where": names.addr(src) if src else None, "factory": bool(plan.get("isFactory")), "vehicles": vehicles,
                          "reach": 2 * sum(v["reach"] for v in vehicles), "dests": dests})
 
-    # The sites no plan picks up from, where that leaves goods standing: a
-    # factory whose make another site of the company holds or sells, and a
-    # warehouse with stock on its shelves.
     held = collections.defaultdict(set)
     for s, b in enumerate(businesses):
         for line in b.get("lines") or ():
@@ -7592,7 +5655,6 @@ def _supply_roles(save: Save, names: Names, businesses: list, factories: dict) -
                        "next": due if isinstance(due, int) and not isinstance(due, bool) else None,
                        "products": products})
 
-    # The people with the role and nothing to run, in the save's order.
     for pid, p in people.items():
         if p["gone"]:
             continue
@@ -7606,34 +5668,19 @@ def _supply_roles(save: Save, names: Names, businesses: list, factories: dict) -
 
 
 class _DeliveryLog:
-    """The game's own delivery log. A negative amount is a logistics round
-    leaving, a positive one an import or a factory run arriving. It keeps
-    only a site's last sixty transactions, under three days at a busy
-    depot, so it sizes nothing here: no need, no route's share, no import
-    and no shortfall is read off it (_supply_walk() works those out from
-    the plans). What still reads it describes what happened: whether a
-    factory's inputs arrived and what its lines shipped (_factories), a
-    first fill, whether today's round has left, the weekdays rounds run
-    on, and a depot line nothing else draws on (idle stock).
-
-    Read once per save (`day` is today), and frozen (_frozen()): _factories()
-    reads the tables by key while other loops iterate them."""
-
     def __init__(self, save: Save, day: int):
         self.day = day
         shipped = collections.defaultdict(lambda: collections.defaultdict(float))
         received = collections.defaultdict(lambda: collections.defaultdict(float))
         by_day = collections.defaultdict(lambda: collections.defaultdict(lambda: collections.defaultdict(float)))
-        # What left a site and what reached it, day by day and gross: a factory's
-        # forwarding apart from what reached it the same day.
         out_by_day = collections.defaultdict(lambda: collections.defaultdict(lambda: collections.defaultdict(float)))
         in_by_day = collections.defaultdict(lambda: collections.defaultdict(lambda: collections.defaultdict(float)))
         round_days = collections.defaultdict(set)
         inbound_days = collections.defaultdict(set)
-        first_logged = {}  # the oldest day a site's log still holds
-        first_seen = {}  # (site, item) -> the oldest day its whole log names the item
-        log_full = set()  # sites whose log is at its sixty, so its oldest day is partial
-        rounds_today = set()  # (site, item) whose round has already left today
+        first_logged = {}
+        first_seen = {}
+        log_full = set()
+        rounds_today = set()
         for building in save.items(save.root["BuildingRegistrations"]):
             if not building.get("RentedByPlayer"):
                 continue
@@ -7654,7 +5701,6 @@ class _DeliveryLog:
                         for entry in save.items(transaction.get("deliveryItems"))
                         if entry.get("itemName") and entry.get("amountDelivered", 0) < 0
                     )
-                # Today's round may still be on the road; yesterday's is complete.
                 if when is None or when >= day or when < day - SHIPPED_WINDOW:
                     continue
                 for entry in save.items(transaction.get("deliveryItems")):
@@ -7677,13 +5723,6 @@ class _DeliveryLog:
         self.log_full, self.rounds_today = log_full, rounds_today
 
     def first_fill(self, dest: str, item: str) -> tuple:
-        """A site's first fill of `item` inside the window, as (day, one-off
-        units), else (None, 0). The one rule for both uses: the first day the
-        site's whole log names the item, when that falls in the window, unless
-        the log is full (sixty entries) and starts that very day, so older
-        entries may have been cut. The one-off part is what that day brought
-        beyond the largest round after it: a new target's fill to its level
-        is no draw, the rounds that follow are."""
         first = self.first_seen.get((dest, item))
         if first is None or first < self.day - SHIPPED_WINDOW or first >= self.day:
             return None, 0.0
@@ -7694,10 +5733,6 @@ class _DeliveryLog:
         return first, max(0.0, arrived.get(first, 0.0) - later)
 
     def shipped_per_day(self, key: str, item: str, edges: dict) -> float | None:
-        """Measured daily outflow, or None when too few rounds are on record.
-        The one-off part of a first fill of a site on a plan from here (`edges`,
-        _supply_plans(); a new target's first round, first_fill()) is no draw,
-        and comes off the day it left."""
         days = self.round_days.get(key, ())
         if len(days) < SHIPPED_MIN_DAYS:
             return None
@@ -7709,57 +5744,33 @@ class _DeliveryLog:
         return max(0.0, total) / len(days)
 
     def received_per_day(self, key: str, item: str) -> float | None:
-        """Measured daily inflow, or None when too few rounds are on record."""
         days = self.inbound_days.get(key, ())
         if len(days) < SHIPPED_MIN_DAYS:
             return None
         return self.received.get(key, {}).get(item, 0.0) / len(days)
 
     def forwarded_per_day(self, key: str, item: str) -> float:
-        """What a site sent on of an item, over the same days as its inflow:
-        a factory passing an import to a depot target did not eat it."""
         days = self.inbound_days.get(key, ())
         return self.shipped.get(key, {}).get(item, 0.0) / len(days) if days else 0.0
 
     def round_gap(self, key: str) -> int:
-        """The most days a site's logistics rounds leave between two of them,
-        read off the weekdays a round left in the last SHIPPED_WINDOW days;
-        1 (a round every morning) where too few rounds are logged to say."""
         weekdays = sorted({d % 7 for d in self.round_days.get(key, ())})
         if len(weekdays) < SHIPPED_MIN_DAYS:
             return 1
         return max((b - a) % 7 or 7 for a, b in zip(weekdays, weekdays[1:] + weekdays[:1]))
 
 
-# --- supply, stage 2: the network's ends ------------------------------------
-# What the chain has to bring and where it ends, from stage 1's plans and the
-# businesses' sales: the shelves' need (the one place the margin is added) and
-# whether a holding ends up on a shop floor. _supply_walk() (above) carries
-# the need up the plans in each sizing mode, once _factories() knows its lines.
-
 def _supply_leaves(businesses: list, index: dict, sold_week: dict, target_at: dict) -> dict:
-    """{(shop, item): (use, need)}: the ends of the chain, a day of each."""
-    # What a shop sells over its week, with the margin on top (the one place
-    # it is added), or, for a line it has not sold yet but is topped up to a
-    # target for, that target. The need further up is the sum of these, never
-    # read off the delivery log.
     leaves = {}
     for business in businesses:
-        # A factory's or a depot's own "sales" are the goods its rounds take
-        # away, which the plans already count: only a shop's are an end.
         if business["status"] != "retail" or business.get("closed"):
-            continue  # a shop shut with the game's switch needs nothing either
+            continue
         key = business["key"]
         for slug, per_day in sold_week.get(key, {}).items():
             if per_day > 0:
                 leaves[(key, slug)] = (per_day, per_day * (1 + SUPPLY_MARGIN))
-    # A target stands in for sales only where the line has none yet: a shop
-    # under a week of trading, or a line it has never held. A shop that has
-    # traded for weeks with the line at its target and nothing sold needs
-    # nothing; nor does one shut with the game's temporarily closed switch.
     stocked = {(b["key"], line["slug"]) for b in businesses for line in b["lines"]
                if line["units"] > 0 or line.get("weekSold", 0) > 0}
-    # A plan left topping up what a converted shop no longer sells needs nothing.
     retired = {(b["key"], line["slug"]) for b in businesses for line in b["lines"] if line.get("retired")}
     for (dest, item), (amount, _source) in target_at.items():
         if not (dest in index and (amount or 0) > 0 and (dest, item) not in leaves) or (dest, item) in retired:
@@ -7769,19 +5780,11 @@ def _supply_leaves(businesses: list, index: dict, sold_week: dict, target_at: di
             continue
         if shop.get("tradeDays", 0) < NEW_SITE_DAYS or (dest, item) not in stocked:
             leaves[(dest, item)] = (float(amount), float(amount))
-    # A plan to an address not the company's (a pier, to export) takes what
-    # is left once the company's own sites are served: it is no need to size
-    # a supply on, and asks nothing of a sender the walk has to share.
     return leaves
 
 
 def _customer_driven(businesses: list, index: dict, edges: dict, key: str, item: str,
                      seen: frozenset = frozenset()) -> bool:
-    """Whether this holding ends up on a shop floor.
-
-    A shelf follows the week's rhythm; a machine fed to a target every
-    morning takes the same amount on a Saturday as on a Tuesday.
-    """
     if key not in index or key in seen:
         return False
     if businesses[index[key]]["status"] == "retail":
@@ -7793,36 +5796,15 @@ def _customer_driven(businesses: list, index: dict, edges: dict, key: str, item:
     )
 
 
-# --- supply, stage 3: sizing -------------------------------------------------
-# The figures in each sizing mode (SIZING_MODES: 24/7 at capacity, Demand at
-# what the ends draw). _DemandSizing reads what a Demand-sized factory line
-# has to make, before _factories() sizes it; _supply_depot_rows() walks each
-# imported depot line to its next drop on one mode's _supply_walk().
-
 def _demand_ends(businesses: list, day: int, sold: dict, sold_week: dict, leaves: dict) -> tuple:
-    """What each shop's shelves draw a day as Demand sizing reads them:
-    (`sold_dem`, `sold_measured`, `ramping`, `sold_sales`), each keyed by
-    shop key. `sold_sales` is `sold_dem` before any target stands in for a
-    line's sales: what a factory line's machines are judged on (#501)."""
-    # Demand sizing reads a factory line's use off what the ends draw of its
-    # product down the plan. A shop under a week old has not settled yet: its
-    # coming week is read off a straight line through its trading days
-    # (_coming_week), and every such shop behind a figure is named (ramp).
     sold_dem, ramping = {}, set()
-    # What each shop measurably sells a day, before any coming week or target
-    # stands in for it: the Sold / day a factory line shows (demand(measured)).
     sold_measured, sold_sales = {}, {}
     for business in businesses:
         key = business["key"]
         if business["status"] != "retail" or business.get("closed"):
-            # A factory's or a depot's own "sales" are the goods its rounds
-            # take away: only a shop's sales are an end, and not a shop shut
-            # with the game's temporarily closed switch.
             continue
         young = (business["status"] == "retail"
                  and day - business.get("opened", day) < NEW_SITE_DAYS)
-        # A shop a week old sells its week; one younger its trading-day rate
-        # until its coming week can be read off a line.
         rates = dict((sold if young else sold_week).get(key, {}))
         sold_measured[key] = dict(rates)
         for line in business["lines"]:
@@ -7832,8 +5814,6 @@ def _demand_ends(businesses: list, day: int, sold: dict, sold_week: dict, leaves
                 if ahead is not None:
                     rates[line["slug"]] = ahead
         sold_sales[key] = dict(rates)
-        # A line topped up to a target it has sold none of yet asks for the
-        # target, as the chain's walk reads it (leaves).
         if business["status"] == "retail":
             for (dest, item), (use, _need) in leaves.items():
                 if dest == key and not rates.get(item):
@@ -7843,27 +5823,6 @@ def _demand_ends(businesses: list, day: int, sold: dict, sold_week: dict, leaves
 
 
 class _DemandSizing:
-    """Demand sizing's reading of the chain: what the ends draw of an item a
-    day from a site down the plans (demand()), and how a sender asked for more
-    than it has is held down (levels()). Its inputs are stage 1's and 2's:
-    `index`, `edges`, `leaves`, `imports`, `wholesale`, `drops` (each import
-    line's active contracts), and `ends`, _demand_ends()'s four figures.
-
-    The plans with their loops cut as the chain's walk cuts them, and each
-    plan's share of what the site it tops up draws: two factories topping
-    one shop up split its demand by their targets, never both taking all.
-    The graph is the walk's (_supply_walk): the same loop cut and the same
-    senders with anything coming in, production included, which
-    _factories() names (set_made()) before it sizes a line, and demand()
-    after: the memos (`drawn`, `levels_at`, `split_at`) start over with each
-    set_made().
-
-    A site whose own lines make an item that routes from the company's
-    other sites also bring it (a factory fed the product by another;
-    docs/dashboard-reference.md, "The supply chain view")
-    shares what the ends draw from it between the two (made_share()), so the
-    same shop sale is never asked of both."""
-
     def __init__(self, index: dict, edges: dict, leaves: dict, imports: dict, wholesale: dict,
                  drops: dict, ends: tuple):
         self.index, self.edges, self.leaves = index, edges, leaves
@@ -7871,16 +5830,11 @@ class _DemandSizing:
         self.sold_dem, self.sold_measured, self.ramping, self.sold_sales = ends
         self.drawn, self.levels_at, self.split_at, self.chain_at = {}, {}, {}, {}
         self.group_at, self.routed_at, self.sent_at = {}, {}, {}
-        self.unsettled = set()  # (item, with recipe demand): no verified split
+        self.unsettled = set()
         self.graph = {}
         self.set_made(lambda _site, _item: False)
 
     def set_made(self, made, made_amount=lambda _site, _item: 0.0, looped=frozenset()) -> None:
-        """Say which (site, item) a line makes, and how much a day at most,
-        and build the graph from it. `looped` names the items a recipe loop
-        runs through (one line's product is another's ingredient, back to
-        the first): what the lines draw of those depends on their own
-        split, so made_share() leaves them unsplit, the old figures."""
         def supplied(site, item):
             return bool((site, item) in self.drops or (site, item) in self.wholesale or made(site, item))
         def surplus(site, item):
@@ -7904,21 +5858,8 @@ class _DemandSizing:
             whole = sum(t for _s, t in able)
             for s, t in able:
                 share[line][s] += t / whole if whole else 1 / len(able)
-        # Frozen: demand() and levels() read it by key while levels()
-        # walks it, and a plan to an address not the company's has no entry.
         self.graph["share"] = _frozen(share)
-        # What a sender can bring of it a day: what a factory can make, or
-        # what an import or a wholesale delivery brings a site (the walk's
-        # has() in 24/7). A sender whose shares would pass it hands the rest
-        # to the others (levels()). None is no cap: a site that brings
-        # none of its own, or a line the board cannot read, taken to send
-        # what it is asked with no known capacity.
         def own_supply(site, item):
-            # What the site brings in itself a day: a line making it adds to
-            # an import beside it. None where a line makes it at a capacity
-            # the board cannot read, or nothing brings it here but routes
-            # (levels() then adds what they can bring, as the walk's
-            # has() does).
             n = (site, item)
             brought = ((self.imports[n]["weekly"] / 7 if n in self.imports else 0.0)
                        + (self.wholesale[n]["weekly"] / 7 if n in self.wholesale else 0.0))
@@ -7940,10 +5881,6 @@ class _DemandSizing:
         self.unsettled.clear()
 
     def brought(self, site: str, item: str) -> float:
-        """What a site's own import and wholesale delivery bring it a day. A
-        Smart Delivery level at or under the routes' target brings nothing
-        (the walk's own(): _import_drop() against the stock the routes into
-        the site keep there); with no route in, the contract's whole week."""
         n = (site, item)
         able = self.graph["share"].get(n) or {}
         reach = max((a or 0 for source, legs in self.graph["edges"].items() if source in able
@@ -7952,34 +5889,18 @@ class _DemandSizing:
                 + (self.wholesale[n]["weekly"] / 7 if n in self.wholesale else 0.0))
 
     def own(self, site: str, item: str) -> float:
-        """What a site's own import and wholesale delivery bring it a day, less
-        the margin (brought()): what brings the part of its draw the senders
-        topping it up have no room for, as in the chain's walk (the routes
-        come first)."""
         return self.brought(site, item) / (1 + SUPPLY_MARGIN)
 
     def has_own(self, site: str, item: str) -> bool:
-        """Whether a site has a supply of its own, whatever it brings now (a
-        Smart Delivery level at or under the routes' target brings nothing):
-        where the chain's walk caps a round at its target (supplied())."""
         n = (site, item)
         return bool(self.drops.get(n) or n in self.wholesale or self.graph["made"](site, item))
 
     def levels(self, item: str, eats) -> dict:
-        """How far each sender with a known capacity holds its shares down,
-        {sender: level}: the chain's walk's own allocation (_held_levels()),
-        on what the sites down the plan draw (before any holding down), each
-        site's own supply bringing what its senders' room leaves. A factory's capacity and an import are taken
-        less the margin (the line is sized on its share plus the margin,
-        _line_hours(), and an import is judged against the need)."""
         memo = (item, eats is not None)
         if memo in self.levels_at:
             return self.levels_at[memo]
-        self.levels_at[memo] = {}  # a loop back into this item holds nothing down
+        self.levels_at[memo] = {}
         sites, limits, fixed, caps_at = {}, {}, collections.defaultdict(float), {}
-        # A site of a solved chain asks each sender what the solve routes it
-        # there, whatever else that sender is asked: held down nowhere, as
-        # in demand() and the chain's Demand walk.
         solved = {}
         for (dest, it), weights in list(self.graph["share"].items()):
             if it != item or dest not in self.index:
@@ -8001,11 +5922,6 @@ class _DemandSizing:
         through_at = {}
 
         def through(site, seen=frozenset()):
-            """What `site` can send a day, the margin included: what it
-            brings in itself, plus what the routes into it can bring (each
-            sender's own throughput less what it sends its other sites and
-            uses, never past the route's target, together never past the
-            highest), as the walk's has(). None where unknown."""
             if site in through_at:
                 return through_at[site]
             if site in seen:
@@ -8024,9 +5940,6 @@ class _DemandSizing:
                 if there is None:
                     through_at[site] = None
                     return None
-                # Its own use and the sites only it tops up come first, as in
-                # the walk's has(); at a shared site it brings no more than
-                # the part the last pass allocated it there.
                 first = {dest: more for dest, (more, weights, own_d) in sites.items()
                          if weights.get(source) and own_d <= 0
                          and sum(1 for w in weights.values() if w > 0) <= 1}
@@ -8047,9 +5960,6 @@ class _DemandSizing:
             through_at[site] = (own_here or 0.0) + (min(inbound, reach) if reach else inbound)
             return through_at[site]
 
-        # Passes, as the walk's: a sender's limit at a site it shares is the
-        # part the last pass allocated it there, so the upstream split is
-        # solved first; they stop when no part moves.
         allotted, levels, last_levels, last_limits = {}, {}, {}, {}
         for _pass in range(HAND_ON_PASSES):
             through_at.clear()
@@ -8083,12 +5993,7 @@ class _DemandSizing:
                 caps = {sender: levels[sender] * residual * w / whole
                         for sender, w in weights.items() if sender in levels}
                 for sender, part in _share_with_room(residual, weights, caps, own_here).items():
-                    # Its part as allocated: its level of its share, not what
-                    # is left with it when no one else brings it.
                     parts[(dest, sender)] = min(part, caps[sender]) if sender in caps else part
-            # The walk's stop rule: no level and no limit moved since the
-            # last pass (a sender with no level yet can still have a limit
-            # coming down to its ask).
             same = (levels.keys() == last_levels.keys()
                     and all(abs(levels[k] - last_levels[k]) <= 1e-6 * max(1.0, levels[k]) for k in levels)
                     and all(abs((limits[k] or 0.0) - (last_limits.get(k) or 0.0)) <= 1e-6 * max(1.0, limits[k] or 0.0)
@@ -8101,19 +6006,6 @@ class _DemandSizing:
         return self.levels_at[memo]
 
     def made_share(self, site: str, item: str, eats=None) -> float | None:
-        """The share of what the ends draw of `item` from `site` that its own
-        lines make, where routes from the company's other sites bring it
-        there too (docs/dashboard-reference.md, "The supply chain view"):
-        Factory 2 makes soda and is topped up with Factory
-        1's, and the shops past it sell 10,000 a week; the two make it
-        between them, never 10,000 each. Every such split of the item is
-        worked out together (_splits()), and so is a site with no route
-        into it whose import brings the item beside its lines, where that
-        site feeds such a split. 1.0 where nothing else brings it, 0.0
-        where no line makes it here; None where a capacity on either side
-        cannot be read, the item runs through a recipe loop (set_made()) or
-        the solve does not settle, and both are then asked for all of it,
-        as before."""
         if not self.graph["made"](site, item):
             return 0.0
         weights = self.graph["share"].get((site, item)) or {}
@@ -8127,73 +6019,15 @@ class _DemandSizing:
         return splits.get(site, 1.0)
 
     def group(self, site: str, item: str, eats=None) -> frozenset | None:
-        """The sites of the chain whose split `site`'s lines making `item`
-        share (_splits()), or None where they share none."""
         self.made_share(site, item, eats)
         return self.group_at.get((site, item, eats is not None))
 
     def _splits(self, item: str, eats=None) -> dict | None:
-        """{site: made_share()} for every site whose own lines make `item`
-        and that routes bring it to as well, and for a site with no route
-        into it whose own import or wholesale delivery brings it beside its
-        lines; solved for the whole chain at once.
-
-        The chain is every such site with the sites up the plans from it.
-        Its producers are the lines in it, and every import and wholesale
-        delivery in it, wherever it comes in. The split is the least sum of
-        each producer's load squared over its capacity (_least_load_flow())
-        over every flow the plans allow, a route bringing no more than its
-        target a day less the margin, and the routes into a site no more
-        than the highest of their targets together (the walk's has()).
-        What a site past the chain draws from it is what demand() asks of
-        it there, held down as demand() holds it: solved again on those
-        draws until they agree, since where another sender to that site has
-        no room, the chain is asked for the rest. They agree where the draws
-        a pass asks are the ones it was solved on, the lines' loads read on
-        its split are the solve's outputs, and the draws, the routes and the
-        loads are the last pass's; at CHAIN_DRAW_PASSES
-        (CHAIN_DRAW_PASSES_LARGE past ROUTE_POLISH_SITES sites) the last
-        split stands as approximate (`unsettled`).
-        The producers' outputs at that optimum are unique, so no share
-        depends on the sites' names or the order they are read in, and a
-        sender's capacity counts once however many paths it reaches a site
-        by. Where nothing binds it loads every
-        producer the same. Where a target binds, the routes past it carry
-        no more and the rest goes to producers with room. The feasible
-        flows' outputs form a base polyhedron, on which this optimum is
-        also the one whose highest load is lowest (Fujishige's lexicographic
-        optimum): where any split the targets allow keeps every producer
-        within its capacity, this one does, and where none does, the
-        producers that cannot be relieved are short together.
-
-        A site's share is its lines' part of what the split has it hand on
-        and use, and demand() shares what reaches a site of the chain
-        between its senders and its own import as the split routes it
-        (`routed_at`, routed_split()), so a line's share of its site's draw
-        is the split's output; the chain's Demand walk asks each route the
-        same part (walk_split()). An import counts at what it brings with the
-        routes' stock in the site (brought()): a Smart Delivery level at or
-        under their target brings nothing. The lines of each chain apart
-        (the sites the routes join) are noted in `group_at`, for the sold
-        days' rounding.
-
-        A split whose lines or any producer behind it the board cannot read
-        (an unnamed recipe), or whose routes lead back to a site that brings
-        nothing, is None; so is every split where the inner solve does not settle,
-        which stderr is told once.
-        The chain each split shares (merges()) is noted in `chain_at`: its
-        senders, and the most its lines, its own import and the producers
-        behind it can bring it a day (_carried())."""
         memo = (item, eats is not None)
         if memo in self.split_at:
             return self.split_at[memo]
-        # Only a recipe loop back into the item could read it while it is
-        # solved, and set_made() names those items (made_share() never
-        # solves them); None, the old figures, stands in all the same.
         self.split_at[memo] = None
         senders, sends, target, reach = {}, collections.defaultdict(dict), {}, {}
-        # In key order throughout, so that not even a float's last place
-        # follows the order the sites are read in.
         for dest, it in _in_order(self.graph["share"]):
             weights = self.graph["share"][(dest, it)]
             if it != item or dest not in self.index:
@@ -8222,8 +6056,6 @@ class _DemandSizing:
             return self.brought(site, item)
 
         def behind(site, seen=frozenset()):
-            """The sites up the plans from `site`, or None where one cannot
-            be read or brings nothing."""
             out = set()
             for up in senders[site]:
                 if up in seen:
@@ -8236,7 +6068,7 @@ class _DemandSizing:
                         return None
                     out |= further | {up}
                 elif not cap(up, item):
-                    return None  # an unreadable line, or a site nothing brings to
+                    return None
                 else:
                     out.add(up)
             return out
@@ -8253,9 +6085,6 @@ class _DemandSizing:
             return shares
 
         def drawn(site, seen=frozenset()):
-            """What a site outside the chain draws from its senders a day,
-            the plans' shares as demand() reads them before any holding
-            down: nothing past it is in the chain."""
             if site not in ext:
                 ext[site] = use(site) + sum(w * drawn(dest, seen | {site})
                                             for dest, w in sends.get(site, {}).items() if dest not in seen)
@@ -8265,7 +6094,7 @@ class _DemandSizing:
         draws = {site: use(site) + sum(w * drawn(dest, frozenset({site}))
                                        for dest, w in sends.get(site, {}).items() if dest not in chain)
                  for site in order}
-        producers = []  # (site, capacity, a line's or not)
+        producers = []
         for site in order:
             if made(site, item):
                 producers.append((site, makes(site, item), True))
@@ -8275,8 +6104,6 @@ class _DemandSizing:
                   for site in order if site in senders for up, w in senders[site].items()]
         most = {site: reach[site] / (1 + SUPPLY_MARGIN) for site in order
                 if site in senders and len(senders[site]) > 1 and reach[site]}
-        # Each chain apart (the sites the routes join), for the sold days'
-        # rounding (_factories()): two chains that never meet keep their own.
         part_of = {site: {site} for site in order}
         for site in order:
             for up in senders.get(site, ()):
@@ -8285,20 +6112,8 @@ class _DemandSizing:
                     for member in joined:
                         part_of[member] = joined
         flag = eats is not None
-        # levels() may be what asked for this split: what it had set aside
-        # comes back once the split is solved.
         before = self.levels_at.get(memo)
         start = dict(shares)
-        # What a site past the chain draws from it depends on the split: a
-        # site the chain tops up beside a sender of its own is held down as
-        # demand() holds it (levels()), so where that other sender runs
-        # out of room the chain is asked for the rest. The draws start at the
-        # plans' shares and are solved again on what the split's own hold-
-        # down asks, until the two agree: the chain is sized on what it is
-        # actually asked, never on a figure fixed before the hold-down. The
-        # outputs alone can hold while the draws still move between sites at
-        # the same load, and the shares follow the draws, so the outputs
-        # holding settles nothing.
         last = None
         cap_passes = CHAIN_DRAW_PASSES if len(order) <= ROUTE_POLISH_SITES else CHAIN_DRAW_PASSES_LARGE
         for _pass in range(cap_passes):
@@ -8320,17 +6135,10 @@ class _DemandSizing:
             asked = {site: use(site) + sum(self._sent(site, dest, item, frozenset({site}), eats, True, "dem")[0]
                                            for dest in _in_order(sends.get(site, {})) if dest not in chain)
                      for site in order}
-            # The lines' loads as the board reads them (demand() on this
-            # split), which must be the solve's own outputs.
             loads = {site: self.demand(site, item, eats=eats)[0] * shares[site]
                      for site, _c, line in producers if line and shares.get(site) is not None}
             made_here = {site: f for (site, _c, line), f in zip(producers, solved[0]) if line}
             now = (asked, solved[1], loads)
-            # Settled where what the split asks is the draw it was solved on,
-            # the lines read the solve's outputs, and nothing (the draws, the
-            # routes, the loads) moved since the last pass. On the first pass
-            # the draws it was solved on stand for the last pass: solving
-            # those again gives the same split.
             if (_agree(asked, draws) and _agree(made_here, loads)
                     and (last is None or all(_agree(n, l) for n, l in zip(now, last)))):
                 break
@@ -8339,26 +6147,17 @@ class _DemandSizing:
             self.unsettled.add(memo)
             _said_once(f"the draw on a chain of {len(order)} sites making {item} did not settle "
                        f"in {cap_passes} passes: the last split stands")
-        # The demand() and levels() figures read on the passes' splits go,
-        # so each is read again on the one that stands.
         for key in [k for k in self.drawn if k[1] == item and k[2] == flag]:
             del self.drawn[key]
         self._restore_levels(memo, before)
         return shares
 
     def _forget(self, item: str, flag: bool) -> None:
-        """Drop what a pass of _splits() noted for `item` (its routes, chain
-        groups and links) and the demand() figures read on its split, before
-        the next is noted: a site past the chain read on an earlier pass's
-        split would keep that split's hold-down."""
         for memo in (self.routed_at, self.sent_at, self.group_at, self.chain_at, self.drawn):
             for key in [k for k in memo if k[1] == item and k[2] == flag]:
                 del memo[key]
 
     def _restore_levels(self, memo: tuple, before) -> None:
-        """Put back what levels() had set aside for `memo` before _splits()
-        ran (its loop guard), or nothing: levels() is read again on the
-        split that stands."""
         if before is None:
             self.levels_at.pop(memo, None)
         else:
@@ -8366,18 +6165,10 @@ class _DemandSizing:
 
     def _publish(self, item, flag, order, senders, target, reach, producers, routes, solved, draws,
                  part_of, shares) -> None:
-        """Note a solve's split of `item` (_splits()): each site's share in
-        `shares`, its senders' parts in `routed_at`, its chain in
-        `group_at`, its link in `chain_at`."""
         made, makes = self.graph["made"], self.graph["makes"]
-        # The outputs and the routes rounded to a billionth of a unit, so
-        # that the last places the solve's arithmetic leaves, which follow
-        # the order the sites sort in and so their names, never move a share
-        # or a route's part (_line_use() reads the lines' figures to a
-        # millionth).
         output, flow = [round(f, 9) for f in solved[0]], [round(f, 9) for f in solved[1]]
         lines_make = {site: f for (site, _c, line), f in zip(producers, output) if line}
-        handed = dict(draws)  # what each site hands on and uses: its throughput
+        handed = dict(draws)
         inflow, imported = collections.defaultdict(float), collections.defaultdict(float)
         for (up, there, _most, _w), f in zip(routes, flow):
             handed[up] += f
@@ -8391,8 +6182,6 @@ class _DemandSizing:
                 shares[site] = round(lines_make[site] / handed[site], 12) if handed[site] > 1e-9 else 1.0
             if made(site, item):
                 self.group_at[(site, item, flag)] = frozenset(part_of[site])
-            # What reaches the site past its own lines, shared between its
-            # senders and its own import as the solve routes it (demand()).
             whole = inflow[site] + imported[site]
             if site in senders:
                 self.routed_at[(site, item, flag)] = {
@@ -8409,20 +6198,12 @@ class _DemandSizing:
 
     @staticmethod
     def _carried(site, senders, producers, routes, flow, handed, target, reach) -> float:
-        """The most a chain's producers bring `site` a day beside its own
-        lines, its own import included: a max flow, each producer at the
-        part of its output the split sends that way, and each route's target
-        (and each site's highest) at the part of what passes there that goes
-        that way, so two sites sharing a producer or a route never both
-        count all of it."""
         out = collections.defaultdict(list)
         for (up, there, _most, _w), f in zip(routes, flow):
             out[up].append((there, f))
         toward = {site: 1.0}
 
         def part(here):
-            # The share of what passes `here` that reaches `site`, each site
-            # handing on what it has in proportion.
             if here not in toward:
                 toward[here] = 0.0
                 if handed[here] > 1e-9:
@@ -8447,15 +6228,6 @@ class _DemandSizing:
         return own + _max_flow(caps, start, site)
 
     def merges(self, site: str, item: str, eats=None) -> list:
-        """The nearest sites at or down the plans from `site` where its
-        `item` meets a line making it there too, the fewest hops away:
-        [(merge site, [the sites whose routes bring it there], what the
-        lines there and those routes bring a day together)]. Where a line
-        falls short, one of them is the link of the chain it shares with
-        others (docs/dashboard-reference.md, "The supply chain view"). A share
-        within MERGE_SHARE_SLACK of nothing or of
-        all of it counts as that: a route carrying a billionth of a unit a
-        day meets nothing."""
         seen, ring = {site}, [site]
         while ring:
             out = []
@@ -8476,20 +6248,12 @@ class _DemandSizing:
         return []
 
     def routed_split(self, site: str, item: str, eats=None) -> dict | None:
-        """{sender: its part of what reaches `site` past its own lines}, as
-        the chain's solve routes it (_splits()), the rest being the site's
-        own import's; None where no solve covers the site."""
         if item in self.graph["looped"]:
             return None
         self._splits(item, eats)
         return self.routed_at.get((site, item, eats is not None))
 
     def walk_split(self, site: str, item: str) -> dict | None:
-        """{sender: its part of all `site` hands on and uses}, as the chain's
-        solve routes it (_splits()), for the chain's Demand walk to ask each
-        route for (_supply_walk() `routed`): the split _factories() sized
-        the lines on, read and never solved here. None where no solve
-        covers the site."""
         if item in self.graph["looped"]:
             return None
         split, shares = self.routed_at.get((site, item, True)), self.split_at.get((item, True))
@@ -8501,28 +6265,11 @@ class _DemandSizing:
         return {sender: (1.0 - made) * part for sender, part in split.items()}
 
     def routed_share(self, site: str, item: str, eats=None) -> float:
-        """The share of what the ends draw from `site` that the routes into
-        it are asked for: what its own lines do not make (made_share())."""
         made = self.made_share(site, item, eats)
         return 1.0 - (made or 0.0)
 
     def demand(self, key: str, item: str, seen: frozenset = frozenset(), eats=None,
                held_down: bool = True, shelves: str = "dem") -> tuple:
-        """What the ends draw of `item` a day from this site down the plan, as
-        Demand sizing reads it, and the young shops behind that figure. The
-        ends are the shelves and, given `eats(site, item)`, the factory lines
-        along the way that draw on it; never what the delivery log saw leave.
-        A plan to an address not ours (an export) takes the surplus, as the
-        chain's walk reads it, and sizes nothing. `shelves` picks what a
-        shelf draws: "dem", Demand sizing's own (sold_dem); "measured", the
-        measured sales alone (sold_measured: no coming week, no target in
-        their place, and `eats` not added), for display; "sales", Demand
-        sizing's without a top-up target standing in for a shelf's sales
-        (sold_sales), with `eats(site, item, selling=True)` beside it: what
-        a factory line's machines are judged on (_line_use()), since a stock
-        level is no day's sale. The last two are shared out between the
-        senders as Demand sizing shares its own figure (the same levels and
-        targets) and size nothing."""
         if key not in self.index or key in seen:
             return 0.0, frozenset()
         memo = (key, item, eats is not None, held_down, shelves)
@@ -8542,29 +6289,13 @@ class _DemandSizing:
 
     def _sent(self, key: str, dest_key: str, item: str, seen: frozenset, eats, held_down: bool,
               shelves: str) -> tuple:
-        """What `dest_key` draws of `item` a day from `key`, one of the
-        senders topping it up, as demand() reads it in that mode, and the
-        young shops behind that figure."""
-        # .get(): a plan to an address not the company's has no share.
         weights = self.graph["share"].get((dest_key, item)) or {}
         if not weights.get(key):
             return 0.0, frozenset()
         more, behind = self.demand(dest_key, item, seen | {key}, eats, held_down, shelves)
-        # The routes come first, as in the chain's walk: the site's own
-        # import brings only what the senders' room leaves. Where the
-        # site's own lines make it too, the routes bring only their share
-        # of it (made_share()).
         residual = more * self.routed_share(dest_key, item, eats)
         solved = self.routed_split(dest_key, item, eats)
         if solved is not None:
-            # A site of a solved chain (_splits()): its senders bring what
-            # the solve routes them, so each line's share of its site's
-            # draw is the solve's. A round still brings no more than its
-            # target where the site has a supply of its own: the solve
-            # holds every route to that already, so this binds only where
-            # the site is asked more than the solve's draw, as before any
-            # holding down (levels() reads that) when the hold-down past
-            # the chain asks it for less.
             part = residual * solved.get(key, 0.0)
             if self.has_own(dest_key, item):
                 target = max((a or 0 for d, i, a in self.graph["edges"].get(key, [])
@@ -8573,20 +6304,12 @@ class _DemandSizing:
                     part = min(part, target / (1 + SUPPLY_MARGIN))
             return part, behind
         if held_down:
-            # A sender asked for more than it can make or bring in across
-            # all the sites it tops up is held to its level here
-            # (levels()), and the rest goes to the other senders with
-            # room (_share_with_room).
             levels = self.levels(item, eats)
             caps = {sender: levels[sender] * residual * w / sum(weights.values())
                     for sender, w in weights.items() if sender in levels}
             own_here = self.own(dest_key, item)
             targets = {}
             if self.has_own(dest_key, item):
-                # A round brings no more than its target a day where the
-                # site has a supply of its own, as in the chain's walk:
-                # the rest is that supply's to bring, even past what it
-                # brings now (its own fact asks for it).
                 for sender in weights:
                     target = max((a or 0 for d, i, a in self.graph["edges"].get(sender, [])
                                   if d == dest_key and i == item), default=0)
@@ -8601,13 +6324,6 @@ class _DemandSizing:
 def _supply_depot_rows(walked: dict, eats: dict, made: dict, *, businesses: list, index: dict,
                        edges: dict, held: dict, imports: dict, drops: dict, rounds_today: set,
                        day: int, left_today: float, beat, peak_of) -> tuple:
-    """The import rows in one sizing mode: each depot line an import brings,
-    walked day by day from now to its next drop on what that mode's walk
-    (`walked`, _supply_walk()'s nodes) says leaves it. `eats` and `made` are
-    what the factory lines draw and make a day in that mode; `rounds_today`
-    the (site, item) whose round has left today (_DeliveryLog); `beat` and
-    `peak_of` a site's weekday profile and busiest day. Returns (rows sorted
-    by stock cover, {(depot, item): a week of the draw the rows judge})."""
     rows, weekly_use = [], {}
     for business in businesses:
         if business["status"] not in ("overhead", "support"):
@@ -8618,45 +6334,12 @@ def _supply_depot_rows(walked: dict, eats: dict, made: dict, *, businesses: list
             if not supply:
                 continue
             node = walked.get((business["key"], item)) or {}
-            # The draw: what the ends down the plans use (the shops' sales,
-            # the machines' need, what goes to an address not ours), worked
-            # out by _supply_walk(). A factory's own lines eating its own
-            # import are part of it: the shelf runs dry for the machines
-            # as surely as for a round (in this mode's sizing, full rate
-            # or Demand), though their week is still judged on the fact
-            # (_supply_facts). They eat round the clock, flat whatever the
-            # weekday, so the walk charges them apart (`steady`) from what
-            # leaves (`onward`), which may follow the shops' week and the
-            # morning rounds. Nothing drawing on it, there is no draw to
-            # walk.
             per_day = node.get("use", 0.0)
             eaten = min(eats.get((business["key"], item), (0.0, 0.0))[0], per_day)
             onward = per_day - eaten
             if per_day <= 0:
-                continue  # the graph's pipe then shows what arrived last week
+                continue
             driven = _customer_driven(businesses, index, edges, business["key"], item)
-            # The routes come first in the sizing, but a plain import at a
-            # depot this line tops up lands whatever that depot holds, and
-            # the round then brings only what is missing: the timing walk
-            # below charges this line what physically leaves it, its share
-            # of what the depots' plain imports leave (`physical`, a
-            # fraction of the draw).
-            # Until that import lands the walk replays the depot beside
-            # this line, day by day on the depot's own weekday rhythm (flat
-            # where it feeds machines), and charges this line's rounds to
-            # it (`before`, a day's units added to the walk's reduced draw,
-            # by day). A top-up to the target is a need only where the
-            # depot would otherwise fall short of its own draw before its
-            # import lands; the rest of a fill-up is stock moved, not lost,
-            # unless this line also serves sites with no import of their
-            # own (its own shelves, lines, other sites), which a fill-up
-            # then starves: there each morning's round is charged in full,
-            # up to the target, the landing morning's included (the round
-            # leaves before the import lands). Sizing keeps the standing
-            # shares; only the timing replays the rounds. Several senders
-            # into the depot share its rounds by what each is asked (a
-            # factory's round filling first is not modelled: that takes a
-            # depot with a factory route, a relay and an import at once).
             off, before, replayed = 0.0, collections.defaultdict(float), []
             for dest, (asked_use, _asked_need) in node.get("asked", {}).items():
                 dnode = walked.get((dest, item)) or {}
@@ -8669,7 +6352,6 @@ def _supply_depot_rows(walked: dict, eats: dict, made: dict, *, businesses: list
                 reduced = asked_use * max(0.0, 1 - left / routes_use)
                 off += reduced
                 replayed.append((dest, asked_use, reduced, routes_use, dnode.get("use", 0.0), there["arrives"]))
-            # The site's own lines count: a fill-up starves them too.
             serves_more = per_day - sum(r[1] for r in replayed) > 0.5
             tops_up = {}
             for dest, asked_use, reduced, routes_use, dest_use, arrives in replayed:
@@ -8684,18 +6366,12 @@ def _supply_depot_rows(walked: dict, eats: dict, made: dict, *, businesses: list
                 for when in range(day, max(day, last)):
                     draw = dest_use * dest_week[when % 7]
                     if serves_more:
-                        # This morning's round: up to the target, or where
-                        # the plan has none, what the day's draw leaves
-                        # missing; then the day's draw.
                         fill = (max(0.0, target - dest_stock) if target
                                 else max(0.0, draw - dest_stock))
                         dest_stock = max(dest_stock + fill - draw, 0.0)
                     else:
-                        # Only what the depot needs to reach its import.
                         fill = max(0.0, draw - dest_stock)
                         dest_stock = max(dest_stock - draw, 0.0)
-                    # This line's part of it, less the reduced draw the
-                    # walk already charges.
                     part = fill * asked_use / routes_use
                     charged += part
                     before[when] += part - (asked_use - reduced)
@@ -8703,28 +6379,10 @@ def _supply_depot_rows(walked: dict, eats: dict, made: dict, *, businesses: list
                     tops_up[dest] = (charged, target)
             physical = max(0.0, 1 - off / onward) if onward > 0 else 1.0
 
-            # Walk real days forward rather than dividing by an average: three
-            # days that land on a weekend eat more than three ordinary ones. Today
-            # is charged for the hours it has left, not for a whole day, so cover
-            # is measured from now rather than from this morning.
             weekly = beat(business) if driven else FLAT_WEEK
             factor, peak_day = peak_of(business) if driven else (1.0, None)
 
-            # What leaves is not all the import's to bring: a site of the
-            # company's own that tops this line up every morning covers what
-            # its supply lets it (_supply_walk(): its imports, its machines,
-            # what routes bring it, up to the route's target a day), and a
-            # backup import beside it brings nothing while the depot stays
-            # full. Only the rest is the import's. Over a week that is the
-            # week's draw less what the route brings; a route that can bring
-            # all of the draw covers it. Within the week the walk takes each
-            # day's draw less the route, signed: a quiet day's surplus stays
-            # on the shelf, and a busy Saturday can still empty it. The walk
-            # goes in whole units a day (per_day 1, `weekly` the units), the
-            # same arithmetic as the plain case.
             gross = per_day
-            # A line of the site's own that makes it refills it the same
-            # way, round the clock.
             routed = min(node.get("credit", 0.0) + made.get((business["key"], item), 0.0),
                          gross)
             week_draw = sum(onward * weekly[wd] for wd in range(7)) + 7 * eaten
@@ -8733,14 +6391,6 @@ def _supply_depot_rows(walked: dict, eats: dict, made: dict, *, businesses: list
             if routed:
                 import_avg = 0.0 if covered else max(0.0, week_draw / 7 - routed)
             weekly_use[(business["key"], item)] = import_avg * 7
-            # Stock is for timing, never for sizing: what the senders hold
-            # still reaches the shelf round by round until it runs out, so
-            # the walk to the drop counts it, spread over the days to the
-            # drop and never past their targets, where the sizing above
-            # counts only what they make or are brought. The rounds bring
-            # what is missing each morning, whatever the import brought,
-            # so the walk takes what the senders could send (`potential`),
-            # not the share the import leaves them.
             to_drop = max(1, supply["arrives"] - day) if supply["active"] else 7
             held_behind = sum(held.get(sender, {}).get(item, 0) for sender in node.get("senders", ()))
             walk_routed = min(gross, node.get("reach", 0),
@@ -8754,29 +6404,21 @@ def _supply_depot_rows(walked: dict, eats: dict, made: dict, *, businesses: list
                 per_day = 1.0
             else:
                 per_day = onward
-            # A depot its plans empty is emptied a round at a time: each round
-            # leaves in the morning, today's counts only while it has not left
-            # yet (today's log is the one record of that), and the delivery
-            # day's round leaves before the import lands, so the stock has to
-            # cover it too. Cover and due are then counted in rounds.
             rounds = any(
                 i == item and d != business["key"] for d, i, _a in edges.get(business["key"], ()))
             today = ((0.0 if (business["key"], item) in rounds_today else 1.0)
                      if rounds else left_today)
-            # The site's own lines: the hours left today, then whole days.
             steady = (eaten, left_today) if eaten else None
             landing = supply["arrives"] if supply["active"] and rounds else None
             def cover_walk(extra):
                 remaining, cover, runs_out = line["units"], 0.0, None
                 for ahead in range(LASTS_CAP):
                     share = today if ahead == 0 else 1.0
-                    # On a round-fed site's delivery day only the round
-                    # leaves before the drop; the lines eat after it.
                     today_use = ((walk_per_day * walk_weekly[(day + ahead) % 7]
                                   + extra.get(day + ahead, 0.0)) * share
                                  + _steady_on(steady, ahead, day + ahead != landing))
                     if today_use <= 0:
-                        remaining -= today_use  # a route's surplus stays on the shelf
+                        remaining -= today_use
                         cover += share
                         continue
                     if remaining <= today_use:
@@ -8791,16 +6433,9 @@ def _supply_depot_rows(walked: dict, eats: dict, made: dict, *, businesses: list
 
             cover, runs_out = cover_walk(before)
 
-            # From now to the drop: the whole days before it plus what is left
-            # of today, and for a round-fed depot the delivery day's round too.
             def until_drop(when):
                 return max(when - day - 1 + today + (1 if rounds else 0), 0.0)
 
-            # Is the standing order the right size? Last week's draw is not the
-            # test — an order that exactly matched last week's use is a well
-            # sized order, not a warning. The test is the week the order has to
-            # cover, charged day by day at each weekday's own rate, the same
-            # walk the cover figure above uses.
             start = supply["arrives"] if supply["active"] else day
             week_need = (
                 import_avg * 7 if routed
@@ -8808,25 +6443,15 @@ def _supply_depot_rows(walked: dict, eats: dict, made: dict, *, businesses: list
                 else sum(per_day * weekly[(start + ahead) % 7] for ahead in range(7)) + 7 * eaten
             )
             due = until_drop(supply["arrives"]) if supply["active"] else None
-            # A paused backup beside a route that brings the week has no drop
-            # to reach; the shelf is judged over a week instead, which the
-            # route's few percent of drift cannot empty.
             horizon = covered and due is None
-            week_on = day + (6 if rounds else 7)  # a week of rounds, or of days
+            week_on = day + (6 if rounds else 7)
             if horizon:
                 due = until_drop(week_on)
 
-            # Last week's order against this week's is a change of mind, not a
-            # shortfall: the order is judged on the week the plans draw.
             order_fit = (
                 "short" if week_need and not supply["weekly"] else _fit(week_need, supply["weekly"])
             )
 
-            # An order sized to consumption always looks as though it runs out a
-            # few hours before the next drop — that is the design, not a finding.
-            # So the same tolerance the order fit uses applies to the walk: a gap
-            # under half a day, or under 5% of the week the order covers, is
-            # tight rather than short.
             slack = max(COVER_NOISE_DAYS, FIT_TIGHT * week_need / import_avg if import_avg else 0.0)
             short_by = max(due - cover, 0.0) if due is not None else 0.0
             cover_fit = (
@@ -8849,19 +6474,9 @@ def _supply_depot_rows(walked: dict, eats: dict, made: dict, *, businesses: list
             until = (schedule["until"] if schedule
                      else week_on if horizon else supply["arrives"])
 
-            # An order too small for its week and a shelf that runs dry before
-            # the next drop are usually the same fact at two stages: the order
-            # loses ground every week, and the buffer hides it until it cannot.
-            # Naming the order first keeps them one finding with one fix, and
-            # leaves 'shortfall' for the case that really is different — an
-            # order sized right, and stock that still will not reach the drop.
             if covered and cover_fit == "ok":
-                # The route brings everything that leaves: the import is a
-                # backup, paused or not, and has nothing to answer for.
                 level, reason = "ok", None
             elif covered:
-                # It brings the week, but a busy day outruns what is on the
-                # shelf before the next morning's round.
                 level = "critical" if cover_fit == "short" else "warn"
                 reason = "shortfall"
             elif not supply["active"]:
@@ -8876,9 +6491,6 @@ def _supply_depot_rows(walked: dict, eats: dict, made: dict, *, businesses: list
                 level, reason = "warn", "shortfall"
             else:
                 level, reason = "ok", None
-            # A run-dry the rounds to a depot beside decide (the walk
-            # without them would reach the drop): the finding names that
-            # depot and its target, the biggest such round's.
             tops = None
             if reason == "shortfall" and tops_up and due is not None and cover_walk({})[0] >= due:
                 dest = max(tops_up, key=lambda d: (tops_up[d][0], d))
@@ -8889,43 +6501,23 @@ def _supply_depot_rows(walked: dict, eats: dict, made: dict, *, businesses: list
                     "item": line["item"],
                     "slug": item,
                     "stock": line["units"],
-                    # [site, target]: the depot this line's morning rounds
-                    # top up before its own import lands, where those rounds
-                    # are what runs it dry; left off otherwise.
                     **({"topsUp": tops} if tops else {}),
-                    # What leaves a day, and of it what the company's own
-                    # routes bring (routed) and what is left for the import
-                    # (importPerDay): the week, cover and catch-up below are
-                    # judged on the last.
                     "perDay": round(gross),
-                    # Of it, what the site's own factory lines eat; the
-                    # rest leaves the site.
                     **({"eats": round(eaten)} if eaten else {}),
                     "routed": round(routed),
                     "importPerDay": round(import_avg),
-                    # The route covers all of it: a paused import beside it
-                    # is a backup, not a warning.
                     "covered": covered,
-                    # What the draw is read from: what the ends down the
-                    # plans sell and eat (_supply_walk()).
                     "basis": "sales",
                     "peakDay": peak_day,
                     "peakPerDay": round(onward * factor + eaten),
                     "cover": round(cover, 1),
                     "stockCover": round(stock_cover, 1),
-                    # The plain division, without the weekday walk: units on the
-                    # shelf against a flat day of draw.
                     "daysOnHand": round(line["units"] / gross, 1),
                     "runsOut": WEEKDAYS[runs_out % 7] if runs_out is not None else None,
                     "weekly": supply["weekly"],
                     "lastWeek": supply["lastWeek"],
                     **_import_setting(supply),
                     "weekNeed": round(week_need),
-                    # What the walk takes before the next refill, for the
-                    # goods-flow panel: flat for a line that feeds machines,
-                    # the weekday profile for one that feeds shelves, whole
-                    # rounds where its plans empty it; a paused
-                    # line is walked a week.
                     "dueNeed": round(_deepest_use(
                         walk_per_day, walk_weekly, day,
                         supply["arrives"] if supply["active"] else week_on, today, rounds, before, steady,
@@ -8937,12 +6529,6 @@ def _supply_depot_rows(walked: dict, eats: dict, made: dict, *, businesses: list
                     "shortBy": round(short_by, 2),
                     "catchUp": catch_up,
                     "coverageUntil": until,
-                    # What the shelf has to hold, from the same walk, for a
-                    # line a route helps feed: to the next drop (the first,
-                    # where several are due), or, where a later drop is still
-                    # too far for what lands before it, the stock plus the
-                    # catch-up that bridges it. The goods-flow node reads it
-                    # rather than a busy day times the days.
                     "carry": round(max(
                         _deepest_use(
                             walk_per_day, walk_weekly, day,
@@ -8961,21 +6547,13 @@ def _supply_depot_rows(walked: dict, eats: dict, made: dict, *, businesses: list
     return rows, weekly_use
 
 
-# --- supply, stage 4: presentation and findings -----------------------------
-# Rows and the goods-flow graph out of the stages above. The facts and their
-# status words are _supply_facts() and _supply_status(), further down.
-
 def _supply_shop_rows(businesses: list, index: dict, target_at: dict, wholesale: dict, peak_of) -> list:
-    """One row per selling shelf: does a day of selling outrun the morning
-    top-up (or reach the next wholesale drop, or last on the stock alone)?
-    Sorted by pressure, the hardest pressed first."""
     shop_rows = []
     for business in businesses:
         if business["status"] != "retail" or business.get("closed"):
             continue
         for line in business["lines"]:
             item, rate = line["slug"], line.get("tradeRate", line["rate"])
-            # A product the shop's type no longer sells has no shelf to fill.
             if rate <= 0 or line.get("retired"):
                 continue
             target, source = target_at.get((business["key"], item), (0, None))
@@ -8990,16 +6568,13 @@ def _supply_shop_rows(businesses: list, index: dict, target_at: dict, wholesale:
                     else "ok"
                 )
             elif (business["key"], item) in wholesale:
-                # A weekly wholesale delivery: the stock has to reach the drop.
                 deal = wholesale[(business["key"], item)]
                 pressure = None
                 level = ("critical" if deal["days"] is not None and line["units"] < rate * deal["days"]
                          else "ok")
             elif not line["units"]:
-                continue  # never held here, so it is made on demand, not stocked
+                continue
             else:
-                # Nothing refills this shelf on a schedule, so the old
-                # days-of-cover question is the right one after all.
                 cover = line["units"] / peak_rate
                 pressure = None
                 level = "critical" if cover < 1 else "warn" if cover < 2 else "ok"
@@ -9007,9 +6582,6 @@ def _supply_shop_rows(businesses: list, index: dict, target_at: dict, wholesale:
                 {
                     "s": index[business["key"]],
                     "item": line["item"],
-                    # The label is what a finding says; the slug is what the
-                    # rest of the chain matches on, because a recipe's label
-                    # ("Bag of Tomatoes") is not the depot line's ("Tomatoes").
                     "slug": item,
                     "sold": round(rate),
                     "peakSold": round(peak_rate),
@@ -9034,10 +6606,6 @@ def _supply_graph(save: Save, names: Names, businesses: list, index: dict, *, ed
                   target_at: dict, imports: dict, wholesale: dict, walked: dict, weekly_use: dict,
                   shop_rows: list, import_rows: list, import_rows_dem: list, factories: dict,
                   facts: dict, day: int, spent_today: float, peak_of, draw) -> dict:
-    """The chain as a graph, {nodes, links}, with what each node holds against
-    what it needs before its next refill, in 24/7 sizing with Demand's changes
-    under `dem`. Reads the rows and facts the stages before it made, and the
-    save only for the importers, which sit outside the company."""
     COLUMN = {"import": 0, "factory": 1, "depot": 2, "shop": 3}
     nodes, links = {}, []
 
@@ -9070,20 +6638,11 @@ def _supply_graph(save: Save, names: Names, businesses: list, index: dict, *, ed
             business["key"],
             business["name"],
             kind_of(business),
-            business["code"],  # prefix or table-derived, like the site badge
+            business["code"],
             business["neighbourhood"],
             business["type"],
         )
 
-    # What each contract brings in an ordinary week, for the pipe's width. A
-    # plain contract brings its amount. A Smart Delivery one brings only the
-    # top-up, max(0, level - stock on Monday), and in a steady week the stock
-    # on Monday is the level less what the week used, so the top-up is the
-    # week's use, up to the level. The use is the depot row's own draw (the
-    # delivery log, else the shops' sales, else last week's order); a line with
-    # no row takes what arrived last week, which is measured too. Today's stock
-    # would be a worse guide: it is only the Monday figure on a Monday.
-    # Contracts sharing a line split that top-up in the game's delivery order.
     expected = {}
     for line, supply in imports.items():
         use = weekly_use.get(line, supply["arrived"])
@@ -9095,7 +6654,6 @@ def _supply_graph(save: Save, names: Names, businesses: list, index: dict, *, ed
                 expected[(drop["rank"][1], line)] = brought
                 stock += brought
 
-    # Importers sit outside the company: they are where the week's goods enter.
     for order, partnership in enumerate(save.items(save.root["importPartnerships"])):
         source = save.address(partnership.get("importAddress"))
         if not source:
@@ -9127,8 +6685,6 @@ def _supply_graph(save: Save, names: Names, businesses: list, index: dict, *, ed
                     "to": warehouse,
                     "perDay": round(amount / 7),
                     "items": count,
-                    # What the pipe carries, so a phone's chain can colour
-                    # the one pipe a stalled or short product rides.
                     "slugs": _in_order(slugs),
                     "cadence": "weekly",
                     "paused": not partnership.get("isActive"),
@@ -9142,7 +6698,7 @@ def _supply_graph(save: Save, names: Names, businesses: list, index: dict, *, ed
         moved = collections.defaultdict(lambda: [0.0, 0, set()])
         for dest_key, item, _target in destinations:
             if dest_key not in nodes:
-                continue  # a pier: that is an export, not an internal move
+                continue
             entry = moved[dest_key]
             entry[0] += draw(dest_key, item)
             entry[1] += 1
@@ -9161,7 +6717,6 @@ def _supply_graph(save: Save, names: Names, businesses: list, index: dict, *, ed
                 }
             )
 
-    # What each node holds, against what it has to cover before its next refill.
     shop_need = collections.defaultdict(dict)
     for row in shop_rows:
         shop_need[businesses[row["s"]]["key"]][row["item"]] = row
@@ -9170,8 +6725,6 @@ def _supply_graph(save: Save, names: Names, businesses: list, index: dict, *, ed
         depot_need[businesses[row["s"]]["key"]][row["item"]] = row
     for row in import_rows_dem:
         depot_need_dem[businesses[row["s"]]["key"]][row["item"]] = row
-    # A factory's inputs are judged by the factory view against what its
-    # machines eat; its outputs are made on the spot and need no refill.
     feed_need, made_here = {}, set()
     for site in factories.get("sites", []):
         key = businesses[site["s"]]["key"]
@@ -9185,8 +6738,6 @@ def _supply_graph(save: Save, names: Names, businesses: list, index: dict, *, ed
             continue
         factor, _peak_day = peak_of(business)
         for line in business["lines"]:
-            # A ticket is issued at the booth, never held: no stock, need or
-            # refill belongs on the node (docs/dashboard-reference.md, "Reading the numbers").
             if line.get("issued"):
                 continue
             shop = shop_need[business["key"]].get(line["item"])
@@ -9194,35 +6745,19 @@ def _supply_graph(save: Save, names: Names, businesses: list, index: dict, *, ed
             depot_dem = depot_need_dem[business["key"]].get(line["item"])
             own = (business["key"], line["slug"])
             feed = feed_need.get(own)
-            # An input a line here makes for another, with no route bringing
-            # it in, is made on the spot rather than missing a plan.
             if (feed and not feed["target"] and not feed["directImport"]
                     and index[business["key"]] in feed["madeAt"]):
                 feed = None
-            # Made here, unless something else claims the row: a shelf, a depot
-            # line, or a live import of it, even one with no week behind it yet.
-            # A paused or zeroed contract claims nothing, and the depot row its
-            # history leaves behind is no refill of something made on the spot.
-            # An intermediate eaten here keeps it: its feed row reads the
-            # measured onward draw from it.
             ordered = (imports.get(own) or {}).get("weekly", 0)
             if own in made_here and not ordered and not feed:
                 depot = depot_dem = None
             made = not (feed or shop or depot or ordered) and own in made_here
 
             def sized(depot, mode):
-                """The line's figures on the node in one sizing mode, `depot`
-                being that mode's import row, or None where nothing belongs on
-                the node. Only a factory input's draw and a depot line's walk
-                differ between the modes; a shelf sells what it sells."""
                 fit = why = None
                 backed = keeps = False
-                # What the machines here draw a day: at full rate in 24/7,
-                # for the shops at the end of the chain in Demand (demDay).
                 machines = (feed["perDay"] if mode == "cap" else feed.get("demDay", feed["perDay"])) if feed else 0
                 if shop and shop.get("wholesale") and not shop["target"]:
-                    # A wholesale store delivers the week: the sales to its next
-                    # drop against what the delivery brings.
                     deal = wholesale[(business["key"], line["slug"])]
                     need = round(shop["sold"] * (deal["days"] or 0))
                     provision = deal["weekly"]
@@ -9230,96 +6765,53 @@ def _supply_graph(save: Save, names: Names, businesses: list, index: dict, *, ed
                 elif shop:
                     need = shop["peakSold"]
                     provision = shop["target"]
-                    # A shelf is refilled daily, so a day's peak is the whole test.
                     cycle_need, cadence = need, "daily"
                 elif feed and feed["target"] and not feed["directImport"]:
-                    # Topped up each morning: the next refill is tomorrow's round, so
-                    # a day of the machines is the test, with the factory view's
-                    # slack. The depot's import is judged on the depot.
                     day_need = feed["dailyNeed"] if mode == "cap" else machines
                     need, provision = machines, feed["target"]
                     cycle_need, cadence = need, "daily"
                     fit = "short" if provision < day_need * (1 - FEED_SLACK) else "ok"
                 elif feed and feed["directImport"]:
-                    # Imported straight to the factory: the week's order has to feed
-                    # the machines here, the factories topped up from here, and
-                    # anything measured leaving onward. Machines run flat, so the
-                    # hours to the drop need no weekday walk. A drop due now leaves
-                    # the next one a week out, as for a depot.
                     supply = imports.get(own)
                     due = (
                         max(supply["arrives"] - day - spent_today, 0.0)
                         if supply and supply["weekly"] else 0.0
                     ) or 7.0
                     onward = depot["perDay"] - depot.get("eats", 0) if depot else 0
-                    # The larger, not the sum: the measured draw already carries the
-                    # top-ups to other factories that depotNeed plans for. A starved
-                    # neighbour makes this an underestimate. depotNeed is the
-                    # factories' draw at full rate, so Demand sizing reads the
-                    # machines here at demand (demDay) and what leaves in its
-                    # own walk (`depot`, Demand's import row).
                     per_day = (max(feed["depotNeed"] / 7, machines + onward) if mode == "cap"
                                else machines + onward)
                     need = round(per_day * due)
                     provision = feed["directWeekly"] or 0
                     cycle_need, cadence = round(per_day * 7), "weekly"
-                    # A target only fills up to its level, so beside an import that
-                    # covers the week it ships nothing until stock runs down; one
-                    # that covers a day of everything drawn here is a floor under the
-                    # week, and the holding cannot run dry before the drop.
                     backed = bool(
                         feed["target"] and feed["target"] >= per_day * (1 - FEED_SLACK)
                     )
                     if feed["importPaused"]:
                         fit, why = "short", "paused"
                     else:
-                        # Past the order's own need, measured onward draw can only
-                        # make the week longer, never shorter. importFit is the
-                        # factory view's 24/7 verdict.
                         fit = max((feed["importFit"] if mode == "cap" else None) or "ok",
                                   _fit(cycle_need, provision), key=FIT_ORDER.index)
                 elif feed:
-                    # Neither imported here nor topped up: nothing brings it in.
                     need, provision = machines, 0
                     cycle_need, cadence = need, "daily"
                     fit, why = "short", "unplanned"
                 elif depot:
-                    # The import's share of the draw: what a route from the
-                    # company's own factory brings every morning is not its to cover.
-                    # A line a route helps feed carries what its own weekday walk
-                    # says the shelf must hold to the drop: quiet days' surplus
-                    # counts, a busy day's extra too.
-                    # Otherwise the row's own walk to its next drop: flat for a
-                    # line that feeds machines, the weekday profile for one that
-                    # feeds shelves, and whole rounds where the draw is the rounds.
                     if depot["routed"]:
                         need = depot["carry"]
                     else:
                         need = depot["dueNeed"]
                     provision = depot["weekly"]
-                    # A Smart Delivery level is what the depot keeps, not what a
-                    # refill brings: that is the level less the stock on the day.
                     keeps = bool(depot.get("smart"))
-                    # The order arrives weekly, so it has to cover a week — comparing
-                    # it with the days left until the next one would flatter it.
                     cycle_need, cadence = round(depot["importPerDay"] * 7), "weekly"
                 elif made:
                     need = provision = cycle_need = 0
                     cadence = "made"
                 elif ordered and own in made_here:
-                    # An output made here and imported too, before any draw or order
-                    # history gives it a depot row: the order is known, the need not.
                     need = cycle_need = 0
                     provision, cadence = ordered, "weekly"
                 else:
-                    # What leaves a day in this mode's walk: the shops' sales
-                    # and the factory lines' draw down the plans (at full rate
-                    # or for shop demand); draw() alone, which follows only
-                    # the shops, where the chain was not walked.
                     walk_node = walked.get(mode, {}).get(own)
                     out = walk_node.get("use", 0.0) if walk_node else draw(business["key"], line["slug"])
-                    # Whether the line is on the node at all is 24/7's call;
-                    # Demand only changes its figures.
                     if out <= 0 and line["units"] <= 0 and mode == "cap":
                         return None
                     target = next(
@@ -9332,15 +6824,8 @@ def _supply_graph(save: Save, names: Names, businesses: list, index: dict, *, ed
                     )
                     need = round(out * factor)
                     provision, cycle_need, cadence = target, need, "daily"
-                # A factory input carries the verdict set above, which follows the
-                # factory view's sizing checks: a thin week of arrivals is a
-                # delivery question, not whether the order covers a cycle. A depot
-                # line already carries its verdict, weekday-walked and withheld
-                # where no draw has been measured; do not second-guess it.
                 if fit is None:
                     fit = depot["orderFit"] if depot else _fit(cycle_need, provision)
-                # The verdict is the fact's: one word for the (site, item),
-                # whichever view shows it.
                 fact = _supply_fact(facts, index[business["key"]], line["slug"], mode)
                 if fact:
                     fit = NODE_FIT.get(fact["st"], "ok")
@@ -9355,8 +6840,6 @@ def _supply_graph(save: Save, names: Names, businesses: list, index: dict, *, ed
                     "why": why,
                     "fit": fit,
                     "short": fit == "short",
-                    # Only worth flagging where the next refill is days away. A
-                    # half-empty shelf at teatime is tomorrow morning's business.
                     "low": bool(
                         cadence == "weekly" and need and line["units"] < need and not backed
                     ),
@@ -9366,11 +6849,6 @@ def _supply_graph(save: Save, names: Names, businesses: list, index: dict, *, ed
             if figures is None or not (figures["need"] or line["units"] or figures["provision"]):
                 continue
             item = {"item": line["item"], "slug": line["slug"], "stock": line["units"], "made": made, **figures}
-            # The same line in Demand sizing: what it changes, under `dem`, for
-            # the goods-flow panel to lay over the 24/7 figures (_mode_changes()).
-            # A depot line nothing draws on in Demand has no import row there:
-            # it needs nothing before its refill, and its order still brings
-            # what it brings. A line takes the same branch in either mode.
             if depot and not depot_dem:
                 depot_dem = {**depot, "dueNeed": 0, "carry": 0, "importPerDay": 0,
                              "perDay": 0, "eats": 0, "orderFit": "ok"}
@@ -9396,9 +6874,6 @@ def _supply_graph(save: Save, names: Names, businesses: list, index: dict, *, ed
         entry.setdefault("low", 0)
         entry.setdefault("stock", 0)
 
-    # A site earns a place on the diagram by being on a plan or by holding
-    # something worth drawing. Head office keeps a dozen paper bags in a drawer;
-    # that is not a depot.
     reached = {l["from"] for l in links} | {l["to"] for l in links}
     graph = {
         "nodes": [
@@ -9412,14 +6887,11 @@ def _supply_graph(save: Save, names: Names, businesses: list, index: dict, *, ed
 
 
 def _supply_draw(index: dict, edges: dict, leaves: dict):
-    """Graph-link draw callback, with a memo owned by this supply build."""
     drawn = {}
 
     def draw(key: str, item: str, seen: frozenset = frozenset()) -> float:
-        """Units of `item` leaving this site per day, following the chain down:
-        what the ends sell (_supply's leaves), not what the log saw leave."""
         if key not in index or key in seen:
-            return 0.0  # a pier or someone else's address: its source counts it
+            return 0.0
         if (key, item) in drawn:
             return drawn[(key, item)]
         total = leaves.get((key, item), (0.0, 0.0))[0]
@@ -9437,21 +6909,13 @@ def _supply_factory_flow(save: Save, names: Names, businesses: list, *, index: d
                          target_at: dict, imports: dict, configured: dict, wholesale: dict,
                          log, day: int, left_today: float, beat, peak_of,
                          recipes: dict, history, character: str) -> dict:
-    """Coordinate factory sizing and its route callback within one build.
-
-    The callback owns its walk tables; history is passed only to _factories().
-    Factory lines are known before either sizing mode walks the routes.
-    """
-    import_rows, import_rows_dem = [], []  # the rows in 24/7 and in Demand sizing
-    weekly_use = {}  # (depot, item) -> a week of the draw the 24/7 rows judge
-    walked = {}  # sizing mode -> {(site, item): node}, from _supply_walk()
-    made_day = {}  # (factory, item) -> what its lines make a day at capacity
-    unread = set()  # (factory, item) a line the board cannot name may make: what it holds
-    eats_now = {}  # sizing mode -> what factory lines draw, from walk()
-    made_now = {}  # sizing mode -> what factory lines make a day, from walk()
-    # What arrives whatever the stock: a wholesale store's weekly delivery,
-    # a day of it; and each import line's active contracts, which
-    # _supply_walk() replays against the stock the routes keep there.
+    import_rows, import_rows_dem = [], []
+    weekly_use = {}
+    walked = {}
+    made_day = {}
+    unread = set()
+    eats_now = {}
+    made_now = {}
     steady = collections.defaultdict(float)
     for line, deal in wholesale.items():
         steady[line] += deal["weekly"] / 7
@@ -9464,16 +6928,6 @@ def _supply_factory_flow(save: Save, names: Names, businesses: list, *, index: d
             rounds_today=log.rounds_today, day=day, left_today=left_today, beat=beat, peak_of=peak_of)
 
     def walk(makes: dict, eats: dict, unknown: set) -> dict:
-        """_factories()'s call back once its lines are known: `makes` what
-        each factory's lines make a day in each sizing mode, {mode: {(factory,
-        item): units}} (24/7 at capacity, Demand what the ends draw);
-        `eats` what they draw a day in each sizing mode, {mode: {(factory,
-        item): (use, need)}}; `unknown` the (factory, item) pairs a factory
-        with a line the board cannot name holds, taken as made there. Walks the chain in each mode, builds the import rows,
-        and returns what routes from the company's own sites bring each depot
-        line a week, for the factory view: `routed` where an import brings
-        it too, `routeOnly` where none does, each as (a week of what the
-        routes bring, whether that is all of it, a week of what leaves)."""
         made_day.update(makes.get("cap", {}))
         made_now.update(makes)
         unread.update(unknown)
@@ -9482,10 +6936,6 @@ def _supply_factory_flow(save: Save, names: Names, businesses: list, *, index: d
             grown = collections.defaultdict(float, steady)
             for line, per_day in makes.get(mode, {}).items():
                 grown[line] += per_day
-            # One cut of the plans' loops for everything: the one Demand
-            # sizing made (sizing.graph), so the two modes never disagree on it.
-            # In Demand sizing the lines run at what the chain's solve has
-            # them make, so its sites ask their routes the solve's parts.
             walked[mode] = _supply_walk(index, sizing.graph.get("edges", edges), leaves, eats.get(mode, {}),
                                         dict(grown), drops, unknown,
                                         sizing.walk_split if mode == "dem" else None)
@@ -9505,24 +6955,16 @@ def _supply_factory_flow(save: Save, names: Names, businesses: list, *, index: d
                 route_only[(key, item)] = figures
         return {"routed": routed_in, "routeOnly": route_only}
 
-    # Demand sizing reads a factory line's use off what the ends draw of its
-    # product down the plan (_demand_ends(), _DemandSizing).
     sizing = _DemandSizing(index, edges, leaves, imports, wholesale, drops,
                            _demand_ends(businesses, day, sold, sold_week, leaves))
 
-    # --- 3. the factories: what each line makes and eats, against the flow
     flow = {
         "day": day,
         "demand": sizing.demand,
-        # The share of a site's draw its own lines make, where routes bring
-        # the same item there too (docs/dashboard-reference.md, "The supply chain view").
         "madeShare": sizing.made_share,
         "merges": sizing.merges,
-        # The chain whose split a line shares, for the sold days to add up.
         "group": sizing.group,
-        # Shared with _factories(): a capped/fallback split cannot advise machines.
         "unsettled": sizing.unsettled,
-        # Named by _factories() before it sizes a line: what each makes.
         "demandMade": sizing.set_made,
         "index": index,
         "held": held,
@@ -9536,16 +6978,11 @@ def _supply_factory_flow(save: Save, names: Names, businesses: list, *, index: d
         "byDay": lambda key, item: log.by_day.get(key, {}).get(item, {}),
         "outByDay": lambda key, item: log.out_by_day.get(key, {}).get(item, {}),
         "inByDay": lambda key, item: log.in_by_day.get(key, {}).get(item, {}),
-        # A site's first fill of an item in the window (first_fill()).
         "firstFill": log.first_fill,
-        # A shop listing the item sells it, and so does any site whose line
-        # for it shows sales, whatever its type.
         "sells": lambda key, item: key in index and (
             sold.get(key, {}).get(item, 0) > 0
             or (businesses[index[key]]["status"] == "retail" and item in sold.get(key, {}))),
         "roundDays": lambda key: log.round_days.get(key, set()),
-        # Called back once the factories' lines are known; it fills in
-        # `routed` and `routeOnly` (walk()).
         "walk": walk,
     }
     factories = _factories(save, names, businesses, recipes or {}, flow, history, character)
@@ -9558,23 +6995,12 @@ def _supply_factory_flow(save: Save, names: Names, businesses: list, *, index: d
 def _supply_idle(businesses: list, *, index: dict, factories: dict, edges: dict,
                  target_at: dict, wholesale: dict, imports: dict, held: dict,
                  sold: dict, sold_week: dict, log, peak_of) -> dict:
-    """Judge idle stock in both sizing modes, without changing route or factory rows."""
-    # --- 3b. anything just sitting there
-    # Stock is idle when it is IDLE_WEEKS or more of what draws on it, and not
-    # moving when nothing does. What draws on it depends on where it sits: a
-    # shelf sells at its trading-day rate; a factory input is eaten at its
-    # machines' need in the sizing mode (a first fill is not stock sitting); a
-    # depot or a pass-through feeds the shelves and machines its plans reach,
-    # and only where they reach none is the measured outflow read instead. A
-    # shop too new to judge, or a depot whose only plan leads to one, waits.
     need_rows, made_at = {}, set()
     for site in factories.get("sites", []):
         key = businesses[site["s"]]["key"]
         made_at |= {(key, line["slug"]) for line in site["lines"]}
         for row in site["needs"]:
             need_rows[(key, row["slug"])] = row
-    # A factory with a machine whose recipe the board cannot read: what
-    # arrives there may be what that machine eats.
     unread_sites = {businesses[site["s"]]["key"] for site in factories.get("sites", [])
                     if site.get("unnamed")}
 
@@ -9586,17 +7012,11 @@ def _supply_idle(businesses: list, *, index: dict, factories: dict, edges: dict,
         return b["status"] == "retail" and b.get("tradeDays", MIN_TRADE_DAYS) < MIN_TRADE_DAYS
 
     def plan_draw(key, item, mode, seen=frozenset()):
-        """What the plans from `key` carry away a day: the shelves' sales, the
-        machines' need, and what a depot further on passes on in turn; and
-        whether a shop too new to judge is among them (True), or a machine
-        line on its first fill ("fresh"), whose draw the log cannot judge yet."""
         total, waits = 0.0, False
         for dest, dest_item, _amount in edges.get(key, []):
             if dest_item != item or dest not in index or dest in seen or dest == key:
                 continue
             if businesses[index[dest]]["status"] == "retail":
-                # A shop too new to have a week behind it sells at its
-                # trading-day rate, not at the few days it has traded yet.
                 young = young_shop(dest)
                 total += (sold if young else sold_week).get(dest, {}).get(item, 0.0)
                 waits = waits or young
@@ -9611,8 +7031,6 @@ def _supply_idle(businesses: list, *, index: dict, factories: dict, edges: dict,
             waits = "fresh" if "fresh" in (waits, later) else waits or later
         return total, waits
 
-    # Own sites that sell or need an item no plan brings them: a shelf with
-    # sales and no top-up, a factory input with no top-up, import or maker.
     unfed_by_item = collections.defaultdict(list)
     for business in businesses:
         key = business["key"]
@@ -9631,11 +7049,6 @@ def _supply_idle(businesses: list, *, index: dict, factories: dict, edges: dict,
             continue
         units = held.get(key, {}).get(item, 0)
         unfed_by_item[item].append([index[key], round(row["perDay"]), round(units / row["perDay"], 1)])
-    # And a site whose own plans send an item on to shelves or machines while
-    # nothing brings it there: no top-up, no import, no wholesale delivery, no
-    # line of its own that makes it. Its plans carry what they would, from
-    # whatever it holds. A factory with a machine the board cannot name may
-    # make it there, so it is left out.
     for key, outs in edges.items():
         if (key not in index or key in unread_sites
                 or businesses[index[key]]["status"] in ("vacant", "retail")):
@@ -9651,7 +7064,7 @@ def _supply_idle(businesses: list, *, index: dict, factories: dict, edges: dict,
             unfed_by_item[item].append([index[key], round(per_day), round(units / per_day, 1)])
 
     all_eaten = set(need_rows)
-    idle_by = collections.defaultdict(dict)  # (key, item) -> {mode: row}
+    idle_by = collections.defaultdict(dict)
     for business in businesses:
         if business["status"] == "vacant":
             continue
@@ -9659,8 +7072,6 @@ def _supply_idle(businesses: list, *, index: dict, factories: dict, edges: dict,
         factor, _peak = peak_of(business)
         for line in business["lines"]:
             item, units = line["slug"], line["units"]
-            # Stock a converted shop cannot sell is no shelf, and a shop sends
-            # nothing on, so it is neither idle here nor a source for others.
             if (units < IDLE_UNITS or line.get("retired")
                     or (key, item) in made_at and (key, item) not in need_rows):
                 continue
@@ -9668,13 +7079,11 @@ def _supply_idle(businesses: list, *, index: dict, factories: dict, edges: dict,
             supply = imports.get((key, item))
             for mode in SIZING_MODES:
                 if mode == "dem" and (key, item) in factories.get("_approximate", ()):
-                    continue  # unsettled ingredient use cannot advise reducing stock
+                    continue
                 row = need_rows.get((key, item))
                 if business["status"] == "retail":
                     if young_shop(key):
                         continue
-                    # Weeks of what it sells in a week; the busiest day, for a
-                    # top-up target, at the trading-day rate.
                     per_day = sold_week.get(key, {}).get(item, 0.0)
                     busiest = sold.get(key, {}).get(item, 0.0) * factor
                 elif row:
@@ -9685,15 +7094,11 @@ def _supply_idle(businesses: list, *, index: dict, factories: dict, edges: dict,
                     per_day += onward
                     busiest = per_day
                 elif key in unread_sites and not any(i == item for _d, i, _a in edges.get(key, [])):
-                    # A factory holding what no named line eats (a recipe the
-                    # board cannot read): what arrives is what its machines
-                    # draw, never nothing while deliveries come in.
                     per_day = log.received_per_day(key, item) or 0.0
                     busiest = per_day
                 else:
                     per_day, waits = plan_draw(key, item, mode)
                     per_day += sold_week.get(key, {}).get(item, 0.0)
-                    # Feeding lines on their first fill: not judged yet.
                     if waits == "fresh":
                         continue
                     if not per_day:
@@ -9710,8 +7115,6 @@ def _supply_idle(businesses: list, *, index: dict, factories: dict, edges: dict,
                                  why="notRouted" if unfed else "notMoving")
                     if unfed:
                         entry["unfed"] = unfed
-                    # Routed here by a top-up target, and nothing here uses
-                    # it or sends it on: the route is the thing to change.
                     elif (target and source in index and (key, item) not in all_eaten
                             and not any(i == item for _d, i, _a in edges.get(key, []))):
                         entry["routedFrom"] = index[source]
@@ -9727,7 +7130,6 @@ def _supply_idle(businesses: list, *, index: dict, factories: dict, edges: dict,
                         entry.update(why="importHigh", importLevel=brings,
                                      smart=bool(supply.get("smart")))
                     elif target and (target >= IDLE_WEEKS * 7 * busiest
-                                     # a shelf at its target holds what the target puts there
                                      or (business["status"] == "retail" and target >= units)):
                         entry["why"] = "targetHigh"
                     else:
@@ -9748,14 +7150,8 @@ def _supply_idle(businesses: list, *, index: dict, factories: dict, edges: dict,
                 row["dem"] = changed
         idle_rows.append(row)
     idle_rows.sort(key=lambda r: (-(r["weeks"] or 999), r["s"], r["slug"]))
-    # A depot line nothing draws on (its only measured outflow a one-off fill)
-    # has no draw to walk to the drop: it is idle stock, not a holding that
-    # reaches the import, so Before the import leaves it to Idle stock.
     still = {(index[key], item) for (key, item), by_mode in idle_by.items()
              if (by_mode.get("cap") or {}).get("dead")}
-    # What the facts carry: the idle verdict in each mode, and, for stock no
-    # plan sends on while own sites sell or need it, the sites it could feed
-    # (`unfed`), each of which names the depot holding the most of it (`via`).
     idle_facts = collections.defaultdict(dict)
     extra = collections.defaultdict(dict)
     via = {}
@@ -9783,19 +7179,7 @@ def _supply_reconcile(names: Names, businesses: list, *, index: dict, factories:
                       walked: dict, made_now: dict, held: dict, edges: dict,
                       imports: dict, made_day: dict, made_at: set, unread: set,
                       shop_rows: list) -> dict:
-    """Build canonical facts and copy their verdicts onto owned presentation rows.
-
-    Adds missing shelf rows and updates factory needs in place, including removal
-    of the private _ramp table. Route and idle inputs are read only.
-    """
-    # --- 3c. one fact per (site, item), with one status word, read by every
-    # view of the board and by the findings (_supply_facts)
     def sourced(key: str, item: str) -> bool:
-        """Whether `key` has `item` to send on: it holds some, an import (even
-        a paused one: its own fact says so) or a wholesale delivery brings
-        it, a line there makes it (or may: a line
-        the board cannot name), or a route from a site of yours tops it up.
-        Someone else's address is not the company's to judge."""
         if key not in index:
             return True
         node = walked.get("cap", {}).get((key, item)) or {}
@@ -9811,9 +7195,6 @@ def _supply_reconcile(names: Names, businesses: list, *, index: dict, factories:
         "walk": walked, "made": made_now, "sourced": sourced, "held": held, "label": names.label,
         "edges": edges, "catalogue": _type_ranges(names),
     })
-    # A shelf nothing upstream supplies has sold nothing, so it has no row
-    # above; it gets one, so its finding lands on it (Deliveries, the site
-    # panel's shelves).
     have_row = {(r["s"], r["slug"]) for r in shop_rows}
     for s_key, items in facts.items():
         for slug, fact in items.items():
@@ -9832,24 +7213,16 @@ def _supply_reconcile(names: Names, businesses: list, *, index: dict, factories:
             })
     factories.pop("_ramp", None)
     factories.pop("_approximate", None)
-    # The factory view's rows carry their fact's verdict: `status`, `why` and
-    # `level` in 24/7 sizing, and under `dem` what Demand sizing changes.
     for site in factories.get("sites", []):
         for row in site["needs"]:
             fact = facts.get(str(site["s"]), {}).get(row["slug"])
             if not fact:
                 continue
             row["status"], row["why"], row["level"] = fact["st"], fact["why"], fact["lvl"]
-            # A depot of yours holds it and no plan sends it on: Not routed
-            # says so, naming this factory, and the input's own finding gives
-            # way to it, as a shelf's does.
             if fact.get("via") is not None:
                 row["via"] = fact["via"]
             row["raiseTarget"] = (fact["setTo"] if row["target"] and fact["cad"] == "daily"
                                   else None)
-            # The factory's own contract, paused while the top-up falls short
-            # without it: the input's finding names it as the other way out,
-            # in each sizing (Demand's under `dem`).
             def own_paused(own):
                 return bool(own) and own.get("st") == "paused" and own.get("lvl") != "info"
             paused_cap = own_paused(fact.get("import"))
@@ -9881,37 +7254,16 @@ def _supply(
     history: "History | None" = None,
     character: str = "default",
 ) -> dict:
-    """How the goods actually move: a daily top-up round, and a weekly import.
-
-    The logistics manager refills every shop to a per-item target each morning,
-    so a shop only runs dry if it sells more in a day than that target. Imports
-    land once a week, so a warehouse only runs dry if its holding cannot cover
-    the daily draw until the next delivery. Those are the two questions worth
-    asking, plus: what is piling up and never moving?
-    """
     index = {b["key"]: i for i, b in enumerate(businesses)}
-    # What each shelf sells a trading day (_business); a hand-built business
-    # without it sells at its calendar rate. A retired line's sales are from
-    # before the shop changed type, and size nothing.
     sold = {b["key"]: {l["slug"]: l.get("tradeRate", l["rate"]) for l in b["lines"] if not l.get("retired")}
             for b in businesses}
     held = {b["key"]: {l["slug"]: l["units"] for l in b["lines"]} for b in businesses}
-    # What each shelf sells a week, as a day: the trading-day rate over the
-    # days the shop traded in the last week (_business's weekSold). Every
-    # weekly figure reads this; a daily top-up reads the trading-day rate.
     sold_week = {b["key"]: {l["slug"]: _week_sold(b, l) / 7 for l in b["lines"] if not l.get("retired")}
                  for b in businesses}
 
-    # Most of today is already spent. A save taken at 23:00 on a Saturday has one
-    # hour of Saturday's selling left in it, not a whole day of it, and charging
-    # the full day would report a warehouse running dry that is in fact fine.
-    # Everything that walks forward from now starts with this fraction.
     left_today = max(0.0, (24 - save.root["Hour"] - int(save.root["Minute"]) / 60) / 24)
     spent_today = 1 - left_today
 
-    # A flat daily average under-provisions a Saturday and over-provisions a
-    # Wednesday, so every consumption figure below is read through the weekday
-    # profile of the site doing the consuming.
     chain_beat = rhythm.get("customers") or rhythm.get("revenue")
 
     def beat(business: dict) -> dict:
@@ -9928,8 +7280,6 @@ def _supply(
         top = max(profile, key=lambda p: p["index"])
         return top["index"] / 100, top["day"]
 
-    # The save's facts and the network's ends: supply stages 1 and 2, above.
-    # Each stage takes what it reads as arguments and returns what it makes.
     edges, target_at = _supply_plans(save, businesses)
     wholesale = _supply_wholesale(save, index, day, spent_today)
     leaves = _supply_leaves(businesses, index, sold_week, target_at)
@@ -9940,20 +7290,12 @@ def _supply(
     imports, configured, next_day = _supply_imports(save, names, day)
 
     days_to_import = (next_day - day) if next_day is not None else None
-    # The delivery lands at the start of its day, so the stock has to reach it
-    # from now — the rest of today plus the whole days in between.
     hours_to_import = (
         max(days_to_import - spent_today, 0.0) if days_to_import is not None else None
     )
 
-    # --- 1. shops: does a day of selling outrun the morning top-up?
     shop_rows = _supply_shop_rows(businesses, index, target_at, wholesale, peak_of)
 
-    # --- 2. depots: does the holding reach the next delivery?
-    # Worked out once the factories' lines are known: _factories() calls
-    # walk() back as soon as it has them. What each line needs and what each
-    # route brings come from the plans, the imports and the machines
-    # (_supply_walk()), never from the delivery log.
     sized = _supply_factory_flow(
         save, names, businesses, index=index, edges=edges, leaves=leaves, held=held,
         sold=sold, sold_week=sold_week, target_at=target_at, imports=imports,
@@ -9980,7 +7322,6 @@ def _supply(
         made_now=made_now, held=held, edges=edges, imports=imports, made_day=made_day,
         made_at=made_at, unread=unread, shop_rows=shop_rows)
 
-    # --- 4. the chain as a graph, with what each node holds against what it needs
     graph = _supply_graph(
         save, names, businesses, index, edges=edges, target_at=target_at, imports=imports,
         wholesale=wholesale, walked=walked, weekly_use=weekly_use, shop_rows=shop_rows,
@@ -10000,12 +7341,7 @@ def _supply(
         else None,
         "leftToday": round(left_today, 3),
         "shops": shop_rows,
-        # The shops a repeating wholesale contract delivers to: a standing
-        # supply that draws no link on the graph.
         "wholesaleShops": sorted({index[shop] for shop, _item in wholesale}),
-        # The (shop index, product) pairs a plan or a wholesale contract really
-        # delivers: a stock target above zero, or a repeating contract, whatever
-        # the shop's sales rate. shops[] holds a row only for a selling line.
         "routed": sorted(
             (
                 [index[shop], item]
@@ -10015,12 +7351,9 @@ def _supply(
                 )
                 if shop in index
             ),
-            # A product with no name sorts after the named ones on its shop,
-            # rather than comparing None with a str.
             key=lambda r: (r[0], r[1] is None, r[1] or ""),
         ),
         "imports": import_rows,
-        # The same rows walked in Demand sizing (the page's supplyImports()).
         "importsDem": import_rows_dem,
         "idle": idle_rows,
         "idleWeeks": IDLE_WEEKS,
@@ -10034,37 +7367,10 @@ def _supply(
 
 
 def _below(have, figure) -> bool:
-    """Whether `have` falls short of `figure` by more than rounding: 1% of the
-    figure, or FIT_FLOOR units on a small one. Consumption is measured, not
-    declared, so two figures this close are the same figure."""
     return bool(figure) and figure - (have or 0) > max(figure * FIT_NOISE, FIT_FLOOR)
 
 
 def _supply_status(p: dict) -> tuple:
-    """One supply fact's status word, the reason behind it and its severity:
-    (st, why, lvl). The probe `p` says what is true of the fact; the first row
-    of the table that matches wins, so each fact has one word however many
-    things are true of it.
-
-    made    -- made at this site, with nothing to import (`made`)
-    paused  -- the import is paused and no route covers it (`paused`):
-               critical, or warn while the stock holds a week (`cover` >= 7)
-    noplan  -- nothing brings it (`noplan` is the why: target for a shelf or
-               a factory input, order for a depot; severity `noplanLvl`)
-    new     -- too young to judge (`young` is the why: young or firstFill)
-    short   -- `short` lists what falls short, most telling first: order,
-               shortfall (cover to the drop), target, dry (a wholesale shelf
-               puts shortfall before order); critical, or
-               `shortLvl` (a wholesale order whose stock reaches the drop: warn)
-    stalled -- planned, the source holds it, little arrives, and neither a
-               Produce up to limit nor staffing explains it (`stalled`:
-               notDrawn, or waiting for another input, which is info)
-    idle    -- stock not moving on (`idle` is the why, `idleLvl` the severity)
-    tight   -- covers the use but not the margin (`tight` is the why); tight
-               is never a finding on Today
-    covered -- everything else; `covered` names why where a reason other than
-               the figure itself holds it: route, limit or staffing
-    """
     if p.get("made"):
         return "made", None, "ok"
     if p.get("paused"):
@@ -10085,29 +7391,21 @@ def _supply_status(p: dict) -> tuple:
 
 
 def _week_sold(business: dict, line: dict) -> float:
-    """What a shelf sells a week: _business's weekSold, or, on a hand-built
-    line without it, seven days at its trading-day rate."""
     if "weekSold" in line:
         return line["weekSold"]
     return line.get("tradeRate", line["rate"]) * 7
 
 
-SET_WORDS = ("short", "tight", "noplan")  # the words whose fact carries a figure to set
+SET_WORDS = ("short", "tight", "noplan")
 
 
 def _mode_changes(base: dict, other: dict) -> dict:
-    """What another sizing mode changes on a record, as the overlay the page
-    spreads over it ({...base, ...changes}): the fields that differ, and None
-    for a field the other mode leaves out, so a 24/7-only field (a second
-    plan to raise, how long stock lasts) never shows through in Demand."""
     changed = {k: v for k, v in other.items() if base.get(k) != v}
     changed.update({k: None for k in base if k not in other and base[k] is not None})
     return changed
 
 
 def _supply_fact(facts: dict, s, slug: str, mode: str = "cap") -> dict | None:
-    """One fact as the chosen sizing mode sees it: the 24/7 fields with the
-    Demand mode's changes laid over them (the page's supplyFact())."""
     fact = facts.get(str(s), {}).get(slug)
     if fact and mode == "dem" and fact.get("dem"):
         return {**{k: v for k, v in fact.items() if k != "dem"}, **fact["dem"]}
@@ -10115,45 +7413,11 @@ def _supply_fact(facts: dict, s, slug: str, mode: str = "cap") -> dict | None:
 
 
 def _supply_facts(ctx: dict) -> dict:
-    """{site index: {slug: fact}}: one fact per (site, item) held, needed or
-    planned, each with one status word (_supply_status) and the figures behind
-    it. The base fields are 24/7 sizing; `dem` carries only the fields Demand
-    sizing changes, and is left off where it changes nothing.
-
-    A shelf is judged on its daily top-up against its busiest day's sales, or,
-    fed by a weekly wholesale delivery contract instead, on the contract's
-    amount against a week of sales. A
-    factory input topped up each morning is judged on that top-up against a
-    day of its machines, and on what arrives. A line an import brings (a
-    depot's, or a factory's own) is judged on the week: what the ends use,
-    summed up the plan to the import (`parts`: the factory lines, the other
-    sites, less what a route brings), against what a week's delivery brings,
-    and on whether the stock reaches the next drop. `need` adds the margin
-    once over the chain; 24/7 sizing sizes factory lines at capacity, with no
-    margin. `setTo` is the figure to set in game, rounded up to
-    SUPPLY_ROUND_TO with a Smart Delivery level found by replaying the pass;
-    None where nothing needs to change.
-
-    Units: `use`, `need`, `have`, `setTo` and `lower` are a week's on a fact
-    with `cad` weekly (an import brings it: a depot line, a factory input
-    imported direct, a factory's own contract under `import`; or a shelf on a
-    wholesale contract), and a day's otherwise (a shelf's or a depot's daily
-    top-up, a factory input topped up each morning). `parts` is always a
-    week's, and only on a week's facts (the page's szWeekly()).
-
-    "New" holds back the verdicts a history too short cannot back: a shelf's
-    use is its sales, so a shop under MIN_TRADE_DAYS is new; a factory
-    input's need is its machines', known from the first day, so its top-up is
-    judged at once and only what the log says (stalled, idle) waits.
-    """
     businesses, index = ctx["businesses"], ctx["index"]
     factories = ctx["factories"]
     target_at = ctx["targets"]
     sourced = ctx.get("sourced", lambda _key, _item: True)
-    # Business type -> its whole default price list, and every item sold as
-    # goods anywhere (_type_ranges(): a fee is never stocked).
     catalogue, goods = ctx.get("catalogue", ({}, set()))
-    # {(shop, item): [(site, target), ...]}: every plan that tops a line up.
     top_ups = collections.defaultdict(list)
     for (source, legs) in ctx.get("edges", {}).items():
         for dest, item, amount in legs:
@@ -10163,8 +7427,6 @@ def _supply_facts(ctx: dict) -> dict:
     ramp_at = factories.get("_ramp", {})
     depots = factories.get("depots", {})
     route_only = factories.get("depotRoutes", {})
-    # The chain walked from the sources in each sizing mode (_supply_walk()),
-    # and what each site holds.
     walked = ctx.get("walk", {})
     stocks = ctx.get("held", {})
     idle = ctx.get("idle", {})
@@ -10182,11 +7444,6 @@ def _supply_facts(ctx: dict) -> dict:
             outputs[(key, line["slug"])] = line
 
     def behind(node, slug, stock, per_day):
-        """How long what is held lasts at `per_day`: the site's own stock and
-        what the sites topping it up with nothing coming in hold (they only
-        pass it on), as (days, the first such sender holding any, or None).
-        Stock never sizes a standing supply; it only says how soon a missing
-        one bites: under LASTS_WEEK days is critical, longer a warning."""
         passing = [sender for sender in node.get("passing", ())
                    if stocks.get(sender, {}).get(slug, 0) > 0]
         held_here = stock + sum(stocks[sender][slug] for sender in passing)
@@ -10197,10 +7454,6 @@ def _supply_facts(ctx: dict) -> dict:
         return "critical" if days < LASTS_WEEK else "warn"
 
     def said_downstream(node, slug, use):
-        """Whether every site asking this one for the item says what it
-        lacks itself: a depot (its import is short, or its own fact asks for
-        one) or a site with an import of its own; a shelf or a factory line
-        does not. Then this one's missing supply is a note, said once there."""
         passed = sum(asked[0] for dest, asked in node.get("asked", {}).items()
                      if (depots.get(index.get(dest), {}).get(slug) or {}).get("weekly")
                      or (dest in index and (dest, slug) not in inputs
@@ -10208,10 +7461,6 @@ def _supply_facts(ctx: dict) -> dict:
         return use - 7 * passed <= 0.5
 
     def upstream_asks(sender, slug, mode, seen=frozenset()):
-        """Whether what `sender` cannot send is asked for further up: it has
-        a live import of its own (whose fact is judged on the whole chain's
-        need, this one's share included), or every site with anything coming
-        in that tops it up is such a site in turn."""
         if sender in seen or sender not in index:
             return False
         if (depots.get(index[sender], {}).get(slug) or {}).get("weekly"):
@@ -10221,7 +7470,6 @@ def _supply_facts(ctx: dict) -> dict:
         return bool(able) and all(upstream_asks(s, slug, mode, seen | {sender}) for s in able)
 
     def upstream_root(sender, slug, mode, seen=frozenset()):
-        """The site whose import is short, where upstream_asks() bottoms out."""
         if sender in seen or sender not in index:
             return sender
         if (depots.get(index[sender], {}).get(slug) or {}).get("weekly"):
@@ -10231,9 +7479,6 @@ def _supply_facts(ctx: dict) -> dict:
         return upstream_root(able[0], slug, mode, seen | {sender}) if able else sender
 
     def route_short(key, slug, node, mode):
-        """Whether a depot only routes feed has senders that cannot bring
-        its day's use (several: multi_route() finds no target to raise and
-        the room short), so nothing brings the rest (route_fed())."""
         use_day = node.get("use", 0.0)
         if not use_day:
             return False
@@ -10243,9 +7488,6 @@ def _supply_facts(ctx: dict) -> dict:
         return _below(node.get("supplied", 0.0) + made, use_day)
 
     def asks_itself(dest, slug, mode):
-        """Whether `dest`, a depot only routes feed, asks for an import of its
-        own for what its senders cannot bring: short of supply, with a sender
-        whose shortfall no import further up asks for (route_fed())."""
         if dest not in index:
             return False
         s = index[dest]
@@ -10259,21 +7501,11 @@ def _supply_facts(ctx: dict) -> dict:
         return not (able and all(upstream_asks(x, slug, mode) for x in able))
 
     def weekly(key, slug, mode, stock):
-        """A line an import brings, judged on its week: what the ends use,
-        summed up the plans (the chain's walk, `walk`), less what the routes
-        from your own sites bring, against what a week's delivery brings."""
         s = index[key]
         entry = depots.get(s, {}).get(slug)
         node = walked.get(mode, {}).get((key, slug)) or {}
         lines_use, lines_need = (7 * x for x in node.get("lines", (0.0, 0.0)))
         sites_use, sites_need = (7 * x for x in node.get("sites", (0.0, 0.0)))
-        # A depot this one's import tops up beside a sender with no import
-        # behind it (a factory) asks for an import of its own for all it
-        # lacks (route_fed()): this one's share of it is what the route
-        # brings now, so the one gap is asked for once. (With no import
-        # here, said_downstream() already makes this one a note.)
-        # The ask comes off where the depot's own need lies: its factory
-        # lines' and its sites' parts, in the depot's own proportions.
         for dest, (asked_use, asked_need) in node.get("asked", {}).items():
             if (entry or {}).get("weekly") and asks_itself(dest, slug, mode):
                 dnode = walked.get(mode, {}).get((dest, slug)) or {}
@@ -10290,14 +7522,7 @@ def _supply_facts(ctx: dict) -> dict:
         sites_use, sites_need = max(0.0, sites_use), max(0.0, sites_need)
         gross, gross_need = lines_use + sites_use, lines_need + sites_need
         row = import_rows_by.get(mode, import_rows_by["cap"]).get((s, slug))
-        # What the routes from your own sites bring a week, never more than
-        # their targets and than their senders' supply lets them; covering
-        # all of it, the import beside them is a backup and answers for none.
         routed = 7 * node.get("credit", 0.0)
-        # Where the sites topping it up fall short only because a site
-        # further up is short of its own import, that import is asked for the
-        # whole chain: the route here is taken at what it asks of them (up to
-        # its target), so the same gap is never asked for twice.
         able = [s for s in node.get("senders", ()) if s not in node.get("passing", ())]
         upstream = bool(able) and all(upstream_asks(s, slug, mode) for s in able)
         routed_use = routed
@@ -10305,7 +7530,6 @@ def _supply_facts(ctx: dict) -> dict:
             asks = [node.get("demand", {}).get(s, (0.0, 0.0)) for s in able]
             routed = max(routed, 7 * min(node.get("targets", 0), sum(a[1] for a in asks)))
             routed_use = max(routed_use, 7 * min(node.get("targets", 0), sum(a[0] for a in asks)))
-        # What lines at the site itself make of it comes off the week too.
         made = 7 * ctx.get("made", {}).get(mode, {}).get((key, slug), 0.0)
         covered = bool(node.get("covered"))
         brought = (entry or {}).get("weekly", 0) or 0
@@ -10315,21 +7539,12 @@ def _supply_facts(ctx: dict) -> dict:
         deal = wholesale.get((key, slug))
         if inbound and not live and not deal:
             return route_fed(key, slug, node, entry, stock, bool(lines_use), mode)
-        # Where the routes cover the week the import is a backup and answers
-        # for nothing, but its figures still show its planned share: what
-        # the routes leave of the need (the margin, where they bring the
-        # use), not a nought.
         use = round(max(0.0, gross - routed_use - made))
         need = round(max(0.0, gross_need - routed - made))
         parts = {"lines": round(lines_use), "sites": round(sites_use), "route": round(routed)}
         measured = row is not None
         if deal and not live:
-            # A depot a wholesale store delivers each week: its contract is
-            # judged against the week as an import is, and a top-up from your
-            # own site comes off the week on top of it.
             brings = deal["weekly"]
-            # A route that covers the week makes the contract a backup, as
-            # beside an import: no word, only its share on show.
             p = {"short": ["order"] if use and not covered and _below(brings, use) else []}
             if need and not covered and _below(brings, need):
                 p["tight"] = "order"
@@ -10345,28 +7560,17 @@ def _supply_facts(ctx: dict) -> dict:
             p["paused"] = True
             p["cover"] = row["cover"] if row else (stock / (use / 7) if use else LASTS_CAP)
         elif not entry and use and not covered:
-            # Nothing brings it here. Where every site it tops up has an
-            # import of its own, that import is the one to raise (its fact
-            # says so), and this is a note; so is stock holding the week.
-            # A depot it tops up says what it lacks itself (its import is short,
-            # or its own fact asks for one); a shelf or a factory line does not.
-            # Where the site holds none and only shelves draw on it, each
-            # shelf's own finding says so, naming this site (unsourced).
             shelves_say = not lines_use and not sourced(key, slug) and not any(
                 stocks.get(dest, {}).get(slug, 0) > 0 for dest in node.get("asked", {}))
             said = shelves_say or said_downstream(node, slug, use)
             days, _passes = behind(node, slug, stock, use / 7)
             p["noplan"] = "order"
-            # Stock never hides a missing supply: it only grades how soon.
             p["noplanLvl"] = "info" if said else graded(days)
             lasts = days
         short = []
         passes = None
         if entry and not paused and use and not covered and _below(brought, use):
             short.append("order")
-            # How soon an order short of its week bites: what the depot and
-            # the sites passing it their stock hold, drawn down by what the
-            # order leaves short each day.
             lasts, passes = behind(node, slug, stock, (use - brought) / 7)
             p["shortLvl"] = graded(lasts)
         if measured and row["coverFit"] == "short":
@@ -10391,28 +7595,15 @@ def _supply_facts(ctx: dict) -> dict:
                   "imp": bool(entry) or lines_use > 0 or (bool(p.get("noplan"))
                                                           and not said_downstream(node, slug, use))}
         if p.get("noplan") or "order" in short:
-            # How long the stock lasts, and the route that only passes on
-            # what its sender holds, for the finding to say.
             fields["lasts"] = round(lasts, 1)
             if passes is not None:
                 fields["passes"] = index.get(passes)
-        # A plain order well past the week is worth a word; a high Smart
-        # Delivery level only holds stock, so it never is.
         if (entry and not entry.get("smart") and not paused and need and not covered
                 and brought > need * 1.5 and not _below(brought, need)):
             fields["lower"] = _ceil_ten(need)
         return p, fields, "weekly"
 
     def route_fed(key, slug, node, entry, stock, lines, mode):
-        """A depot topped up each morning from another of your sites, with no
-        import bringing it (a contract set to zero at most). Where its senders
-        can send all it uses (their own imports, their machines, what routes
-        bring them: `supplied`), the route is the whole of its supply and it
-        is judged as a shelf is, on that top-up against its busiest day's use
-        (cad daily). Where they cannot, what comes in is less than what goes
-        out: nothing brings the rest, and the fact asks for an import of it
-        (noplan, cad weekly), whatever they hold, since a holding runs out and
-        a standing order does not; only the severity reads what they hold."""
         use_day, need_day = node.get("use", 0.0), node.get("need", 0.0)
         several = len(node.get("routeTargets") or {}) > 1
         if several:
@@ -10426,17 +7617,9 @@ def _supply_facts(ctx: dict) -> dict:
             use = round(max(0.0, use_day - credit) * 7)
             need = round(max(0.0, need_day - credit) * 7)
             days, passes = behind(node, slug, stock, use / 7)
-            # The senders with anything coming in fall short because a site
-            # further up is short, and that site's own import is judged on
-            # this one's need too: it asks, once. Here the route is judged on
-            # its target alone (a target too small is a finding of its own,
-            # which no import further up can fix), and otherwise the fact is
-            # a note naming that site (why upstream).
             able = [s for s in node.get("senders", ()) if s not in node.get("passing", ())]
             if able and all(upstream_asks(s, slug, mode) for s in able):
                 if several:
-                    # multi_route() found the targets hold the day: only the
-                    # supply behind them is short, and it asks there.
                     factor, _day = ctx["peak"](businesses[index[key]])
                     biggest = max(able, key=lambda s: ((node.get("room") or {}).get(s) or 0.0, s))
                     return {"noplan": "upstream", "noplanLvl": "info", "short": []}, {
@@ -10456,9 +7639,6 @@ def _supply_facts(ctx: dict) -> dict:
                 "have": (entry.get("target") if entry.get("smart") else 0) if entry else None,
                 "parts": {"lines": round(lines_use), "sites": round(7 * use_day - lines_use),
                           "route": round(7 * credit)},
-                # An import to add is an import line, where this site is the
-                # one that asks for it (not a depot further down): Weekly
-                # imports lists it.
                 "imp": bool(entry) or lines or not said_downstream(node, slug, use),
                 "lasts": round(days, 1),
                 **({"passes": index.get(passes)} if passes is not None else {}),
@@ -10466,36 +7646,12 @@ def _supply_facts(ctx: dict) -> dict:
         return daily_route(key, slug, node, use_day, need_day)
 
     def multi_route(key, slug, node, use_day, need_day):
-        """A route-fed depot several sites top up, as two questions.
-
-        Targets are levels: each morning round tops the line up TO its
-        target from what its sender has room for, so the line holds no more
-        than the highest target, and no more than the senders bring on top
-        of one another. (a) The targets, on the busiest day: with every
-        sender that has anything coming in taken as unlimited, does the
-        highest target hold the busiest day's need? (b) The supply, on an
-        average day: do the senders have room for the day (what each can
-        spare less what its other routes ask), and, replayed as levels in
-        both orders within that room, do the rounds hold the day?
-
-        Targets short on either count are a top-up finding, naming every
-        sender whose target has to rise (the fewest, those with the most
-        room first, whose room between them brings an average day's need:
-        the week's stock behind it carries the busy day) and the level each
-        rises to: the busiest day's need, which then holds the day whichever
-        order the rounds run in. Room short with the targets
-        holding is no target finding: returns None, and route_fed() says
-        it as the supply's (the senders' own import or line findings ask).
-        Otherwise covered, holding what the rounds bring."""
         factor, _day = ctx["peak"](businesses[index[key]])
         use, need = round(use_day * factor), round(need_day * factor)
         targets = node.get("routeTargets") or {}
         room = node.get("room") or {}
         capable = [s for s in _in_order(targets) if room.get(s) is None or room[s] > 0]
         cap = {s: float("inf") if room.get(s) is None else room[s] for s in capable}
-        # Supply is judged on the day's use, as one sender's is (route_fed()):
-        # room short of only the margin is no missing supply, and a leftover
-        # plan from a site with nothing coming in changes nothing.
         enough = not _below(sum(cap.values()), use_day)
 
         def replay(levels):
@@ -10529,15 +7685,12 @@ def _supply_facts(ctx: dict) -> dict:
                               if len(raise_) > 1 else {})}, "daily"
         if not enough:
             return None
-        # Covered: what the line holds after the rounds, never a target a
-        # sender cannot fill (a 10,000 target from a line making 720).
         biggest = max(capable, key=lambda s: (cap[s], targets[s], s)) if capable else None
         return {"short": [], "covered": "route"}, {
             "use": use, "need": need, "have": round(min(held, max(targets.values()))), "setTo": None,
             "imp": False, "from": index.get(biggest)}, "daily"
 
     def daily_route(key, slug, node, use_day, need_day):
-        """A route-fed depot's daily top-up against its busiest day's use."""
         factor, _day = ctx["peak"](businesses[index[key]])
         use, need = round(use_day * factor), round(need_day * factor)
         top = node.get("targets") or node.get("reach") or target_at[(key, slug)][0]
@@ -10550,12 +7703,10 @@ def _supply_facts(ctx: dict) -> dict:
         else:
             p["covered"] = "route"
         set_to = _ceil_ten(need) if need and _below(top, need) else None
-        # `from`: the site whose plan sends the top-up, which Orders names.
         return p, {"use": use, "need": need, "have": top, "setTo": set_to, "imp": False,
                    "from": index.get(source)}, "daily"
 
     def daily_input(key, row, mode):
-        """A factory input topped up each morning, judged on a day of its machines."""
         cap_day = row["perDay"]
         use_day = cap_day if mode == "cap" else row.get("demDay", cap_day)
         need_day = use_day if mode == "cap" else min(use_day * (1 + SUPPLY_MARGIN), cap_day)
@@ -10591,13 +7742,8 @@ def _supply_facts(ctx: dict) -> dict:
         return p, {"use": use, "need": need, "have": target, "setTo": set_to, "imp": False}
 
     def shelf(business, line):
-        """A shop's shelf, judged on its daily top-up against its busiest day,
-        or, where a wholesale store delivers it each week and no top-up does,
-        on the week: the order against a week of sales, and the stock against
-        the days to the drop. Returns (probe, fields, cadence), or None for
-        a shelf there is nothing to judge on."""
         if line.get("retired"):
-            return None  # the shop's type no longer sells it (issue #493)
+            return None
         key, slug = business["key"], line["slug"]
         rate = line.get("tradeRate", line["rate"])
         target = target_at.get((key, slug), (0, None))[0]
@@ -10609,18 +7755,12 @@ def _supply_facts(ctx: dict) -> dict:
             need = round(week * (1 + SUPPLY_MARGIN))
             have = deal["weekly"]
             p = {"short": []}
-            # Running out before the delivery is the more telling of the two,
-            # so it comes first where the order is short of the week too.
             if rate > 0 and deal["days"] and _below(line["units"], rate * deal["days"]):
                 p["short"].append("shortfall")
             if use and _below(have, use):
                 p["short"].append("order")
-            # A young shop is too new to judge, unless what it has already
-            # sold outruns what comes in: that is said at once.
             if young and not p["short"]:
                 p["young"] = "young"
-            # An order under the week is a warning while the stock reaches the
-            # next drop; the stock running out before it is critical.
             p["shortLvl"] = "critical" if "shortfall" in p["short"] else "warn"
             if need and _below(have, need):
                 p["tight"] = "order"
@@ -10629,7 +7769,6 @@ def _supply_facts(ctx: dict) -> dict:
                       "parts": {"lines": 0, "sites": use, "route": 0}, "imp": False,
                       "wholesale": True, "day": deal["day"]}
             if "shortfall" in p["short"]:
-                # What to bring in by hand to reach the delivery.
                 fields["catchUp"] = math.ceil(rate * deal["days"] - line["units"])
             return p, fields, "weekly"
         factor, _day = ctx["peak"](business)
@@ -10638,33 +7777,20 @@ def _supply_facts(ctx: dict) -> dict:
         need = round(peak * (1 + SUPPLY_MARGIN))
         p = {"short": []}
         extra_fields = {}
-        # Every site whose plan tops this shelf up, the highest target first.
         sources = [sender for sender, _t in sorted(top_ups.get((key, slug), ()), key=lambda st: (-st[1], st[0]))]
         stockable = isinstance(slug, str) and slug and not line.get("issued") and not deal
-        # Every shop's price list holds its type's whole catalogue at the
-        # game's default prices, so a price says the player wants to sell it
-        # only for goods outside that catalogue (a burger bar in a gym). A
-        # type whose catalogue is not known is given no such reading.
         own_range = catalogue.get(business.get("typeSlug"))
         added = bool(own_range) and slug not in own_range and slug in goods
         priced = line.get("configuredPrice", line.get("price") or None) is not None
         if (stockable and target and sources and not line["units"]
                 and not any(sourced(src, slug) for src in sources)):
-            # Nothing upstream supplies it: no site that tops it up holds any,
-            # imports it (a paused contract counts), makes it or is brought it
-            # by a route, and the shelf is empty. Whatever the shop's type,
-            # age or sales, it is said: critical where it has been selling.
             p["noplan"], p["noplanLvl"] = "source", "critical" if peak else "warn"
             extra_fields["from"] = index.get(sources[0])
         elif stockable and not target and added and priced and not line["units"]:
-            # Goods the player added to the price list, with nothing on the
-            # shelf and no top-up, wholesale delivery or import bringing any:
-            # critical where it has been selling (it is sold out), else a
-            # warning. Stock on the shelf came from somewhere: not this.
             p["noplan"], p["noplanLvl"] = "priced", "critical" if peak else "warn"
         elif peak and not target:
             if not line["units"]:
-                return None  # never held here, so it is made on demand, not stocked
+                return None
             cover = line["units"] / peak
             p["noplan"] = "target"
             p["noplanLvl"] = "critical" if cover < 1 else "warn" if cover < 2 else "info"
@@ -10672,8 +7798,6 @@ def _supply_facts(ctx: dict) -> dict:
             p["short"].append("target")
         if target and _below(target, need):
             p["tight"] = "target"
-        # A young shop is too new to judge, unless what it has already sold
-        # outruns its top-up: that is said at once, with the figure to set.
         if peak and young and not p["short"]:
             p["young"] = "young"
         set_to = (_ceil_ten(need) if need and (not target or _below(target, need))
@@ -10682,11 +7806,6 @@ def _supply_facts(ctx: dict) -> dict:
                    "setTo": set_to, "imp": False, **extra_fields}, "daily"
 
     def lower_target(business, line, key, slug, fields):
-        """The top-up target a shelf whose target is set too high could come
-        down to: its busiest day for every day to the source's next round
-        (round_gap), plus the chain margin once, rounded up to
-        SUPPLY_ROUND_TO, and never below what the shelf needs. None where
-        that is not below the target it has."""
         rate = line.get("tradeRate", line["rate"])
         target, source = target_at.get((key, slug), (0, None))
         if not target or rate <= 0:
@@ -10708,14 +7827,10 @@ def _supply_facts(ctx: dict) -> dict:
     for s, items in list(depots.items()) + list(route_only.items()):
         if 0 <= s < len(businesses):
             keys |= {(businesses[s]["key"], slug) for slug in items}
-    # Every site the plans ask something of, whether it holds any or not.
     keys |= {k for k, node in walked.get("cap", {}).items()
              if k[0] in index and node["use"] > 0
              and businesses[index[k[0]]]["status"] != "retail"}
     keys |= set(inputs)
-    # A shop topped up to a target for an item it neither holds, sells nor
-    # prices: a shelf all the same, empty, so nothing upstream supplying it
-    # is said (noplan, why source).
     label = ctx.get("label", lambda slug: slug)
     for (key, slug), (amount, _source) in target_at.items():
         if (amount and key in index and (key, slug) not in held
@@ -10728,9 +7843,6 @@ def _supply_facts(ctx: dict) -> dict:
     facts = collections.defaultdict(dict)
     for key, slug in _in_order(keys):
         business = businesses[index[key]]
-        # An office's fees and the equipment it holds are not supply; a shop
-        # shut with the game's temporarily closed switch sells nothing, so
-        # its shelves are sized on nothing and asked to change nothing.
         if business["status"] in ("vacant", "office") or (
                 business["status"] == "retail" and business.get("closed")):
             continue
@@ -10766,13 +7878,8 @@ def _supply_facts(ctx: dict) -> dict:
                 p.update(more)
             st, why, lvl = _supply_status(p)
             fact = {"st": st, "why": why, "lvl": lvl, "role": role, "cad": cad, **fields}
-            # Only a word that asks for a change carries a figure to set: a new
-            # line waits for its history, an idle one for its stock to run down.
             if st not in SET_WORDS:
                 fact["setTo"] = None
-            # The one exception: a shelf whose top-up target holds weeks of its
-            # sales (targetHigh) carries the lower target to type, marked
-            # `lowers`: a lowering change, never tight and never on Today.
             if role == "shelf" and st == "idle" and why == "targetHigh" and cad == "daily":
                 lowered = lower_target(business, line, key, slug, fields)
                 if lowered is not None:
@@ -10780,10 +7887,6 @@ def _supply_facts(ctx: dict) -> dict:
             if st != "short":
                 fact.pop("catchUp", None)
             fact.update(extra.get((key, slug), {}))
-            # A factory input topped up from a depot and imported to the
-            # factory as well: the input keeps its one daily word, and its own
-            # contract is judged on the week beside it (`import`), as a depot
-            # line is, so Weekly imports and the findings see that contract.
             row = inputs.get((key, slug))
             if (role == "input" and cad != "weekly" and row
                     and row.get("factoryImportSite") is not None and entry):
@@ -10791,11 +7894,6 @@ def _supply_facts(ctx: dict) -> dict:
                 ist, iwhy, ilvl = _supply_status(ip)
                 ifields.pop("imp", None)
                 if not entry.get("weekly") and entry.get("pausedWeekly"):
-                    # A paused contract beside a top-up: paused, and only a
-                    # warning where the input is short without it (a line
-                    # waiting on another input is not). Where the top-up
-                    # covers the line, the player most likely paused it
-                    # because the depot feeds the line now (why topup).
                     if st in ("short", "noplan") or (st == "stalled" and why == "notDrawn"):
                         cover = stock / row["perDay"] if row["perDay"] else LASTS_CAP
                         ist, iwhy, ilvl = "paused", "order", "warn" if cover >= 7 else "critical"
@@ -10812,8 +7910,6 @@ def _supply_facts(ctx: dict) -> dict:
                 if ramp:
                     fact["ramp"] = ramp
             if mode == "dem" and (key, slug) in factories.get("_approximate", ()):
-                # Keep the last use/need estimate, but no actionable verdict,
-                # including a factory's own import beside its daily top-up.
                 def withhold(f):
                     f.update(st="new", why="demandApproximate", lvl="info",
                              demandApproximate=True, setTo=None, lower=None)
@@ -10834,25 +7930,16 @@ def _supply_facts(ctx: dict) -> dict:
     return {s: facts[s] for s in _in_order(facts)}
 
 
-# --- staffing by hour ---------------------------------------------------
-HOUR_WEEKS_THIN = 2  # a weekday resting on fewer weeks than this is marked thin
-AT_CAP = 0.95  # this close to the ceiling is at the ceiling
-IDLE_RATIO = 2.0  # capacity this many times the queue is capacity doing nothing
-IDLE_RUN = 3  # ...for at least this many hours in a row
-IDLE_STAFF = 2  # ...with at least this many people on
-HYPE_TIGHT = 0.90  # a wave arriving at a shop already this full is being turned away
-PHRASE_SHAPES = 2  # how many weekday-hour patterns to name before counting the rest
+HOUR_WEEKS_THIN = 2
+AT_CAP = 0.95
+IDLE_RATIO = 2.0
+IDLE_RUN = 3
+IDLE_STAFF = 2
+HYPE_TIGHT = 0.90
+PHRASE_SHAPES = 2
 
 
-# The staffing and hour-grid words (docs/architecture.md, "UI text"): every
-# phrase below is a message whose English is what these functions always
-# wrote, so the page can say it in the reader's language, and the board code
-# that reads a limit's English reads enOf(). Keys are sp.py.*: the site panel's
-# own script owns sp.*, so the two never write the same key.
 def _sp_list(items: list, sep: str):
-    """Phrases joined as `sep.join(items)` joined them, still a message: a
-    nested "{a}, {b}", "{a}; {b}" or "{a} and {b}" per separator, so a
-    translation joins its own way. One item is itself, none is ""."""
     if not items:
         return ""
     if len(items) == 1:
@@ -10868,7 +7955,6 @@ def _sp_list(items: list, sep: str):
 
 
 def _sp_weekday(wd: int):
-    """A weekday's first three letters, 0 Sunday, as WEEKDAYS[wd][:3] wrote them."""
     return (
         msg("sp.py.wd.0", "Sun") if wd == 0 else msg("sp.py.wd.1", "Mon") if wd == 1
         else msg("sp.py.wd.2", "Tue") if wd == 2 else msg("sp.py.wd.3", "Wed") if wd == 3
@@ -10878,45 +7964,26 @@ def _sp_weekday(wd: int):
 
 
 def _sp_hours(start: int, end: int):
-    """One run of hours, "8-11", or "8" for a single hour."""
     if end - start > 1:
         return msg("sp.py.when.hours", "{a}-{b}", a=start, b=end)
     return msg("sp.py.when.hour", "{h}", h=start)
 
 
 def _sp_days(first: int, last: int):
-    """A run of weekdays, "Mon-Wed"."""
     return msg("sp.py.when.days", "{a}-{b}", a=_sp_weekday(first), b=_sp_weekday(last))
 
 
 def _sp_counters(office: bool):
-    """What a site's serving posts are called where no station names them."""
     return msg("sp.py.workstations", "workstations") if office else msg("sp.py.counters", "counters")
 
 
 def _sp_station_noun(words: dict):
-    """A role's stations by their English plural, as _role_words() says them,
-    with the station's name as a token beside it (`station_name`); None where
-    the role has no station word of its own. The grid's role["noun"] stays
-    the plain str, which the page compares against a limit's English."""
     if not words["noun"]:
         return None
     return msg("sp.py.noun.station", "{stations}", stations=words["noun"], station_name=words["stationName"])
 
 
 def _cap_first(text):
-    """A cap finding's limit opening a sentence ("{limit} is the limit" in
-    _alerts()): its first character upper case, as `limit[:1].upper() +
-    limit[1:]` writes it, and still a message. Call this instead of slicing,
-    which gives a plain str that stays English on every page.
-
-    A limit that already starts upper case (a role's "{role} staffing" leads
-    with a game name's token) comes back as it is. The three that start lower
-    case have a sentence-initial key of their own (sp.py.*.first: "Staffing",
-    "Registers", "Workstations"), and a join capitalises its first part only:
-    "Staffing and projection booths". A station's own plural keeps its
-    `station_name` token beside the capitalised English. German capitalises
-    its nouns anyway, so a .first key's translation is usually its plain key's."""
     if text[:1].upper() == text[:1]:
         return text
     if isinstance(text, Msg):
@@ -10943,11 +8010,6 @@ def _cap_first(text):
 
 
 def _hour_phrase(hours_by_day: dict, sep: str = "; "):
-    """"Mon-Sun 8-11, 18-20" — the shape of a set of weekday-hours in words.
-
-    `sep` joins one day shape to the next ("Mon-Wed 8-20; Sat 10-14"); a caller
-    that lists several phrases apart by "; " passes " and " instead. A message
-    (sp.py.when.*), or "" for no hours."""
     def runs(hours):
         out, start = [], None
         for h in range(25):
@@ -10979,8 +8041,6 @@ def _hour_phrase(hours_by_day: dict, sep: str = "; "):
             label = _sp_list([_sp_weekday(d) for d in picked], ", ")
         parts.append(msg("sp.py.when.part", "{days} {hours}", days=label, hours=_sp_list(list(shape), ", ")))
     phrase = _sp_list(parts, sep)
-    # A list of every scattered hour is not a shape. Name the pattern and count
-    # the rest.
     if spare:
         return msg("sp.py.when.scattered", {"one": "{when} and {n} scattered hour",
                                             "other": "{when} and {n} scattered hours"}, when=phrase, n=spare)
@@ -10988,8 +8048,6 @@ def _hour_phrase(hours_by_day: dict, sep: str = "; "):
 
 
 def _off_hours(covered: set):
-    """Group identical gaps, preserving exception days and split shifts. A
-    message in _hour_phrase()'s words, or "" for none."""
     weekdays = (1, 2, 3, 4, 5, 6, 0)
     groups, said = {}, {}
     for day, wd in enumerate(weekdays):
@@ -11023,15 +8081,10 @@ def _off_hours(covered: set):
 
 
 def _ceil_ten(value: float) -> int:
-    """A suggested figure, rounded up to SUPPLY_ROUND_TO units."""
     return int(math.ceil(value / SUPPLY_ROUND_TO) * SUPPLY_ROUND_TO)
 
 
-# ------------------------------------------------------------------ factories
 def _depot_routes(flow: dict, index: dict) -> dict:
-    """Depot lines no import contract covers that a route from the company's
-    own site feeds: {site index: {slug: {routed, covered, drawWeek}}}, in
-    the shape the import lines carry them, for the Weekly imports table."""
     out = collections.defaultdict(dict)
     for (key, slug), (routed_week, covered, draw_week) in sorted(flow.get("routeOnly", {}).items()):
         if key in index:
@@ -11041,14 +8094,6 @@ def _depot_routes(flow: dict, index: dict) -> dict:
 
 
 def _depot_flow(flow: dict, index: dict) -> dict:
-    """What each depot imports a week, with what routes from the company's
-    own sites bring it (_supply's walk()).
-
-    Orders come from current import contracts, so they are known even when
-    no factory recipe can be read. That is why this sits apart from the line
-    analysis: the import table must never go blank just because en.json was
-    not loaded.
-    """
     depots = collections.defaultdict(dict)
     for (depot, slug), supply in flow["imports"].items():
         if depot in index:
@@ -11059,11 +8104,6 @@ def _depot_flow(flow: dict, index: dict) -> dict:
                 "routed": round(routed_week), "covered": covered, "drawWeek": round(draw_week),
                 **_import_setting(supply),
             }
-    # Contracts set up at zero that brought nothing: listed at zero for the
-    # page, marked so the factory view does not take them for a supply.
-    # A Smart Delivery line among them names the contract to set, as a live
-    # one does: the first Smart Delivery contract in delivery order, an
-    # active one first, replayed over the contracts of its own group.
     for (depot, slug), contracts in flow.get("configured", {}).items():
         if depot not in index:
             continue
@@ -11085,7 +8125,6 @@ def _depot_flow(flow: dict, index: dict) -> dict:
 
 
 def _recipe_identity(rid: str | None, station: str, recipes: dict, chosen: dict) -> tuple:
-    """Prefer a usable table identity, then a manual choice; never infer from flow."""
     if not rid:
         return None, None
     for slug, basis in ((RECIPE_ITEMS.get(rid), "table"), (chosen.get(rid), "you")):
@@ -11096,21 +8135,6 @@ def _recipe_identity(rid: str | None, station: str, recipes: dict, chosen: dict)
 
 
 def _line_hours(posted: list, machines: int, rate: float, dem_makes: float, basis: str) -> dict:
-    """A factory line's hours: rostered now, and needed in each sizing.
-
-    `hoursNow` is the week of its least-rostered machine as whole hours a
-    day (rounded down), so a machine off one day reads 20, not 0; `thinDay`
-    names that machine's weekday with the fewest hours where that is under
-    `hoursNow`. 24/7 needs every machine all 24; Demand the hours that
-    make what the ends draw plus the margin once (`dem_makes` a day), never
-    past 24, and 24 where nothing is drawn (`demBasis` "none"). A line is
-    judged on the week, as _staff_notes() judges a machine: short (why hours:
-    critical below STAFF_CRITICAL of the week on its least-staffed machine,
-    else warn) where that machine's week is under the need's. More than
-    Demand needs is covered, with `lower` as a suggestion, never a change.
-    `_posts`, the machines' item ids by list position, is for
-    _factory_staffing() and leaves the payload there.
-    """
     posted = sorted(posted, key=lambda m: (m["slot"], str(m["id"])))
     least = min(posted, key=lambda m: sum(m["days"]), default=None)
     weekly = sum(least["days"]) if least else 0
@@ -11144,30 +8168,9 @@ def _line_hours(posted: list, machines: int, rate: float, dem_makes: float, basi
 
 def _line_use(machines: int, rate: float, makes: float, sold: float | None,
               use: float | None) -> dict:
-    """A factory line's use against what it makes at 24 h, for display only:
-    staffing and sizing keep _line_hours()'s 24 h cap.
-
-    `soldDay` is `sold`, the line's share of what the shops down its plan
-    measurably sell a day: no margin, no target or coming week in place of
-    sales, no factory line eating it. `needDay` is `use`, what Demand sizing
-    works from without a target standing in for sales (demand(shelves=
-    "sales"): the new shops' coming week and the factory lines that eat the
-    product, read the same way), plus
-    the margin once, never capped. Both read the same in either sizing.
-    `production` is short where `needDay` is past what the line makes at
-    24 h: a line at 24 h cannot gain hours, so it is a machine gap, `more`
-    machines at the recipe's rate, making `makesWith` a day with them;
-    critical where `use` alone is past it, a warning where only the margin
-    is. A line nothing draws on reads 0, 0 and covered. All three are None
-    where no demand can be read at all (no plan walk: `sold` and `use`
-    None). After sizing all lines, _factories() also clears `production`
-    where the demand split is approximate, retaining the estimated figures."""
     if sold is None or use is None:
         return {"soldDay": None, "needDay": None, "production": None}
     need = use * (1 + SUPPLY_MARGIN)
-    # Read to a millionth first, as the verdict below is: the last places of
-    # a chain's split follow the order the sites' names sort in (_splits()),
-    # and must not tip a figure on a half.
     out = {"soldDay": round(round(sold, 6)), "needDay": round(round(need, 6)),
            "production": {"status": "covered", "level": "ok"}}
     each = rate * 24
@@ -11179,49 +8182,29 @@ def _line_use(machines: int, rate: float, makes: float, sold: float | None,
 
 
 def _past_capacity(figure: float, makes: float) -> bool:
-    """Whether a line's figure is past what it makes by more than
-    LINE_FULL_SLACK of it: a chain's split is solved to a fixed point a
-    pass at a time (_splits()), and a line asked exactly its capacity can
-    stop a few millionths past it."""
     return round(figure, 6) > round(makes * (1 + LINE_FULL_SLACK), 6)
 
 
-# --- _factories()' helpers: one factory line or input, read off the flow
 def _station_name(names: Names, slug: str) -> str:
-    """A factory workstation's name, from the game's help page for it."""
     text = names.locale.get(f"help_factory_workstation_{slug}_content", "")
     match = re.search(r"\*\*([^*]+)\*\*", text)
     return match.group(1) if match else f"{slug.title()} Workstation"
 
 
 def _in_log(flow: dict):
-    """in_by_day(key, slug): what arrived at a site of an item, by day."""
-    # A hand-built flow (the recipe tests) may carry only the net log.
     return flow.get("inByDay") or flow["byDay"]
 
 
 def _held_at(flow: dict, key, slug) -> float:
-    """What the site `key` holds of `slug`."""
     return flow["held"].get(key, {}).get(slug, 0)
 
 
 def _shipped(flow: dict, key, slug) -> float:
-    """What the site `key` sends out of `slug` a day."""
     return flow["shipped"](key, slug) or 0.0
 
 
 def _arrives(flow: dict, key, slug) -> float:
-    """The daily feed this line is actually getting.
-
-    The week behind an input only describes it if the input was drawn all
-    week. Where the record is younger than the window the average is of a
-    factory that has since changed, and the last completed round is the
-    honest measure of what the logistics brings in.
-    """
     in_by_day = _in_log(flow)
-    # The log is already cut to the window and to completed days. What the
-    # factory sends on of the same item (an import passed to a depot's
-    # target) arrived but was never eaten, so it comes off.
     seen = in_by_day(key, slug)
     drawn = [d for d, amount in seen.items() if amount > 0]
     if len(drawn) >= SHIPPED_WINDOW * FEED_SETTLED:
@@ -11235,26 +8218,14 @@ def _arrives(flow: dict, key, slug) -> float:
 
 
 def _switched_off(machine: dict) -> bool:
-    """Whether a factory machine is set to Produce up to 0: the player has
-    switched it off, and it makes and eats nothing (#500)."""
     return bool(machine.get("produceUpTo") and not machine.get("produceUpToValue"))
 
 
 def _line_limit(set_to: list):
-    """The stock at which a line's machines all stop, from each machine's
-    Produce up to, or None if one of them has none set and so runs whatever
-    is held."""
     return max(set_to) if set_to and None not in set_to else None
 
 
 def _ingredient_resolver(flow: dict, names: Names):
-    """resolve(ing): the item the city actually holds for a recipe ingredient.
-
-    The help text links an ingredient under one name and the game moves it
-    under another -- "Bag of Tomatoes" is rawtomato on the page and tomato in
-    every warehouse -- so each ingredient is matched to the item the city
-    actually holds, by label when the slug itself is never seen.
-    """
     seen = {slug for lines in flow["held"].values() for slug in lines}
     seen |= {slug for _key, slug in flow["targets"]} | {slug for _key, slug in flow["imports"]}
     by_label = collections.defaultdict(list)
@@ -11271,8 +8242,6 @@ def _ingredient_resolver(flow: dict, names: Names):
 
 
 def _missing_inputs(flow: dict, recipes: dict, resolve, key, slug, keys: bool = False) -> list:
-    """Inputs of a recipe that neither arrive nor are held at the site: their
-    names, or with `keys` their game keys, in the same order."""
     if flow["received"](key, "") is None:
         return []
     return [
@@ -11283,10 +8252,6 @@ def _missing_inputs(flow: dict, recipes: dict, resolve, key, slug, keys: bool = 
 
 
 def _import_behind(flow: dict, factories, site, slug):
-    """The site whose import carries a need topped up from `site`: a
-    factory (one of `factories`) with no import of its own passes on what
-    its own top-up brings, so a factory it feeds is sized on the import
-    behind it."""
     seen = set()
     while site in factories and (site, slug) not in flow["imports"] and site not in seen:
         seen.add(site)
@@ -11298,19 +8263,11 @@ def _import_behind(flow: dict, factories, site, slug):
 
 
 def _unnamed_hours(machines_posted: list) -> dict:
-    """An unnamed line's hours now and its machines' ids, as a line's."""
     got = _line_hours(machines_posted, 1, 1, 0, "none")
     return {"hoursNow": got["hoursNow"], "_posts": got["_posts"]}
 
 
 def _rounded_together(exacts: list) -> list | None:
-    """Whole units for figures that add up together (a chain's lines' sold
-    days; docs/dashboard-reference.md, "The supply chain view"): each one's whole
-    units, and one more for those with the
-    largest fractions until they add up to the rounded total. None where
-    the last unit would fall between fractions within a ten-thousandth of
-    each other, which only a site's name could tell apart: each then keeps
-    its own rounding (three equal shares of 1,400 read 467)."""
     floors = [math.floor(round(exact, 6)) for exact in exacts]
     extra = round(sum(exacts)) - sum(floors)
     left = [exact - floor for exact, floor in zip(exacts, floors)]
@@ -11332,27 +8289,12 @@ def _factories(
     history: "History | None",
     character: str,
 ) -> dict:
-    """What each factory line makes and eats, against the flow set up to feed it.
-
-    The recipe table names usable IDs; the player names unresolved ones. Both use
-    the game's help pages for quantities. Full-rate need is machines × hourly
-    ingredients × 24; the roster supplies the separate staffed estimate.
-    """
     index = flow["index"]
     empty = {"sites": [], "machines": 0, "unnamed": 0}
     machines = collections.defaultdict(collections.Counter)
-    # Where each machine sits in the factory's workstation list — the one
-    # handle the player can match against the game screen — and the hours a
-    # factory worker is posted to it. A machine runs only while someone is on
-    # it: the wine machine rostered 144 of 168 hours draws 86% of its grapes.
     slots = collections.defaultdict(lambda: collections.defaultdict(list))
     roster = collections.defaultdict(lambda: collections.defaultdict(list))
-    # Each machine's Produce up to setting (produceUpTo, with the figure in
-    # produceUpToValue; the save leaves out a false one): the game stops the
-    # machine once the factory holds that many of what it makes.
     limits = collections.defaultdict(lambda: collections.defaultdict(list))
-    # Each machine's item id and its rostered hours per weekday, for the line's
-    # hours now, what runs, and the factory roster (_factory_staffing).
     posted = collections.defaultdict(lambda: collections.defaultdict(list))
     switched_off = collections.defaultdict(list)
     for building in save.items(save.root["BuildingRegistrations"]):
@@ -11366,9 +8308,6 @@ def _factories(
             if not item.get("workstationType"):
                 continue
             if _switched_off(item):
-                # No line (#500), though the factory still counts it as placed,
-                # and the staffing plan lists it as idle so no shift is kept
-                # on it (_factory_site_plan()).
                 switched_off[key].append({"id": item.get("id"), "slot": (item.get("priority") or 0) + 1,
                                           "rid": item.get("selectedRecipeId"), "station": item["workstationType"]})
                 machines.setdefault(key, collections.Counter())
@@ -11396,13 +8335,9 @@ def _factories(
             posted[key][line].append({
                 "slot": slot, "id": post,
                 "days": [sum(1 for w, _h in covered[post] if w == wd) for wd in range(7)],
-                # Running: a recipe chosen and somebody posted at some hour.
                 "running": line[1] is not None and bool(covered[post]),
             })
     if not machines or not recipes:
-        # No line can be read (no machines, or no recipe pages to read them
-        # with), but current import contracts and the plans are known; a
-        # factory whose lines cannot be read is taken to make what it sends.
         if flow.get("walk"):
             flow.update(flow["walk"]({}, {}, {(key, item) for key in machines
                                               for item, units in flow["held"].get(key, {}).items()
@@ -11425,9 +8360,6 @@ def _factories(
 
     chosen = history.named(character) if history else {}
 
-    # Every factory's named lines, for Demand sizing to follow a product
-    # through the factories that eat it: {factory: [(product, machines)]},
-    # and what each factory can make of a product a day.
     specs = collections.defaultdict(list)
     capacity_at = collections.defaultdict(collections.Counter)
     for key, counter in machines.items():
@@ -11436,14 +8368,10 @@ def _factories(
             if named:
                 specs[key].append((named, n))
                 capacity_at[key][named] += n * recipes[named]["out"] * 24
-    # A factory running a recipe the board cannot name may make what it
-    # holds: it is taken to have those items coming in, and nothing else.
     unread_pairs = {(key, item) for key, counter in machines.items()
                     if any(rid and not _recipe_identity(rid, station, recipes, chosen)[0]
                            for station, rid in counter)
                     for item, units in flow["held"].get(key, {}).items() if units > 0}
-    # The items a recipe loop runs through: a product that is, line by line,
-    # an ingredient of itself (Demand sizing leaves their splits alone).
     feeds = collections.defaultdict(set)
     for key, named_lines in specs.items():
         for slug, _n in named_lines:
@@ -11466,34 +8394,22 @@ def _factories(
     dem_made = {}
 
     def dem_output(key, slug, selling=False):
-        """What the lines at `key` make of `slug` a day in Demand sizing: what
-        the ends draw of it down the plan (demand()), the factory lines that
-        eat it along the way included, never past capacity; capacity where
-        nothing draws on it. With `selling`, on what the shops sell with no
-        target standing in for it (demand(shelves="sales")), and nothing
-        where nothing draws on it: a line nobody buys from asks its feeders
-        for no machines (#501)."""
         cap = capacity_at[key][slug]
         idle = 0.0 if selling else cap
         if (key, slug, selling) in dem_made:
             got = dem_made[(key, slug, selling)]
             return idle if got is None else got
-        dem_made[(key, slug, selling)] = None  # a loop in the plans reads as nothing drawn
+        dem_made[(key, slug, selling)] = None
         wanted = (demand(key, slug, eats=dem_eats, shelves="sales" if selling else "dem")[0]
                   * lines_share(key, slug)) if demand else 0.0
         dem_made[(key, slug, selling)] = min(cap, wanted) if wanted > 0 else idle
         return dem_made[(key, slug, selling)]
 
     def lines_share(key, slug):
-        """The share of what the ends draw from `key` that its own lines
-        make: all of it unless routes from other sites bring the product
-        there too (made_share(); docs/dashboard-reference.md, "The supply chain view")."""
         got = made_share(key, slug, dem_eats) if made_share else None
         return 1.0 if got is None else got
 
     def dem_eats(site, item, selling=False):
-        """What the factory lines at `site` draw of `item` a day in Demand
-        sizing, or with `selling` on what is sold (dem_output())."""
         total = 0.0
         for slug, n in specs.get(site, ()):
             per = sum(ing["per"] for ing in recipes[slug]["ingredients"] if resolve(ing) == item)
@@ -11502,38 +8418,26 @@ def _factories(
         return total
 
     def off_item(machine):
-        """A switched-off machine's product, or its workstation's name."""
         station = machine["station"].replace(WS_PREFIX, "").removesuffix("workstation")
         slug = _recipe_identity(machine["rid"], station, recipes, chosen)[0]
         return recipes[slug]["item"] if slug else _station_name(names, station)
 
-    # --- each factory: its lines, and what they eat
     made_by = collections.defaultdict(set)
     sites, depot_need = [], collections.defaultdict(float)
-    # `ramp_at` names the shops under a week old behind a Demand figure,
-    # whose coming week was read off a line (_coming_week).
     ramp_at = collections.defaultdict(set)
     demand = flow.get("demand")
     made_share = flow.get("madeShare")
     merges = flow.get("merges")
     chain_group = flow.get("group")
-    # (line, the chain whose split it shares, its exact sold day): rounded
-    # together once every line is known.
     chained_sold = []
 
     def named_by(site):
-        """A site's order where a chain's tip ties (docs/dashboard-reference.md,
-        "The supply chain view"): its business
-        name as a player reads a list (case aside, then case), then its
-        key."""
         name = (businesses[index[site]].get("name") or "") if site in index else ""
         return name.casefold(), name, site
 
-    dem_out = collections.defaultdict(float)  # (factory, product) -> a day's make in Demand sizing
+    dem_out = collections.defaultdict(float)
     for key, counter in machines.items():
         lines, unnamed, needs = [], [], {}
-        # Every named line's capacity by product, so a product two lines make
-        # splits what the ends draw of it between them.
         capacity = collections.Counter()
         for (station, rid), n in counter.items():
             named = _recipe_identity(rid, station, recipes, chosen)[0]
@@ -11564,8 +8468,6 @@ def _factories(
                             for c in by_station.get(station, [])
                         ] if rid else [],
                         **staffing,
-                        # A recipe the board cannot name still runs: its
-                        # machines are rostered like any line's (_factory_staffing).
                         **(_unnamed_hours(posted[key][(station, rid)]) if rid else {}),
                     }
                 )
@@ -11578,33 +8480,11 @@ def _factories(
             to_city = sum(a or 0 for d, i, a in flow["edges"].get(key, []) if i == slug and d in index)
             to_pier = sum(a or 0 for d, i, a in flow["edges"].get(key, []) if i == slug and d not in index)
             stopped = _missing_inputs(flow, recipes, resolve, key, slug)
-            # Held by its production limit: the output held is at the limit, or
-            # under it by no more than the machines could have made back of
-            # what the morning round took. That is bounded three ways: by a
-            # day of what leaves, by what the line makes in the hours of today
-            # so far, and by LIMIT_SLACK of the limit, so a line shipping more
-            # a day than its limit is not taken as held whatever it holds.
-            # Such a line eats only what leaves, and that is no feed fault.
-            # Demand sizing: what the ends draw of the product a day (the
-            # shops down the plan and the factory lines along the way that
-            # eat it, dem_eats(); an export takes the surplus), this line's
-            # share of it, never past capacity. With nothing drawn there is
-            # no demand to read, and the line is taken at capacity.
             dem_makes, ramp, dem_basis, sold, use = makes, (), "none", None, None
             if demand:
-                # A product routes also bring here is shared with the sites
-                # sending it (lines_share()), so each is asked its part once.
                 here = lines_share(key, slug)
                 wanted, ramp = demand(key, slug, eats=dem_eats)
                 wanted *= here
-                # Two figures for _line_use(), each this line's share as the
-                # makers of the product split it, by the routing Demand sizing
-                # uses: `sold`, what the shops down the plan measurably sell,
-                # and nothing else; `use`, what Demand sizing works from (new
-                # shops' coming week, the factory lines that eat it) but with
-                # no top-up target standing in for sales, here or down the
-                # lines that eat it: a stock level is no day's sale, and it
-                # must not ask for machines (#501).
                 split = here * makes / capacity[slug] if capacity[slug] else 0.0
                 sold = demand(key, slug, eats=dem_eats, shelves="measured")[0] * split
                 use = demand(key, slug, eats=dem_eats, shelves="sales")[0] * split
@@ -11614,19 +8494,6 @@ def _factories(
                     dem_basis = "sales"
             else:
                 group = None
-            # Where the product meets another site's of it on the way to the
-            # shops (docs/dashboard-reference.md, "The supply chain view"), the link
-            # this line shares: the merge site, the
-            # sites whose routes bring it there, what they and the lines
-            # there make a day together, and what is drawn from it with the
-            # margin, on the same reading as `needDay`. Of the nearest
-            # links, the one with the least room; where two have the same,
-            # the one whose business name sorts first, and the sites
-            # sending are listed by name too, so neither goes by the sites'
-            # addresses. Only where the names are the same as well does the
-            # address decide, and then the tip reads the same either way.
-            # Both figures are read to a millionth first, as `needDay` is: a
-            # half in the last places follows the sites' addresses.
             chain = chain_key = None
             for at, via, brings in (merges(key, slug, dem_eats) if merges and demand else ()):
                 drawn = demand(at, slug, eats=dem_eats, shelves="sales")[0]
@@ -11636,10 +8503,6 @@ def _factories(
                 if chain is None or (chain["makes"] - chain["need"], named_by(chain_key)) > (
                         link["makes"] - link["need"], named_by(at)):
                     chain, chain_key = link, at
-            # What the line makes run the hours Demand sizes it to (its share
-            # plus the margin, _line_hours()): what the chain's Demand walk
-            # takes it to send, so the walk and the sizing agree on who
-            # brings the margin.
             dem_out[(key, slug)] += min(makes, dem_makes * (1 + SUPPLY_MARGIN))
             limit = _line_limit(limits[key][(station, rid)])
             make_back = min(ships, makes / 24 * hours_today, (limit or 0) * LIMIT_SLACK)
@@ -11650,7 +8513,6 @@ def _factories(
                     "item": rec["item"],
                     "slug": slug,
                     "missing": stopped,
-                    # Their game keys, index for index, for the page to name them.
                     "missingSlugs": _missing_inputs(flow, recipes, resolve, key, slug, keys=True),
                     "workstation": _station_name(names, station),
                     "workstationKey": f"ba:factoryworkstationtype_{station}",
@@ -11685,24 +8547,14 @@ def _factories(
                      "demDay": 0.0, "ramp": set(), "_shipDraw": 0.0, "_allLimit": True},
                 )
                 row["perDay"] += n * ing["per"] * 24
-                # What the lines' shipped output took of it: a line held by its
-                # limit makes what leaves, and eats for that, not for capacity.
                 row["_shipDraw"] += n * ing["per"] * 24 * (min(makes, ships) / makes if makes else 0.0)
                 row["_allLimit"] = row["_allLimit"] and limit is not None
                 row["staffedDay"] += n * ing["per"] * 24 * share
                 row["demDay"] += n * ing["per"] * 24 * (dem_makes / makes if makes else 1.0)
                 row["ramp"] |= set(ramp)
-                # The lines that eat it: their keys, and beside each its name.
                 if slug not in row["lineSlugs"]:
                     row["lineSlugs"].append(slug)
                     row["lines"].append(rec["item"])
-        # Held by its limit too: a line whose machines all have Produce up to
-        # set, making well under its roster's output while every input it eats
-        # is on hand for the rest of the day at the full rate. Such machines
-        # stop at the limit and start again as the round takes the output, so
-        # what it holds at any hour sits anywhere under the limit, and what
-        # it draws matches what it makes, not what it could. A starved line
-        # runs its input down instead.
         rest_of_day = max(0.0, 24 - hours_today) / 24
         on_hand = {slug: _held_at(flow, key, slug) >= row["perDay"] * rest_of_day for slug, row in needs.items()}
         for line in lines:
@@ -11713,16 +8565,11 @@ def _factories(
                     and line["ships"] < line["atRoster"] * LINE_STARVED):
                 line["limitHeld"] = True
         stopped_lines = {line["item"]: line["missing"] for line in lines if line["missing"]}
-        # The same lines' inputs with their keys, in step with the names: two
-        # keys can share an English name.
         stopped_pairs = {line["item"]: list(zip(line["missing"], line.get("missingSlugs") or []))
                          for line in lines if line["missing"]}
         held_lines = collections.defaultdict(lambda: True)
         for line in lines:
             held_lines[line["item"]] = held_lines[line["item"]] and line["limitHeld"]
-        # What the lines not yet held by their limit would eat of each input
-        # at full rate: a starved line ships little, so its shipped output is
-        # no measure of what it has to have on hand.
         free_draw = collections.defaultdict(float)
         for line in lines:
             if line["limitHeld"]:
@@ -11731,24 +8578,14 @@ def _factories(
                 free_draw[resolve(ing)] += line["machines"] * ing["per"] * 24
         for slug, row in needs.items():
             target, source = flow["targets"].get((key, slug), (0, None))
-            # A factory can itself be an import destination. Weekly deliveries
-            # do not require a daily logistics target, nor can their delivery
-            # log be judged as a daily warehouse round.
             own_import = flow["imports"].get((key, slug))
             direct_weekly = own_import["weekly"] if own_import else 0
             mixed = bool(own_import and target and source)
-            # Beside a top-up, the factory's own contract answers for its own
-            # amount. A paused one brings nothing, so its share is none and the
-            # top-up (and the import behind it) carries the whole week.
             share = direct_weekly
             direct_need = min(share, row["perDay"] * 7) if mixed else row["perDay"] * 7 if own_import else 0
             warehouse_need = max(row["perDay"] * 7 - direct_need, 0) if source and (mixed or not own_import) else 0
-            # A paused contract never makes an input direct: beside a top-up the
-            # top-up is what brings it today.
             direct = bool(own_import and not warehouse_need and not (mixed and not direct_weekly))
             import_source = key if direct else _import_behind(flow, machines, source, slug) if source else None
-            # An input that only sits because every line using it is stopped
-            # for want of something else is waiting, not being ignored.
             waiting = (
                 sorted({pair for line in row["lines"] for pair in stopped_pairs[line] if pair[0] != row["item"]},
                        key=lambda pair: (pair[0], str(pair[1])))
@@ -11757,15 +8594,6 @@ def _factories(
             )
             row["waitingOn"] = [name for name, _slug in waiting]
             row["waitingOnSlugs"] = [slug for _name, slug in waiting]
-            # Every line eating it held by its limit, with some of it on hand:
-            # the machines are not waiting for it, they have nothing to make.
-            # Or every such line has Produce up to set, what arrives covers
-            # what their shipped output ate, and enough is on hand to run the
-            # lines not yet held at full rate for the rest of the day: one
-            # line held at its limit all day and another only late in the day
-            # still draw no more than they ship, whatever the hour's stock
-            # test says. A line that could not run flat out on what it holds
-            # is starved, not held.
             ship_draw, all_limit = row.pop("_shipDraw"), row.pop("_allLimit")
             row["limited"] = bool(
                 row["lines"] and _held_at(flow, key, slug) > 0 and (
@@ -11781,15 +8609,12 @@ def _factories(
             row["directWeekly"] = direct_weekly if own_import else None
             row["directNeed"] = direct_need
             row["warehouseNeed"] = warehouse_need
-            # A daily route fills to a stock level; weekly imports reduce its
-            # shipment volume, not the level needed for a full production day.
             row["dailyNeed"] = row["perDay"]
             row["importSite"] = index.get(import_source)
             row["known"] = not own_import and flow["received"](key, slug) is not None
             row["arrives"] = round(_arrives(flow, key, slug))
             row["stock"] = _held_at(flow, key, slug)
             row["depotStock"] = _held_at(flow, source, slug) if source and not direct else 0
-            # Planned, stocked at the depot, and yet nothing came all week.
             row["stalled"] = bool(row["known"] and not row["arrives"] and row["depotStock"] > 0)
             if own_import:
                 depot_need[(key, slug)] += direct_need
@@ -11801,18 +8626,11 @@ def _factories(
                 if source:
                     ramp_at[(import_source, slug)] |= ramp
             row["demDay"] = round(row["demDay"])
-            # A line on its first fill (first_fill()): the first of it arrived
-            # in the last MIN_TRADE_DAYS days, and the site's whole log names it
-            # nowhere before, so the log cannot judge it yet. A line fed before
-            # and starved now is not new, whatever the first days of the window
-            # hold.
             fed = [d for d, amount in in_by_day(key, slug).items() if amount > 0]
             first, _once = flow.get("firstFill", lambda *_: (None, 0.0))(key, slug)
             row["firstFill"] = bool(
                 fed and flow.get("day") is not None and first is not None
                 and first == min(fed) and first >= flow["day"] - MIN_TRADE_DAYS)
-        # What the page needs to work out a line the player names by hand:
-        # every top-up into this factory, and what arrived over the week.
         into = {
             slug: [amount, index.get(source)]
             for (dest, slug), (amount, source) in flow["targets"].items()
@@ -11823,8 +8641,6 @@ def _factories(
             {
                 "s": index[key],
                 "machines": sum(counter.values()) + len(switched_off[key]),
-                # Placed is `machines`, the switched off included; running,
-                # those with a recipe and somebody posted at some hour.
                 "running": sum(m["running"] for line in posted[key].values() for m in line),
                 "lines": lines,
                 "unnamed": unnamed,
@@ -11832,21 +8648,11 @@ def _factories(
                 "targets": into,
                 "known": flow["received"](key, "") is not None,
                 "arrivals": {slug: round(_arrives(flow, key, slug)) for slug in _in_order(watched)},
-                # The switched-off machines, for _factory_staffing() to list as
-                # idle; _take_posts() takes them off the payload.
                 "_offPosts": [{"id": m["id"], "item": off_item(m), "slot": m["slot"]}
                               for m in sorted(switched_off[key], key=lambda m: m["slot"])],
             }
         )
 
-    # Lines sharing a chain's split (docs/dashboard-reference.md, "The supply
-    # chain view") each read their share of what
-    # the shops past them sell, rounded so that together they add up to
-    # the chain's own rounded total: each line's whole units, and one more
-    # for those with the largest fractions until they do (one line rounded
-    # alone can leave the chain a unit off). Where the last unit would
-    # fall between equal fractions, only a site's name could pick one, so
-    # each keeps its own rounding: three equal shares of 1,400 read 467.
     by_chain = collections.defaultdict(list)
     for entry, group, exact in chained_sold:
         by_chain[(entry["slug"], group)].append((entry, exact))
@@ -11855,10 +8661,6 @@ def _factories(
         for (entry, _exact), n in zip(members, whole or ()):
             entry["soldDay"] = n
 
-    # --- the chain walked from the sources (_supply's walk()), now the lines
-    # are known: what each factory makes, what its lines draw in each sizing,
-    # and the factories with a line the board cannot name. It fills in what
-    # routes bring each depot line, which the verdicts below read.
     if flow.get("walk"):
         makes_at, eats_at = {mode: collections.defaultdict(float) for mode in SIZING_MODES}, {
             mode: {} for mode in SIZING_MODES}
@@ -11875,7 +8677,6 @@ def _factories(
             makes_at["dem"][line] += per_day
         flow.update(flow["walk"]({mode: dict(by) for mode, by in makes_at.items()}, eats_at, unread_pairs))
 
-    # --- the verdict on each input, once the depot totals are known
     for site in sites:
         for row in site["needs"]:
             per_day, source = row["perDay"], row.pop("source")
@@ -11889,8 +8690,6 @@ def _factories(
             row["perWeek"] = round(per_day * 7)
             row["depotNeed"] = round(weekly_need)
             row["importWeekly"] = supply["weekly"] if supply else None
-            # A Smart Delivery line keeps importTarget in stock, plus any plain
-            # amount delivered after it; importWeekly is what a week can bring.
             row["importSmart"] = bool(supply and supply.get("smart"))
             row["importTarget"] = supply.get("target") if row["importSmart"] else None
             row["importPlainAfter"] = supply.get("plainAfter", 0) if row["importSmart"] else 0
@@ -11898,20 +8697,8 @@ def _factories(
             row["importLevelImporter"] = supply.get("levelImporter") if row["importSmart"] else None
             row["importLevelName"] = (
                 supply.get("levelName", supply.get("levelImporter")) if row["importSmart"] else None)
-            # A route from the company's own site into the depot brings part
-            # of the week, or all of it; the import answers for the rest.
-            # depotNeed is the factories' part of what leaves the depot; the
-            # route goes to the whole, so only what it brings beyond the rest
-            # (the shops' part of the measured draw) comes off the factories'.
-            # Covered is the route against the depot's measured draw; a
-            # starved factory draws less than it needs, so it holds only where
-            # the need is no more than that draw. A depot with no import of
-            # the item may still be fed by a route (depot to depot, say):
-            # then the route is all there is, read the same way.
             routes = flow.get("routed", {}) if supply else flow.get("routeOnly", {})
             routed_week, covered, draw_week = routes.get((source, row["slug"]), (0, False, 0))
-            # Worked on the rounded figures the page gets, so feedVerdict,
-            # which redoes it, agrees.
             routed_week, draw_week = round(routed_week), round(draw_week)
             if routed_week:
                 weekly_need = round(weekly_need)
@@ -11920,10 +8707,8 @@ def _factories(
             row["importCovered"] = covered
             row["importDrawWeek"] = draw_week
             to_factories = max(0, routed_week - max(0, draw_week - weekly_need))
-            # The route's share that reaches the factories, the rest going to the shops.
             row["importRoutedFactories"] = round(to_factories)
             weekly_need = 0 if covered else max(weekly_need - to_factories, 0)
-            # What the import has to bring a week, after the route.
             row["importNeed"] = round(weekly_need)
             row["importPaused"] = bool(supply and not supply["weekly"] and supply.get("pausedWeekly")
                                        and not covered)
@@ -11950,7 +8735,6 @@ def _factories(
                 if row["waitingOn"]:
                     status, level = "waiting", "info"
                 elif row["arrives"] >= staffed * 0.85:
-                    # The line takes what its roster lets it take.
                     status, level = "staffing", "warn"
                 elif row["depotStock"] < per_day:
                     status, level = "dry", "critical"
@@ -11975,11 +8759,6 @@ def _factories(
         )
     sites.sort(key=lambda s: -s["machines"])
     depots = _depot_flow(flow, index)
-    # A capped split can change another factory's share even outside the
-    # solved chain. Seed every line making that item, then follow actual
-    # inbound supply edges and local recipe inputs. Recipe membership alone
-    # does not make a disconnected ingredient producer uncertain.
-    # Read after all lines are sized: a later recipe can expose uncertainty.
     unsettled = {item for item, _flag in flow.get("unsettled", ())}
     approximate = set()
     if unsettled:
@@ -12024,24 +8803,12 @@ def _factories(
         },
         "depots": depots,
         "depotRoutes": _depot_routes(flow, index),
-        # Read by _supply_facts() and dropped before the payload.
         "_ramp": ramp_at,
         "_approximate": approximate,
     }
 
 
 def _serves(status: str | None, skill, needed: str | None = None) -> bool:
-    """Whether someone with this skill can hold the post a station is.
-
-    `skill` is one skill, or every skill the person holds with the top one
-    first: a shop's station takes anyone holding its skill.
-
-    A shop's queue is served at whichever station the shift posts to, and the
-    station names its own skill: the fitness planning board wants a Gym Trainer,
-    the hairdresser chair a Hair Stylist, the register Customer Service. An
-    office's customers are served by the professional the agency employs, which
-    is everyone there but the cleaners, so its computers name no skill at all.
-    """
     held = [skill] if skill is None or isinstance(skill, str) else list(skill)
     if status == "office":
         top = held[0] if held else None
@@ -12050,13 +8817,6 @@ def _serves(status: str | None, skill, needed: str | None = None) -> bool:
 
 
 def _service_wages(staff: list, status_of: dict) -> dict:
-    """The wage that prices each role's idle hours, per site, per skill.
-
-    It is the best paid person holding that role at the site. An office's
-    professionals are everyone there but the cleaners, and the office is one
-    role with no skill of its own, so their best wage goes under the None key
-    that role looks up; a cleaner's wage prices no hour anywhere.
-    """
     wages = collections.defaultdict(lambda: collections.defaultdict(float))
     unknown = set()
     for person in staff:
@@ -12067,24 +8827,16 @@ def _service_wages(staff: list, status_of: dict) -> dict:
         if status_of.get(key) == "office":
             if not skill or skill == CLEANING_SKILL:
                 continue
-            skill = None  # the office role's own key, as _hourly() builds it
+            skill = None
         if person.get("wageUnavailable"):
             unknown.add((key, skill))
             continue
         wages[key][skill] = max(wages[key].get(skill, 0.0), person["wage"])
-    # A known colleague's lower wage cannot establish this role's maximum.
     return {key: {skill: wage for skill, wage in values.items() if (key, skill) not in unknown}
             for key, values in wages.items()}
 
 
 def _cinema_capacity(save: Save, building: dict, names: Names | None) -> dict | None:
-    """A cinema's known furniture limit below its layout's building capacity.
-
-    BusinessHelper.UpdateCustomerCapacity takes the minimum across the layout
-    and the requirement groups (ItemHelper.GetItemsSortedByCapacity). Match the
-    saved number before attributing it: missing item requirements can make the
-    game's capacity smaller than the simple installed-furniture count.
-    """
     if building.get("businessTypeName") != "ba:businesstype_cinema":
         return None
     row = load_buildings(save).get(_address_of(building, strict=True), {})
@@ -12101,7 +8853,6 @@ def _cinema_capacity(save: Save, building: dict, names: Names | None) -> dict | 
     groups = (("kiosk", "ba:itemname_ticketkiosk"), ("screen", "ba:itemname_screencinema"),
               ("projection", "ba:itemname_boothprojection"),
               ("concessions", "ba:itemname_concessionsstandregister"))
-    # Keep the known labels in step with the game's required capacity groups.
     requirements = (rules.get("types", {}).get("ba:businesstype_cinema") or {}).get("rq", ())
     required = {slug for req in requirements
                 for slug in req.get("i", ()) if furniture.get(slug, {}).get("c")}
@@ -12112,14 +8863,9 @@ def _cinema_capacity(save: Save, building: dict, names: Names | None) -> dict | 
         if item.get("itemName") not in required:
             continue
         facts = furniture[item["itemName"]]
-        # The concessions register must actually stand on a suitable counter.
-        # Missing counter attachment makes the simple counts unsafe.
         parent = by_id.get(item.get("parentId"), {})
         if any(parent.get("itemName") not in group for group in facts.get("m", ())):
             return None
-    # Stocked displays form another limit per product. This diagnosis names
-    # required equipment only, so do not offer incomplete advice if a product
-    # display ties it (or contradicts it by being lower).
     available = set(save.items(building.get("cachedAvailableProducts")))
     displays = collections.Counter()
     for item in items:
@@ -12134,8 +8880,6 @@ def _cinema_capacity(save: Save, building: dict, names: Names | None) -> dict | 
         return None
     capacities = [(key, counts[slug] * (furniture.get(slug, {}).get("c") or 0))
                   for key, slug in groups]
-    # An incomplete setup or an unexplained saved capacity needs a different
-    # diagnosis. Do not guess that another screen alone would resolve it.
     if not all(cap for _, cap in capacities) or min(cap for _, cap in capacities) != current:
         return None
     return {"building": ceiling, "limits": [key for key, cap in capacities if cap == current]}
@@ -12150,18 +8894,6 @@ def _hourly(
     crew: dict,
     names: Names | None = None,
 ) -> list:
-    """What each shop-front and office took per hour, against the capacity that was on.
-
-    Three numbers meet in one grid. The customers are measured, an hour at a
-    time, over the fortnight the save keeps. The capacity is whatever staff were
-    rostered on that hour, at the rate of the exact stations they were posted to;
-    in an office they are the professionals posted at computers, OFFICE_POST_RATE
-    an hour each. A site whose stations want different skills serves a customer
-    only through its slowest role, so its grid is the minimum across roles, and
-    `roles` carries each role's own grid beside it. The door cap is the
-    building's own limit. The smallest of them is the one that decides, and the
-    finding is which.
-    """
     by_key = {b["key"]: b for b in businesses}
     role_of = _station_roles(stations, names)
     out = []
@@ -12171,9 +8903,6 @@ def _hourly(
         if not business or business["status"] not in ("retail", "office"):
             continue
         office = business["status"] == "office"
-        # An office posts to its computers, and any professional but a cleaner
-        # can hold one. A shop's posts are its serving stations, each with the
-        # skill it asks for and the customers an hour it serves.
         posts = (
             {slug: (None, OFFICE_POST_RATE) for slug in computers} if office else stations
         )
@@ -12190,16 +8919,9 @@ def _hourly(
             [round(sum(h) / len(h), 1) if h else None for h in row] for row in seen
         ]
 
-        # A station the game does not let work in this type (a concession
-        # stand register in a shop) serves nobody there and holds no post.
         furniture = load_store_rules().get("furniture") or {}
         kind = (business.get("typeSlug") or "").removeprefix("ba:businesstype_")
-        # A station whose skill this business type takes nobody for is left
-        # out: nobody can be assigned here to work it, so it serves nobody and
-        # gates nothing. The game lets any item be placed in any business, so a
-        # liquor store can hold a leftover fitness planning board.
         accepts = None if office else ASSIGN_SKILLS.get(business.get("typeSlug"))
-        # A cinema's or a theatre's queues are its business requirements.
         venue_roles = {} if office else _requirement_roles(business.get("typeSlug"), posts)
         stray = collections.Counter()
         here, labels, slugs, keys = {}, {}, {}, {}
@@ -12208,9 +8930,6 @@ def _hourly(
                 if accepts is not None and posts[item["itemName"]][0] not in accepts:
                     stray[item["itemName"]] += 1
                     continue
-                # A coat check or a checkout counter in a theatre is in no
-                # requirement, so the game counts it in no capacity group: it
-                # neither serves the venue's queue nor gates it.
                 if venue_roles and item["itemName"] not in venue_roles:
                     continue
                 here[item.get("id")] = posts[item["itemName"]]
@@ -12222,9 +8941,6 @@ def _hourly(
                     None if office else venue_roles.get(item["itemName"])
                     or role_of.get(item["itemName"], here[item.get("id")][0])
                 )
-        # One role per queue the site's stations hold: per skill, with a skill
-        # whose stations do different work split by _station_roles(). A set
-        # decides the order they reach the payload in.
         by_role = collections.defaultdict(dict)
         skill_of = {}
         for post, (skill, rate) in here.items():
@@ -12242,42 +8958,23 @@ def _hourly(
                 "key": role_key,
                 "skill": skill,
                 "label": names.label(skill) if skill and names else skill,
-                # The station of this role worth adding another of: the
-                # largest, ties broken by name so the words do not move.
                 "station": biggest,
-                # Its game key, so a sentence can carry the station's name
-                # as a token beside the English words made of it.
                 "stationKey": min(slugs[p] for p in by_role[role_key] if labels[p] == biggest),
                 "counters": sum(by_role[role_key].values()),
                 "stationCount": len(by_role[role_key]),
                 "staffed": [[0] * 24 for _ in range(7)],
                 "onShift": [[0] * 24 for _ in range(7)],
-                # Stations of this role manned that hour. Capacity and furniture
-                # are two different numbers -- one projection booth is 25 an
-                # hour -- and the page has to say both without mixing them.
                 "posts": [[0] * 24 for _ in range(7)],
             }
-            # The plural the page names this role's stations by, where
-            # "register capacity" would be wrong; None where it would not.
             role["noun"] = _role_words(role, office)["noun"]
-            # The furniture, always named, singular and plural, for the hour
-            # cell: it counts stations even where the alert lines do not.
             role["one"] = _lower_first(role["station"])
             role["many"] = _plural(role["one"])
             roles.append(role)
-        # Two roles of one skill at one site -- a hairdresser's chairs and head
-        # wash -- cannot both be named by the skill, so their words name the
-        # station instead (_role_words()).
         for role in roles:
             if sum(1 for other in roles if other["skill"] == role["skill"]) > 1:
                 role["shared"] = True
-                # A theatre's two Customer Service queues are named by their
-                # station too, not both "registers".
                 role["noun"] = _role_words(role, office)["noun"]
 
-        # The roster, read the same way the game reads it: scheduleDay.day is the
-        # game day modulo 7, with 7 standing in for Sunday's 0. A site with no
-        # serving station installed has no roster to read and stays at zero.
         open_hours = _open_hours(save, b)
         staffed = [[0] * 24 for _ in range(7)]
         on_shift = [[0] * 24 for _ in range(7)]
@@ -12290,11 +8987,6 @@ def _hourly(
                     if shift.get("type") != STATION_SHIFT:
                         continue
                     post = shift.get("itemInstanceId")
-                    # A shift naming no station serves nobody, a theatre's
-                    # actor included: the game's one stationless schedule row
-                    # is the stage's licensing fee, and a theatre sells nothing
-                    # without an actor at a dressing room (issue #159; read off
-                    # the build 3682 code, no theatre save to check against).
                     if post not in here:
                         continue
                     needed = here[post][0]
@@ -12321,8 +9013,6 @@ def _hourly(
                             manned[role_key][hour] & set(posts_here)
                         )
                 for hour in range(24):
-                    # A customer passes through every role, so the site is only
-                    # as fast as its slowest one that hour.
                     staffed[wd][hour] = min(role["staffed"][wd][hour] for role in roles)
                     on_shift[wd][hour] = min(role["onShift"][wd][hour] for role in roles)
 
@@ -12335,12 +9025,7 @@ def _hourly(
             "key": key,
             "name": business["name"],
             "office": office,
-            # Whether the site has traded long enough to have been measured at
-            # all. The board's hour grid shows only reported sites, as it always
-            # has; the roster builder plans an unreported one anyway, because
-            # its cleaning and security cover does not wait on a measurement.
             "reported": any(weeks),
-            # Customers an hour per staffed computer, for the page to say.
             "postRate": OFFICE_POST_RATE if office else None,
             "customers": customers,
             "weeks": weeks,
@@ -12349,17 +9034,10 @@ def _hourly(
             "onShift": on_shift,
             "effective": effective,
             "door": door,
-            # The same number under the name the cap findings think in.
             "cap": door,
-            # The most an hour the site can serve with every role manned.
             "counters": min((role["counters"] for role in roles), default=0),
             "stationCount": len(here),
             "roles": roles,
-            # The stations themselves, not just their totals: the roster
-            # builder posts a named person to a named piece of furniture, and
-            # _need_curve() packs a role's real throughputs rather than an even
-            # split of its total. Sorted, because a save's item order is not a
-            # promise.
             "stations": sorted(
                 (
                     {
@@ -12368,19 +9046,12 @@ def _hourly(
                         "name": labels[post],
                         "skill": skill,
                         "rate": rate,
-                        # A station of a split skill names its role; every
-                        # other one's role is its skill (_station_role()).
                         **({"role": keys[post]} if keys[post] != skill else {}),
                     }
                     for post, (skill, rate) in here.items()
                 ),
                 key=lambda s: (s["skill"] or "", -s["rate"], s["name"], str(s["id"])),
             ),
-            # When the doors are open, per weekday: the day's openingHourSlots
-            # as [start, end] pairs, and [] for a day the site stays shut. Every
-            # open day of every save seen holds exactly one slot, but the game's
-            # field is a list, so this is one too, and the planner treats the
-            # hour between two slots as shut rather than as a dip in trade.
             "open": open_hours,
             "basket": business["basket"],
             "peak": max(
@@ -12399,8 +9070,6 @@ def _hourly(
 
 
 def _unstaffable_rows(counts: collections.Counter, skills: dict, names: Names | None) -> list:
-    """Stations this business type takes nobody for, as the Staffing note names
-    them: {slug, station, skill, role, n}, by station name."""
     label = lambda key: names.label(key) if key and names else key  # noqa: E731
     return sorted(
         ({"slug": slug, "station": label(slug), "skill": skills[slug],
@@ -12410,13 +9079,6 @@ def _unstaffable_rows(counts: collections.Counter, skills: dict, names: Names | 
 
 
 def _capped_cells(grid: dict) -> set:
-    """The weekday-hour cells measured at or above the cap that was on.
-
-    One test shared by the grid's capHours and the cap findings in
-    _hour_findings(): an hour is capped when the customers measured come
-    within AT_CAP of what was actually available that hour, on a weekday
-    with enough weeks behind it to measure.
-    """
     return {
         (wd, hour)
         for wd in range(7)
@@ -12428,9 +9090,6 @@ def _capped_cells(grid: dict) -> set:
     }
 
 
-# CustomerEntriesCalculatorRetail.BuildNumberToStartCappingInitialCustomers: a
-# game started at this build or later sizes a shop's arrivals off its building's
-# customer capacity; an older game keeps sizing them off its shelves.
 CAPPED_INITIAL_BUILD = 2847
 
 
@@ -12441,22 +9100,6 @@ def _initial_customers(
     sqm: float,
     products=(),
 ) -> float:
-    """CustomerEntriesCalculatorRetail.GetInitialCustomers: a shop's base arrivals.
-
-    For a game started at CAPPED_INITIAL_BUILD or later, which is every new
-    game, it is the customer capacity of the building's size (`size_cap`, one
-    entry of _door_caps()), whatever the shop holds. For an older game it is the
-    largest productSalesRatio among the products the shop has on hand that are
-    primary for its type, times the building's square metres. `build_at_start`
-    is the save's buildNumberAtStart; a save without one reads as 0, the old
-    rule, the way the game's own default does.
-
-    0 where it cannot be known: a new game's building of unknown size, or an old
-    game's shop with no known floor area, holding none of its type's primary
-    products, or of a type the curves file does not carry. A new game's type is
-    not looked up here; _arrival_ceiling() answers None for a type it has no
-    curves for.
-    """
     if (build_at_start or 0) >= CAPPED_INITIAL_BUILD:
         return size_cap if isinstance(size_cap, (int, float)) and size_cap > 0 else 0
     curves = load_demand_curves()
@@ -12465,9 +9108,6 @@ def _initial_customers(
         return 0
     ratios = curves["items"]
     primary = set(curve.get("p") or ())
-    # A save hands back whatever is in the list, and a product entry is not
-    # always the string it is supposed to be; an unhashable one would otherwise
-    # take the whole board down on the set test.
     return max(
         (
             ratios.get(name, 0.0)
@@ -12485,30 +9125,6 @@ def _arrival_ceiling(
     base_promotion: float,
     door: int,
 ) -> list | None:
-    """CustomerEntriesCalculatorRetail.GetCustomersByHour, per weekday and hour.
-
-        ceil(min(initial x promotion x dayMultiplier x hourMultiplier,
-                 the building's customer capacity))
-
-    `initial` is _initial_customers(). `promotion` is the save's own
-    baseCustomerPromotionMultiplier plus 0.75 x the promotion total over 100.
-    `door` is the registration's customerCapacity, the grid's door. The game
-    sends arrivals in open hours only; which those are is the caller's to know.
-
-    **These are the game's arrivals, an upper bound on customers served, never
-    the demand, and the board must never print them as one.** An arrival is
-    lost when the hour's staffed stations are full, and buys nothing when the
-    shop holds nothing they want. It has exactly two jobs here: bounding a
-    censored hour from above in _need_curve(), and answering "how much more
-    could there be". Break-even's profit estimate is to reuse the pair of helpers.
-
-    None where the curves file is missing, where it does not know the type, or
-    where `initial` is nothing (see _initial_customers()). None of those is an
-    error, and none of them is a ceiling of zero: a grid of zeros would silently
-    cancel the censored estimate's "one more station" and read off the page as
-    "no arrivals are possible here". Every number the board states comes off the
-    measured grid either way.
-    """
     curve = load_demand_curves()["types"].get(type_slug)
     if not curve or not initial or initial <= 0:
         return None
@@ -12525,12 +9141,6 @@ def _arrival_ceiling(
 
 
 def _fill_stations(demand: float, rates: list) -> int:
-    """How many of a role's stations it takes to serve `demand` an hour.
-
-    The smallest set whose throughputs sum to the demand, largest first, and
-    never more stations than are installed. One person per station, so this is
-    also the people that hour.
-    """
     if demand <= 0:
         return 0
     served, count = 0.0, 0
@@ -12543,12 +9153,6 @@ def _fill_stations(demand: float, rates: list) -> int:
 
 
 def _role_rates(role: dict, rates: dict | None) -> list:
-    """The throughputs of one role's stations.
-
-    `rates` is {role key: [throughput per station]} where the caller has the
-    station list to hand. Without it the grid carries only the role's total and
-    its station count, so the honest stand-in is an even split.
-    """
     if rates and _role_key(role) in rates:
         return list(rates[_role_key(role)])
     count = role["stationCount"]
@@ -12560,34 +9164,8 @@ def _role_rates(role: dict, rates: dict | None) -> list:
 def _need_curve(
     grid: dict, day: list | None = None, ceiling: list | None = None, rates: dict | None = None
 ) -> dict:
-    """How many of each role's stations an hour actually wants, and on what basis.
-
-    Per role, per weekday, per hour, one of four cases (the staffing scope,
-    section 4):
-
-      measured  a weekday with enough weeks behind it, an hour that did not run
-                into a ceiling: the customers measured are the demand
-      censored   the hour sits within AT_CAP of what was available, so the real
-                demand is unknown and above it. The estimate is what the *site*
-                served that hour -- its effective capacity, the slowest role
-                with the door cap already in it -- plus one more of this role's
-                stations, bounded from above by the arrival ceiling, the door
-                cap and this role's stations installed. Starting from the role's
-                own staffed capacity instead would ask a fast role to grow
-                because a slow one held the hour back.
-      scaled     a thin weekday, or an hour with no report, read off a measured
-                weekday through the game's own day curve
-      none       nothing measured anywhere: no recommendation, the site is new
-
-    Returns {skill: {"demand": [[customers/hour]], "need": [[stations]],
-    "basis": [[case]]}}. Only a measured cell may be stated as a target;
-    everything else has to be qualified, and `basis` is what qualifies it.
-    """
     capped = _capped_cells(grid)
     customers, door = grid["customers"], grid["door"]
-    # The weekday a thin day is scaled from: the best measured one, most weeks
-    # first and the earliest weekday to break a tie, so it never moves between
-    # two runs of the same save.
     measured_days = [
         wd
         for wd in range(7)
@@ -12605,10 +9183,9 @@ def _need_curve(
         installed = sum(station_rates)
 
         def cell(wd: int, hour: int) -> tuple:
-            """One weekday-hour of this role, as (demand, basis)."""
             seen = customers[wd][hour]
             if grid["thin"][wd] or seen is None:
-                return (0.0, None)  # nothing of its own; the caller may scale it
+                return (0.0, None)
             if (wd, hour) not in capped:
                 return (seen, "measured")
             served = grid["effective"][wd][hour]
@@ -12642,42 +9219,19 @@ def _need_curve(
     return out
 
 
-# ------------------------------------------------------------ roster building
-# The rules any suggested roster has to obey, read from BigAmbitions.dll at
-# VERIFIED_BUILD. docs/dashboard-reference.md, "The rules every planned week
-# keeps", lists each source.
-# The longest shift, and the most hours the plan gives anybody in one day: the
-# game's own auto-filler stops at 12 a day too, short of the 14 that raise
-# sickness (ScheduleHelper.GetOverworkedDays).
-SHIFT_CAP = 12  # ScheduleHelper.ShiftLengthCap, ScheduleAutoFiller.MaxEmployeeHoursPerDay
-SLACK_SHARE = 0.10  # of a site's required station-hours, spent bridging troughs
-# The shortest piece the plan will cut a shift into, and the shortest head it
-# will leave behind. Not a game rule: the game takes a one-hour shift happily.
-# It is this feature's whole premise -- the week it replaces is 182 two-hour
-# scraps -- so where a demand can only be met by splitting a shift, the split
-# has to be worth typing or the demand is better reported unmet.
+SHIFT_CAP = 12
+SLACK_SHARE = 0.10
 MIN_SPLIT = 4
-FULL_TIME = (30, 50)  # the band headcount is sized in, JOB_DEMANDS' fulltime
+FULL_TIME = (30, 50)
 SECURITY_SKILL = "ba:skill_securityguard"
-# Stations with shifts but no queue: they get one person for every open hour
-# rather than a derived need, because the game stores no model to derive one
-# from. Cleaning feeds cleanliness and the CleanWorkplace demand; a security
-# locker sets the building's security level.
 COVER_STATIONS = {
     "ba:itemname_cleaningstation": ("clean", CLEANING_SKILL),
     "ba:itemname_securityguardlocker": ("security", SECURITY_SKILL),
 }
-WEEKEND_WEEKDAYS = (6, 0)  # the game's days 6 and 7, which freeweekends asks for
+WEEKEND_WEEKDAYS = (6, 0)
 
 
 def _cut_run(start: int, end: int) -> list:
-    """One run of cover split into the fewest legal shifts, as equal as possible.
-
-    12 hours is the longest shift the game accepts, and 12 divides a 24-hour day
-    exactly twice. Deterministic and search-free: ceil(L / 12) pieces, the
-    longer ones first, so a 13-hour run is 7 then 6 and a 24-hour day is two
-    twelves.
-    """
     length = end - start
     if length <= 0:
         return []
@@ -12693,20 +9247,9 @@ def _cut_run(start: int, end: int) -> list:
 
 
 def _cut_at(start: int, end: int, points=None, snap: bool = True) -> list:
-    """_cut_run(), after first splitting the run at any of `points` inside it.
-
-    `points` are the edges of blackout windows (_blackout_cuts()). No piece is
-    cut under MIN_SPLIT, so with `snap` an edge that close to the run's end
-    moves to MIN_SPLIT from it, which keeps the pieces on the far side of it
-    clear of the window: a run of 0 to 24 cut at 4 and 22 is 0-4, 4-12, 12-20
-    and 20-24, two of which someone with no nights may work, where 0-12 and
-    12-24 has none. Without `snap` the edge is dropped (0-4, 4-14, 14-24):
-    fewer pieces, which some weeks place better.
-    """
     inner = []
     near = (lambda p: min(max(p, start + MIN_SPLIT), end - MIN_SPLIT)) if snap else (lambda p: p)
     for point in sorted({near(p) for p in points or () if start < p < end}):
-        # A two-hour scrap is not worth typing.
         if point - (inner[-1] if inner else start) >= MIN_SPLIT and end - point >= MIN_SPLIT:
             inner.append(point)
     out, at = [], start
@@ -12716,7 +9259,6 @@ def _cut_at(start: int, end: int, points=None, snap: bool = True) -> list:
     return out
 
 def _runs(hours) -> list:
-    """Contiguous [start, end) runs over a set of hours."""
     out = []
     for hour in sorted(hours):
         if out and out[-1][1] == hour:
@@ -12734,8 +9276,6 @@ def _plan_people(save: Save, staff: list) -> dict:
     save demand full time, but the plan may not invent one for the other two.
     """
     demands, training = {}, set()
-    # The stations each person has a shift on now, at any site: an office's
-    # plan keeps somebody at their own desk where it can (_placement_rank()).
     home = collections.defaultdict(set)
     for reg in save.items(save.root.get("BuildingRegistrations")):
         for day in save.items(reg.get("scheduleDays")):
@@ -12752,7 +9292,6 @@ def _plan_people(save: Save, staff: list) -> dict:
         ]
     out = {}
     for person in staff:
-        # Vehicle crew have no base-game address; they are not a building's bench.
         if person.get("streetFood"):
             continue
         held = demands.get(person["id"], [])
@@ -12760,10 +9299,6 @@ def _plan_people(save: Save, staff: list) -> dict:
         out[person["id"]] = {
             "id": person["id"],
             "name": person["name"],
-            # Scheduling uses the primary (highest-level) skill only. Hair
-            # chairs and head washes both require Hair Stylist, so one skill
-            # still qualifies the same employee for both station types. Keep
-            # all saved skills in the public staff row for uniform checks.
             "skills": {person["skill"]} if person["skill"] else set(),
             "wage": person["wage"] or 0.0,
             **({"wageBasis": person["wageBasis"]} if person.get("wageBasis") else {}),
@@ -12773,28 +9308,20 @@ def _plan_people(save: Save, staff: list) -> dict:
             "band": next((r[1] for r in rules if r[0] == "hours"), None),
             "days": next((r[1] for r in rules if r[0] == "days"), None),
             "weekendsOff": any(r[0] == "daysoff" for r in rules),
-            # Every blackout window of every hours demand this person holds.
             "blackouts": sorted(
                 window for rule in rules if rule[0] == "noshift" for window in rule[1]
             ),
             "nocleaning": any(r[0] == "nocleaning" for r in rules),
-            # In training (trainingSession set): the game will not assign them
-            # to a business, so no plan counts on them from the bench.
             "training": person["id"] in training,
-            # The weekly hours the game has them on now, at the one site they
-            # work: a plan giving them fewer names them (`fewer`).
             "now": person.get("hours") or 0,
             "home": home.get(person["id"], set()),
-            # Each desk or chair demand, as the item names that meet it.
             "desks": [tuple("ba:itemname_" + name for name in r[1]) for r in rules if r[0] == "desk"],
-            # The site they work at, as a business is keyed (_site_pool()).
             "site": site_key(person["addr"]) if person["addr"] else None,
         }
     return out
 
 
 def _fresh_state() -> dict:
-    """One person's week as the placer fills it in."""
     return {
         "hours": 0.0,
         "busy": [set() for _ in range(7)],
@@ -12804,7 +9331,6 @@ def _fresh_state() -> dict:
 
 
 def _copy_state(entry: dict) -> dict:
-    """One person's week, deep enough that filling the copy leaves the original alone."""
     return {
         "hours": entry["hours"],
         "busy": [set(hours) for hours in entry["busy"]],
@@ -12814,12 +9340,6 @@ def _copy_state(entry: dict) -> dict:
 
 
 def _week_without(entry: dict, shift: dict) -> dict:
-    """One person's week with one of their entries taken off, to test a swap on.
-
-    Only as deep as a test reads: the hours, the days and the entry's own day
-    are the copy's, the other six days and the stations are the original's.
-    Read it, never fill it in; `_copy_state()` is the one to write to.
-    """
     wd = shift["wd"]
     busy = list(entry["busy"])
     busy[wd] = busy[wd].difference(range(shift["from"], shift["to"]))
@@ -12835,19 +9355,6 @@ def _week_without(entry: dict, shift: dict) -> dict:
 
 
 def _usable(person: dict, skill: str | None, kind: str) -> bool:
-    """Whether the plan would ever put this person on that role at all.
-
-    The two tests that are about the *role* rather than about a particular hour,
-    kept in one place because three callers have to agree on them or the board
-    contradicts itself: `_can_work()` when it places somebody, `here["flex"]`
-    when it decides whose week to start, and `headcount.have` when it counts who
-    is here. They disagreed once, and the scarcity key went back to letting the
-    employee id decide which station turned into hiring lines.
-
-    A customer service employee is never put on a cleaning station -- the plan's
-    one policy, see `_can_work()` -- and neither is somebody whose contract says
-    no cleaning, which is the game's own demand.
-    """
     if skill and skill not in person["skills"]:
         return False
     return not (
@@ -12856,64 +9363,30 @@ def _usable(person: dict, skill: str | None, kind: str) -> bool:
 
 
 def _can_work(person: dict, state: dict, slot: dict) -> bool:
-    """Would this shift break any rule the game, the person's demands, or the
-    plan's own policy set?
-
-    All but one test here is a line of section 2 of the staffing scope, and never
-    a judgement call. The exception is named and deliberate: a customer service
-    employee is never put on a cleaning station. The game allows it and the
-    board's own model says it works, but a register standing empty while the
-    person who could be on it mops costs more than a cleaner's wage, so the plan
-    does not offer it. Cleaning nobody here may do becomes a hiring line, which
-    is the honest answer: hire a cleaner.
-
-    A slot nobody passes becomes a hiring line, never a broken demand.
-
-    Two halves, because the placer asks this a million times on a big save:
-    `_may_take()` is the part no week can change, so the placer asks it once
-    per slot shape, and `_has_room()` the part that moves as the week fills.
-    """
     return _may_take(person, slot) and _has_room(person, state, slot)
 
 
 def _may_take(person: dict, slot: dict) -> bool:
-    """The rules of `_can_work()` that read the person and the slot, never the week.
-
-    The role, free weekends and blackout windows: for one person, the same
-    answer for every slot of one skill, kind, day and hours, however far the
-    week has filled.
-    """
     if not _usable(person, slot["skill"], slot["kind"]):
         return False
     if person["weekendsOff"] and slot["wd"] in WEEKEND_WEEKDAYS:
         return False
-    # The game's own test is any overlap with the window, not containment.
     start, end = slot["from"], slot["to"]
     return not any(low < end and start < high for low, high in person["blackouts"])
 
 
 def _slot_shape(slot: dict) -> tuple:
-    """What `_may_take()` reads of a slot: slots alike in it get one answer."""
     return (slot["skill"], slot["kind"], slot["wd"], slot["from"], slot["to"])
 
 
 def _has_room(person: dict, state: dict, slot: dict) -> bool:
-    """The rules of `_can_work()` that read the person's week as it stands."""
     start, end, wd = slot["from"], slot["to"], slot["wd"]
     hours = end - start
-    # The 12-hour day before the overlap: it is one comparison. Every test here
-    # is a veto, so their order only decides how soon the answer is known.
     busy = state["busy"][wd]
     if len(busy) + hours > SHIFT_CAP:
         return False
     if not busy.isdisjoint(range(start, end)):
         return False
-    # The week's ceiling. Their own band's if they have one, and full time's 50
-    # if they do not: that is not a demand invented for somebody who holds none
-    # -- nobody is ever reported short against it -- it is the most the plan will
-    # hand anybody, because the roster now fills one person up before it starts
-    # the next and without a ceiling it gave a person with no hours demand 84
-    # hours, twelve a day for seven days.
     if state["hours"] + hours > (person["band"] or FULL_TIME)[1]:
         return False
     return not (
@@ -12924,53 +9397,7 @@ def _has_room(person: dict, state: dict, slot: dict) -> bool:
 
 
 def _placement_rank(person: dict, state: dict, slot: dict, here: dict) -> tuple:
-    """Which of the eligible people takes this slot.
-
-    An employee works one business. `assignedAddress` binds them to a single
-    building, so the 30 hours full time demands have to come from this site or
-    from nowhere, and the plan cannot leave anybody to be topped up next door.
-    That fixes the objective, in the player's own order of priority:
-
-    1. **The fewest people, each on a full week.** Nobody new is started while
-       somebody already on this roster can legally take the slot, and among those
-       the hours level up — the emptiest week first — so they cross their floor
-       together rather than one of them being stranded under it. Levelling across
-       *everybody* was the bug: 168 station-hours across nine staff came out as
-       nine people on 18 hours and nine failed demands, where it is four people
-       on 36 to 48 hours and five to post somewhere else. Past the floor the
-       levelling stops: an even share buys nothing once everybody's demand is
-       met, and it split days that would otherwise be each other's copy.
-
-       Which name is started matters as much as how many, so two things settle
-       it. **The least flexible person first**: somebody who holds two of this
-       site's roles is the only one who can cover the other, and spending them on
-       the register turned a cleaning station's whole week into hiring lines --
-       `hire 4` for a locker, decided by nothing but whose employee id sorted
-       first. **Then the most room left in their band**: a part-timer starting a
-       48-hour week means a second name at 30 hours where one full-timer covers
-       it alone.
-    2. **Then every other demand**: a day they are not already on, for somebody
-       still short of a four- or five-day week. The rest are not ranked here at
-       all — blackout windows, free weekends and cleaning are tested in
-       `_can_work()` and never traded away.
-    3. **Then the longest shifts.** Nothing to rank: the shifts are cut before
-       anybody is placed, into the fewest that stay inside the 12-hour cap, and
-       the 12-hour day belongs to `_can_work()`.
-
-    Then continuity — already on this station the day before or after, so the
-    player types fewer distinct names — the site's own staff before a bench
-    member, the cheaper wage, and the employee id. The last one is not cosmetic:
-    a roster that reshuffles names between two runs of the same save is unusable,
-    because the player is halfway through typing it.
-
-    Before all of it, a hire (_placeholder()) after every real person: a line
-    goes to a hire only where nobody the site has, or the bench, can take it.
-    """
     floor = person["band"][0] if person["band"] else 0
-    # A four- or five-day week is exactly four or five, so somebody still short
-    # of their count wants a day they are not already on. It never overrides the
-    # hours they are short, and it never bends another rule: a slot they may not
-    # work is not offered to them at all.
     wants_day = (
         person["days"] is not None
         and slot["wd"] not in state["days"]
@@ -12980,68 +9407,22 @@ def _placement_rank(person: dict, state: dict, slot: dict, here: dict) -> tuple:
         (slot["station"], (slot["wd"] - 1) % 7) in state["stations"]
         or (slot["station"], (slot["wd"] + 1) % 7) in state["stations"]
     )
-    # Asked once and read by two keys below: this runs for every candidate of
-    # every slot, and only somebody holding a desk demand at a site whose
-    # furniture is known has a desk to test.
     fits = _desk_fits(person, slot, here) if person.get("desks") and here.get("groups") else True
     short = state["hours"] < floor
-    # Which keys are live at all: a name already on this roster is being filled
-    # up, a name that is not is being chosen, and those are different questions.
     on_roster = person["id"] in here["rostered"]
     return (
-        # A hire only where nobody real can take the slot (_place_hires()): a
-        # placeholder holds one skill, so the scarcity key below would
-        # otherwise start one ahead of a real person holding two.
         1 if person.get("hire") else 0,
-        # Headcount first: one more name on the roster is the expensive thing,
-        # because it is one more person this site owes 30 hours to.
         0 if person["id"] in here["rostered"] else 1,
-        # Within that tier, the site's own person whose desk or chair demand
-        # this very station meets: otherwise a lawyer with no such demand takes
-        # the executive desk ahead of the one who asks for it, who is then put
-        # at a desk that breaks it. Only where the site's furniture is known
-        # (an office), and never somebody from the bench over the site's own.
         0 if here.get("groups") and person["addr"] and person.get("desks")
         and fits else 1,
-        # Then whose floor is still at stake, emptiest week first. A part-timer
-        # already past their ten hours waits behind a full-timer still under
-        # thirty, and two people under theirs rise towards it together. Past the
-        # floor everybody ties, so the keys below decide instead of an even
-        # share nobody asked for.
-        #
-        # Flat for anybody not on the roster yet, the mirror of the two keys
-        # below. Nobody has hours before their first shift, so all these can say
-        # about a new name is whether they hold an hours demand at all -- and
-        # starting somebody because they have a floor, ahead of the person this
-        # site actually needs, is how a part-timer came to start a week a
-        # full-timer would carry alone.
         (0 if short else 1) if on_roster else 0,
         (state["hours"] if short else 0.0) if on_roster else 0.0,
-        # The next two keys only ever choose *which name to start*, so they are
-        # flat for anybody already on the roster -- the key above has separated
-        # the two groups, and inside the roster these would quietly level the
-        # week again, splitting days that would otherwise be each other's copy.
-        #
-        # How many of *this site's* roles they could work, fewest first: the
-        # site's only guard is not spent on a register while the locker goes
-        # unmanned. Counted against the roles here rather than against every
-        # skill they hold, which would rank somebody by stations this site does
-        # not have.
         0 if on_roster else here["flex"].get(person["id"], 0),
-        # Then the most room left in their band, so the bigger contract starts
-        # the week and the site owes as few people thirty hours as it can.
         0.0 if on_roster else -((person["band"] or FULL_TIME)[1] - state["hours"]),
         0 if wants_day else 1,
-        # A desk or chair demand is met by the station's own furniture: the
-        # station that meets theirs first, then the one they work now, so a
-        # new week does not move a whole office to other desks (Peter's
-        # in-game test, 25 September 2026).
         0 if fits else 1,
         0 if slot["station"] in (person.get("home") or ()) else 1,
         0 if adjacent else 1,
-        # A bench member is a last resort even at equal hours: drawing one costs
-        # the checklist a MyEmployees step and binds them to this building, so
-        # the site's own staff are filled up first.
         0 if person["addr"] else 1,
         person["wage"],
         str(person["id"]),
@@ -13049,10 +9430,6 @@ def _placement_rank(person: dict, state: dict, slot: dict, here: dict) -> tuple:
 
 
 def _desk_fits(person: dict, slot: dict, here: dict) -> bool:
-    """Whether a station meets every desk or chair demand a person holds.
-
-    True for somebody with none, and where the site's furniture is not known.
-    """
     wants = person.get("desks") or ()
     groups = here.get("groups") or {}
     if not wants or not groups:
@@ -13062,12 +9439,6 @@ def _desk_fits(person: dict, slot: dict, here: dict) -> bool:
 
 
 def _cover_runs(need: list, rates: list, open_hours: list) -> dict:
-    """Which hours each station of one role has to be manned, before bridging.
-
-    Station k is wanted on every hour the need reaches k + 1, and only while the
-    doors are open. Stations are indexed largest-throughput first, the order
-    _fill_stations() packs them in.
-    """
     out = {}
     for index in range(len(rates)):
         wanted = [set() for _ in range(7)]
@@ -13080,23 +9451,6 @@ def _cover_runs(need: list, rates: list, open_hours: list) -> dict:
 
 
 def _bridge_troughs(wanted: dict, wages: dict, budget: float, slots: list) -> tuple:
-    """Buy the cheapest dips between two runs of the same station, while the budget lasts.
-
-    One budget for the whole site, and one queue: every gap of every role is
-    priced at its hours times that role's wage and the cheapest go first, so a
-    one-hour lunch dip at a cheap role is bought before an hour of an expensive
-    one, whatever order the roles happen to be in. No width constant to defend.
-    Ties break on the earlier gap and then on the role, so the result does not
-    move between two runs of the same save.
-
-    A gap only counts if it lies wholly inside one of the day's opening slots.
-    The hour between two slots is the doors being shut, not trade dipping, and
-    bridging it would roster somebody into a closed shop.
-
-    Returns the hours spent and what they cost in wages.
-    """
-    # A role's own key can be None, which will not sort against a string, so
-    # the queue carries its position in _in_order() instead.
     order = _in_order(wanted)
     gaps = []
     for rank, skill in enumerate(order):
@@ -13107,7 +9461,7 @@ def _bridge_troughs(wanted: dict, wages: dict, budget: float, slots: list) -> tu
                     if not any(
                         low <= start and end <= high for low, high in slots[wd]
                     ):
-                        continue  # the doors are shut in there
+                        continue
                     gaps.append(
                         ((end - start) * wages.get(skill, 0.0), wd, start, rank,
                          index, end)
@@ -13117,30 +9471,17 @@ def _bridge_troughs(wanted: dict, wages: dict, budget: float, slots: list) -> tu
     for price, wd, start, rank, index, end in gaps:
         hours = end - start
         if spent + hours > budget:
-            continue  # a cheaper gap is already bought; a smaller one may fit
+            continue
         wanted[order[rank]][index][wd].update(range(start, end))
         spent += hours
         cost += price
     return spent, cost
 
 
-# --- hires: placeholder people inside the one placer
-# A hire is somebody the week needs and the site has not got. They are not
-# packed onto weeks of their own after the placer is done: they go through the
-# placer, as placeholder people with a plain full-time contract and no other
-# demand, so the same repair passes size their weeks under the same caps and
-# floors as everybody else's (_place_hires()). They rank after every real
-# person (_placement_rank()), so nobody who could work a line loses it to one.
 HIRE_ID = "hire:"
 
 
 def _placeholder(skill, n: int) -> dict:
-    """The n-th hire a week counts for one skill: full time (30 to 50 hours), nothing else.
-
-    The same fields as a _plan_people() row, so every rule reads them the same
-    way; `hire` marks them, and their id (`hire:<skill>:<n>`) is the same on
-    every run of one save.
-    """
     return {
         "id": f"{HIRE_ID}{skill}:{n}",
         "name": None,
@@ -13163,23 +9504,6 @@ def _placeholder(skill, n: int) -> dict:
 
 
 def _hire_bound(lines: list, people: list) -> int:
-    """The fewest hires a role's week could need: where the search for the count starts.
-
-    `lines` are all the week's lines of the role, open or held; `people` the
-    people here who may work it. Each term holds whoever holds which line and
-    however lines are cut between people:
-
-    - every hour of the lines is worked by somebody here, at most their band's
-      ceiling (50 without one) each, or by a hire, at most 50 each;
-    - every hour of one day's lines by somebody working at most 12 hours that
-      day;
-    - and the lines running at one hour by as many people at that hour, one
-      line each.
-
-    Nothing about where the one-at-a-time fill left the open lines is a
-    bound: the swaps spread them over the week (a law firm's 267 open hours
-    all on a Friday, 22 of them at one hour, are six people's work, not 22).
-    """
     hours = sum(s["to"] - s["from"] for s in lines)
     held = sum((person["band"] or FULL_TIME)[1] for person in people)
     bound = math.ceil(max(0, hours - held) / FULL_TIME[1])
@@ -13198,11 +9522,6 @@ def _hire_bound(lines: list, people: list) -> int:
 
 
 def _fill_hole(row: dict, pool: list, state: dict, here: dict) -> bool:
-    """Put the best eligible person on one open line of the week, in place.
-
-    `_take_slot()` for a line that is already a row of the week: `pool` is
-    everybody `_may_take()` passes for it.
-    """
     person = _best_for(row, pool, state, here)
     if person is None:
         return False
@@ -13211,36 +9530,21 @@ def _fill_hole(row: dict, pool: list, state: dict, here: dict) -> bool:
     return True
 
 
-# The orders a hire's lines are dealt in, and whether each line goes to the
-# first hire with room (first fit) or the emptiest (balanced): the old packer's
-# four ways of packing the open lines, tried at each count before the count
-# rises, since none of them always needs the fewest people.
 HIRE_ORDERS = (
     lambda s: (s["wd"], s["from"], s["to"], str(s["station"])),
     lambda s: (s["wd"], -(s["to"] - s["from"]), s["from"], str(s["station"])),
 )
 HIRE_PACKINGS = tuple((order, balanced) for balanced in (False, True) for order in HIRE_ORDERS)
-# Tried before those: the weekend's lines dealt first, by the clock, so they
-# land on as few hires as the count allows and the rest keep their weekends
-# free, which a good share of candidates ask for.
 WEEKEND_FIRST = (lambda s: (s["wd"] not in WEEKEND_WEEKDAYS, s["wd"], s["from"], s["to"],
                             str(s["station"])), False)
 
 
 def _deal_hires(rows: list, hires: list, state: dict, here: dict, order, balanced,
                 allowed: dict, ordered: bool = False) -> None:
-    """Deal the open lines out to the hires, in `order`, first fit or balanced.
-
-    `allowed` keeps `_may_take()`'s answer for a placeholder by slot shape,
-    the same for every deal of one search; `ordered` says `rows` already
-    stand in `order`.
-    """
     by_skill = collections.defaultdict(list)
     for hire in hires:
         by_skill[hire["skill"]].append((hire, state[hire["id"]]))
     ceiling = FULL_TIME[1]
-    # A hire with no room left for the shortest line of the role is passed
-    # over from then on, not asked again for every line after it.
     shortest = {}
     for row in rows:
         if row["employee"] is None:
@@ -13248,7 +9552,6 @@ def _deal_hires(rows: list, hires: list, state: dict, here: dict, order, balance
     for row in (rows if ordered else sorted(rows, key=order)):
         if row["employee"] is not None:
             continue
-        # Placeholders of one skill hold no demand, so one answers for all.
         mine = by_skill.get(row["skill"], ())
         if not mine:
             continue
@@ -13257,8 +9560,6 @@ def _deal_hires(rows: list, hires: list, state: dict, here: dict, order, balance
             allowed[shape] = _may_take(mine[0][0], row)
         if not allowed[shape]:
             continue
-        # _has_room() for a placeholder, which has full time's band and no day
-        # count: the deal asks it more than anything else in the search.
         start, end, wd = row["from"], row["to"], row["wd"]
         hours = end - start
         span = range(start, end)
@@ -13280,12 +9581,6 @@ def _deal_hires(rows: list, hires: list, state: dict, here: dict, order, balance
 
 
 def _may_split(rows: list, hires: list, state: dict) -> bool:
-    """Whether the lines a deal left open could still go to its hires in two pieces each.
-
-    Only what no cut changes: every open line long enough for two pieces of
-    MIN_SPLIT, a hire of its role to take them, and the role's open hours
-    within the room those hires have left under 50.
-    """
     room = collections.Counter()
     for hire in hires:
         room[hire["skill"]] += max(0, FULL_TIME[1] - state[hire["id"]]["hours"])
@@ -13300,25 +9595,6 @@ def _may_split(rows: list, hires: list, state: dict) -> bool:
 
 def _cut_role(indices: list, rows: list, pool: list, by_id: dict, state: dict, here: dict,
               before: dict) -> None:
-    """Cut one role's lines nobody here may take whole, for people here (_cut_for_pool()).
-
-    All or nothing for the role: the pieces go out a line at a time, so where
-    they leave anybody who took one short of a demand -- under their band's
-    floor, off an exact day count -- that their week before the pass met, or
-    had no hours at all, the role's pass is undone and its lines are the
-    hires'. A guard with a four-day week cannot hold seven afternoons, and 24
-    hours of pieces is not a full-time week; spare (no hours) is fine, and
-    somebody already short is not held to a demand the pass only brings
-    nearer. One role never undoes another's cut.
-
-    Each line is cut nearest its middle first. Where that leaves lines for
-    hires, or fails, the pass is asked again with one cut hour for every line
-    (up to eight of them, nearest the middle first): six days of a locker
-    08-20 cut 08-14 and 14-20 run a part-time guard to 30 hours on the fifth
-    afternoon, where 08-15 and 15-20 cover all six. The pass that covers the
-    most lines and passes is kept, the earlier one on a tie. `indices` are
-    the role's lines in `rows`, which a cut appends to.
-    """
     snapshot = ([dict(row) for row in rows],
                 {person["id"]: _copy_state(state[person["id"]]) for person in pool},
                 set(here["rostered"]))
@@ -13333,26 +9609,23 @@ def _cut_role(indices: list, rows: list, pool: list, by_id: dict, state: dict, h
         return _short_of_demands(by_id[pid], entry, before.get(pid, (0.0, 0)))
 
     def run(at):
-        """How many lines one pass covers, or None where it leaves somebody short."""
         failed, took, covered = set(), set(), 0
         for index in indices:
             row = rows[index]
             if _slot_shape(row) in failed:
-                continue  # a cut only fills weeks, so it fails again
+                continue
             cut = _cut_for_pool(row, rows, pool, state, here, at)
             if cut:
                 took.update(cut)
                 covered += 1
             else:
                 failed.add(_slot_shape(row))
-        # Short before the pass (with hours) is no veto: the pieces only add.
         if any(short(pid, state[pid]) and not short(pid, snapshot[1][pid]) for pid in took):
             return None
         return covered
 
     best = (run(None), None)
     if best[0] != len(indices):
-        # From the lines as they were: the pass just run cut them.
         lines = [snapshot[0][i] for i in indices]
         middle = sum(line["from"] + line["to"] for line in lines) / (2 * len(lines))
         points = sorted({at for line in lines
@@ -13370,17 +9643,6 @@ def _cut_role(indices: list, rows: list, pool: list, by_id: dict, state: dict, h
 
 def _cut_for_pool(row: dict, rows: list, pool: list, state: dict, here: dict,
                   at=None) -> tuple:
-    """Cut one line nobody here may take whole between two people who may each take a piece.
-
-    A line runs the whole of a station's day, so somebody with no mornings or
-    no evenings can never take it whole: a locker open 08-20 turned away both
-    of a shop's guards and hired two more, where the game's own week had them
-    share it. The cut nearest the middle first, both pieces MIN_SPLIT or
-    longer; each piece to whom `_best_for()` puts first among those
-    `_may_take()` passes for that piece, two different people; or at `at`
-    alone, where given. The head keeps the row, the tail is appended to
-    `rows`. Returns the two people's ids, or () where no cut fits.
-    """
     start, end = row["from"], row["to"]
     points = sorted(range(start + MIN_SPLIT, end - MIN_SPLIT + 1),
                     key=lambda cut: (abs(2 * cut - start - end), cut))
@@ -13405,7 +9667,6 @@ def _cut_for_pool(row: dict, rows: list, pool: list, state: dict, here: dict,
 
 
 def _short_of_demands(person: dict, entry: dict, before: tuple) -> bool:
-    """Whether a week here with hours in it misses the band's floor or an exact day count."""
     hours = entry["hours"] - before[0]
     if not hours:
         return False
@@ -13415,18 +9676,6 @@ def _short_of_demands(person: dict, entry: dict, before: tuple) -> bool:
 
 
 def _split_open(rows: list, hires: list, state: dict, here: dict) -> None:
-    """Cut each line still open between two hires, a piece each.
-
-    Deals and swaps move whole lines, so nine 11-hour lines -- a station
-    22 hours on four days and 11 on a fifth -- come out three hires where two
-    can work them: 44 hours each, and the fifth day's line cut 6 and 5, 50 and
-    49 hours. Every cut point that leaves both pieces MIN_SPLIT or longer is
-    asked, for each hire in order: the longest piece they have room for
-    first, the head of the line before its tail, and the other piece to the
-    first other hire with room; both pieces pass `_has_room()`. A shorter
-    piece is what fits a hire already working part of that day. Asked only
-    where the whole lines left a hire short (_place_hires()).
-    """
     clock = HIRE_ORDERS[0]
     for row in sorted((r for r in rows if r["employee"] is None), key=clock):
         mine = [hire for hire in hires if hire["skill"] == row["skill"]]
@@ -13446,7 +9695,6 @@ def _split_open(rows: list, hires: list, state: dict, here: dict) -> None:
 
 
 def _split_for(row: dict, mine: list, state: dict, start: int, end: int):
-    """The first cut of one line two hires can take: (first, second, at, head to first)."""
     for first in mine:
         week = state[first["id"]]
         most = min(FULL_TIME[1] - week["hours"], SHIFT_CAP - len(week["busy"][row["wd"]]),
@@ -13466,9 +9714,6 @@ def _split_for(row: dict, mine: list, state: dict, start: int, end: int):
 
 
 def _open_crowded(residue: list, limit: int) -> bool:
-    """Whether _spread_open() would look for a swap at all: an hour more open
-    lines of a role run at than `limit` hires, or a day with more of them
-    than `limit` twelve-hour days, as its first pass reads them."""
     at = [[0] * 24 for _ in range(7)]
     day = [0] * 7
     for s in residue:
@@ -13481,23 +9726,6 @@ def _open_crowded(residue: list, limit: int) -> bool:
 
 def _spread_open(residue: list, shifts: list, pool: list, state: dict, before: dict,
                  limit: int) -> list:
-    """Move the open shifts off the day they pile up on, by swapping days with staff.
-
-    The placer fills the people a site already has before it counts a hire, so
-    the shifts nobody can take pile up on whichever day their weeks ran out: at
-    a law firm of 84 lawyers, 267 hours all on a Friday, 22 of them at the same
-    hour, which packed onto 22 hires of one day each, 7 to 14 hours a week
-    (Peter's in-game test, 25 September 2026). The hires those hours need are
-    about ceil(hours / 50). While more open shifts than that run at one hour,
-    or more than that many 12-hour days of them fall on one day, one of them
-    goes to somebody here who is off that day, and one of their own shifts of
-    the role on another day, where the open ones are fewer, is opened in its
-    place: nobody's week breaks a rule or a demand for it (_can_work()), and
-    nobody drops under their own hours floor or day count, or under the hours
-    they have if they are under it already. `limit` is the hires being tried
-    (_place_hires()). Returns the open shifts afterwards, the same shift rows,
-    reassigned in place. Deterministic.
-    """
     if not residue:
         return residue
     skill = residue[0]["skill"]
@@ -13518,8 +9746,6 @@ def _spread_open(residue: list, shifts: list, pool: list, state: dict, before: d
         rows = sorted((s for s in residue if s["wd"] == wd and s["from"] <= hour < s["to"]),
                       key=lambda s: (s["from"], s["to"], str(s["station"])))
         free = sorted((pid for pid in by_id if not state[pid]["busy"][wd]), key=str)
-        # Everybody's own lines of the role on the other days, read once: the
-        # search below only reads the week.
         theirs = collections.defaultdict(list)
         for s in shifts:
             if s["skill"] == skill and s["wd"] != wd and s["employee"] in by_id:
@@ -13536,7 +9762,6 @@ def _spread_open(residue: list, shifts: list, pool: list, state: dict, before: d
                         continue
                     if day[mine["wd"]] + (mine["to"] - mine["from"]) > limit * SHIFT_CAP:
                         continue
-                    # The floor first: it reads the hours alone.
                     here = state[pid]["hours"] - before[pid][0]
                     after = here - (mine["to"] - mine["from"]) + (open_row["to"] - open_row["from"])
                     floor = person["band"][0] if person["band"] else 0
@@ -13578,29 +9803,16 @@ def _spread_open(residue: list, shifts: list, pool: list, state: dict, before: d
 
 
 
-# A hire week of at least FULL_TIME[0] hours is a full-time week; from
-# PART_TIME_FLOOR a part-time one (JOB_DEMANDS' parttime band, 10 to 30);
-# under it no hours demand the game has is met, and the week is said to be one
-# nobody would take (_hire_band()).
 PART_TIME_FLOOR = 10
 
 
 def _hire_band(hours: float) -> str:
-    """Which contract a hire week suits: `full`, `part`, or `short` (none)."""
     if hours >= FULL_TIME[0]:
         return "full"
     return "part" if hours >= PART_TIME_FLOOR else "short"
 
 
 def _absorb_scraps(rows: list, hires: list, pool: list, state: dict, here: dict) -> None:
-    """Hand a hire week too short for any contract to somebody else, whole or not at all.
-
-    A hire under PART_TIME_FLOOR hours is a week no candidate asks for. Its
-    lines go to whoever the rank puts first among those with room -- somebody
-    already working here, then another hire with hours (_working_here()), so
-    nobody is started on a scrap -- all of them or none, so no week is left in
-    pieces. The shortest such week first; deterministic.
-    """
     clock = HIRE_ORDERS[0]
     for hire in sorted(hires, key=lambda h: (state[h["id"]]["hours"], h["id"])):
         mine = sorted((row for row in rows if row["employee"] == hire["id"]), key=clock)
@@ -13626,40 +9838,12 @@ def _absorb_scraps(rows: list, hires: list, pool: list, state: dict, here: dict)
 
 
 def _working_here(rows: list, pool: list, hires: list, state: dict, *leave) -> list:
-    """The people and hires with lines in this week, but for the ids in `leave`, pool order."""
     working = {row["employee"] for row in rows if row["employee"] is not None}
     return [p for p in pool + hires if p["id"] in working and p["id"] not in leave]
 
 
 def _lift_short_hires(rows: list, hires: list, pool: list, state: dict, here: dict,
                       before: dict, entry: dict) -> None:
-    """Lift a hire week under full time's 30 hours to 30, or leave it as it is.
-
-    Candidates ask for full time (Peter, 29 September 2026: "if there's 16 h
-    left over, that means one needs to reduce the hours of another full-time
-    worker to make room for another full-time worker at >30 h"), so a hire
-    week of 16 hours is a week nobody takes. Three ways, the first that works:
-
-    1. Hours off the full weeks here (_lift_hire()): the people and the other
-       hires of the role with the most hours first, whole lines or a piece of
-       MIN_SPLIT or more, each keeping 30 hours and their own floor and day
-       count -- only somebody on a full week gives.
-    2. Where that is too little -- a supermarket's three servers at 32, 40
-       and 31 hours and a 16-hour hire are 119 hours, one short of four full
-       weeks -- the site has one person too many: one of that role gives up
-       all of their week and is spare (no hours is fine, rule 4), a bench
-       member before the site's own, then the fewest hours first. Their lines
-       go to the hire first and then to whoever the rank puts first among
-       those already working here (_working_here()), never to somebody not
-       yet on the week; step 1 again after. A taker only gains, within their
-       ceiling and day count, so no demand of theirs breaks.
-    3. Where nobody can be spared either, step 1 with each giver keeping only
-       their own band's floor (none without one), so every demand of theirs
-       still holds.
-
-    All or nothing a hire at a time; the shortest hire week first;
-    deterministic.
-    """
     floor = FULL_TIME[0]
     by_id = {person["id"]: person for person in pool}
     everyone = pool + hires
@@ -13679,7 +9863,6 @@ def _lift_short_hires(rows: list, hires: list, pool: list, state: dict, here: di
         here["rostered"] = rostered
 
     def givers(hire):
-        # The people here and the other hires: a hire that works gives too.
         return {p["id"]: p for p in everyone if p["id"] != hire["id"]}
 
     for hire in sorted(hires, key=lambda h: (state[h["id"]]["hours"], h["id"])):
@@ -13696,12 +9879,6 @@ def _lift_short_hires(rows: list, hires: list, pool: list, state: dict, here: di
         saved = snapshot()
         if not _lift_hire(hire, rows, givers(hire), state, before, floor, full=False):
             restore(saved)
-    # And a week the hires' settling cut to a part week -- it lifts a hire to
-    # 30 out of hours above other people's floors, so a part-timer at 28 and
-    # a 16-hour hire come out 14 and 30 -- is one person too many where the
-    # hires and the people already working can take all of it. Only those
-    # this pass cut (`entry` is everybody's hours when it began): a part
-    # week the placement gave is not the hires' doing.
     cut = {pid for pid in by_id if state[pid]["hours"] < entry.get(pid, 0)}
     for hire in sorted(hires, key=lambda h: (state[h["id"]]["hours"], h["id"])):
         if state[hire["id"]]["hours"] >= floor and cut:
@@ -13711,11 +9888,6 @@ def _lift_short_hires(rows: list, hires: list, pool: list, state: dict, here: di
 
 def _stand_one_down(hire, rows, pool, hires, by_id, state, here, before, floor,
                     snapshot, restore, givers, below=None, among=None) -> bool:
-    """_lift_short_hires()'s second way: one person of the hire's role spare, all or nothing.
-
-    `below` and `among`, where given, limit it to people working fewer hours
-    than that here, and to those ids.
-    """
     own = collections.defaultdict(list)
     for row in rows:
         if row["employee"] in by_id:
@@ -13723,13 +9895,10 @@ def _stand_one_down(hire, rows, pool, hires, by_id, state, here, before, floor,
     spares = sorted(
         (pid for pid, mine in own.items()
          if any(row["skill"] == hire["skill"] for row in mine)
-         # Every hour of theirs here is one of these lines: a week kept as it
-         # stands (rule 4) is not theirs to give.
          and state[pid]["hours"] - before.get(pid, (0.0, 0))[0]
          == sum(row["to"] - row["from"] for row in mine)
          and (below is None or state[pid]["hours"] - before.get(pid, (0.0, 0))[0] < below)
          and (among is None or pid in among)),
-        # The bench first (no address of their own here), as the placer ranks them.
         key=lambda pid: (0 if not by_id[pid]["addr"] else 1, state[pid]["hours"], str(pid)))
     for pid in spares:
         saved = snapshot()
@@ -13756,16 +9925,6 @@ def _stand_one_down(hire, rows, pool, hires, by_id, state, here, before, floor,
 
 def _lift_hire(hire: dict, rows: list, givers: dict, state: dict, before: dict,
                floor: int, full: bool) -> bool:
-    """Give a hire hours off the people and hires here of their role until they reach `floor`.
-
-    The givers with the most hours first; their lines by the clock, whole
-    where the hire has room and the giver keeps what they must, or the end of
-    one, at least MIN_SPLIT and leaving MIN_SPLIT. With `full` a giver keeps
-    30 hours as well as their own floor, so only a full week gives; without
-    it their band's floor alone, none without a band. Their day count holds
-    either way. Whether the hire reached the floor; the caller undoes it
-    where not.
-    """
     mine = state[hire["id"]]
     while mine["hours"] < floor:
         need = floor - mine["hours"]
@@ -13809,13 +9968,6 @@ def _lift_hire(hire: dict, rows: list, givers: dict, state: dict, before: dict,
 
 
 def _week_take(week: dict, wd: int, start: int, end: int, drop_day: bool = False) -> None:
-    """Take the hours start..end of day `wd` off one person's week.
-
-    Only the hours and the busy hours move: a piece cut off the end of a line
-    leaves its head with the person, so they keep the day. `drop_day` is for a
-    whole line, and lets the day go once nothing of it is left busy. The
-    station and the row itself are `_week_off()`'s.
-    """
     week["hours"] -= end - start
     week["busy"][wd].difference_update(range(start, end))
     if drop_day and not week["busy"][wd]:
@@ -13823,12 +9975,6 @@ def _week_take(week: dict, wd: int, start: int, end: int, drop_day: bool = False
 
 
 def _week_off(row: dict, person: dict, state: dict, rows: list) -> None:
-    """Take one of a person's lines off their week, leaving the row nobody's.
-
-    The station goes only when nothing of theirs is left on it that day: a
-    person who holds both pieces of a split day keeps the station until the
-    second goes.
-    """
     mine = state[person["id"]]
     _week_take(mine, row["wd"], row["from"], row["to"], drop_day=True)
     if not any(other is not row and other["employee"] == person["id"]
@@ -13839,48 +9985,6 @@ def _week_off(row: dict, person: dict, state: dict, rows: list) -> None:
 
 
 def _place_hires(shifts: list, pool: list, state: dict, here: dict, before: dict) -> tuple:
-    """Hire for the lines nobody here can work: (the week, {skill: hire weeks}).
-
-    The week as the ordinary placement left it, its open lines offered to the
-    pool again first -- somebody the settling passes left room for takes one
-    ahead of any hire, and a line nobody here may take whole at all is cut in
-    two for two of them where every demand of theirs still holds, all or
-    nothing a role at a time (_cut_role()) -- then dealt to N placeholders
-    per skill
-    (_placeholder()), and the week settled by the same repair passes
-    (_repair_week()). The swaps may still move a line between somebody here
-    and a hire, so a hire's day can be one a person here gave up; the settling
-    is the hires' alone: a hire is lifted towards 30 hours out of the hours
-    above other people's floors, but nobody already here is reshuffled for
-    their own sake.
-
-    N starts at the fewest the role's week could need (_hire_bound()). The
-    tries are ten: the lines dealt five ways -- the weekend's lines first,
-    which comes first so the other hires keep their weekends free, then
-    HIRE_PACKINGS: by the clock or the longest line of each day first, first
-    fit or balanced -- and the five again after the open lines are spread off
-    the days they crowd by swapping days with the staff (_spread_open(); left
-    out with nobody to swap with). A deal alone is cheap, so the least N some
-    deal covers is searched first: from the open hours over 50 (never under
-    the bound), up in doubling steps and back by halves. Below that, down to
-    the bound, all ten tries are asked in four ways, in this order: whole
-    lines dealt, whole lines with the swaps (_fill_by_exchange()) after them,
-    a line cut between two hires straight after the deal (_split_open()), and
-    a line cut after the swaps, a skill at a time and one fewer at a time,
-    while one still covers every line. So a line is only cut where no try
-    covers with whole lines at that count. The week kept is the first try,
-    in that order, that covers at the N found, settled in full in the order
-    that covered it. The fewest people first, as for everybody;
-    deterministic throughout, each try starting from the week as it was, so
-    an answer asked twice is looked up, not worked out again.
-
-    A hire week under 10 hours is then handed to others (_absorb_scraps()),
-    and one under 30 lifted to full time where the site allows it
-    (_lift_short_hires()).
-
-    A hire week is `{"hours", "busy", "slots"}`, the slots being the week's
-    own rows, which then have nobody on them again (`p: null` on the page).
-    """
     entry = {person["id"]: state[person["id"]]["hours"] for person in pool}
     holes = collections.defaultdict(list)
     for row in shifts:
@@ -13894,8 +9998,6 @@ def _place_hires(shifts: list, pool: list, state: dict, here: dict, before: dict
         for skill, rows in holes.items()
     }
     clock = HIRE_ORDERS[0]
-    # The pool's own turn at the open lines, the same for every try: somebody
-    # the settling passes left room for takes a line ahead of any hire.
     first = [dict(row) for row in shifts]
     allowed = {}
     open_rows = [row for row in first if row["employee"] is None]
@@ -13905,13 +10007,6 @@ def _place_hires(shifts: list, pool: list, state: dict, here: dict, before: dict
             allowed[shape] = [person for person in pool if _may_take(person, row)]
     for row in sorted(open_rows, key=clock):
         _fill_hole(row, allowed[_slot_shape(row)], state, here)
-    # And a line nobody here may take whole at all -- the role, free
-    # weekends, the hours they will not work -- cut in two for two of them: a
-    # locker open 08-20 and two guards, one with no mornings and one with no
-    # evenings, is 08-14 and 14-20 for them, not two guards to hire. A line
-    # only too long for the room people have left stays whole, for the hires:
-    # cutting those as well spent the room the swaps needed. A role at a time
-    # (_cut_role()), all or nothing for that role.
     by_id = {person["id"]: person for person in pool}
     cut_rows = collections.defaultdict(list)
     for index, row in enumerate(first):
@@ -13925,9 +10020,6 @@ def _place_hires(shifts: list, pool: list, state: dict, here: dict, before: dict
 
     spreads_done = {}
     hire_may = {}
-    # What a deal, or a deal and the swaps, left open, by the count and the
-    # try: the search asks the same again, and each attempt starts from the
-    # same week, so the answer is the same.
     known = {}
     swapped = {}
     swap_may = {}
@@ -13947,10 +10039,6 @@ def _place_hires(shifts: list, pool: list, state: dict, here: dict, before: dict
                 if read is not None:
                     known[key, settle] = read
                     return [], None, read[0]
-            # Two tries that dealt the same lines to the same hires -- first
-            # fit and balanced with one hire, or the weekend first with no
-            # weekend -- start the swaps from the same week, so they end the
-            # same: asked once.
             memo = dealt.get((counted(), same_packing(packing), spread)) if settle == "swaps" else None
             sig = None if memo is None else (counted(), spread, split, tuple(memo))
             if sig in same_deal:
@@ -13963,8 +10051,6 @@ def _place_hires(shifts: list, pool: list, state: dict, here: dict, before: dict
             near = bool(left) and _may_split(rows, hires, state)
             known[key, settle] = (left, near)
             if near and settle == "swaps" and not split:
-                # The week the swaps left, for the same try with the lines
-                # cut to start from rather than swap all over again.
                 swapped[key] = ([dict(row) for row in rows],
                                 {pid: _copy_state(state[pid])
                                  for pid in list(saved) + [hire["id"] for hire in hires]},
@@ -13975,7 +10061,6 @@ def _place_hires(shifts: list, pool: list, state: dict, here: dict, before: dict
         return attempt_now(packing, spread, split, settle, how)
 
     def may_split(packing, spread, settle):
-        """Whether the whole-line try left lines its hires could take in pieces."""
         entry = known.get(((counted(), packing, spread, False), settle))
         return bool(entry and entry[1])
 
@@ -13985,24 +10070,13 @@ def _place_hires(shifts: list, pool: list, state: dict, here: dict, before: dict
     shares = {}
 
     def same_packing(packing):
-        """Balanced is first fit where no role has two hires to balance between."""
         return (packing[0], False) if packing[1] and all(n <= 1 for n in count.values()) else packing
 
     def deal(open_rows, hires, key, packing, spread):
-        """_deal_hires(), or the same deal again from what it gave last time.
-
-        A deal reads only the open lines (the pool's, or the spread's at this
-        count, in the same order either way) and the hires, fresh each time,
-        so the lines it gave which hire are the same at a count and a try.
-        And a role's hires take only the role's lines, so each role's share
-        of it depends on that role's count alone: the search moves one
-        role's count at a time, and the others' shares are looked up.
-        """
         packing = same_packing(packing)
         memo = dealt.get((key, packing, spread))
         by_id = {hire["id"]: hire for hire in hires}
         if memo is None:
-            # The open lines stand in the same order at every count: sorted once.
             by = (key if spread else None, spread, packing[0])
             if by not in sorted_at:
                 sorted_at[by] = sorted(range(len(open_rows)), key=lambda i: packing[0](open_rows[i]))
@@ -14047,8 +10121,6 @@ def _place_hires(shifts: list, pool: list, state: dict, here: dict, before: dict
             state[hire["id"]] = _fresh_state()
         here["rostered"] = set(saved_rostered)
         if settle is False and (not spread or key in spreads_done):
-            # A deal alone reads and writes only the hires' weeks and the open
-            # lines, so nobody else's week is set back and nothing else copied.
             source = spreads_done[key][0] if spread else first
             open_rows = [dict(row) for row in source if row["employee"] is None]
             deal(open_rows, hires, key, packing, spread)
@@ -14061,8 +10133,6 @@ def _place_hires(shifts: list, pool: list, state: dict, here: dict, before: dict
         rows = [dict(row) for row in first]
         open_rows = [row for row in rows if row["employee"] is None]
         if spread:
-            # The spread reads the count and the week as the pool left it, not
-            # the deal, so one spread serves every deal at a count.
             if key not in spreads_done:
                 for skill in _in_order(count):
                     _spread_open([row for row in rows if row["employee"] is None
@@ -14070,7 +10140,6 @@ def _place_hires(shifts: list, pool: list, state: dict, here: dict, before: dict
                                  count[skill])
                 spreads_done[key] = ([dict(row) for row in rows],
                                      {pid: _copy_state(state[pid]) for pid in saved})
-                # No swap made: no line moved and nobody's week either.
                 if len(rows) == len(first) and all(
                         row["employee"] == was["employee"] for row, was in zip(rows, first)):
                     moot[key] = True
@@ -14086,21 +10155,13 @@ def _place_hires(shifts: list, pool: list, state: dict, here: dict, before: dict
                 _split_open(rows, hires, state, here)
             return hires, rows, {row["skill"] for row in rows if row["employee"] is None}
         if settle == "swaps":
-            # The swaps alone: all the settling does to open lines (the rest
-            # moves hours between people and never opens one).
             if any(row["employee"] is None for row in rows):
-                # Whether the week covers is all that is asked here, and a
-                # line the swaps leave open that no cut could place either
-                # decides it: too short for two pieces, or no hire of its role.
                 _fill_by_exchange(rows, everyone, state, here["rostered"],
                                   final=lambda row: row["to"] - row["from"] < 2 * MIN_SPLIT
                                   or not count.get(row["skill"]), answers=swap_may)
             if split and any(row["employee"] is None for row in rows):
                 _split_open(rows, hires, state, here)
             return hires, rows, {row["skill"] for row in rows if row["employee"] is None}
-        # The week kept, in the order that covered it: a line cut straight
-        # after the deal, or after the swaps (which the settling runs, and
-        # keeps only where they break no demand); `how` is which.
         if split and how is False and any(row["employee"] is None for row in rows):
             _split_open(rows, hires, state, here)
         _repair_week(rows, everyone, state, here["rostered"],
@@ -14111,8 +10172,6 @@ def _place_hires(shifts: list, pool: list, state: dict, here: dict, before: dict
         left = {row["skill"] for row in rows if row["employee"] is None}
         return hires, rows, left
 
-    # The spread swaps days with the people here who may work a role: with
-    # nobody of the kind, the tries with it are the tries without it again.
     spreads = (False, True) if any(
         _usable(person, rows[0]["skill"], rows[0]["kind"])
         for rows in holes.values() for person in pool) else (False,)
@@ -14120,9 +10179,6 @@ def _place_hires(shifts: list, pool: list, state: dict, here: dict, before: dict
              for packing in (WEEKEND_FIRST,) + HIRE_PACKINGS]
 
     def distinct(among):
-        """The tries that can differ: with no hire to deal to, how is moot;
-        and where the spread would move nothing, its tries are the others
-        again, each after its twin, so never the first to cover."""
         if spread_moot():
             among = [(packing, spread) for packing, spread in among if not spread]
         if any(count.values()):
@@ -14134,8 +10190,6 @@ def _place_hires(shifts: list, pool: list, state: dict, here: dict, before: dict
     moot = {}
 
     def dealt_again(packing, spread):
-        """A deal given before, read without dealing it: (lines' roles left
-        open, _may_split() of it), or None where it has not been dealt."""
         at = counted()
         memo = dealt.get((at, same_packing(packing), spread))
         source = first if not spread else (spreads_done[at][0] if at in spreads_done else None)
@@ -14163,12 +10217,6 @@ def _place_hires(shifts: list, pool: list, state: dict, here: dict, before: dict
         return left, near
 
     def spread_moot():
-        """Whether the spread leaves the week as it is at this count.
-
-        _spread_open() only moves a line off an hour or a day that more of
-        them crowd than the role's hires could take; with none such for any
-        role, it returns at once. Where it ran and found no swap, the same.
-        """
         key = counted()
         if key not in moot:
             moot[key] = not any(
@@ -14178,17 +10226,8 @@ def _place_hires(shifts: list, pool: list, state: dict, here: dict, before: dict
         return moot[key]
 
     def run_all(modes):
-        """The skills some try covers, and the first (try, how) covering all.
-
-        `modes` are (cut, settle) pairs asked in turn, every try in each:
-        a line is cut (_split_open()) only once no try covers with whole
-        lines, and then only in the tries whose leftover lines the hires have
-        room for.
-        """
         covered = set()
         for split, settle in modes:
-            # Asked again each way round: a spread tried in the first may
-            # have turned out to move nothing (spread_moot()).
             among = distinct(tries)
             for packing, spread in among:
                 if split and not may_split(packing, spread, settle):
@@ -14202,19 +10241,11 @@ def _place_hires(shifts: list, pool: list, state: dict, here: dict, before: dict
         return covered, None
 
     def screen():
-        """A deal alone, each try, whole lines and then a line cut: nothing
-        is settled, so it only finds the count to search down from."""
         return run_all(((False, False), (True, False)))
 
     def settle_all():
-        """At one count, in the order the week should come out: whole lines
-        dealt, whole lines with the swaps after, a line cut in the deal, a
-        line cut after the swaps."""
         return run_all(((False, False), (False, "swaps"), (True, False), (True, "swaps")))
 
-    # 1. The least count some deal alone covers, per skill: from a first
-    #    guess, the open lines' hours over 50 (never under the bound), up in
-    #    doubling steps and halved back. A deal is cheap: nothing is settled.
     start = dict(count)
     for skill, rows in holes.items():
         guess = math.ceil(sum(row["to"] - row["from"] for row in rows) / FULL_TIME[1])
@@ -14241,10 +10272,6 @@ def _place_hires(shifts: list, pool: list, state: dict, here: dict, before: dict
             else:
                 failed[skill] = count[skill]
                 step[skill] = step[skill] * 2 if step[skill] else 1
-    # 2. Below it, down to the bound, every try with the swaps, which can
-    #    cover what a deal cannot: a skill at a time, one fewer while one of
-    #    them covers every line. All ten, and the swaps however many lines
-    #    the deal left: each cut once cost a shop or an office a hire more.
     count.update(enough)
     found = None
     for skill in _in_order(count):
@@ -14256,13 +10283,6 @@ def _place_hires(shifts: list, pool: list, state: dict, here: dict, before: dict
                 break
             found = below
     def keep(found):
-        """The week at the count found, settled in full, as the winning try covered it.
-
-        The settling keeps the swaps only where they break no demand, so it
-        can leave a line the proof covered open. Defensive, as no sweep has
-        met it: the same try with a line cut, in the other orders, is asked
-        before a hire more, and the first week is kept where none covers.
-        """
         packing, spread, split, how = found
         hires, rows, left = attempt(packing, spread, split, True, how)
         if not left:
@@ -14281,10 +10301,6 @@ def _place_hires(shifts: list, pool: list, state: dict, here: dict, before: dict
         here["rostered"] = rostered
         return hires, rows, left
 
-    # 3. The week at that count: the first try, in the order settle_all()
-    #    asks them, settled in full (keep()); where nothing covers at that
-    #    count (the tries do not cover in step with the count), the count
-    #    rises for what is left.
     while True:
         if found is None:
             _covered, found = settle_all()
@@ -14331,16 +10347,7 @@ def _place_hires(shifts: list, pool: list, state: dict, here: dict, before: dict
     return rows, dict(weeks)
 
 
-# --- the rule for the people a site already has (docs/dashboard-reference.md,
-# "The week the board would copy into BizMan")
-# Somebody already working here may be given no hours (they are spare, and
-# the Staff page offers to move them), or a week that still meets every
-# schedule demand they hold; somebody it does not meet now may be moved any
-# way that leaves them no further from it. Where a plan would cut them short
-# of that, their week here as it stands is kept, as much of it as is legal,
-# and the rest is planned around it.
 def _weeks_now(current, pool: list) -> dict:
-    """Each of the site's own people's week here now: {id: {hours, days, rows}}."""
     own = {person["id"] for person in pool if person["addr"]}
     out = {}
     for row in current or ():
@@ -14355,16 +10362,6 @@ def _weeks_now(current, pool: list) -> dict:
 
 
 def _worse_off(person: dict, entry: dict, before: tuple, now: dict) -> bool:
-    """Whether a planned week cuts somebody short of a demand the week they have meets better.
-
-    No hours at all is never worse off: the person is spare, and the Staff
-    page offers to move them (docs/dashboard-reference.md, "The week the board
-    would copy into BizMan"). A
-    week with hours in it has to keep the hours band's floor (its ceiling and
-    the rest are never broken by the placer) and an exact day count, or leave
-    them no further from it than now: a person with no hours demand may be cut
-    to anything, one under their floor now may stay there, not sink further.
-    """
     hours = entry["hours"] - before[0]
     if not hours:
         return False
@@ -14377,14 +10374,6 @@ def _worse_off(person: dict, entry: dict, before: tuple, now: dict) -> bool:
 
 
 def _pin_weeks(ids: list, now: dict, stations: dict, open_hours: list, by_id: dict, base=None) -> list:
-    """The weeks kept as they are, as shift rows, as much of each as is legal.
-
-    Only on a station the plan staffs a role of (`stations`: {id: (skill,
-    kind)}), inside the hours the plan opens, never an hour somebody kept
-    before them holds, and only what `_can_work()` allows: the 12-hour shift
-    and day, their band's ceiling, their day count and their windows. People in
-    id order, their rows by the clock.
-    """
     taken = collections.defaultdict(set)
     opened = [set(hours) for hours in open_hours]
     out = []
@@ -14415,7 +10404,6 @@ def _pin_weeks(ids: list, now: dict, stations: dict, open_hours: list, by_id: di
 
 
 def _without_pins(slots: list, pins: list) -> list:
-    """The slots less the station-hours a kept week already holds, re-cut."""
     held = collections.defaultdict(set)
     for row in pins:
         held[(row["station"], row["wd"])].update(range(row["from"], row["to"]))
@@ -14431,23 +10419,7 @@ def _without_pins(slots: list, pins: list) -> list:
     return out
 
 
-# --- while the plan waits on somebody (docs/dashboard-reference.md, "The week
-# the board would copy into BizMan")
-# A write sends the plan's entries for the people already here and leaves the
-# ones that wait on a hire or a bench member empty until the player adds them.
-# A plan that moved somebody off an hour they work now, and gave that hour to
-# a hire, so writes a week with fewer people in that hour than the game has.
-# Until nobody is waited on, the people here keep the hours they cover now
-# wherever the plan still wants them covered.
 def _waiting_drops(shifts: list, standing: list, role_keys: dict) -> tuple:
-    """Where the plan, written now, leaves an hour fewer people than it has: (entries, hours).
-
-    Per role, day and hour: the plan's entries for people already here
-    against the people on it now, capped at what the plan wants there (an hour
-    it wants fewer people on is the plan's to cut). The entries as they stand
-    on such an hour, and the person-hours missing across them. Nothing when no
-    entry of the plan waits on somebody.
-    """
     if not any(s["employee"] is None or s.get("fromBench") for s in shifts):
         return [], 0
     planned, here, now = (collections.Counter() for _ in range(3))
@@ -14469,14 +10441,6 @@ def _waiting_drops(shifts: list, standing: list, role_keys: dict) -> tuple:
 
 def _hold_rows(rows: list, slots: list, role_keys: dict, by_id: dict, base: dict,
                taken=()) -> list:
-    """Entries as they stand, kept as pins, inside the hours the plan wants covered.
-
-    Each entry on its own station where the plan staffs that station then;
-    what is left of it, where the plan staffs another station of the same
-    role for that run of hours, on that one. Never an hour a pin in `taken`
-    or an earlier entry holds, and only what `_can_work()` allows on top of
-    `base` (the week before this site), in pieces no longer than a shift.
-    """
     wanted = collections.defaultdict(set)
     shape = {}
     for slot in slots:
@@ -14533,17 +10497,6 @@ def _hold_rows(rows: list, slots: list, role_keys: dict, by_id: dict, base: dict
 
 
 def _current_roster(save: Save, building: dict, stations: dict) -> dict:
-    """The site's schedule as it stands, to show beside the plan.
-
-    Counts the shifts the player would have to clear, how many of them are the
-    two-hour fragments auto-fill produces, and lists each one so the page can
-    offer a now/plan toggle.
-
-    `stations` has to cover the cover posts as well as the serving ones: a
-    security guard on a locker works an ordinary type 1 shift, so without the
-    locker in the table the duty reads as serving the queue and the site's
-    security count comes out at zero.
-    """
     rows, fragments = [], 0
     for scheduled in save.items(building.get("scheduleDays")):
         wd = scheduled["day"] % 7
@@ -14578,10 +10531,6 @@ def _current_roster(save: Save, building: dict, stations: dict) -> dict:
     return {
         "shifts": len(rows),
         "fragments": fragments,
-        # And how many of those scraps are on the cover side, counted here
-        # beside the rest rather than walked again on the page: this list is the
-        # longest on the row, and the page reads these counts several times a
-        # draw.
         "coverFragments": sum(
             1 for r in rows if r["kind"] != "serve" and r["to"] - r["from"] <= 2
         ),
@@ -14592,30 +10541,16 @@ def _current_roster(save: Save, building: dict, stations: dict) -> dict:
 
 
 def _address_of(building: dict, strict: bool = False) -> tuple:
-    """A building registration's address as the building table keys it. With
-    strict, a registration without StreetName or StreetNumber raises KeyError."""
     if strict:
         return (building["StreetName"], building["StreetNumber"])
     return (building.get("StreetName"), building.get("StreetNumber"))
 
 
 def _first_skill(person: dict) -> str | None:
-    """One skill to name a bench member by; a set decides it, so sort it."""
     return _in_order(person["skills"])[0] if person["skills"] else None
 
 
 def _site_pool(people: dict, business: dict, bench: list) -> list:
-    """Everyone the plan may roster here: assigned to the site, plus the bench.
-
-    assignedAddress binds an employee to one building, so nothing can be
-    borrowed from next door; candidates are not staff and stay out, because
-    hiring is a headcount line rather than a roster entry. The bench shrinks as
-    the sites are planned: assigning somebody is a move to one building, so once
-    a site has given a bench member hours they belong to it and no later site
-    may count on them.
-    """
-    # Picked out first and then put in order: sorting only this site's people
-    # gives them the same order as sorting everybody would.
     here = [
         people[pid]
         for pid in _in_order(
@@ -14628,13 +10563,6 @@ def _site_pool(people: dict, business: dict, bench: list) -> list:
 
 
 def _role_wage(site_pool: list, skill: str | None) -> float:
-    """What an hour of this role costs, for pricing a bridged trough.
-
-    The mean of the people who could actually work it here (`site_pool`, from
-    _site_pool()); with nobody qualified yet the gap is free to bridge, which
-    is the honest answer when the hours are going to be a hiring line either
-    way.
-    """
     wages = [
         person["wage"]
         for person in site_pool
@@ -14644,7 +10572,6 @@ def _role_wage(site_pool: list, skill: str | None) -> float:
 
 
 def _cover_posts(save: Save, building: dict, names: Names) -> list:
-    """The site's cleaning stations and security lockers, sorted."""
     out = []
     for item in _item_instances(save, building.get("itemInstances")):
         if item.get("itemName") in COVER_STATIONS:
@@ -14660,24 +10587,6 @@ def _cover_posts(save: Save, building: dict, names: Names) -> list:
 
 
 def _by_fewest_eligible(slots: list, allowed: dict, state: dict, layers=None) -> list:
-    """The order slots are filled in: minimum remaining values, ties broken by the clock.
-
-    Someone demanding "no afternoon shifts" has only the night shift open to
-    them on a 24-hour site, so they have to be placed before the unconstrained
-    staff take it. Placing them last is what makes a schedule unsatisfiable.
-    The count is taken against the week as it stands when the pass starts --
-    empty for the serving pass, part filled for the cover pass that follows --
-    and eligibility is re-tested at the moment of placing. `allowed` is the
-    pool by `_slot_shape()`, each list the people `_may_take()` passes.
-
-    Slots of one shape -- two registers over the same hours -- have the same
-    count against the same week, so it is taken once per shape.
-
-    `layers`, the full-cover plan's (_station_layers()), puts each station's
-    place among its role's ahead of all that: every slot of a role's first
-    station before any of its second, so the people a shop short of staff has
-    go to one station around the clock before a second works the same hours.
-    """
     eligible = {}
     for slot in slots:
         shape = _slot_shape(slot)
@@ -14703,22 +10612,6 @@ def _by_fewest_eligible(slots: list, allowed: dict, state: dict, layers=None) ->
 
 
 def _best_for(slot: dict, pool: list, state: dict, here: dict, room=None):
-    """The person _placement_rank() puts first among those with room, or None.
-
-    The rank's first two keys sort everybody into three tiers -- a real person
-    on this roster, a real person not on it yet, a hire -- and a tier is only
-    looked into when every tier before it has nobody with room: the answer
-    ranking everybody gives, for a fraction of the ranks. The placer asks this
-    for every slot of every week.
-
-    Among hires it is the first with room, in the order they were opened:
-    first fit, so N hires hold whatever the old packer's first fit held with
-    N, and the repair passes level their weeks afterwards (_place_hires()).
-
-    `room` optionally keeps availability by shape during _fill_week() alone;
-    _take_slot() invalidates the person whose week it changes. Ranks still
-    read the live week and this slot's station every time.
-    """
     rostered = here["rostered"]
     answers = room.setdefault(_slot_shape(slot), {}) if room is not None else None
     tiers = ([], [], [])
@@ -14742,17 +10635,6 @@ def _best_for(slot: dict, pool: list, state: dict, here: dict, room=None):
 
 
 def _take_slot(slot: dict, pool: list, state: dict, shifts: list, here: dict, room=None) -> bool:
-    """Give one slot to the best eligible person, or report that nobody is.
-
-    `pool` is everybody `_may_take()` already passes for this slot, in pool
-    order, so only their weeks are left to test.
-
-    `here` is what the rank knows about this site and nothing else: `rostered`,
-    who it has already given a shift to, and `flex`, how many of its roles each
-    person could work. `rostered` is the site's own set rather than something
-    read back off `state`, because a bench member offered around carries the
-    hours of whichever site took them, and those are not this site's roster.
-    """
     person = _best_for(slot, pool, state, here, room)
     if person is None:
         return False
@@ -14783,7 +10665,6 @@ def _take_slot(slot: dict, pool: list, state: dict, shifts: list, here: dict, ro
 
 
 def _take_over(shift: dict, taker: dict, state: dict) -> None:
-    """Write the taker onto a shift row and into their week."""
     theirs = state[taker["id"]]
     theirs["hours"] += shift["to"] - shift["from"]
     theirs["busy"][shift["wd"]].update(range(shift["from"], shift["to"]))
@@ -14796,20 +10677,12 @@ def _take_over(shift: dict, taker: dict, state: dict) -> None:
 
 
 def _hand_over(shift: dict, donor: dict, taker: dict, state: dict, shifts: list) -> None:
-    """Move one whole shift from the donor's week to the taker's, state and row alike."""
     _week_off(shift, donor, state, shifts)
     _take_over(shift, taker, state)
 
 
 def _piece_over(shift: dict, donor: dict, taker: dict, state: dict, shifts: list,
                 take: int) -> dict:
-    """Cut the last `take` hours off the donor's shift and give them their own line.
-
-    The donor keeps the head of the shift, so they keep that day and that
-    station; the taker gets a line of their own, which is what the player types.
-    A shift is only ever cut where a demand would otherwise fail -- the plan's
-    third priority is the longest shifts it can manage, and this is the second.
-    """
     start = shift["to"] - take
     _week_take(state[donor["id"]], shift["wd"], start, shift["to"])
     shift["to"] = start
@@ -14821,16 +10694,6 @@ def _piece_over(shift: dict, donor: dict, taker: dict, state: dict, shifts: list
 
 
 def _keeps_floors(person: dict, before: dict, without: dict, gained: dict) -> bool:
-    """Whether a swap leaves a person no worse off against their own demands.
-
-    `_can_work()` tests ceilings only: the 50 hours, the 12-hour day, the most
-    days a count allows. A swap hands one entry away and takes another, so it
-    can also lower somebody's hours under their floor, or their days under an
-    exact four- or five-day count, and turn a met demand into a broken one.
-    `without` is their week with the given entry taken off; `gained` is the
-    line they take instead. Their hours and days afterwards must reach the
-    floor, or at least not fall below what they had.
-    """
     hours = without["hours"] + (gained["to"] - gained["from"])
     days = len(without["days"] | {gained["wd"]})
     floor = person["band"][0] if person["band"] else 0
@@ -14841,11 +10704,6 @@ def _keeps_floors(person: dict, before: dict, without: dict, gained: dict) -> bo
 
 
 def _broken(pool: list, state: dict, before: dict, shifts: list) -> set:
-    """The hours and day-count demands a week leaves unmet, as (id, kind) pairs.
-
-    The same test `shortHours` and `shortDays` are built from, for comparing
-    two versions of one site's week.
-    """
     worked = {shift["employee"] for shift in shifts if shift["employee"] is not None}
     out = set()
     for person in pool:
@@ -14861,45 +10719,13 @@ def _broken(pool: list, state: dict, before: dict, shifts: list) -> set:
 
 def _fill_by_exchange(shifts: list, pool: list, state: dict, rostered: set,
                       final=None, answers=None) -> int:
-    """Give a line nobody could take to somebody on the roster, by a swap.
-
-    Filling one person at a time works the first names up to their ceiling on
-    the first days of the week, and the last days are left to people who may
-    take one entry a day: two registers around the clock come out with seven
-    people and three entries still open, where seven people can work all 28.
-    So each open line is offered to somebody already on this roster who is
-    free that day but full for the week, if they can hand one of their own
-    entries to another person on the roster who has room for it. Both moves
-    are tested with `_can_work()`'s two halves, `_may_take()` for who may take
-    the line at all and `_has_room()` against the weeks as they would stand, and
-    the giver with `_keeps_floors()` too, so no rule bends, no met demand is
-    broken, and nobody new is started. The taker only gains. Deterministic: open
-    lines by the clock, people and their entries by id and the clock.
-
-    Each line is offered once, so one no swap places stays open. `final`,
-    when given, says of such a line whether that settles the question the
-    caller asks, and the pass stops there. `answers` keeps `_may_take()`'s
-    answer by person and slot shape across calls over the same people.
-
-    Returns how many lines it placed.
-    """
     placed_count = 0
     by_id = {person["id"]: person for person in pool}
     people = [by_id[pid] for pid in sorted(rostered, key=str) if pid in by_id]
     clock = lambda s: (s["wd"], s["from"], s["to"], str(s["station"]))  # noqa: E731
-    # Who on the roster could take each entry off its giver, by the entry's shape, and
-    # everybody's entries in clock order. Neither depends on the line being
-    # filled, only on the weeks. A swap invalidates the takers' availability,
-    # but changes just two people's entries: keep everybody else's index.
     takers, by_person = {}, None
-    # Preserve the original stable clock order even when an entry is moved
-    # into another person's list after an equal-clock entry already there.
     order = {id(s): (clock(s), i) for i, s in enumerate(shifts)}
-    # And who on the roster `_may_take()` passes at all, by slot shape, which no
-    # swap changes.
     answers = {} if answers is None else answers
-    # Kept with the answers, by who is on the roster: the same people ask the
-    # same of a shape on every call over one search.
     allowed = answers.setdefault(("allowed", tuple(p["id"] for p in people)), {})
 
     def asked(person, slot, shape) -> bool:
@@ -14914,9 +10740,6 @@ def _fill_by_exchange(shifts: list, pool: list, state: dict, rostered: set,
             allowed[shape] = [person for person in people if asked(person, slot, shape)]
         return allowed[shape]
 
-    # A line of one shape nobody could be swapped onto fails the same way for
-    # the next line of that shape -- two counters open the same hours -- until
-    # a placement moves somebody's week.
     failed = set()
     for hole in sorted((s for s in shifts if s["employee"] is None), key=clock):
         placed = False
@@ -14928,22 +10751,13 @@ def _fill_by_exchange(shifts: list, pool: list, state: dict, rostered: set,
                 by_person[s["employee"]].append(s)
             for entries in by_person.values():
                 entries.sort(key=clock)
-            # Each entry beside its shape, which the loop below asks of all.
             for pid in by_person:
                 by_person[pid] = [(s, _slot_shape(s)) for s in by_person[pid]]
-        # The givers: only what no handed-over entry could change is asked
-        # here, the role, free weekends and blackout windows (`_may_take()`).
         span = range(hole["from"], hole["to"])
         for giver in may_take(hole):
-            # Busy at the line's hours, or over twelve with it, that day: only
-            # an entry of that day handed over could free them.
             week = state[giver["id"]]
             busy = week["busy"][hole["wd"]]
             day_full = (len(busy) + len(span) > SHIFT_CAP or not busy.isdisjoint(span))
-            # _has_room()'s ceiling and _keeps_floors()' floor, which read the
-            # hours alone, asked before the trial week is built: the entry
-            # handed over has to be long enough to make room for the line,
-            # and short enough to leave the floor standing.
             ceiling = (giver["band"] or FULL_TIME)[1]
             keep = min(week["hours"], giver["band"][0] if giver["band"] else 0)
             for given, shape in by_person[giver["id"]]:
@@ -14952,10 +10766,6 @@ def _fill_by_exchange(shifts: list, pool: list, state: dict, rostered: set,
                 after = week["hours"] - (given["to"] - given["from"]) + len(span)
                 if after > ceiling or after < keep:
                     continue
-                # Whoever may take an entry depends on its shape alone, so the
-                # first two with room are kept a shape: one of them is not
-                # the giver. Asked first, as it is most often what fails and
-                # reads nothing the trial week below would change.
                 if shape not in takers:
                     room = (q for q in may_take(given, shape) if _has_room(q, state[q["id"]], given))
                     takers[shape] = [q for q, _ in zip(room, range(2))]
@@ -14991,43 +10801,6 @@ def _fill_by_exchange(shifts: list, pool: list, state: dict, rostered: set,
 
 
 def _top_up_short(shifts: list, pool: list, state: dict, rostered: set, only=None) -> None:
-    """Settle what the one-at-a-time fill leaves owing, without adding a name.
-
-    Two demands are settled here, in the order the player ranked them.
-
-    **The hours.** Filling one person at a time leaves the residue on whoever was
-    rostered last: 168 station-hours in twelve-hour pieces come out 48, 48, 48
-    and 24, and that 24 is a full-time demand failed by six hours that nobody can
-    make up at another business. The same fourteen lines with a name moved are
-    48, 48, 36, 36.
-
-    **The days.** `fourdaysweek` and `fivedaysweek` ask to be assigned *exactly*
-    four or five days -- the game's own `DaysWorkingPerWeek.Fulfilled()` fails on
-    `!=`, not on `>` -- and five twelve-hour days is 60 hours, over full time's
-    50. So on a site whose doors are open long enough to cut twelve-hour shifts,
-    a five-day week cannot be built out of them at all. Rather than fail the
-    demand, one shift is cut: the person takes the tail of a day they were not
-    working, as long as their band has room for it, and the donor keeps the head
-    of it. That costs one more line to type, which is the third priority paying
-    for the second.
-
-    Three rules hold throughout the hours and day passes. Only somebody already on
-    this roster is topped up there, because handing hours to a person the plan
-    used for nothing would add a name, and a name is another person owed thirty
-    hours. The hand-over below is the exception and says so: it moves a whole
-    week between two people, so the headcount does not change but the names do,
-    and the giver may lose a day count they were meeting to settle an hours
-    demand that was not. A donor never drops
-    below their own minimum and never loses a day their own demand asks for, so
-    no shortfall is ever traded for another. And a week that cannot be made up at
-    all is left alone: 56 station-hours will not give two people thirty each
-    however the shifts move, so it is reported rather than shuffled.
-
-    `only` limits whose week is settled to those ids: the hires, once the
-    week has been settled for everybody else (_place_hires()). The others
-    then only give, never take, so a week that needs a hire is not also
-    reshuffled for the people it had settled already.
-    """
     by_id = {person["id"]: person for person in pool}
     floor_of = {
         pid: (by_id[pid]["band"][0] if by_id[pid]["band"] else 0) for pid in by_id
@@ -15035,16 +10808,9 @@ def _top_up_short(shifts: list, pool: list, state: dict, rostered: set, only=Non
     roster = [pid for pid in sorted(rostered, key=str) if pid in by_id]
 
     def slack(donor) -> float:
-        """Hours this donor could give up before failing their own demand."""
         return state[donor["id"]]["hours"] - floor_of[donor["id"]]
 
     def donors(taker) -> list:
-        """Everybody else's shifts, the fullest week first, then the week in order.
-
-        One order for both passes, so the same save moves the same shift on every
-        run of it. Somebody with nothing to spare is left in: the hours pass
-        tests their slack itself, and the day pass can give the hours back.
-        """
         out = []
         for shift in shifts:
             donor = by_id.get(shift["employee"])
@@ -15055,30 +10821,13 @@ def _top_up_short(shifts: list, pool: list, state: dict, rostered: set, only=Non
         out.sort(key=lambda row: row[:5])
         return [(row[-2], row[-1]) for row in out]
 
-    # --- the hours ----------------------------------------------------------
-    # One person at a time, and all or nothing. Moving what a donor happened to
-    # be able to spare and seeing how far it got left people with a scrap of a
-    # line *and* a failed demand -- 60 pieces under four hours across 400 shops,
-    # and in 43 of them the person was still short when it was done. So a week
-    # is settled on copies first, and written only if the floor is actually
-    # reached; where it is not, nothing moves and the shortfall is reported as
-    # it stands. That also retires the old guess at whether a week could be made
-    # up at all, which was generous on purpose and wrong often enough to matter.
     def settle(taker, goal=None) -> bool:
-        """Reach this person's floor out of other people's slack, or leave it.
-
-        A hire (_placeholder()) is paid out of the hours above each donor's own
-        floor too, and somebody here with no hours demand keeps a full week's
-        thirty: a hire is never why a person already here drops off the week.
-        """
         pid = taker["id"]
         keep = floor_of if not taker.get("hire") else {
             other: floor_of[other] if by_id[other]["band"] or by_id[other].get("hire")
             else FULL_TIME[0]
             for other in by_id
         }
-        # The weeks as they would stand, copied only once the plan writes to
-        # one: until then a week reads as it stands in `state`.
         weeks = {pid: _copy_state(state[pid])}
         on_roster = set(roster) | {pid}
 
@@ -15090,11 +10839,6 @@ def _top_up_short(shifts: list, pool: list, state: dict, rostered: set, only=Non
                 weeks[other] = _copy_state(state[other])
             return weeks[other]
 
-        # A shadow of the week to plan against, so nothing on the page moves
-        # until the whole sequence is known to work. It stays index-for-index
-        # with `shifts`, and `_piece_over()` appends to both in the same order.
-        # Its rows are the week's own until one changes: a changed row is a
-        # new one, never the old one edited.
         rows = list(shifts)
         moves = []
 
@@ -15104,8 +10848,6 @@ def _top_up_short(shifts: list, pool: list, state: dict, rostered: set, only=Non
         static = {}
 
         def allowed(row, start, stop) -> bool:
-            # _can_work()'s two halves, the one no week changes asked once a
-            # shape: the settling pass asks it of every line of the week.
             shape = (row["skill"], row["kind"], row["wd"], start, stop)
             ok = static.get(shape)
             if ok is False:
@@ -15117,12 +10859,6 @@ def _top_up_short(shifts: list, pool: list, state: dict, rostered: set, only=Non
             return ok and _has_room(taker, weeks[pid], slot)
 
         def order():
-            """The same fullest-week-first order the day pass uses.
-
-            Only the lines of somebody with an hour to spare: both passes
-            below skip everybody else, the whole lines for want of the
-            line's length and the pieces for want of one hour.
-            """
             spare = {other: spare_of(other) >= 1 for other in on_roster if other != pid}
             return sorted(
                 (index for index, row in enumerate(rows) if spare.get(row["employee"])),
@@ -15135,29 +10871,20 @@ def _top_up_short(shifts: list, pool: list, state: dict, rostered: set, only=Non
         while weeks[pid]["hours"] < goal:
             gap = goal - weeks[pid]["hours"]
             picked = None
-            # Nothing moves until a shift is picked, so one order serves
-            # both the whole shifts and the pieces.
             donors_now = order()
             for index in donors_now:
                 row = rows[index]
                 length = row["to"] - row["from"]
                 giver = by_id[row["employee"]]
                 if spare_of(giver["id"]) < length:
-                    continue  # the fix would only move the shortfall along
+                    continue
                 if giver["days"] is not None and week(giver["id"])["busy"][row["wd"]] \
                         == set(range(row["from"], row["to"])):
-                    continue  # their only shift that day, and days are a demand
+                    continue
                 if allowed(row, row["from"], row["to"]):
                     picked = (index, length)
                     break
             if picked is None:
-                # No whole shift a donor may give up: take the hours that are
-                # still owed off the end of one. Twelve-hour pieces cannot give
-                # two people thirty hours out of sixty; 30 and 30 needs a six.
-                # At least MIN_SPLIT of them wherever the donor can spare it,
-                # because a two-hour gap closed with a two-hour line is a scrap
-                # of the kind this feature exists to clear, and an hour or two
-                # over the floor costs the player nothing.
                 for index in donors_now:
                     row = rows[index]
                     room = min(spare_of(row["employee"]),
@@ -15170,7 +10897,7 @@ def _top_up_short(shifts: list, pool: list, state: dict, rostered: set, only=Non
                     if picked:
                         break
             if picked is None:
-                return False  # nothing here can make their week up
+                return False
             index, take = picked
             row = rows[index]
             start = row["to"] - take
@@ -15193,12 +10920,7 @@ def _top_up_short(shifts: list, pool: list, state: dict, rostered: set, only=Non
                 _piece_over(shifts[index], by_id[giver], taker, state, shifts, take)
         return True
 
-    # Worst off first, and the id to break a tie: two people the same number of
-    # hours short must not swap places between two runs of one save. Settling
-    # one changes what is left for the next, so the list is taken again each
-    # time rather than once.
     def settle_everybody() -> None:
-        """Every week that can still be reached, worst off first."""
         tried = set()
         while True:
             short = sorted(
@@ -15211,30 +10933,13 @@ def _top_up_short(shifts: list, pool: list, state: dict, rostered: set, only=Non
                 break
             pid = short[0][1]
             tried.add(pid)
-            # A hire that cannot reach a full week is still lifted to a
-            # part-time one where it can (_hire_band()).
             if (not settle(by_id[pid]) and by_id[pid].get("hire")
                     and state[pid]["hours"] < PART_TIME_FLOOR):
                 settle(by_id[pid], PART_TIME_FLOOR)
 
     settle_everybody()
 
-    # --- the week that went to the wrong person -------------------------------
-    # Which name gets started is decided before anybody has an hour, so among new
-    # names the rank can only compare contracts and wages. Where a site holds one
-    # week's work, that lets a cheaper person with no hours demand take all of it
-    # while a full-timer beside them is reported 0 of 30: the same headcount, the
-    # same lines, and a Critical demand failed for the sake of a wage the player
-    # ranked below every demand.
-    #
-    # It is not a rank key, because a key would fire on the shop that has too few
-    # hours to fill a band as well, where starting the full-timer would trap them
-    # on a partial week and leaving them spare is the better answer. Here the week
-    # is already known, so the swap can be made only where it settles something:
-    # every line has to be one the taker may work, and the total has to land
-    # inside their band and meet their day count.
     def would_suit(taker, rows) -> bool:
-        """Could the taker work this whole week, and does it fit their contract?"""
         low, high = taker["band"]
         if not low <= sum(row["to"] - row["from"] for row in rows) <= high:
             return False
@@ -15249,8 +10954,6 @@ def _top_up_short(shifts: list, pool: list, state: dict, rostered: set, only=Non
             week["hours"] += row["to"] - row["from"]
             week["busy"][row["wd"]].update(range(row["from"], row["to"]))
             week["days"].add(row["wd"])
-        # A day count is exact, so a week that would fail it is one failed demand
-        # traded for another.
         return taker["days"] is None or len(week["days"]) == taker["days"]
 
     for taker in [
@@ -15268,30 +10971,10 @@ def _top_up_short(shifts: list, pool: list, state: dict, rostered: set, only=Non
             roster.remove(giver_id)
             break
 
-    # --- the days -----------------------------------------------------------
-    # A day is *shared*, never moved: the taker takes the tail of somebody's
-    # shift on a day they were not working, and the donor keeps the head, so the
-    # donor's own day count is untouched. Moving a whole shift would hand one
-    # person's day to another and settle nothing.
-    #
-    # Where the taker has no room for it -- four twelve-hour days is 48 hours and
-    # full time stops at 50 -- the two of them swap instead: the taker hands a
-    # piece of a day they are keeping to the same person they are taking the new
-    # day from. Their hours barely move, only the shape of the week does, and a
-    # donor sitting exactly on their own floor can still take part, because what
-    # they give comes straight back. That matters more than it sounds: the hours
-    # pass above leaves people *on* their floor, so a rule that asked donors for
-    # spare hours found none in the ordinary case.
-    #
-    # Both legs are tried against copies of the two weeks and written only if the
-    # whole exchange is legal. Handing the hours over first and discovering
-    # afterwards that the day would not fit left the week a line shorter and the
-    # demand no nearer met.
     def ceiling_of(person) -> float:
         return (person["band"] or FULL_TIME)[1]
 
     def keeps_promises(person, week) -> bool:
-        """Is this still a week the plan could put that person's name to?"""
         return (
             week["hours"] >= floor_of[person["id"]]
             and week["hours"] <= ceiling_of(person)
@@ -15299,17 +10982,7 @@ def _top_up_short(shifts: list, pool: list, state: dict, rostered: set, only=Non
         )
 
     def leg(weeks, giver, taker, shift, take) -> bool:
-        """One half of an exchange, against copies of the two weeks.
-
-        The giver always keeps the head of the shift, so they keep that day; only
-        the taker's day count moves.
-        """
         start = shift["to"] - take
-        # Every rule but the weekly ceiling, which is `keeps_promises()`'s to
-        # judge once both legs are in. An exchange gives hours back as well as
-        # takes them, so a donor sitting on their ceiling would be refused the
-        # compensation that is the whole point of one -- 50 and 48 is a legal
-        # pair of weeks that this used to read as 50 + 4.
         if not _can_work(taker, dict(weeks[taker["id"]], hours=0.0), {
             "from": start, "to": shift["to"], "wd": shift["wd"],
             "skill": shift["skill"], "kind": shift["kind"],
@@ -15324,7 +10997,6 @@ def _top_up_short(shifts: list, pool: list, state: dict, rostered: set, only=Non
         return True
 
     def can_land(taker, shift, take) -> bool:
-        """`leg()`'s own test of the taker, against their week as it stands."""
         start = shift["to"] - take
         return _can_work(taker, dict(state[taker["id"]], hours=0.0), {
             "from": start, "to": shift["to"], "wd": shift["wd"],
@@ -15332,38 +11004,19 @@ def _top_up_short(shifts: list, pool: list, state: dict, rostered: set, only=Non
         })
 
     def share(taker, want) -> bool:
-        """Buy the taker the day `want`, at nobody else's expense."""
         for shift, donor in donors(taker):
             if shift["wd"] != want:
                 continue
             length = shift["to"] - shift["from"]
-            # Half the shift where it will go round, so neither end is a scrap
-            # and the donor is not left with the remains of a day.
             take = int(min(length - MIN_SPLIT, max(MIN_SPLIT, length // 2)))
             if take < MIN_SPLIT:
                 continue
-            # What the taker has to hand back: enough to make room in their own
-            # week for the day, *and* enough that the donor is not left under
-            # their floor for having parted with it. The second is the usual
-            # one -- the hours pass leaves people exactly on their floor.
             owed = max(
                 take - (ceiling_of(taker) - state[taker["id"]]["hours"]),
                 take - slack(donor),
             )
             offers = [None]
             if owed > 0:
-                # What the taker hands back for it, longest day first so the
-                # piece comes off a week that can spare its shape. The donor is
-                # asked before anybody else, because giving the hours straight
-                # back is the one trade that needs neither of them to have room
-                # going in -- but a donor who cannot work those hours at all
-                # leaves the day unreachable, and on a shop with two registers,
-                # twelve-hour doors and a few five-day contracts that is a
-                # demand failed for want of a third pair of hands. Two rules
-                # keep the third person out of trouble: they have to be working
-                # here already, so the page never gains a name holding a scrap,
-                # and they may not be somebody still owed days themselves, whose
-                # own week the hours would quietly spend.
                 offers = [
                     (mine, give, by_id[pid])
                     for mine in sorted(
@@ -15383,10 +11036,6 @@ def _top_up_short(shifts: list, pool: list, state: dict, rostered: set, only=Non
                                  and len(state[other]["days"]) < by_id[other]["days"])
                     ]
                 ]
-            # Each leg's own test reads nobody's week but the day it lands on,
-            # which the other leg never touches, so it is asked of the weeks
-            # as they stand first, and the weeks are only copied for an
-            # exchange that passes both.
             if not can_land(taker, shift, take):
                 continue
             for offer in offers:
@@ -15411,7 +11060,6 @@ def _top_up_short(shifts: list, pool: list, state: dict, rostered: set, only=Non
     moved = True
     while moved:
         moved = False
-        # Worst off first, and the id to break a tie, the same as the hours.
         for _gap, pid in sorted(
             (len(state[pid]["days"]) - by_id[pid]["days"], str(pid))
             for pid in roster
@@ -15421,49 +11069,22 @@ def _top_up_short(shifts: list, pool: list, state: dict, rostered: set, only=Non
         ):
             for want in range(7):
                 if want in state[pid]["days"]:
-                    continue  # a day they already work buys them nothing
+                    continue
                 if share(by_id[pid], want):
                     moved = True
                     break
             if moved:
                 break
 
-    # Again, now the days have moved hours about. `settle()` writes a week off
-    # for good once it cannot reach a floor, so somebody the day pass has since
-    # given hours to is never looked at twice without this.
-    #
-    # It was removed once for want of a shop that needed it, and three thousand
-    # random shops across two generators could not produce one. The shape is
-    # narrow: it takes somebody holding an hours band *and* a day count *and* a
-    # blackout window at the same time, which the generators offered only as
-    # alternatives. On the shop that does it -- a ticket booth, doors 05-12 and
-    # 13-24, and a five-day full-timer who works no evenings -- they come out on
-    # 14 hours over 2 days with both demands failed, against 30 over 5 with this
-    # pass in. `ExchangeTest` keeps that shop now.
     settle_everybody()
 
 
 def _repair_week(shifts: list, pool: list, state: dict, rostered: set, before: dict,
                  only=None) -> None:
-    """Settle what the one-at-a-time fill left: the swaps, then _top_up_short().
-
-    The lines the one-at-a-time fill could not place, offered round the
-    roster by a swap, so the hiring count is the least the week needs. The
-    week without the swaps is kept beside it and both are settled by
-    _top_up_short(); the swaps are kept only if they break no demand the
-    week without them meets. A swap that is fair to the giver can still take
-    away the room the settling pass needed for somebody else. `only`: see
-    _top_up_short().
-    """
-    # A swap only ever fills an open line, so a week with none has nothing to
-    # keep a copy of.
     if not any(shift["employee"] is None for shift in shifts):
         _top_up_short(shifts, pool, state, rostered, only)
         return
     plain_shifts = [dict(shift) for shift in shifts]
-    # A swap only ever moves hours between people on this roster, so their
-    # weeks are the ones kept as they were; everybody else's week is the same
-    # after the swaps as before, and is copied only when a swap was made.
     unswapped = {pid: _copy_state(state[pid]) for pid in rostered}
     swapped = _fill_by_exchange(shifts, pool, state, rostered)
     plain_state = None
@@ -15472,8 +11093,6 @@ def _repair_week(shifts: list, pool: list, state: dict, rostered: set, before: d
             pid: unswapped[pid] if pid in unswapped else _copy_state(state[pid])
             for pid in (person["id"] for person in pool)
         }
-    # The residue the one-at-a-time fill leaves on whoever was admitted last:
-    # the same lines, a name or two different, and one fewer failed demand.
     _top_up_short(shifts, pool, state, rostered, only)
     if swapped:
         _top_up_short(plain_shifts, pool, plain_state, rostered, only)
@@ -15486,56 +11105,27 @@ def _repair_week(shifts: list, pool: list, state: dict, rostered: set, before: d
 
 def _fill_week(slots: list, cover_slots: list, pool: list, state: dict, here: dict,
                pins=(), allowed=None, layers=None) -> list:
-    """One week placed on the pool a slot at a time; the lines nobody may work stay open.
-
-    _repair_week() settles it. `pins` are weeks kept as they stand
-    (_pin_weeks()): written into their people's weeks first, their people
-    counted on the roster, and their hours taken out of the slots, and never
-    handed on by a repair pass, because they are not in the list it works on.
-    `allowed` keeps who may take each shape of slot between two fills of one
-    pool, since no week changes it. `layers`: see _by_fewest_eligible().
-    """
     by_id = {person["id"]: person for person in pool}
     for row in pins:
         here["rostered"].add(row["employee"])
         _take_over(dict(row), by_id[row["employee"]], state)
     if pins:
         slots, cover_slots = _without_pins(slots, pins), _without_pins(cover_slots, pins)
-    # Who may take each shape of slot at all, in pool order: the half of
-    # `_can_work()` no week changes (`_may_take()`), asked once per shape
-    # rather than for every slot, and never of the whole bench again.
     allowed = {} if allowed is None else allowed
     for slot in slots + cover_slots:
         shape = _slot_shape(slot)
         if shape not in allowed:
             allowed[shape] = [person for person in pool if _may_take(person, slot)]
     shifts = []
-    # Machines or counters share a slot shape. Only the person just given
-    # hours changes availability, so _take_slot() drops that person's answers
-    # across all shapes. Keep this cache inside this fill: repairs and the
-    # next trial can change anybody's week without going through _take_slot().
     room = {}
     for group in (slots, cover_slots):
         for slot in _by_fewest_eligible(group, allowed, state, layers):
             if not _take_slot(slot, allowed[_slot_shape(slot)], state, shifts, here, room):
-                # A slot nobody here may legally work is still a line of the
-                # week: it is the one the player has to hire for, and leaving
-                # it out of `shifts` left the page with a headcount saying
-                # "hire 2" and no way to see which two hours were meant. It
-                # goes in with no employee, which is what `p: null` means on
-                # the page.
                 shifts.append(_open_slot(slot))
     return shifts
 
 
 def _open_slot(slot: dict) -> dict:
-    """One slot of the week with nobody to give it to, in a shift's shape.
-
-    The same row `_take_slot()` writes, without a person: `_shift_row()` turns
-    the missing employee into the payload's ``p: null`` and the page draws a
-    dashed hiring line where the shift would be. It is not work anybody does,
-    so it earns nobody hours, days or a station, and it is priced at nothing.
-    """
     return {
         "wd": slot["wd"],
         "station": slot["station"],
@@ -15551,14 +11141,6 @@ def _open_slot(slot: dict) -> dict:
 
 
 def _demand_driven(shifts: list, pool: list) -> list:
-    """Who has a schedule demand, and where the plan put them because of it.
-
-    The row that answers the original ask directly. Only the demands that decide
-    *where* a person may be put count here: the blackout windows, free weekends
-    and a day count. An hours band is deliberately out — it shapes how much
-    somebody works, not which shift they are on, and a site where 225 of 227
-    staff demand full time would otherwise list almost everybody.
-    """
     kinds = {"noshift", "daysoff", "days"}
     wanted = {}
     for person in pool:
@@ -15586,14 +11168,6 @@ def _demand_driven(shifts: list, pool: list) -> list:
 
 
 def _shift_row(shift: dict, table: dict) -> dict:
-    """One line of a roster, plan or current, as the payload carries it.
-
-    d weekday, s the station's index, f and t the hours it runs from and to, p
-    the person's index or null, k the kind of duty. `k` is left off an ordinary
-    serving shift, which is what a row without one means: two thirds of a
-    fragmented site's rows are serving shifts, and the repeated word costs more
-    than everything else on the row put together.
-    """
     row = {
         "d": shift["wd"],
         "s": table["station"][shift["station"]],
@@ -15607,21 +11181,11 @@ def _shift_row(shift: dict, table: dict) -> dict:
 
 
 def _schedule_demands(person: dict | None) -> list:
-    """The demands of a person the week they work decides (DEMAND_SCOPE `schedule`)."""
     return [slug for slug in (person or {}).get("demands") or ()
             if DEMAND_SCOPE.get(JOB_DEMANDS.get(slug, (None,))[0]) == "schedule"]
 
 
 def _index_table(posts: list, station_rows, person_rows, people: dict) -> dict:
-    """The two lookup tables a site's rows point into, and the maps to build them.
-
-    A save's employee and item ids are 24 characters of base64, and a busy site
-    has nearly a thousand shift rows between its plan and its current schedule.
-    Repeating the ids there costs more than the rest of the row put together, so
-    the rows carry an index and this is what they index into. Every station the
-    plan or the current roster posts anyone to is listed, including one the
-    board knows nothing else about, and so is everyone either names.
-    """
     stations, station_index = [], {}
 
     def station(post_id, name=None, skill=None, rate=None):
@@ -15643,8 +11207,6 @@ def _index_table(posts: list, station_rows, person_rows, people: dict) -> dict:
         for row in rows:
             station(row["station"])
 
-    # A row whose employee is unknown keeps a null rather than an index: that is
-    # what a hire bar is, a shift the plan wants with nobody to put on it.
     seen = [
         row["employee"]
         for rows in person_rows
@@ -15659,8 +11221,6 @@ def _index_table(posts: list, station_rows, person_rows, people: dict) -> dict:
     return {
         "stations": stations,
         "station": station_index,
-        # A person's schedule demands, where they hold any: the board checks
-        # every week it is about to write against them (gwWeekCheck()).
         "people": [
             {"id": pid, "name": (people.get(pid) or {}).get("name"),
              **({"demands": held} if (held := _schedule_demands(people.get(pid))) else {})}
@@ -15671,7 +11231,6 @@ def _index_table(posts: list, station_rows, person_rows, people: dict) -> dict:
 
 
 def _current_cost(current: dict, wage_of: dict) -> float:
-    """What the schedule as it stands pays out in a week, for the staff we can price."""
     return sum(
         (row["to"] - row["from"]) * wage_of.get(row["employee"], 0.0)
         for row in current["list"]
@@ -15679,16 +11238,6 @@ def _current_cost(current: dict, wage_of: dict) -> float:
 
 
 def _plan_world(save: Save, staff: list) -> dict:
-    """The one pool of people every plan of a save draws on, and their weeks.
-
-    `people` is _plan_people() once for the whole save; `state` one week per
-    person, which every placement writes into its own copy of and commits back;
-    `bench` the unassigned people nobody is in training among, which each plan
-    that gives one of them hours takes them off. Shops, then offices, then
-    factories plan over copies of these three through their planning sections,
-    each taking the state its predecessor left, so an unassigned
-    person is promised to one site at most, whichever kind it is.
-    """
     people = _plan_people(save, staff)
     return {
         "people": people,
@@ -15700,16 +11249,6 @@ def _plan_world(save: Save, staff: list) -> dict:
 
 @contextlib.contextmanager
 def _collector_paused():
-    """Python's cycle collector off while the staffing is planned, and back as it was.
-
-    The planner copies thousands of small weeks and throws them away, and every
-    so often the collector walks everything alive -- on a big save, the whole
-    save as well -- to find cycles that are not there: a sixth of the step's
-    time on Jacob Maynard's hub-and-spoke save. Reference counting still frees
-    every week the moment it is dropped; what cycles there are (the search's
-    own closures) wait for the next collection after it. Nothing planned
-    changes.
-    """
     was = gc.isenabled()
     gc.disable()
     try:
@@ -15719,17 +11258,10 @@ def _collector_paused():
             gc.enable()
 
 
-# The planner failures already told about on stderr, by their error string, so
-# a watch server rebuilding every autosave prints each traceback once.
 _PLAN_FAILURES_SAID: set = set()
 
 
 def _plan_failed(exc: BaseException, what: str) -> str:
-    """A site the planner fell over on: "Type: message, in fn, file line N", for
-    the failed row's "error", so a bug report or a payload says what broke.
-    The traceback goes to stderr the first time each error appears (in the
-    browser the one line, which Pyodide writes to the console); the row
-    keeps the site's place on the board either way."""
     error = f"{type(exc).__name__}: {exc}{_raised_at(exc)}"
     if error not in _PLAN_FAILURES_SAID:
         _PLAN_FAILURES_SAID.add(error)
@@ -15748,27 +11280,6 @@ def _staffing(
     base_promotion: float,
     world: dict | None = None,
 ) -> list:
-    """A roster the player can type in, one row per retail site.
-
-    Retail only: an office's need is exact and deferred (scope section 9); a
-    factory's roster is _factory_staffing(), through the same placer. The plan replaces a
-    site's whole schedule rather than patching it, which is why cleaning and
-    security shifts are reproduced here too — clearing wipes them, and the
-    player would otherwise lose cleanliness and security without being told.
-
-    What it optimises for, in order: cover, then the fewest lines to type, then
-    nobody's demand broken, then wages. Where those pull against each other the
-    slack budget decides, and its price is carried either way.
-
-    Two passes. Every site's demand plan first, in site order, each taking
-    whom it uses off the bench; then every site's full-cover plan, in the same
-    order, against the bench the demand plans left, each taking whom it uses
-    off a shared copy of it. A site's full-cover plan may also use whoever its
-    own demand plan took, since the player follows one plan or the other there.
-    So no unassigned person is promised to two shops. `world` is the save's
-    one pool (_plan_world()), which the offices and factories plan over next;
-    the bench this leaves in it is everybody no shop plan counts on.
-    """
     by_key = {b["key"]: b for b in businesses}
     buildings = {
         site_key(_address_of(b, strict=True)): b
@@ -15783,12 +11294,6 @@ def _staffing(
     table = load_buildings(save)
     caps = _door_caps(names)
 
-    # One week per person for the whole save, not one per site. A person
-    # assigned to a site appears in that site's pool alone, but a bench member
-    # is in every pool until somebody takes them, and a fresh state map per site
-    # would put the same employee on the same Monday morning at three shops at
-    # once. The sites are planned in their payload order so the bench goes to
-    # the same site on every run.
     state = world["state"]
     planned = sorted(
         (
@@ -15802,11 +11307,6 @@ def _staffing(
     )
 
     def failed(business, error):
-        # One odd site is one missing plan, not a blank board, and not a
-        # silent hole either: the row says the site could not be planned so
-        # the page can say so, and "error" says why (_plan_failed()). Nothing
-        # of it is committed, and it fails in the same place on every run, so
-        # the payload stays the same twice over.
         return {
             "key": business["key"],
             "name": business["name"],
@@ -15821,14 +11321,6 @@ def _staffing(
         if issues:
             mod_blocked.append(_mod_staffing_blocked(business, issues))
             continue
-        # A site is planned against its own copy of the week, and the copy is
-        # only written back once the whole row is built. _plan_site() places
-        # people well before it reads the current schedule or builds the lookup
-        # tables, so a site that falls over halfway through would otherwise
-        # leave phantom hours on people it never actually rosters -- and the
-        # next site would hire around staff who are, in fact, free. Only the
-        # people this site could roster are copied, which is a handful of small
-        # sets per site: this runs in Pyodide.
         scratch = {
             person["id"]: _copy_state(state[person["id"]])
             for person in _site_pool(people, business, bench)
@@ -15841,24 +11333,12 @@ def _staffing(
             continue
         sites.append((business, site))
         if _opens_first(site, business):
-            # The site is on its open-hours plan: its demand plan may draw on
-            # the bench but reserves nobody, so only its own people's weeks
-            # are written back.
             state.update({pid: entry for pid, entry in scratch.items() if people[pid]["addr"]})
             continue
         state.update(scratch)
-        # Whoever this site drew off the bench now works here, so they leave it.
         taken = {p["id"] for p in site["took"]}
         bench = [person for person in bench if person["id"] not in taken]
 
-    # The full-cover plans, against what the demand plans left on the bench.
-    # A bench member's week is shared across these plans the same way it is
-    # across the demand plans, and written back only once a site's row is built.
-    # The sites where the test is the live choice go first -- a shop with
-    # neither HOUR_WEEKS_THIN weeks on every weekday it opens nor complete data,
-    # or one already running the 24/7 test -- so a measured shop's full
-    # cover, which nobody is following, cannot take the unassigned staff a
-    # new shop's test needs. Site order within each.
     def live(entry):
         business, site = entry[1]
         if isinstance(site, str):
@@ -15876,7 +11356,7 @@ def _staffing(
     shared = {person["id"]: _copy_state(state[person["id"]]) for person in left}
     out = [None] * len(sites)
     for index, (business, site) in sorted(enumerate(sites), key=lambda e: (live(e), e[0])):
-        if isinstance(site, str):  # the demand plan failed: site is its error
+        if isinstance(site, str):
             out[index] = failed(business, site)
             continue
         mine = {p["id"] for p in site["took"]}
@@ -15885,22 +11365,10 @@ def _staffing(
         scratch = {pid: _copy_state(entry) for pid, entry in site["before"].items()
                    if pid not in free}
         scratch.update({pid: _copy_state(shared[pid]) for pid in free})
-        # The Staff page's plan for the shop, which never changes its opening
-        # (docs/dashboard-reference.md, "What's on the board"): the hours it
-        # opens now and never more, placed from the same starting week as the
-        # full-cover plan, as the other choice to it. See _open_need().
         opened_scratch = {pid: _copy_state(entry) for pid, entry in scratch.items()}
         grid = site["grid"]
         offered = any(s["skill"] for s in grid["stations"]) and any(grid["open"])
         try:
-            # Full cover keeps the people here on the hours they work now while
-            # it waits on a hire (docs/dashboard-reference.md, "The week the board
-            # would copy into BizMan") only where the shop is open around
-            # the clock already, so the week is the hours it runs: holding them
-            # in every shop's longest week cost the board most of a second
-            # placement of it (+84% extract on the largest save). Elsewhere the
-            # write's review says how many hours it leaves fewer people on than
-            # now until the hires come (gwFewerNow() in the board script).
             full = _place_week(
                 grid, _full_need(grid), ALL_DAY_OPEN, site["coverPosts"],
                 site["own"] + site_bench, people, business, site_bench, scratch,
@@ -15924,11 +11392,6 @@ def _staffing(
         except Exception as exc:
             out[index] = failed(business, _plan_failed(exc, f"the full cover of {business['key']}"))
             continue
-        # Only the plan the site is on by default reserves whom it draws off
-        # the bench, before the offices and factories are planned: the demand
-        # plan did above, or the open-hours plan here for a shop that opens on
-        # it (_opens_first()). Full cover, and whichever of the two the site
-        # is not on, may draw on the bench but hold nobody back from others.
         if opened is not None and _opens_first(site, business):
             drawn = {p["id"] for p in opened["took"]}
             for pid in drawn & free:
@@ -15958,42 +11421,17 @@ def _mod_staffing_blocked(business, issues):
 
 
 def _opens_first(site: dict, business: dict) -> bool:
-    """Whether a shop is on its open-hours plan by default, as the board picks it.
-
-    The board's spOpenFirst(): a shop whose demand data is not complete, or
-    one nobody works at yet, is on the open-hours plan; any other on its
-    demand plan, until the player picks the 24/7 test.
-    """
     grid = site["grid"]
     offered = any(s["skill"] for s in grid["stations"]) and any(grid["open"])
     return offered and (site["run"] < DEMAND_RUN_DAYS or not business.get("staff"))
 
 
 def _open_is_full(site: dict) -> bool:
-    """Whether a shop's open-hours plan is its full-cover plan, placed a second time.
-
-    A shop with complete data whose doors are already open every hour: its
-    open-hours need is full cover's (_open_need()), and the hours it is cut
-    against are 0 to 24 on every day either way. The one thing that tells the
-    two apart, the slots the doors are held in, only decides which gaps may be
-    bridged, and a need of every station every hour leaves no gap. The two
-    placements start from copies of one week with one pool, so the second is
-    the first again; _staffing() copies it (_copy_week()) instead. Only where
-    no role has a second station, though: full cover fills a role's stations
-    one after another (_station_layers()) and the open-hours plan hour by hour,
-    which is one order only while every layer is the first.
-    """
     return (site["run"] >= DEMAND_RUN_DAYS and _open_all_hours(site["grid"]["open"])
             and not any(_station_layers(site["grid"], site["coverPosts"]).values()))
 
 
 def _copy_week(week: dict) -> dict:
-    """A placement's result another plan carries as its own, with no row shared.
-
-    The rows are copied and the hire weeks pointed at the copies, because
-    _hire_fields() finds a hire's rows by identity; the headcount is copied
-    because the payload carries its entries as they are.
-    """
     shifts = [dict(shift) for shift in week["shifts"]]
     twin = {id(old): new for old, new in zip(week["shifts"], shifts)}
     return dict(
@@ -16009,29 +11447,12 @@ def _copy_week(week: dict) -> dict:
 
 
 def _open_need(site: dict) -> dict:
-    """The need of the Staff page's plan for a shop, which never opens it longer.
-
-    A shop with complete data (DEMAND_RUN_DAYS): every station of every role,
-    the hours it opens now; the page uses it where the player runs full cover.
-    A shop without: its demand curve, with every open hour nothing has read
-    (basis `none`) given every station of the role (_open_floor()), which the
-    page uses in place of the demand plan -- an open hour needs its stations
-    before anything is measured (docs/dashboard-reference.md, "What's on the
-    board"). Hours the shop is
-    shut are left out by the placer either way.
-    """
     if site["run"] >= DEMAND_RUN_DAYS:
         return _full_need(site["grid"])
     return _open_floor(site["need"], site["grid"])
 
 
 def _open_floor(need: dict, grid: dict) -> dict:
-    """A need curve with every open hour it reads nothing for (`none`) staffed in full.
-
-    The curve is keyed by role (_station_role()), not by skill: a hairdresser's
-    head wash is a role of its own under the Hair Stylist skill, and counting
-    stations by skill gave it none and its chairs the head washes' as well.
-    """
     stations = collections.Counter(_station_role(s) for s in grid["stations"])
     out = {}
     for skill, row in need.items():
@@ -16049,17 +11470,6 @@ def _open_floor(need: dict, grid: dict) -> dict:
 
 
 def _full_need(grid: dict) -> dict:
-    """The need curve of the full-cover plan: every station of every role, every hour.
-
-    A new shop has no measured hour, so its demand plan is cleaning and security
-    alone. The full-cover plan is the demand test that fixes that: every serving
-    station staffed every hour for the shop's first DEMAND_RUN_DAYS days (days
-    since it first opened, closed days included), so no hour's customers are
-    turned away by an empty register and the count that comes back is the
-    demand. It goes through the same placer as the demand plan with this curve
-    in place of _need_curve()'s, filled a station at a time (_station_layers()):
-    that and the curve are the whole difference between the two.
-    """
     out = {}
     for role in grid["roles"]:
         count = sum(1 for s in grid["stations"] if _station_role(s) == _role_key(role))
@@ -16070,26 +11480,14 @@ def _full_need(grid: dict) -> dict:
     return out
 
 
-# The opening hours the full-cover plan assumes: every weekday, 0 to 24. An hour
-# the shop is shut is an hour the demand test never measures, so opening every
-# day around the clock is the plan's first step, not an option beside it.
 ALL_DAY_OPEN = [[[0, 24]] for _ in range(7)]
 
 
 FACTORY_SKILL = "ba:skill_factoryworker"
-FACTORY_RUN_START = 6  # where a shorter run sits when nobody's demands decide it
+FACTORY_RUN_START = 6
 
 
 def _factory_run_start(hours: int, pool: list) -> int:
-    """Where a line's daily run of `hours` starts: around the workers' demands.
-
-    Every start from 0 to 24 - hours (a run never wraps past midnight) is cut
-    as the placer cuts it (_cut_run), and scored by how many of the pool could
-    take each piece without it touching one of their blackout windows. The
-    best score wins; a tie goes to the start closest to FACTORY_RUN_START, then
-    the earliest. A factory has no customer curve, so with nobody's demands
-    in play every run starts at 06:00.
-    """
     if hours >= 24:
         return 0
     best = None
@@ -16109,33 +11507,6 @@ def _factory_run_start(hours: int, pool: list) -> int:
 def _factory_staffing(save: Save, names, businesses: list, factories: dict, staff: list,
                       detail: bool = False, world: dict | None = None,
                       posts: dict | None = None) -> dict:
-    """Staffing for factory lines, once per sizing: {cap: [row], dem: [row]}.
-
-    The shop roster's placer (_place_week) over a synthetic grid: one role,
-    Factory Worker, one station per machine, open around the clock, with no
-    cleaning or security. Each line runs its needed hours a day (24 sized
-    24/7, `needHours.dem` sized for demand) as one run from
-    _factory_run_start(), cut into shifts of at most 12 hours. The pool is the
-    factory's own staff, then the unassigned factory workers the shops and
-    offices left on `world`'s bench (build_core()), whom either sizing's
-    week draws off it. `headcount.needed` is the week's
-    machine-hours; `wageDay` the mean day's wage of the factory's factory
-    workers; `delta` what hiring the plan's `hire` and letting its `spare` go
-    does to the headcount and the day's wage bill. A factory the placer falls
-    over on is one `failed` row, as a shop is in _staffing().
-
-    A line whose recipe the board cannot name (`unnamed`, a recipe set) is
-    rostered too, all 24 hours sized 24/7 and its hours now sized for demand
-    (24 where nobody is on it), since what it makes is unknown; the row counts
-    its machines in `unnamedMachines`. A machine with no recipe stays out.
-
-    The payload row is what the board reads: `lines`, `headcount`, `wageDay`,
-    `delta` (and `unnamedMachines`). `detail` keeps the placer's own tables
-    (`stations`, `people`, `shifts`, `placed`, `shortHours`) for the tests.
-
-    Each line's `_posts` (its machines' item ids) is `posts`, which the build
-    took off the payload already (_take_posts()), or is taken off it here.
-    """
     sites = factories.get("sites", [])
     posts_of = _take_posts(factories) if posts is None else posts
     world = world or _plan_world(save, staff)
@@ -16173,14 +11544,9 @@ def _factory_staffing(save: Save, names, businesses: list, factories: dict, staf
         rows = {}
         for mode in SIZING_MODES:
             if mode == "dem" and any(line.get("demandApproximate") for line in site["lines"]):
-                # Planning only the settled subset could dismiss workers or
-                # overwrite hours needed by the unsettled lines.
                 rows[mode] = {"key": business["key"], "s": site["s"], "name": business["name"],
                               "failed": True, "unavailable": "demandApproximate"}
                 continue
-            # Both sizings asking for the same hours of every line is one week
-            # placed twice over (a factory whose lines run all day either way):
-            # the second is a copy of the first, never the same row.
             twin = next((other for other in rows if _factory_hours(site, other)
                          == _factory_hours(site, mode)), None)
             try:
@@ -16197,52 +11563,25 @@ def _factory_staffing(save: Save, names, businesses: list, factories: dict, staf
         for mode in SIZING_MODES:
             row = rows[mode]
             if row is not None and not detail and not row.get("failed"):
-                # The week itself stays (stations, people, shifts), so the Staff
-                # page can write it; the placer's own tables go.
                 for field in ("placed", "shortHours"):
                     row.pop(field, None)
             if row is not None:
                 drawn.update(row.pop("_took", ()))
                 out[mode].append(row)
-        # Whom either sizing draws off the bench is this factory's either way,
-        # as a shop's two plans share theirs.
         world["bench"] = [p for p in world["bench"] if p["id"] not in drawn]
     return out
 
 
 def _factory_hours(site: dict, mode: str) -> list:
-    """The hours a day each line of a factory runs in one sizing, as _factory_site_plan() reads them."""
     return ([line["needHours"][mode] for line in site["lines"]]
             + [24 if mode == "cap" or not line.get("hoursNow") else line["hoursNow"]
                for line in site.get("unnamed", []) if line.get("rid") is not None])
 
 
-# How many counts in a row that leave a shift open end _fewest_covering()'s
-# walk down. Coverage is not monotonic in the count: a player's warehouse
-# (2 October 2026) covered its week with 55 and 56 workers, not with 57, and
-# again from 58 on.
 STEP_DOWN_MISSES = 3
 
 
 def _fewest_covering(place, low: int, high: int) -> dict:
-    """The week of the fewest workers that cover it, `place(count)` for low <= count <= high.
-
-    `place(count)` places the week on the first `count` of the ranked pool,
-    and a week covers when every shift has somebody on it. Trying every count
-    upward placed 164 weeks for one factory with a pool of 223 (a player's
-    save, 2 October 2026), which timed the browser out. So the count is found
-    in three steps: up from `low` in doubling strides until a week covers,
-    halving the gap between the last count that left a shift open and the
-    first that covered, then down one at a time until STEP_DOWN_MISSES counts
-    in a row leave a shift open, keeping the lowest that covered. The walk
-    down is what finds the fewest when the halving lands just above a count
-    that does not cover, and it starts below `high` when nothing short of it
-    covered on the way up. Counts below `high` never hire; with none of them
-    found covering, the week is `high`'s, the one count that may. Where
-    coverage rises with the count this is the fewest, as trying every count
-    was; a covering count below STEP_DOWN_MISSES failing ones in a row is
-    not found, and the answer is the count above them.
-    """
     weeks = {}
 
     def covers(count):
@@ -16256,8 +11595,6 @@ def _fewest_covering(place, low: int, high: int) -> dict:
             best = count
             break
         missed, count, stride = count, min(high, count + stride), stride * 2
-    # Neither the halving nor the walk down asks `high`: it is the hiring
-    # count, not one more of the pool.
     top = high if best is None else best
     while top - missed > 1:
         middle = (missed + top) // 2
@@ -16280,13 +11617,6 @@ def _fewest_covering(place, low: int, high: int) -> dict:
 
 def _factory_site_plan(save, building, site, business, posts_of, pool, people, mode, label,
                        names, wage_day, state=None):
-    """One factory's row of _factory_staffing() in one sizing, or None with no line.
-
-    `current` is the factory's schedule as it stands (_current_roster()), so the
-    Staff page can keep the shifts on stations the plan does not own -- the
-    delivery drivers' -- when it replaces the week, and can tell a move source
-    whose people hold hours there.
-    """
     stations, runs, lines, idle = [], {}, [], []
     unnamed_machines = 0
     todo = [(line, posts_of.get(("line", site["s"], i)) or [], line["needHours"][mode], line["item"], False)
@@ -16301,9 +11631,6 @@ def _factory_site_plan(save, building, site, business, posts_of, pool, people, m
                          workstation=tok(line.get("workstationKey"), line["workstation"])), True))
     for line, posts, hours, item, unnamed in todo:
         if posts and not hours:
-            # A line this sizing leaves idle: its machines are still machines,
-            # listed with the factory worker's skill so the Staff page never
-            # keeps a live shift on one as it keeps a driver's.
             idle.extend({"id": post, "skill": FACTORY_SKILL, "rate": 1,
                          "name": f"{item}, position {position}"}
                         for position, post in zip(line["slots"], posts))
@@ -16311,9 +11638,6 @@ def _factory_site_plan(save, building, site, business, posts_of, pool, people, m
             continue
         if unnamed:
             unnamed_machines += len(posts)
-        # Around the factory's own staff's demands: the bench is only who
-        # might be drawn, and an unassigned worker nobody uses must not move
-        # the line. The bench alone decides where the factory has nobody.
         start = _factory_run_start(hours, [p for p in pool if p["addr"]] or pool)
         for position, post in zip(line["slots"], posts):
             runs[len(stations)] = [set(range(start, start + hours)) for _ in range(7)]
@@ -16326,8 +11650,6 @@ def _factory_site_plan(save, building, site, business, posts_of, pool, people, m
             "cuts": [list(cut) for cut in _cut_run(start, start + hours)],
             **({"unnamed": True} if unnamed else {}),
         })
-    # A switched-off machine is idle in every sizing (#500). A factory with
-    # every machine switched off has no line to place a week on, so no row.
     idle.extend({"id": m["id"], "skill": FACTORY_SKILL, "rate": 1,
                  "name": msg("sp.py.factory.station", "{item}, position {slot}",
                              item=plain(m["item"]), slot=m["slot"], item_name=m["item"])}
@@ -16340,12 +11662,6 @@ def _factory_site_plan(save, building, site, business, posts_of, pool, people, m
                  for wd in range(7)],
         "stations": runs,
     }}
-    # The fewest of the factory's own workers that cover the week. The placer
-    # spreads a week over everybody it is given, so it is given a count of
-    # the ranked pool and whoever it is not given is spare: see
-    # _fewest_covering() for how the count is found. The factory's own staff
-    # before anybody off the bench, then those whose blackout windows touch
-    # the fewest shifts, then the pool's order.
     pieces = [cut for line in lines for cut in line["cuts"]]
     current = (
         _current_roster(save, building, {s["id"]: dict(s, slug=None) for s in stations + idle})
@@ -16371,9 +11687,6 @@ def _factory_site_plan(save, building, site, business, posts_of, pool, people, m
             person["id"]: _copy_state(state[person["id"]]) if state else _fresh_state()
             for person in trial
         }
-        # Hires only in the whole pool's trial: an earlier one that leaves a
-        # line open is only the answer "more of the pool", and the count
-        # search goes on to ask it.
         return _place_week(grid, need, ALL_DAY_OPEN, [], trial, people, business,
                            [p for p in trial if not p["addr"]], trial_state,
                            current=current["list"], hires=count == len(ranked))
@@ -16389,10 +11702,6 @@ def _factory_site_plan(save, building, site, business, posts_of, pool, people, m
     headcount = {"needed": count["needed"], "min": count["min"], "have": len(own) + len(took),
                  "spare": len(own - worked), "hire": count["hire"]}
     workers = headcount["hire"] - headcount["spare"]
-    # The whole pool's spare, not only the trial's: everybody here the week
-    # gives no hours. The week was placed on its own trial, so its own ids
-    # are overwritten. Only the factory's own: a bench member the week does
-    # not use was never this factory's.
     week["spareIds"] = _in_order(own - worked)
     week["spareSkills"] = {pid: [FACTORY_SKILL] for pid in week["spareIds"]}
     return {
@@ -16424,35 +11733,15 @@ def _factory_site_plan(save, building, site, business, posts_of, pool, people, m
             for r in week["shortHours"]
         ],
         "addPeople": _add_people(week, people, names),
-        # The Staff page's part, taken off by _hiring(). See _hire_fields().
         "_hire": _hire_fields(week),
-        # Whom this week draws off the bench, taken off by _factory_staffing().
         "_took": [p["id"] for p in took],
     }
 
 
-# How many finished days since the shop first opened make the demand data good
-# enough for the demand plan (docs/dashboard-reference.md, "The week the board
-# would copy into BizMan"): nine covers every
-# weekday once and two of them twice, a week and a bit of game time rather than
-# the fortnight HOUR_WEEKS_THIN would take. Not nine in a row: a nightclub shut
-# every Monday still completes on its ninth day, and its Mondays are no demand.
 DEMAND_RUN_DAYS = 9
 
 
 def _days_open(save: Save, building: dict) -> int:
-    """Finished days since the shop first opened, today's unfinished day left out.
-
-    The first open day is the earliest day on file with at least one hour
-    report: the game files a report for an hour the shop was open and served
-    somebody, and none for an hour it was shut or empty. The order history
-    keeps about sixteen days, so a shop older than that counts from the
-    earliest day it still holds, which is past DEMAND_RUN_DAYS already. A
-    window with no report at all is not complete, whatever the shop's age: a
-    shop fitted out and left shut, or one nobody visits, has measured nothing,
-    and a demand plan of no customers anywhere would be a guess, not data. A
-    save without a day counts to the last day on file.
-    """
     today = save.root.get("Day")
     served, held = [], []
     for entry in save.items(building.get("orderHistory")):
@@ -16469,22 +11758,6 @@ def _days_open(save: Save, building: dict) -> int:
 
 
 def _open_day_average(save: Save, building: dict, slots: list) -> list:
-    """Customers per weekday and hour, averaged over the days the shop was open.
-
-    The board's customer grid averages an hour over the reports filed for it,
-    and the game files none for an hour nobody came, so a quiet hour drops out
-    and the average is the busy days' alone: 3 one Tuesday at 03:00 and nobody
-    the next reads 3. Here an hour is averaged over every open day on that
-    weekday, a missing hour counting as none: that Tuesday reads 1.5.
-
-    An open day is a finished day in `orderHistory` -- the game keeps an entry
-    for every day, reports or not -- on a weekday the shop's current schedule
-    (`slots`) opens, from the first day the shop served anybody: the days
-    before it were the fit-out, not trade. A day nobody came all day files an
-    entry with no report and counts as a day of none. Today, unfinished, is
-    left out. A weekday with no open day yet, or one the schedule keeps shut,
-    is none throughout.
-    """
     today = save.root.get("Day")
     entries = []
     for entry in save.items(building.get("orderHistory")):
@@ -16511,24 +11784,6 @@ def _open_day_average(save: Save, building: dict, slots: list) -> list:
 
 
 def _run_measured(grid: dict, run: int, daily: list | None = None) -> dict:
-    """The hour grid the demand plan reads, for a shop with complete data.
-
-    The demand plan calls a weekday thin below HOUR_WEEKS_THIN weeks and reads
-    a thin weekday off another through the game's day curve, or not at all; an
-    hour with no report it reads off another weekday the same way. Nine days
-    since the shop first opened are enough (DEMAND_RUN_DAYS, docs/dashboard-reference.md,
-    "The week the board would copy into BizMan"). So for such a shop no weekday
-    is thin, and every hour with no report
-    on file counts as no customers: the shop was shut then, or empty, and
-    either way nobody is staffed for it. A weekday it never opened is no demand
-    all day. `daily`, from _open_day_average(), replaces each hour's average
-    over its reports with the average over the days the shop was open, so a
-    day nobody came at that hour counts as none rather than dropping out, and
-    a weekday with no finished open day is none rather than whatever today's
-    unfinished day has filed so far; this copy only, the board's own customer
-    grid is left as it is. A shop without
-    the nine days keeps the grid, and the gate, as it is.
-    """
     if run < DEMAND_RUN_DAYS:
         return grid
     customers = [
@@ -16541,13 +11796,6 @@ def _run_measured(grid: dict, run: int, daily: list | None = None) -> dict:
 
 
 def _unmeasured(grid: dict, run: int) -> list:
-    """Hours the current schedule opens that no report has measured, per weekday.
-
-    Only for a shop with complete data, where such an hour counts as no
-    customers: it is the missing data the page points at, so a player who
-    measured 8 to 22 and now opens around the clock knows the night is a guess
-    of nobody until the reports arrive.
-    """
     if run < DEMAND_RUN_DAYS:
         return [[] for _ in range(7)]
     return [
@@ -16562,35 +11810,12 @@ def _unmeasured(grid: dict, run: int) -> list:
 
 
 def _demand_data_complete(run, week, grid, in_game) -> bool:
-    """Whether to tell the player to switch from full cover to the demand plan.
-
-    All of it, straight from the save:
-
-    - the demand data is complete: at least DEMAND_RUN_DAYS finished days since
-      the shop first opened (_days_open()), read from the days as they were
-      staffed, whoever was on;
-    - the game staffs every serving station every hour the shop is open now
-      (`in_game`, see _full_cover_in_game()), so this is advice to a shop on
-      the test, not to one already on a demand plan;
-    - and the demand plan asks for fewer serving hours than full cover of the
-      shop's own open hours now (_own_full_hours()): a shop busy every open
-      hour is already on its demand plan, and switching changes nothing. The
-      full-cover plan's 24/7 is not the measure, or every shop shut some hour
-      would seem to save the hours it is shut.
-
-    No age and no clock: an older shop run at full cover with complete data
-    gets the same advice, and it is right for it too.
-    """
     if not in_game or run < DEMAND_RUN_DAYS:
         return False
     return _serving_hours(week["shifts"]) < _own_full_hours(grid)
 
 
 def _own_full_hours(grid: dict) -> int:
-    """Serving station-hours of full cover of the shop's current open hours.
-
-    Every serving station of every role, every hour the schedule opens now.
-    """
     opened = sum(
         len({hour for start, end in grid["open"][wd] for hour in range(max(0, start), min(24, end))})
         for wd in range(7)
@@ -16599,7 +11824,6 @@ def _own_full_hours(grid: dict) -> int:
 
 
 def _open_all_hours(slots: list) -> bool:
-    """Whether the doors are open every hour of every weekday."""
     return all(
         {hour for start, end in slots[wd] for hour in range(max(0, start), min(24, end))}
         == set(range(24))
@@ -16608,16 +11832,6 @@ def _open_all_hours(slots: list) -> bool:
 
 
 def _full_cover_in_game(current: list, stations: list, slots: list) -> bool:
-    """Whether the schedule in the game is full cover of the shop's own hours.
-
-    Every serving station staffed every hour the shop is open, whatever those
-    hours are: the player may keep a shorter day, and the plan counts its shut
-    hours as no demand (docs/dashboard-reference.md, "The week the board would
-    copy into BizMan"). Nothing less inside them: an
-    hour a register stands empty is an hour whose customers were turned away by
-    the schedule rather than by demand. A site with no serving station, or one
-    open no hour at all, has no demand to test, so it never is one.
-    """
     opened = {
         (wd, hour)
         for wd in range(7)
@@ -16636,30 +11850,12 @@ def _full_cover_in_game(current: list, stations: list, slots: list) -> bool:
 
 
 def _serving_hours(shifts: list) -> int:
-    """The station-hours a plan puts on the serving stations, staffed or not."""
     return sum(s["to"] - s["from"] for s in shifts if s["kind"] == "serve")
 
 
 def _place_week(grid, need, slots_open, cover_posts, pool, people, business, bench, state,
                 groups=None, current=None, hires=True, fixed=None, keep=False,
                 layered=False) -> dict:
-    """One week of shifts for one site: _place_cut_week(), cut again where that helps.
-
-    The plain cut (_cut_run()) halves a 24-hour day into 0-12 and 12-24, and both
-    halves touch the night. Someone whose contract says no nights can take
-    neither, so a salon open around the clock left eleven such hair stylists on
-    no hours and hired thirteen more for the hours they could have worked
-    (issue #409). Where the plain week leaves an entry open in a role whose
-    idle people are kept off it by a blackout window, the week is placed once
-    more with that role's runs also cut at those windows' edges
-    (_cut_at(), once with edges near a run's end moved and once with them
-    dropped), and the best re-cut week is kept only when it hires fewer people,
-    then leaves fewer hours open, then breaks fewer demands, then has fewer
-    lines. Everywhere else the week is the plain one, line for line.
-
-    `layered` is the full-cover plan's: each role's stations are filled one
-    after another (_station_layers()), not hour by hour across all of them.
-    """
     args = (grid, need, slots_open, cover_posts, pool, people, business, bench)
     kwargs = {"groups": groups, "current": current, "hires": hires, "fixed": fixed,
               "keep": keep, "layered": layered}
@@ -16672,16 +11868,12 @@ def _place_week(grid, need, slots_open, cover_posts, pool, people, business, ben
     best = None
     for snap in (True, False):
         trial = {pid: _copy_state(entry) for pid, entry in kept.items()}
-        # With `keep`, each re-cut week is held against its own re-cut plain
-        # week, the hold of docs/dashboard-reference.md, "The week the board would
-        # copy into BizMan", not against the plain cut above; the rank then
-        # picks among weeks that each passed that guard.
         other = _place_cut_week(*args, trial, cuts=cuts, snap=snap, **kwargs)
         moved = other.pop("snapMoved")
         if _week_rank(other) < _week_rank(best[0] if best else week):
             best = (other, trial)
         if not moved:
-            break  # no edge moved: dropping them cuts the very same lines
+            break
     if best is None:
         return week
     state.clear()
@@ -16690,30 +11882,16 @@ def _place_week(grid, need, slots_open, cover_posts, pool, people, business, ben
 
 
 def _blackout_cuts(week: dict, pool: list) -> dict:
-    """The extra cut points per skill that might let more of a week's people work.
-
-    For each skill with an entry nobody holds: the edges of the blackout
-    windows of the people here who hold that skill, worked or idle, kept
-    where they fall inside one of that skill's lines. Empty when nobody of
-    a skill with an open line has a blackout, which most sites are.
-    """
     open_roles = {(s["skill"], s["kind"]) for s in week["shifts"] if s["employee"] is None}
     if not open_roles:
         return {}
     cuts, useful = collections.defaultdict(set), {}
     for person in pool:
-        # Idle or not: a part-timer on three 9-hour days is kept off a
-        # fourth by the same window, where four 7-hour days would fit.
         if not person["blackouts"]:
             continue
-        # Only a role the plan would ever give them (_usable()): a cashier who
-        # also holds Cleaning is never put on a cleaning station.
         for skill in {skill for skill, kind in open_roles if _usable(person, skill, kind)}:
             for low, high in person["blackouts"]:
                 cuts[skill].update((low, high))
-    # Only an edge inside one of the role's lines cuts anything: a window that
-    # starts or ends where the lines already do would place the week twice
-    # for the same answer.
     for shift in week["shifts"]:
         points = cuts.get(shift["skill"])
         if points:
@@ -16726,11 +11904,6 @@ def _blackout_cuts(week: dict, pool: list) -> dict:
 
 
 def _week_rank(week: dict) -> tuple:
-    """How a week compares with another of the same site: lower is better.
-
-    Peter's order: fewest people hired, then fewest hours left open, then fewest
-    broken demands, then fewest lines to type.
-    """
     return (
         sum(entry["hire"] for entry in week["headcount"].values()),
         sum(s["to"] - s["from"] for s in week["shifts"] if s["employee"] is None),
@@ -16742,32 +11915,6 @@ def _week_rank(week: dict) -> tuple:
 def _place_cut_week(grid, need, slots_open, cover_posts, pool, people, business, bench, state,
                     groups=None, current=None, hires=True, fixed=None, cuts=None,
                     snap=True, keep=False, layered=False) -> dict:
-    """One week of shifts for one site, from one need curve: the placer itself.
-
-    Everything after the need curve, in the scope's order: a. per-station cover
-    and b. the cut with the troughs bridged in between, c. the headcount, d. the
-    placement, e. the residue, f. cleaning and security. `slots_open` is the
-    opening hours the week is cut against -- the shop's own for the demand plan,
-    0 to 24 every day for the full-cover plan -- and `state` is the copy of
-    everybody's week this plan writes into.
-
-    `current` is the site's week as it stands (_current_roster()'s rows): a
-    person already working here whom the plan would leave worse off keeps it
-    (_worse_off(), _pin_weeks()). `hires` false leaves the lines nobody here
-    may work open with no hire weeks, for a caller that only asks whether a
-    pool covers the week. `cuts` is extra cut points per skill
-    (_blackout_cuts()), and `snap` how _cut_at() treats an edge near a run's
-    end; only _place_week() passes them. `keep` is for a caller whose write
-    replaces the week with the plan's entries for the people already here:
-    while the plan waits on a hire or a bench member, nobody is moved off an
-    hour they work now if that leaves the hour fewer people than it has
-    (_waiting_drops(), _hold_rows()). `layered`: see _place_week().
-
-    Each step is a _week_<letter>_*() function over one `ctx` dict: the
-    arguments, and what each step adds for the ones after it. f.'s slots are
-    cut before c. counts them, so the steps run a, b, f, c, d, e.
-    """
-    # The one step every plan repeats: a long build says it is alive from here.
     _progress()
     ctx = {
         "grid": grid, "need": need, "slots_open": slots_open, "cover_posts": cover_posts,
@@ -16775,8 +11922,6 @@ def _place_cut_week(grid, need, slots_open, cover_posts, pool, people, business,
         "state": state, "groups": groups, "current": current, "hires": hires,
         "fixed": fixed or [], "cuts": cuts, "snap": snap, "keep": keep,
         "layers": _station_layers(grid, cover_posts) if layered else None,
-        # Whether `snap` moved an edge anywhere, so _place_week() knows if the
-        # trial with edges dropped would cut any different lines.
         "snap_moved": False,
     }
     _week_a_cover(ctx)
@@ -16788,15 +11933,6 @@ def _place_cut_week(grid, need, slots_open, cover_posts, pool, people, business,
 
 
 def _station_layers(grid: dict, cover_posts: list) -> dict:
-    """Each station's place among the stations of its role, by station id: 0, 1, ...
-
-    The full-cover plan's fill order (issue #564). Filled hour by hour, a shop
-    short of people came out with its night and evening on every register
-    and nobody on any of them at midday; filled one station after another,
-    the people on hand keep one register open around the clock, and the
-    next hires add the second. Cleaning and security stations are layered
-    the same way among those of their own kind.
-    """
     layers, seen = {}, collections.Counter()
     for post in grid["stations"]:
         role = _station_role(post)
@@ -16810,12 +11946,6 @@ def _station_layers(grid: dict, cover_posts: list) -> dict:
 
 
 def _layer_gaps(shifts: list) -> dict:
-    """Each role's hours short of each layer: {role: (hours short of 1, of 2, ...)}.
-
-    An hour of a role with n lines (staffed or open) is short of layer k <= n
-    when fewer than k people work it. Read earliest layer first, the tuples
-    compare the way full cover fills (_station_layers()).
-    """
     lines = collections.defaultdict(collections.Counter)
     worked = collections.defaultdict(collections.Counter)
     for s in shifts:
@@ -16835,12 +11965,6 @@ def _layer_gaps(shifts: list) -> dict:
 
 
 def _no_layer_lost(week: dict, plain: dict) -> bool:
-    """Whether `week` (_layer_gaps()) is short of no role's layers more than `plain`.
-
-    Role by role, so a cleaning hour gained never pays for a register hour
-    lost, and earliest layer first, so a second register held never pays for
-    an hour with no register at all.
-    """
     for role in set(week) | set(plain):
         mine, theirs = week.get(role, ()), plain.get(role, ())
         width = max(len(mine), len(theirs))
@@ -16850,21 +11974,6 @@ def _no_layer_lost(week: dict, plain: dict) -> bool:
 
 
 def _lift_layers(shifts: list, pool: list, state: dict, layers: dict) -> int:
-    """Move hours down the layers onto the open lines of the stations before them.
-
-    The full-cover fill (_station_layers()) only offers a role's first station
-    first: the third register can be staffed on Monday morning while the
-    second stands empty on Saturday afternoon, because whoever was free on
-    Saturday had used their week up by the time it came round. So each open
-    line, the earliest layer first, is offered to anybody working a line of
-    the same role, day and hours as one on a later layer than the open line,
-    in exchange for theirs: the same `_may_take()` and `_has_room()` against
-    their week without it, and `_keeps_floors()`, so no rule bends and no met
-    demand breaks. Whoever held the latest of those lines then takes the
-    station the mover left, the same hours, so it is the latest that opens.
-
-    Returns how many lines it moved.
-    """
     by_id = {person["id"]: person for person in pool}
     layer = lambda s: layers.get(s["station"], 0)  # noqa: E731
     clock = lambda s: (s["wd"], s["from"], s["to"], str(s["station"]))  # noqa: E731
@@ -16878,8 +11987,6 @@ def _lift_layers(shifts: list, pool: list, state: dict, layers: dict) -> int:
         for s in shifts:
             if s["employee"] in by_id and s["skill"] == hole["skill"] and s["kind"] == hole["kind"]:
                 shapes[_slot_shape(s)].append(s)
-        # The shapes with a line on a later layer than the hole's, the
-        # latest first: their hours have more people on them than the hole's.
         tops = sorted(
             (max(rows, key=lambda s: (layer(s), clock(s))) for rows in shapes.values()),
             key=lambda s: (-layer(s), clock(s)),
@@ -16910,26 +12017,17 @@ def _lift_layers(shifts: list, pool: list, state: dict, layers: dict) -> int:
 
 
 def _week_a_cover(ctx: dict) -> None:
-    """a. Per-station cover, with the troughs bridged before b. cuts it.
-
-    Adds `open_hours` (each weekday's open hours, sorted), `wanted` (each
-    role's stations' hours per weekday) and `slack` (the bridged hours, their
-    cost and the budget they came out of).
-    """
     grid, need, slots_open = ctx["grid"], ctx["need"], ctx["slots_open"]
     open_hours = [
         sorted({hour for start, end in slots_open[wd] for hour in range(start, end)})
         for wd in range(7)
     ]
     wanted, role_wages = {}, {}
-    site_pool = _site_pool(ctx["people"], ctx["business"], ctx["bench"])  # one list for every role's wage
+    site_pool = _site_pool(ctx["people"], ctx["business"], ctx["bench"])
     for role in grid["roles"]:
         skill, role_key = role["skill"], _role_key(role)
         posts = [s for s in grid["stations"] if _station_role(s) == role_key]
         role_wages[role_key] = _role_wage(site_pool, skill)
-        # A factory hands each machine's hours over itself (`stations`, see
-        # _factory_staffing()); a shop's come from its need curve. Copied,
-        # because the bridging below writes into them.
         stations = need[role_key].get("stations")
         wanted[role_key] = {
             index: [set(hours) for hours in days] for index, days in stations.items()
@@ -16952,8 +12050,6 @@ def _week_a_cover(ctx: dict) -> None:
 
 
 def _week_cut_piece(ctx: dict, start: int, end: int, skill) -> list:
-    """One run cut into shifts (_cut_at()), at the extra points `ctx` has for
-    `skill`; notes in `snap_moved` whether `snap` changed the cut."""
     points = (ctx["cuts"] or {}).get(skill)
     pieces = _cut_at(start, end, points, ctx["snap"])
     if points and ctx["snap"] and not ctx["snap_moved"]:
@@ -16962,7 +12058,6 @@ def _week_cut_piece(ctx: dict, start: int, end: int, skill) -> list:
 
 
 def _week_b_cut(ctx: dict) -> None:
-    """b. The cut: each serving station's bridged runs as `slots`."""
     grid = ctx["grid"]
     slots = []
     for role in grid["roles"]:
@@ -16987,9 +12082,6 @@ def _week_b_cut(ctx: dict) -> None:
 
 
 def _week_f_cover_slots(ctx: dict) -> None:
-    """f. Cleaning and security: one person per station for every open hour, cut
-    the same way and placed after the serving stations, so neither ever steals
-    a person from a queue. Adds `cover_slots`."""
     cover_slots = []
     for post in ctx["cover_posts"]:
         kind, skill = COVER_STATIONS[post["slug"]]
@@ -17010,7 +12102,6 @@ def _week_f_cover_slots(ctx: dict) -> None:
 
 
 def _week_c_headcount(ctx: dict) -> None:
-    """c. Headcount, before anybody is placed: the number the player most wants."""
     headcount = {}
     for group in (ctx["slots"], ctx["cover_slots"]):
         for slot in group:
@@ -17027,12 +12118,6 @@ def _week_c_headcount(ctx: dict) -> None:
 
 
 def _week_d_place(ctx: dict) -> None:
-    """d. Place, most-constrained-first, serving stations before cover.
-
-    Adds `shifts` and `hire_weeks` (_week_d_fill()), `before` and
-    `roles_here` for e., and the placement's working set: `flex`, `now`,
-    `protected`, `fixed_people`, `role_keys`, `by_id`, `start` and `keys`.
-    """
     grid, cover_posts, pool, state = ctx["grid"], ctx["cover_posts"], ctx["pool"], ctx["state"]
     current, fixed, slots, cover_slots = ctx["current"], ctx["fixed"], ctx["slots"], ctx["cover_slots"]
     before = {
@@ -17042,8 +12127,6 @@ def _week_d_place(ctx: dict) -> None:
         )
         for person in pool
     }
-    # Fixed duties belong to this site's complete week, but are never replaced
-    # by the planner. Capture the outside-site baseline before reserving them.
     for row in fixed:
         entry = state.get(row["employee"])
         if entry is not None:
@@ -17051,17 +12134,6 @@ def _week_d_place(ctx: dict) -> None:
             entry["busy"][row["wd"]].update(range(row["from"], row["to"]))
             entry["days"].add(row["wd"])
             entry["stations"].add((row["station"], row["wd"]))
-    # What the rank knows about this site. `rostered` is who it has put on a
-    # shift, carried across both passes so the cleaning and security cover goes
-    # to people already serving the queue here rather than to two more names.
-    # `flex` is how many of this site's roles each person could work, so the one
-    # who holds a role nobody else does is kept for it.
-    # Every role this site has, as the pair `_usable()` reads: the serving ones
-    # and then its cleaning and security cover. Counted through that predicate
-    # rather than by skills held, or somebody who holds Cleaning and Customer
-    # Service scores two roles the plan will only ever use them for one of.
-    # Two roles of one skill -- a hairdresser's chairs and head wash -- are one
-    # role to the person holding it, so the pairs are counted once each.
     roles_here = list(dict.fromkeys((role["skill"], "serve") for role in grid["roles"]))
     roles_here += [
         (COVER_STATIONS[post["slug"]][1], COVER_STATIONS[post["slug"]][0])
@@ -17071,11 +12143,6 @@ def _week_d_place(ctx: dict) -> None:
         person["id"]: sum(1 for skill, kind in roles_here if _usable(person, skill, kind))
         for person in pool
     }
-    # The people already working here whom a plan could cut short of the week
-    # they have (_worse_off()): those holding an hours band or a day count,
-    # with a week here now, in a role this plan staffs.
-    # Only the hours on stations this plan owns: a factory's delivery driver
-    # entries, say, are no part of the week it plans or writes.
     owned = {s["id"] for s in grid["stations"]} | {post["id"] for post in cover_posts}
     now = _weeks_now([row for row in current or () if row["station"] in owned] + fixed, pool)
     planned_roles = {(slot["skill"], slot["kind"]) for slot in slots + cover_slots}
@@ -17085,10 +12152,6 @@ def _week_d_place(ctx: dict) -> None:
         if person["id"] in now and (person["band"] or person["days"] is not None)
         and (person["id"] in fixed_people or any(_usable(person, skill, kind) for skill, kind in planned_roles))
     ]
-    # The entries of the week as it stands that a write must not take off
-    # anybody before the people the plan waits on are here (_waiting_drops()):
-    # only where the caller's write replaces the week (`keep`) and the plan
-    # may hire. Empty everywhere else, and then this is the plain placement.
     standing = [
         row for row in current or ()
         if row["station"] in owned and row.get("employee") in now
@@ -17104,22 +12167,6 @@ def _week_d_place(ctx: dict) -> None:
     )
 
     shifts, hire_weeks, here = _week_d_fill(ctx, [])
-    # A write leaves out every entry that waits on somebody not
-    # here yet, so a plan that moved a person off an hour they work now and
-    # gave the hour to a hire is a week with fewer people in that hour until
-    # the hire comes. Where the plain week does that, it is placed again with
-    # the entries as they stand held where the plan still wants those hours
-    # (_hold_rows()) and the rest placed round them: first every entry, in a
-    # role with such an hour, of somebody the plain week gives hours, then
-    # only the entries on those hours. The fewest people come first, so a held
-    # week is kept only if it puts nobody to work the plain week leaves at
-    # 0 h, draws the same bench members, hires no more people, and leaves
-    # fewer hours short; the first that does is kept. Otherwise the plain
-    # week stands (docs/dashboard-reference.md, "The week the board would copy into BizMan").
-    # Full cover's held week is also short of no role's layers more than the
-    # plain week (_no_layer_lost()): holding a week stacked on the nights and
-    # evenings would undo the station-by-station fill (_station_layers()) on
-    # the very shops that followed the old plan.
     dropped, missing = _waiting_drops(shifts, standing, role_keys) if standing else ([], 0)
     if dropped:
         start, keys = ctx["start"], ctx["keys"]
@@ -17134,8 +12181,6 @@ def _week_d_place(ctx: dict) -> None:
         kept = None
         gaps = _layer_gaps(shifts) if ctx["layers"] else None
         for index, held in enumerate(tries):
-            # The second try is the first again where every entry of a short
-            # role is on a short hour: asked once.
             if not held or (index and held == tries[0]):
                 continue
             for pid, entry in start.items():
@@ -17159,8 +12204,6 @@ def _week_d_place(ctx: dict) -> None:
 
 
 def _week_d_fill(ctx: dict, held: list) -> tuple:
-    """d. and e. from `ctx["start"]`, with the entries in `held` kept where they
-    stand: (shifts, hire weeks, the rank's `here`)."""
     grid, pool, state, before = ctx["grid"], ctx["pool"], ctx["state"], ctx["before"]
     slots, cover_slots, start = ctx["slots"], ctx["cover_slots"], ctx["start"]
     role_keys, by_id, now = ctx["role_keys"], ctx["by_id"], ctx["now"]
@@ -17168,8 +12211,6 @@ def _week_d_fill(ctx: dict, held: list) -> tuple:
     if held:
         pins = _hold_rows(held, slots + cover_slots, role_keys, by_id, start)
     while True:
-        # Each station's furniture group (_station_groups()), where the caller
-        # has the building: a desk demand is met at a station, not a site.
         here = {"groups": ctx["groups"] or {}, "rostered": set(), "flex": ctx["flex"]}
         shifts = _fill_week(slots, cover_slots, pool, state, here, pins, allowed, ctx["layers"])
         _repair_week(shifts, pool, state, here["rostered"], before)
@@ -17182,17 +12223,11 @@ def _week_d_fill(ctx: dict, held: list) -> tuple:
         ]
         if not worse:
             break
-        # Keep their week as it stands and plan everybody else round it, from
-        # the start. Whose week is kept changes what the rest are given, so the
-        # test is asked again until nobody new is cut short.
         for pid, entry in start.items():
             state[pid] = _copy_state(entry)
         kept += worse
         role_of = {s["id"]: _station_role(s) for s in grid["stations"]}
         staffed_roles = {role_of.get(slot["station"]) for slot in slots}
-        # Zero professional demand is not a spare person when fixed duties
-        # remain. Their existing professional week may still be needed to keep
-        # a minimum-hours/day demand that the combined current week meets.
         staffed_roles.update(role_of[row["station"]] for pid in kept if pid in ctx["fixed_people"]
                              for row in now[pid]["rows"] if row["station"] in role_of)
         stations_ok = {s["id"]: (s["skill"], "serve") for s in grid["stations"]
@@ -17204,9 +12239,6 @@ def _week_d_fill(ctx: dict, held: list) -> tuple:
             pins += _hold_rows([row for row in held if row["employee"] not in kept],
                                slots + cover_slots, role_keys, by_id, start, taken=pins)
 
-    # e. The lines nobody here may work: offered again with hires in the pool
-    # and the week settled for them, only where there are such lines, so a
-    # week that needs nobody new is exactly the week above (_place_hires()).
     hire_weeks = {}
     if ctx["hires"] and any(shift["employee"] is None for shift in shifts):
         shifts, hire_weeks = _place_hires(shifts, pool, state, here, before)
@@ -17215,7 +12247,6 @@ def _week_d_fill(ctx: dict, held: list) -> tuple:
 
 
 def _week_d_who(ctx: dict, shifts: list, hire_weeks: dict) -> tuple:
-    """Who a week puts to work: (people here, bench members, hires)."""
     here_ids = {s["employee"] for s in shifts + ctx["fixed"]
                 if s["employee"] is not None and not s.get("fromBench")}
     bench_ids = {s["employee"] for s in shifts if s.get("fromBench")}
@@ -17223,15 +12254,12 @@ def _week_d_who(ctx: dict, shifts: list, hire_weeks: dict) -> tuple:
 
 
 def _week_d_snapshot(ctx: dict, shifts: list, hire_weeks: dict, here: dict) -> tuple:
-    """A placement to come back to (_week_d_restore())."""
-    # Only the pool's weeks and the hires' change in a placement.
     start, keys = ctx["start"], ctx["keys"]
     return (shifts, hire_weeks, here, {pid: _copy_state(entry) for pid, entry in ctx["state"].items()
                                        if pid in start or pid not in keys})
 
 
 def _week_d_restore(ctx: dict, saved: tuple) -> tuple:
-    """Put back a _week_d_snapshot(): (shifts, hire weeks, here)."""
     state = ctx["state"]
     for pid in set(state) - ctx["keys"]:
         del state[pid]
@@ -17240,15 +12268,9 @@ def _week_d_restore(ctx: dict, saved: tuple) -> tuple:
 
 
 def _week_e_residue(ctx: dict) -> dict:
-    """e. The residue: who the site has against the headcount, the hires'
-    weeks, the spare people and the demands left short; the placer's result."""
     pool, bench, state, fixed = ctx["pool"], ctx["bench"], ctx["state"], ctx["fixed"]
     shifts, hire_weeks, headcount = ctx["shifts"], ctx["hire_weeks"], ctx["headcount"]
     before, by_id = ctx["before"], ctx["by_id"]
-    # Who the site has is settled now rather than before placement: a bench
-    # member counts here only if this site is the one that drew them off it.
-    # One pass over the shifts, not one per person: the bench is every
-    # unassigned employee in the save, and this runs once per site.
     worked = {
         shift["employee"] for shift in shifts + fixed if shift["employee"] is not None
     }
@@ -17257,11 +12279,6 @@ def _week_e_residue(ctx: dict) -> dict:
         for person in pool
         if person["addr"] or person["id"] in worked
     }
-    # Somebody the plan would never put on this role does not count as having
-    # it: a shop whose staff all hold Customer Service has no cleaners, however
-    # many of them also hold Cleaning, and the line has to say so or it reads
-    # "3 here" beside a plan that hires two. `_usable()` is the same test the
-    # placer and the scarcity key use.
     for skill, entry in headcount.items():
         entry["have"] = sum(
             1
@@ -17269,13 +12286,6 @@ def _week_e_residue(ctx: dict) -> dict:
             if person["id"] in mine_now and _usable(person, skill, entry["kind"])
         )
         entry["hire"] = max(0, entry["min"] - entry["have"])
-        # The people this site has no week for: the ones it holds who are given
-        # no shift at all. Counted off the plan rather than as `have - min`,
-        # because that arithmetic and the roster beside it could disagree -- the
-        # plan may need a person more than `min` where a day's cap or a demand
-        # splits the week. Since an employee works one building, this is the
-        # number the player acts on: post them somewhere with hours, or let them
-        # go. Nobody is double-counted with `hire`: that is the other direction.
         entry["spare"] = sum(
             1
             for person in pool
@@ -17284,30 +12294,18 @@ def _week_e_residue(ctx: dict) -> dict:
             and person["id"] not in worked
         )
 
-    # The residue is a hiring line, never a broken demand, and a person the
-    # plan leaves short of what their contract demands is a jobdemand warning
-    # the player is about to earn, so it is said rather than bent away.
-    # The hires' weeks are kept per role (hireWeeks, for the Staff page): one
-    # week per person hired. `hire` can only exceed those weeks where `min -
-    # have` says so with nothing left open, which the arithmetic rules out (the
-    # people working a role's slots are all counted in its `have`); an empty
-    # week pads it anyway, so the page's count and the weeks always agree.
     for skill in _in_order(hire_weeks):
         headcount[skill]["hire"] = max(headcount[skill]["hire"], len(hire_weeks[skill]))
     for skill in _in_order(headcount):
         weeks = hire_weeks.setdefault(skill, [])
         while len(weeks) < headcount[skill]["hire"]:
             weeks.append({"hours": 0.0, "busy": [set() for _ in range(7)], "slots": []})
-    # The site's own people this plan gives no hours in a role it plans: the
-    # ones a move may take elsewhere. Only roles the plan has, so a cashier at a
-    # shop whose serving hours are not measured yet is not offered away.
     spare_ids = _in_order({
         person["id"]
         for person in pool
         if person["addr"] and person["id"] not in worked
         and any(_usable(person, skill, entry["kind"]) for skill, entry in headcount.items())
     })
-    # And the roles each of them is spare in: a move keeps to one of these.
     spare_skills = {
         pid: [
             skill for skill in _in_order(headcount)
@@ -17315,25 +12313,15 @@ def _week_e_residue(ctx: dict) -> dict:
         ]
         for pid in spare_ids
     }
-    # The hours the hires' weeks really hold, which a full week each would
-    # overstate where a hire's week is part time.
     for skill, entry in headcount.items():
         entry["hireHours"] = sum(week["hours"] for week in hire_weeks.get(skill, ()))
     short_hours, short_days = [], []
     for person in pool:
         if person["id"] not in mine_now:
-            continue  # offered to this site and not taken: somebody else's
+            continue
         mine = state[person["id"]]
-        # Only the hours and days this site gave them: a bench member may have
-        # been offered around, and another site's week is not this one's.
         hours_here = mine["hours"] - before[person["id"]][0]
         days_here = len({r["wd"] for r in shifts + fixed if r["employee"] == person["id"]})
-        # Whether this plan could have used them at all. A site with no measured
-        # hour plans its cleaning and security cover and nothing else, so a
-        # cashier left with no week there is short because the board cannot read
-        # the shop yet, while a cleaner is short in a role it really did plan.
-        # Only the second is somebody to act on, and the page cannot tell them
-        # apart from the roster alone.
         planned = any(
             _usable(person, skill, entry["kind"])
             for skill, entry in headcount.items()
@@ -17343,21 +12331,12 @@ def _week_e_residue(ctx: dict) -> dict:
                 {"employee": person["id"], "hours": hours_here,
                  "min": person["band"][0], "planned": planned}
             )
-        # A four- or five-day week is exactly four or five, so somebody the plan
-        # can only give three days to has an unmet demand just as surely as
-        # somebody under their hours -- and so does somebody it gives no day at
-        # all, which is the worst case of the same thing rather than an absence
-        # of one.
         if person["days"] is not None and days_here < person["days"]:
             short_days.append(
                 {"employee": person["id"], "days": days_here,
                  "want": person["days"], "planned": planned}
             )
     short_hours.sort(key=lambda r: (r["hours"] - r["min"], str(r["employee"])))
-    # The site's own people this week gives fewer hours than the game has them
-    # on now (and some): the Staff page's review names them before a write
-    # replaces the week. Nobody the plan gives no hours at all: the write's
-    # own dry run names those (leftWithout).
     fewer = sorted(
         (
             {"employee": person["id"], "name": person["name"], "now": person.get("now") or 0,
@@ -17371,27 +12350,11 @@ def _week_e_residue(ctx: dict) -> dict:
     short_days.sort(key=lambda r: (r["days"] - r["want"], str(r["employee"])))
 
     wage_of = {person["id"]: person["wage"] for person in pool}
-    # What the plan pays the people it can price, which is what this number has
-    # always meant: somebody the save gives no wage for is already counted at
-    # nothing here, and a shift with nobody on it is the same case -- there is
-    # no wage to quote until the player has hired somebody at one. What those
-    # lines would cost is the hiring line's business, and `headcount.hireHours`
-    # is the honest half of it.
     weekly = sum(
         s["hours"] * wage_of.get(s["employee"], 0.0)
         for s in shifts
         if s["employee"] is not None
     )
-    # `skill` names a bench member for the page to read; `skills` is every
-    # role they are counted under, because `have` above counts them once per
-    # skill they hold. A reader taking a bench member off `have` under one
-    # skill alone would show a two-skill bench member as somebody already here
-    # under their second role.
-    # Only the roles this site would really give them: `headcount.have` counts
-    # a bench member the same way, and the page takes them off `have` under each
-    # skill listed here. Listing a skill the plan will never use them for left a
-    # bench server drawn as a cleaner, and the site's own cleaner counted off
-    # the row to make space for them.
     bench_rows = []
     for person in bench:
         if person["id"] not in worked:
@@ -17419,22 +12382,11 @@ def _week_e_residue(ctx: dict) -> dict:
         "spareIds": spare_ids,
         "spareSkills": spare_skills,
         "fewer": fewer,
-        # Taken off by _place_week(): whether `snap` changed any cut.
         "snapMoved": ctx["snap_moved"],
     }
 
 
-# --- add people: what a plan needs the player to do in MyEmployees first
 def _add_people(week: dict, people: dict, names) -> dict:
-    """The people a plan counts on who do not work at this site yet.
-
-    The planner draws on the unassigned bench and sizes hires, because that
-    keeps the plan the best week the site can have. Assigning and hiring stay
-    the player's job, though: a schedule write can only fill entries for people
-    already assigned here, so the entries that belong to a bench member or to a
-    hire stay empty in the game until the player has added them. This says who
-    and how many, and how many hours of the week wait on them.
-    """
     label = lambda skill: names.label(skill) if skill and names else skill  # noqa: E731
     assign = [
         {
@@ -17454,8 +12406,6 @@ def _add_people(week: dict, people: dict, names) -> dict:
         "assign": assign,
         "hire": hire,
         "people": len(assign) + sum(row["people"] for row in hire),
-        # The entries nobody at the site can be given yet: a hire's, which have
-        # nobody on them, and a bench member's, until they are assigned here.
         "hoursUncovered": sum(
             s["to"] - s["from"]
             for s in week["shifts"]
@@ -17465,18 +12415,6 @@ def _add_people(week: dict, people: dict, names) -> dict:
 
 
 def _hire_fields(week: dict) -> dict:
-    """What the Staff page needs from one plan on top of the plan itself.
-
-    `hireWeeks`: one entry per person the plan hires, its role, hours, days and
-    the open entries (`p: null`) it would work, each by its index in the plan's
-    `shifts`, so the page can put a person's id on it. The fullest weeks first
-    within a role, so the best candidate gets the most hours. `spare`: the
-    site's own people this plan gives no hours in a role it plans, and
-    `spareSkills` the roles each is spare in (a move keeps to one of them).
-    `bench`: the unassigned people the plan already counts on (addPeople.assign).
-
-    Carried on the plan row as `_hire` and taken off it by _hiring().
-    """
     index = {id(shift): i for i, shift in enumerate(week["shifts"])}
     slot_key = lambda s: (s["wd"], s["from"], s["to"], str(s["station"]))  # noqa: E731
     weeks = []
@@ -17493,8 +12431,6 @@ def _hire_fields(week: dict) -> dict:
                 "skill": skill,
                 "hours": hours,
                 "days": len({s["wd"] for s in slots}),
-                # Which contract the week suits (_hire_band()), for matching
-                # a candidate's hours demand to it.
                 "band": _hire_band(hours),
                 "slots": [
                     {"shift": index[id(s)], "d": s["wd"], "f": s["from"], "t": s["to"],
@@ -17504,21 +12440,17 @@ def _hire_fields(week: dict) -> dict:
             })
     return {
         "hireWeeks": weeks,
-        # Hire weeks no hours demand is met by (under PART_TIME_FLOOR), said
-        # the way shortHours says a person's: {skill, hours}.
         "shortHires": [{"skill": w["skill"], "hours": w["hours"]}
                        for w in weeks if w["band"] == "short" and w["slots"]],
         "spare": list(week["spareIds"]),
         "spareSkills": {pid: list(skills) for pid, skills in (week.get("spareSkills") or {}).items()},
         "bench": [row["employee"] for row in week["bench"]],
-        # The site's own people this plan gives fewer hours than they have now.
         "fewer": [{"id": r["employee"], "name": r["name"], "now": r["now"], "hours": r["hours"]}
                   for r in week.get("fewer") or []],
     }
 
 
 def _plan_fields(week: dict, table: dict, names, people: dict, cost: dict) -> dict:
-    """One plan as the payload carries it, demand plan and full cover alike."""
     need = week["need"]
     slack_hours, slack_cost, budget = week["slack"]
     add = _add_people(week, people, names)
@@ -17527,9 +12459,6 @@ def _plan_fields(week: dict, table: dict, names, people: dict, cost: dict) -> di
     return {
         "need": {skill: need[skill]["need"] for skill in _in_order(need)},
         "basis": {skill: need[skill]["basis"] for skill in _in_order(need)},
-        # One row shape, shared with current.list below: see _shift_row(). These
-        # two lists are the only ones long enough for key names to weigh
-        # anything, so they alone carry short ones.
         "shifts": [_shift_row(s, table) for s in week["shifts"]],
         "headcount": {skill: week["headcount"][skill] for skill in _in_order(week["headcount"])},
         "shortHours": [
@@ -17546,11 +12475,6 @@ def _plan_fields(week: dict, table: dict, names, people: dict, cost: dict) -> di
             {
                 "p": table["person"][r["employee"]],
                 "demand": r["demand"],
-                # The game's own word for the demand. The slug alone would make
-                # the page invent wording for a rule the player reads in
-                # MyEmployees, and `staffDemands` carries labels only for the
-                # demands a site is *failing* -- a demand the plan has just
-                # honoured is by definition not in that list.
                 "label": names.label(r["demand"]),
                 "wd": r["wd"],
                 "from": r["from"],
@@ -17571,18 +12495,10 @@ def _plan_fields(week: dict, table: dict, names, people: dict, cost: dict) -> di
             "cost": money(slack_cost),
             "budget": round(budget, 1),
         },
-        # `current` is the whole schedule's wage bill and `currentCover` the
-        # part of it this plan would really replace. On a shop with no hour
-        # reports the plan is cover alone, so the whole bill is not the thing
-        # it is cheaper than: the serving shifts it does not touch stay, and
-        # showing the two side by side would promise a saving nobody gets.
         "cost": dict(cost, weekly=money(week["weekly"]),
                      **({"basis": "ordinary-hourly"} if any(p.get("wageBasis") == "ordinary-hourly"
                                                             for p in people.values()) else {})),
-        # Who the player has to add before the plan can be filled: bench people
-        # to assign here and people to hire. See _add_people().
         "addPeople": add,
-        # The Staff page's part, taken off by _hiring(). See _hire_fields().
         "_hire": _hire_fields(week),
     }
 
@@ -17591,22 +12507,6 @@ def _plan_site(
     save, names, business, building, grid, people, bench, state, curves, table,
     base_promotion, caps,
 ) -> dict:
-    """One retail site's demand plan, and what its full-cover plan will need.
-
-    The demand plan is cut from the measured hours. The full-cover plan, which
-    staffs every station every hour as a two-week demand test for a shop with
-    nothing measured yet (docs/dashboard-reference.md, "The week the board would
-    copy into BizMan"), is placed
-    later by _staffing(), once every site's demand plan has taken its people
-    off the bench; _finish_site() then builds the row from both.
-    """
-    # The arrival ceiling, for bounding a censored hour only. Never a target.
-    # A current game sizes it off the building's size; an old one off the
-    # products the game itself says are on the shelves, cachedAvailableProducts,
-    # which is what GetInitialCustomers reads -- the board's own lines table is
-    # sales and stock history and holds items the shop has stopped carrying. A
-    # missing building row means the size is unknown, and _arrival_ceiling()
-    # answers None rather than zero.
     curve = curves["types"].get(business["typeSlug"]) or {}
     row = table.get(_address_of(building)) or {}
     initial = _initial_customers(
@@ -17631,9 +12531,6 @@ def _plan_site(
     need = _need_curve(_run_measured(grid, run, daily), day=curve.get("d"), ceiling=ceiling,
                        rates=dict(rates))
 
-    # A locker or cleaning station this business type takes nobody for is
-    # left out, as _hourly() leaves out its serving stations: a theatre takes
-    # no Security Guard, so a locker there is nobody's week and no hire.
     accepts = ASSIGN_SKILLS.get(business.get("typeSlug"))
     cover_posts, stray = [], collections.Counter()
     for post in _cover_posts(save, building, names):
@@ -17644,14 +12541,9 @@ def _plan_site(
     unstaffable = (grid.get("unstaffable") or []) + _unstaffable_rows(
         stray, {slug: COVER_STATIONS[slug][1] for slug in stray}, names)
     pool = _site_pool(people, business, bench)
-    # Everybody's week as it stood before this site placed anybody: the
-    # full-cover plan is the other choice for this site, not a second site, so
-    # it starts from here for the site's own staff.
     before = {pid: _copy_state(entry) for pid, entry in state.items()}
     stations = {s["id"]: s for s in grid["stations"]}
     cover_stations = {post["id"]: post for post in cover_posts}
-    # Keyed the way a shift names a station, so _current_roster() can tell a
-    # guard on a locker from a cashier on a register.
     current = _current_roster(save, building, {**stations, **cover_stations})
     week = _place_week(grid, need, grid["open"], cover_posts, pool, people, business,
                        bench, state, current=current["list"], keep=True)
@@ -17667,7 +12559,6 @@ def _plan_site(
         "own": [person for person in pool if person["addr"]],
         "before": before,
         "week": week,
-        # Who this site drew off the bench, for _staffing() to take off it.
         "took": week["took"],
         "wage": {person["id"]: person["wage"] for person in pool},
         "current": current,
@@ -17676,16 +12567,11 @@ def _plan_site(
 
 
 def _finish_site(site, full, names, people, opened=None) -> dict:
-    """One retail site's row, from its demand plan and its full-cover plan."""
     business, grid = site["business"], site["grid"]
     week, current, cover_posts = site["week"], site["current"], site["coverPosts"]
     wage_of = dict(site["wage"])
     for person in full["took"] + (opened["took"] if opened else []):
         wage_of[person["id"]] = person["wage"]
-    # Two lookup tables, so the many rows below can be indices rather than
-    # repeated 24-character ids. Everything a row points at is here: every
-    # station either plan or the current roster posts anyone to, and everyone
-    # any of them names.
     lists = lambda w: (w["shifts"], w["shortHours"], w["shortDays"], w["placed"], w["bench"])  # noqa: E731
     table = _index_table(
         grid["stations"] + cover_posts,
@@ -17703,12 +12589,7 @@ def _finish_site(site, full, names, people, opened=None) -> dict:
         "key": grid["key"],
         "name": business["name"],
         "typeSlug": business["typeSlug"],
-        # Every opening slot of every weekday, as the game holds them, and an
-        # empty list for a day the site stays shut. One pair spanning the day
-        # would paint the hour between two slots open, and the plan would put
-        # somebody in a closed shop.
         "open": grid["open"],
-        # The two tables every index below reads through.
         "stations": table["stations"],
         "people": table["people"],
         "roles": [
@@ -17725,18 +12606,8 @@ def _finish_site(site, full, names, people, opened=None) -> dict:
             for role in grid["roles"]
         ],
         "ceiling": site["ceiling"],
-        # Stations here this business type takes nobody for, which no plan
-        # staffs (_hourly(), _plan_site()): the Staffing block names them.
         **({"unstaffable": site["unstaffable"]} if site["unstaffable"] else {}),
         **_plan_fields(week, table, names, people, cost),
-        # The demand test: every station of every role, every hour, placed by the
-        # same placer with the same rules. Same shape as the demand plan above,
-        # with the opening hours it assumes -- 0 to 24 every day -- and whether
-        # the shop already opens that long, because an hour it is shut is an
-        # hour the test never measures. `inGame` is whether the schedule in the
-        # game already is one; see _full_cover_in_game(). Its need is every
-        # station every hour, which the page reads off `roles`, so the two
-        # grids that would say so 168 times a role are left out.
         "fullCover": {
             key: value
             for key, value in _plan_fields(full, table, names, people, cost).items()
@@ -17746,28 +12617,16 @@ def _finish_site(site, full, names, people, opened=None) -> dict:
             "openAllHours": True,
             "openNow": _open_all_hours(grid["open"]),
             "inGame": in_game,
-            # Finished days since the shop first opened, and the days that make
-            # the demand data complete: the test's progress.
             "daysMeasured": site["run"],
             "daysNeeded": DEMAND_RUN_DAYS,
         },
-        # The Staff page's plan (_open_need()): the hours the shop opens now,
-        # never an hour more (`openAllHours` false); `complete` whether it is
-        # full cover of those hours (complete data) or the demand plan with
-        # every unread open hour staffed (not yet).
         **({"openCover": {
             key: value
             for key, value in _plan_fields(opened, table, names, people, cost).items()
             if key not in ("need", "basis")
         } | {"open": grid["open"], "openAllHours": False,
              "complete": site["run"] >= DEMAND_RUN_DAYS}} if opened else {}),
-        # The hand-over: the demand data is complete while the game runs full
-        # cover, and the demand plan would change something. See
-        # _demand_data_complete().
         "demandDataComplete": _demand_data_complete(site["run"], week, grid, in_game),
-        # Hours the schedule opens with no report behind them, per weekday, on
-        # a shop whose demand plan counts them as no customers. See
-        # _unmeasured(); empty lists everywhere else.
         "unmeasured": _unmeasured(grid, site["run"]),
         "current": {
             "shifts": current["shifts"],
@@ -17777,14 +12636,6 @@ def _finish_site(site, full, names, people, opened=None) -> dict:
             "security": current["security"],
             "list": [_shift_row(r, table) for r in current["list"]],
         },
-        # How far this shop is from a roster of its own, for a page that has to
-        # tell a shop with nothing worth changing from one that opened last
-        # week. The game files one hour report per trading day, and a weekday's
-        # hours are only read once HOUR_WEEKS_THIN of that weekday are on file,
-        # so a shop needs a fortnight of trading before its serving shifts can
-        # be cut from anything. `days` is the reports the save holds and `open`
-        # how long the doors have been open, which is not the same number: a
-        # shop shut half the week files fewer reports than it has days.
         "measure": {
             "days": sum(grid["weeks"]),
             "need": HOUR_WEEKS_THIN,
@@ -17793,21 +12644,6 @@ def _finish_site(site, full, names, people, opened=None) -> dict:
     }
 
 
-# --- hiring: the Staff page (docs/dashboard-reference.md, "What's on the board";
-# docs/architecture.md, the payload contract)
-#
-# The skills a business accepts when the player assigns somebody to it, as the
-# game's own check has them (AssignToBusinessAndHireMassAction and
-# AssignBusinessMassAction): the business type's employeePrimarySkills, plus
-# Cleaning where the building type's requiredBuildingSkills holds it
-# (BuildingTypeData.NeedsCleaning), Security Guard where the type carries the
-# allowtheft tag, and Delivery Driver where the building type requires it. Read
-# from the businesstypes and buildingtypes Addressables bundles at build 3682:
-# retail, office, cinema and theatre buildings need cleaning; warehouses (which
-# factories use) need nothing, and no building type requires a driver. A type
-# missing here accepts nobody, so the page proposes no hire there rather than
-# one the mod refuses (`no_skill`). On a new build the bundles are re-read by
-# hand: docs/game-update.md, "Hand-read tables no script checks".
 _SHOP_SKILLS = ("ba:skill_customerservice", "ba:skill_securityguard", CLEANING_SKILL)
 ASSIGN_SKILLS = {
     "ba:businesstype_bookstore": _SHOP_SKILLS,
@@ -17843,38 +12679,18 @@ ASSIGN_SKILLS = {
 }
 FACTORY_TYPES = COST_CENTRE_TYPES - OVERHEAD_TYPES
 
-# The office default (docs/dashboard-reference.md, "What's on the board"): "computers
-# staffed 24/7 = 3 in a 50-capacity building, proportionally fewer in smaller
-# ones (at least 1); every computer 8 to 22 on weekdays; half the computers 8 to
-# 22 on weekends." For every office: round(3 x door / 50) computers, at least 1
-# and at most all of them, are staffed around the clock every day; on weekdays
-# every computer is also staffed OFFICE_DAY; on weekends ceil(C / 2) computers
-# are, the always-on ones counting among them. The door is the building's
-# customerCapacity, the office grid's `door`.
-OFFICE_ALWAYS_ON = 3  # computers around the clock ...
-OFFICE_FULL_DOOR = 50  # ... in a building of this capacity
+OFFICE_ALWAYS_ON = 3
+OFFICE_FULL_DOOR = 50
 OFFICE_DAY = (8, 22)
-OFFICE_WEEKEND = (6, 0)  # Saturday and Sunday, as day % 7
+OFFICE_WEEKEND = (6, 0)
 
 
 def _office_always_on(computers: int, door: int) -> int:
-    """How many computers the office default staffs around the clock."""
     wanted = math.floor(OFFICE_ALWAYS_ON * (door or 0) / OFFICE_FULL_DOOR + 0.5)
     return min(computers, max(1, wanted))
 
 
 def _office_runs(computers: int, open_hours: list, door: int) -> tuple:
-    """Which hours each computer is staffed by the office default.
-
-    Returns ({station index: [hours per weekday]}, always-on count). Computers
-    are staffed in station order, so the first ones are the always-on ones.
-
-    An hour the office is shut in the save is left out: nobody works a closed
-    office, and the write does not change opening hours. So an office open 9
-    to 17 gets every computer 9 to 17 on weekdays and its always-on computers
-    only 9 to 17 as well, and a day it is shut gets nobody. A save that holds
-    no opening hours at all for the office is not clipped.
-    """
     if not computers:
         return {}, 0
     always = _office_always_on(computers, door)
@@ -17902,12 +12718,6 @@ def _office_runs(computers: int, open_hours: list, door: int) -> tuple:
 
 
 def _office_recent(save: Save, building: dict) -> list:
-    """The two latest customer reports of every weekday-hour, latest first.
-
-    One per finished day, so one per week: [weekday][hour] -> [customers, ...],
-    at most two, an hour nobody filed a report for left out. _office_need()
-    cuts an office's hour only on both of them.
-    """
     today = save.root.get("Day")
     recent = [[[] for _ in range(24)] for _ in range(7)]
     days = sorted(
@@ -17923,44 +12733,12 @@ def _office_recent(save: Save, building: dict) -> list:
     return recent
 
 
-# An office hour is cut only when both of its latest readings sit this far
-# under today's computers. The plan adds one computer at a time, so a reading
-# one under today's may be from before its own last step up; two under cannot
-# be (docs/dashboard-reference.md, "What's on the board"). From 20 computers an
-# hour a reading one under is
-# already full (AT_CAP), so the cut also asks that the readings were not full
-# one computer down: otherwise it would undo the step that reading caused.
 OFFICE_CUT_GAP = 2
 
 
 def _office_need(grid: dict, skill: str, runs: dict, run: int = 0, daily: list | None = None,
                  recent: list | None = None) -> tuple:
-    """Measured workstation need, with the office default for unread hours.
-
-    A shop's demand plan, read the same way from the office's own reports
-    (_run_measured(), with `run` and `daily` as _plan_site() reads them for a
-    shop). Offices bill one customer per professional-hour, so an hour whose
-    customers came within AT_CAP of the computers staffed is censored, and gets
-    the shop's capped hour estimate: one more workstation, bounded by installed
-    computers and building capacity.
-
-    Three things differ from a shop. An hour with no report on file is no
-    reading, not a measured zero: the office may only now be staffed then. A
-    zero with nobody working is not measured demand either. And a read hour is
-    never planned below the computers staffed now (up to the building
-    capacity): an hour report holds the customers and nothing of the staffing
-    that was on, and in an office the customers are that staffing, so customers
-    below today's staffing may only say the hour was staffed less when they
-    came. Unless both of the hour's two latest reports (`recent`, from
-    _office_recent()) are OFFICE_CUT_GAP or more under today's computers, and
-    under AT_CAP of one computer fewer: then the plan is the higher of them
-    plus one spare computer. Fewer than two reports never cut, and a full hour
-    still grows by one. Do not scale another weekday into an unread one: keep
-    the default there, or the current staffing (up to the building capacity) if
-    higher, until that hour has a reading of its own.
-    """
     measured = _run_measured(dict(grid, roles=[dict(grid["roles"][0], key=skill, skill=skill)]), run, daily)
-    # A zero with no capacity is never a demand measurement; positive counts survive.
     measured["customers"] = [[v if grid["customers"][wd][h] is not None
                               and (v or grid["effective"][wd][h] > 0) else None
                               for h, v in enumerate(day)]
@@ -17973,8 +12751,6 @@ def _office_need(grid: dict, skill: str, runs: dict, run: int = 0, daily: list |
     for wd in range(7):
         hours = {h for a, z in opened[wd] for h in range(a, z)}
         for h in range(24):
-            # Today's computers, up to the building capacity: the floor for
-            # read and unread hours alike.
             current = math.ceil(grid["effective"][wd][h] / OFFICE_POST_RATE)
             if h not in hours:
                 entry["need"][wd][h] = 0
@@ -17998,22 +12774,6 @@ def _office_need(grid: dict, skill: str, runs: dict, run: int = 0, daily: list |
 
 def _office_staffing(save: Save, names, businesses: list, grids: list, staff: list,
                      world: dict | None = None) -> list:
-    """A week for every office from customer history, with the office default as fallback.
-
-    The shop placer (_place_week) over a synthetic grid, as a factory's is: one
-    role, the office's professional skill (its type's first accepted skill),
-    one station per computer, the hours _office_need() calls for. The pool is
-    the office's own staff with that skill, then the unassigned people no
-    shop's plan counts on (`world`'s bench, which _staffing() has already
-    taken its own off), handed out in office order the way _staffing() hands
-    out the bench. An office the placer falls over on is one `failed` row.
-
-    The row has the shop row's fields a write reads (`stations`, `people`,
-    `shifts`, `current`, `roles`, `open`, `openAllHours` false) and its plan
-    fields (`need`, `headcount`, `addPeople`, `shortHours`, ...), plus
-    `alwaysOn`, `computers` and `staffedComputers`. `openCover` is an optional
-    complete row with its own tables, for every computer during saved open hours.
-    """
     by_key = {b["key"]: b for b in businesses}
     buildings = {
         site_key(_address_of(b)): b
@@ -18051,9 +12811,6 @@ def _office_staffing(save: Save, names, businesses: list, grids: list, staff: li
                         "typeSlug": business["typeSlug"], "failed": True,
                         "error": _plan_failed(exc, f"the staffing of office {business['key']}")})
             continue
-        # Build the opt-in week independently. Only reuse bench people already
-        # reserved by the default, so merely offering it cannot change another
-        # site's default plan or spend the same unassigned person twice.
         if not row.get("failed") and any(grid["open"]):
             reserved = {p["id"] for p in took}
             open_pool = [p for p in pool if p["addr"] or p["id"] in reserved]
@@ -18074,7 +12831,6 @@ def _office_staffing(save: Save, names, businesses: list, grids: list, staff: li
 
 
 def _unrepresentable(save: Save, building: dict) -> int:
-    """How many of a building's shifts _current_roster() cannot list as they are."""
     bad = 0
     for scheduled in save.items(building.get("scheduleDays")):
         for shift in save.items(scheduled.get("workShifts")):
@@ -18085,7 +12841,6 @@ def _unrepresentable(save: Save, building: dict) -> int:
 
 
 def _mod_office_fallback_issue(save, building, need, skill):
-    """Measured hours already include mod clients; unread hours have no such proof."""
     if ba_economy.report(save, "rlo") is None:
         return False
     if not any(basis == "office" for day in need[skill]["basis"] for basis in day):
@@ -18101,7 +12856,6 @@ def _mod_office_fallback_issue(save, building, need, skill):
 
 def _office_site_plan(save, names, business, building, grid, skill, pool, people, bench,
                       state, *, every_open=False) -> tuple:
-    """One office's row of _office_staffing(), and who it drew off the bench."""
     label = names.label(skill) if names else skill
     stations = [
         {"id": s["id"], "slug": s["slug"], "name": s["name"], "skill": skill,
@@ -18141,9 +12895,6 @@ def _office_site_plan(save, names, business, building, grid, skill, pool, people
     fake = {"roles": [{"skill": skill, "label": label}], "stations": stations}
     usable_bench = [p for p in bench if _usable(p, skill, "serve")]
     current = _current_roster(save, building, {s["id"]: s for s in stations})
-    # Other duties survive the write. Reserve their hours before assigning a
-    # professional who also works one of those duties, so the plan cannot
-    # overlap them or spend their weekly allowance twice.
     owned = {s["id"] for s in stations}
     retained = [r for r in current["list"] if r["station"] not in owned or r["kind"] != "serve"]
     week = _place_week(fake, need, slots_open, [], pool, people, business, usable_bench,
@@ -18155,8 +12906,6 @@ def _office_site_plan(save, names, business, building, grid, skill, pool, people
         worked = {r["employee"] for r in week["shifts"]} | retained_people
         week["spareIds"] = _in_order(p["id"] for p in pool if p["addr"] and p["id"] not in worked)
         week["spareSkills"] = {pid: [skill] for pid in week["spareIds"]}
-        # Measured zero is a real plan, including who is now spare. The shared
-        # placer has no headcount row when there are no slots at all.
         head = week["headcount"].setdefault(skill, {
             "kind": "serve", "needed": 0, "min": 0, "max": 0,
             "have": sum(bool(p["addr"]) for p in pool), "hire": 0, "hireHours": 0})
@@ -18173,8 +12922,6 @@ def _office_site_plan(save, names, business, building, grid, skill, pool, people
     }
     cost = {"current": money(_current_cost(current, wage_of)), "currentCover": 0.0}
     fields = _plan_fields(week, table, names, people, cost)
-    # The office UI draws hours and people, not demand grids. Keep the
-    # alternative's tables independent, but do not ship its redundant grids.
     if every_open:
         fields.pop("need", None)
         fields.pop("basis", None)
@@ -18186,18 +12933,11 @@ def _office_site_plan(save, names, business, building, grid, skill, pool, people
         "typeSlug": business["typeSlug"],
         "skill": skill,
         "label": label,
-        # Computers staffed around the clock by the office default.
         "alwaysOn": always,
         **({"variant": "open"} if every_open else {"demandBased": True} if demand_based else {}),
-        # Shifts in the game's week _current_roster() drops or clamps (no
-        # hours, reversed, outside 0-24): the page cannot send them back as
-        # they are, so an office write is refused.
         **({"unrepresentable": bad} if bad else {}),
         "computers": len(stations),
         "staffedComputers": max((max(day) for day in need[skill]["need"]), default=0),
-        # The hours the plan staffs against: the office's own (around the
-        # clock where the save holds none). The write never changes them
-        # (`openAllHours` false).
         "open": slots_open,
         "openAllHours": False,
         "stations": table["stations"],
@@ -18215,7 +12955,6 @@ def _office_site_plan(save, names, business, building, grid, skill, pool, people
 
 
 def _business_kind(business: dict) -> str | None:
-    """The Staff page's kind of site, or None for one it has nothing to say about."""
     slug = business.get("typeSlug")
     if business.get("status") == "vacant" or slug == EMPTY_TYPE:
         return None
@@ -18232,10 +12971,6 @@ def _business_kind(business: dict) -> str | None:
     return None
 
 
-# How the Staff page judges each kind of demand a candidate holds: `schedule`
-# against the hire week the person gets, `station` against the stations that
-# week puts them on (the site's `stations`), `site` against the site's facts,
-# `company` once for everybody.
 DEMAND_SCOPE = {
     "hours": "schedule", "days": "schedule", "daysoff": "schedule", "noshift": "schedule",
     "nocleaning": "schedule",
@@ -18245,15 +12980,6 @@ DEMAND_SCOPE = {
 
 
 def _station_groups(save: Save, registration: dict) -> dict:
-    """Each item's furniture group: {item id: {item names}}.
-
-    The game's assignedWorkStationItems, which a desk or chair demand reads
-    (WorksOnItem), is every item of the group each station a person has a
-    shift on stands in: follow `parentId` up to the root item, usually the
-    desk, and take it and everything stacked on it (computer, chair, monitor,
-    mousepad, phone). Rebuilt this way from the schedule it matched the saved
-    list for every employee of three offices on two saves (26 September 2026).
-    """
     items = []
     for item in _item_instances(save, registration.get("itemInstances")):
         if item.get("id") is not None:
@@ -18290,14 +13016,10 @@ def _station_groups(save: Save, registration: dict) -> dict:
     return out
 
 
-# The fewest station-hours a week the Staff page names as a site's own staff
-# with no hours: less is a shift the player moved, not a week left empty.
 UNSTAFFED_MIN_HOURS = 8
 
 
 def _unstaffed_now(row: dict) -> tuple:
-    """What _unstaffed() reads off a row's own week, the game's: (role of a
-    station, staffed now per role/day/hour, the people with hours at the site)."""
     stations, people = row.get("stations") or [], row.get("people") or []
     person = lambda p: people[p]["id"] if p is not None and 0 <= p < len(people) else None  # noqa: E731
     role_of = {}
@@ -18318,37 +13040,14 @@ def _unstaffed_now(row: dict) -> tuple:
 
 
 def _unstaffed(row: dict, shifts, own: set, training=frozenset(), read=None) -> dict | None:
-    """The plan's hours the site's own people would work that nobody works in
-    the game's week now, when there are UNSTAFFED_MIN_HOURS or more.
-
-    Peter's live game (26 September 2026): a liquor store with its four
-    cashiers still assigned but their hours taken off in BizMan. The plan
-    fills the register with those four and hires nobody, so the Staff page
-    said nothing. `shifts` is the plan's (the row's index tables), `row`
-    carries the game's week as `current.list`.
-
-    Counted per role, weekday and hour: the site's own people the plan puts
-    on the role then, less everybody on the role's stations in the game's
-    week then, never below none -- so somebody on register 2 where the plan
-    uses register 1 is not a gap. A role is the row's own (`roles[].key`):
-    a hairdresser's head wash and its chairs share the Hair Stylist skill,
-    and busy chairs must not hide an empty head wash. Only hours a planned
-    shift gives the site's own people count, so a hire's week is never
-    counted here as well. Only roles where some of them (`idle`) have no
-    hours at the site at all in the game's week, and nobody in training: a
-    plan that merely differs from the week is the site page's to show.
-    Returns {hours, roles: [{skill, hours, idle}]}, one entry a skill, or
-    None. `read` is _unstaffed_now() of the row, where the caller has it.
-    """
     stations, people = row.get("stations") or [], row.get("people") or []
     person = lambda p: people[p]["id"] if p is not None and 0 <= p < len(people) else None  # noqa: E731
     skill, now, working = read or _unstaffed_now(row)
-    # The skill each role is worked in, which is what the page names.
     named = {}
     for index, station in enumerate(stations):
         named.setdefault(skill(index), station.get("skill"))
     want = collections.Counter()
-    cells = collections.defaultdict(set)  # (role, person): their planned hours
+    cells = collections.defaultdict(set)
     for entry in shifts:
         pid = person(entry.get("p"))
         if pid is None or pid not in own:
@@ -18361,15 +13060,11 @@ def _unstaffed(row: dict, shifts, own: set, training=frozenset(), read=None) -> 
     gap = collections.Counter()
     for (role, day, hour), n in want.items():
         gap[role] += max(0, n - now[(role, day, hour)])
-    # Idle: nothing at the site in the game's week, not in training, and some
-    # of their own planned hours left with nobody on.
     idle = collections.defaultdict(set)
     for (role, pid), hours in cells.items():
         if pid not in working and pid not in training \
                 and any(want[(role, d, h)] > now[(role, d, h)] for d, h in hours):
             idle[role].add(pid)
-    # Judged per role, told per skill: the head wash's hours and the chairs'
-    # are one Hair Stylist line, and somebody idle in both is one person.
     hours_of, idle_of = collections.Counter(), collections.defaultdict(set)
     for role in gap:
         if gap[role] and idle[role]:
@@ -18386,11 +13081,6 @@ def _unstaffed(row: dict, shifts, own: set, training=frozenset(), read=None) -> 
 
 
 def _station_roots(save: Save, registration: dict) -> list:
-    """The root item of every furniture group of a site (a desk, a table).
-
-    For a site with no plan (headquarters, warehouse), whose people are placed
-    by the player: the desk demands its desks meet, one entry per group.
-    """
     items = []
     for item in _item_instances(save, registration.get("itemInstances")):
         if item.get("id") is not None:
@@ -18400,12 +13090,6 @@ def _station_roots(save: Save, registration: dict) -> list:
 
 
 def _station_facts(save: Save, registration: dict, stations) -> dict:
-    """The desk and chair demands each of a site's stations meets.
-
-    {station id: [demand slugs]}, the stations with none left out. A person
-    meets such a demand when a station they work stands in a group holding one
-    of its items (_station_groups()), which is the game's own test.
-    """
     groups = _station_groups(save, registration)
     desk = [(slug, setting) for slug, (kind, setting, _p) in sorted(JOB_DEMANDS.items())
             if kind == "desk"]
@@ -18420,13 +13104,6 @@ def _station_facts(save: Save, registration: dict, stations) -> dict:
 
 
 def _site_facts(save: Save, registration: dict) -> dict:
-    """Whether a site meets each site-level demand, as _job_demands() judges it.
-
-    A desk or chair demand is not one of them: it is about the stations the
-    person works (_station_facts()), not whether the site holds such an item
-    anywhere, which said met for every lawyer at a firm with one executive
-    desk (Peter's in-game test, 25 September 2026).
-    """
     here = _items_by_name(save, registration)
     clean = None
     out = {}
@@ -18444,14 +13121,6 @@ def _site_facts(save: Save, registration: dict) -> dict:
 
 
 def _company_facts(save: Save) -> dict:
-    """Whether the company meets each company-level demand for a new hire.
-
-    Health insurance is a person's own HR manager plan, and a hire joins none
-    (54 of Peter's test hires had no assignedHrManagerPlanId): `"plan"` where
-    some HR manager's plan, its manager in place (not being replaced), offers
-    that tier or better, so the player has one to add them to; False where none
-    does. A happy boss: the player's happiness, True or False.
-    """
     root = save.root
     by_id = {e.get("id"): e for e in save.items(root.get("EmployeeInstances"))}
     best = -1
@@ -18473,17 +13142,6 @@ def _company_facts(save: Save) -> dict:
 
 def _hiring(save: Save, businesses: list, staffing: list, factory_staffing: dict,
             office_staffing: list, hires: dict | None = None) -> dict:
-    """The Staff page's payload key `hiring` (docs/architecture.md, the payload contract).
-
-    Reads each plan row's private `_hire` part from `hires` (_take_hires(),
-    which the build took off the rows already), or takes it off the row
-    itself when there is none. One site per business the player runs,
-    in the `businesses` order; `people` describes everybody a site's `spare` or
-    `bench`, or the top-level `bench`, names, so the page can place them, and
-    whether each is in training (`training`), whom the page never moves.
-    `displayPeople` separately supplies skills and verified wages for people
-    in the schedule tables, without making them eligible for reassignment.
-    """
     regs = {
         site_key(_address_of(b)): b
         for b in save.items(save.root.get("BuildingRegistrations"))
@@ -18502,7 +13160,6 @@ def _hiring(save: Save, businesses: list, staffing: list, factory_staffing: dict
         return (row or {}).pop("_hire", None)
 
     def rows_of(kind, key):
-        """The plan rows of one site, whose stations the page may place people on."""
         if kind == "shop":
             return [shops.get(key)]
         if kind == "factory":
@@ -18511,7 +13168,6 @@ def _hiring(save: Save, businesses: list, staffing: list, factory_staffing: dict
             return [offices.get(key)]
         return []
 
-    # Each site's own people: whom a plan's shifts there may already count on.
     own = collections.defaultdict(set)
     training = set()
     for employee in save.items(save.root.get("EmployeeInstances")):
@@ -18535,15 +13191,6 @@ def _hiring(save: Save, businesses: list, staffing: list, factory_staffing: dict
             full = take((row or {}).get("fullCover"))
             opened = take((row or {}).get("openCover"))
             if row and not row.get("failed") and demand is not None:
-                # The Staff page staffs the hours a shop is open and never changes
-                # its opening (docs/dashboard-reference.md, "What's on the board"),
-                # so it never uses full cover, whose
-                # write opens a shop 0 to 24: it has the open-hours plan
-                # (`open`, _open_need()) instead. Without complete data that
-                # plan replaces the demand plan, whose unread open hours had
-                # nobody on the stations (Evil Genius); with it, the page
-                # takes `open` only where the player runs full cover. A shop
-                # the game opens no hour has no plan until it has hours.
                 if not any(row.get("open") or ()):
                     no_hours = True
                 elif opened is not None and not (row.get("openCover") or {}).get("complete"):
@@ -18552,10 +13199,6 @@ def _hiring(save: Save, businesses: list, staffing: list, factory_staffing: dict
                     plans["demand"] = demand
                     if opened is not None:
                         plans["open"] = opened
-            # Full cover (24/7), for a shop whose Staffing block the player
-            # put on it (docs/dashboard-reference.md, "What a shop's and an office's
-            # page adds"): the page hires into it and its
-            # write opens the shop 0 to 24 there, and nowhere else.
             if row and not row.get("failed") and full is not None:
                 plans["full"] = full
         elif kind == "factory":
@@ -18571,13 +13214,6 @@ def _hiring(save: Save, businesses: list, staffing: list, factory_staffing: dict
             opened = take((row or {}).get("openCover"))
             if opened is not None:
                 plans["open"] = opened
-        # Staff with no hours (_unstaffed()): the hours a site's own people
-        # would work that nobody works in the game's week now, against every
-        # plan a shop's Staffing block may write -- the demand plan, full
-        # cover, and the open-hours plan it writes for a new shop or one
-        # without complete data -- which the page picks between as that block
-        # does (spPlanOf()); an office's office default and, where it has
-        # saved open hours, its opt-in Every open hour plan (`openCover`).
         unstaffed = {}
         base = shops.get(business["key"]) if kind == "shop" else offices.get(business["key"]) if kind == "office" else None
         if base and not base.get("failed"):
@@ -18585,9 +13221,6 @@ def _hiring(save: Save, businesses: list, staffing: list, factory_staffing: dict
                      ("open", (base.get("openCover") or {}).get("shifts"))) \
                 if kind == "shop" else (("office", base.get("shifts")),
                                         ("open", (base.get("openCover") or {}).get("shifts")))
-            # The game's week is read once a site, and two plans with the same
-            # rows (a shop's full cover and its open-hours plan, on a shop
-            # open around the clock) have the same answer.
             done, now = [], _unstaffed_now(base)
             for mode, shifts in pairs:
                 if kind == "office" and mode == "open":
@@ -18613,21 +13246,17 @@ def _hiring(save: Save, businesses: list, staffing: list, factory_staffing: dict
             "kind": kind,
             "address": {"street": reg.get("StreetName"), "number": reg.get("StreetNumber")},
             "planned": kind in ("shop", "office", "factory"),
-            # A shop the game opens no hour: no plan until it has hours.
             **({"noHours": True} if no_hours else {}),
             **({"unstaffed": unstaffed} if unstaffed else {}),
             "new": not business.get("staff"),
             "accepts": list(ASSIGN_SKILLS.get(business["typeSlug"], ())),
             "plans": {mode: plans[mode] for mode in _in_order(plans)},
             "facts": _site_facts(save, reg),
-            # The desk and chair demands each station of the site meets: the
-            # page judges them against the stations a person's week is on.
             "stations": _station_facts(save, reg, [
                 station["id"] for row in rows_of(kind, business["key"])
                 for station in (row or {}).get("stations") or ()
             ] or _station_roots(save, reg)),
         })
-    # Rows of sites the list above skips still lose their private field.
     for row in staffing:
         take(row)
         take(row.get("fullCover"))
@@ -18649,8 +13278,6 @@ def _hiring(save: Save, businesses: list, staffing: list, factory_staffing: dict
         for plan in site["plans"].values():
             named.update(plan["spare"])
             named.update(plan["bench"])
-    # A schedule review also shows ordinary employees who are neither spare
-    # nor on the bench. Keep their display facts out of the eligibility table.
     display_ids = set()
     for row in [*staffing, *(r for rows in factory_staffing.values() for r in rows), *office_staffing]:
         for plan in (row, row.get("fullCover") or {}, row.get("openCover") or {}):
@@ -18679,9 +13306,6 @@ def _hiring(save: Save, businesses: list, staffing: list, factory_staffing: dict
             "hours": e.get("assignedWeeklyHours") or 0,
             "demands": _in_order(
                 {d for d in save.items(e.get("demands")) if isinstance(d, str)}),
-            # In training (the game's IsTraining: trainingSession set). The
-            # game's move turns them away, so the page moves nobody in training
-            # and leaves them out of the bench a plan counts on.
             "training": bool(save.deref(e.get("trainingSession"))),
         }
     return {
@@ -18700,12 +13324,6 @@ def _hiring(save: Save, businesses: list, staffing: list, factory_staffing: dict
 
 
 def _recruiting(save: Save) -> dict:
-    """How many of the company's headhunters are recruiting each skill now.
-
-    {skill: headhunters}, from headhunterPlans: a plan with somebody assigned
-    and isRecruiting set, by its skillRecruiting. The Staff page says where to
-    find people for a role its candidates cannot fill (Where to find them).
-    """
     out = collections.Counter()
     for plan in save.items(save.root.get("headhunterPlans")):
         if isinstance(plan, dict) and plan.get("assignedEmployeeId") and plan.get("isRecruiting") \
@@ -18715,7 +13333,6 @@ def _recruiting(save: Save) -> dict:
 
 
 def _lower_first(text: str) -> str:
-    """A game label dropped into the middle of a sentence, DJ and all."""
     return " ".join(
         word if word.isupper() and len(word) > 1 else word.lower()
         for word in text.split(" ")
@@ -18723,13 +13340,6 @@ def _lower_first(text: str) -> str:
 
 
 def _role_words(role: dict, office: bool) -> dict:
-    """What a finding about one of a site's roles calls its limit and its answer.
-
-    A register asks for another counter and a computer for another workstation;
-    a gym's board and a theatre's booth are neither, so those findings name the
-    role and the piece of furniture it works. `noun` is the plural the alert
-    lines use, and None where the words the board has always used still fit.
-    """
     if office:
         return {
             "noun": None,
@@ -18747,14 +13357,8 @@ def _role_words(role: dict, office: bool) -> dict:
         }
     station = _lower_first(role["station"])
     role_name = tok(role["skill"], role["label"])
-    # The station's own words are the game's name, lowered and pluralised in
-    # English, and stay English: a token cannot be declined or pluralised. So
-    # every message holding them also carries the name as a token,
-    # `station_name`, for a translation to write instead.
     station_name = tok(role.get("stationKey"), role["station"])
     if role.get("shared"):
-        # One of two roles of one skill (_hourly()): the skill alone would name
-        # both, so the station says which queue is short of people.
         staffing = (
             msg("sp.py.limit.station.staff", "{station} staffing",
                 station=station, station_name=station_name),
@@ -18769,11 +13373,6 @@ def _role_words(role: dict, office: bool) -> dict:
     return {
         "noun": _plural(station),
         "stationName": station_name,
-        # Two different answers, two different limits, the way a shop's
-        # "staffing" and "registers" are two: one line is about people, the
-        # other about posts. The posts limit names the station itself, so two
-        # shops short of two different stations of one role never collide --
-        # the id hashes the limit, and nothing but the limit.
         "staffing": staffing,
         "posts": (msg("sp.py.limit.station", "{stations}", stations=_plural(station), station_name=station_name),
                   msg("sp.py.fix.role.post", "another {station}", station=station, station_name=station_name)),
@@ -18784,45 +13383,23 @@ KIND_ORDER = {"the building": 0, "cinema furniture": 1, "staffing": 2, "register
 
 
 def _limit_order(limit: tuple) -> tuple:
-    """Sort key for one ``(kind, skill)`` limit: people before posts, then the
-    skill, with the skill-less office role last, the way _in_order() sorts."""
     kind, skill = limit
     return (KIND_ORDER[kind], skill is None, str(skill))
 
 
 def _hour_findings(grids: list, businesses: list, wages: dict) -> list:
-    """The two things an hourly grid can tell you that a daily total cannot.
-
-    Each role is judged on the roster that was on for it, so a gym short of
-    trainers and a cinema short of projectionists get the line that fits them,
-    while a shop's counters and an office's workstations keep the words they
-    have always had. Wages arrive per role, as ``{site key: {skill: wage}}``.
-    """
     out = []
     for grid in grids:
         uncertain = grid.get("countsOnly")
         if uncertain and not grid.get("cinemaCapacity"):
-            continue  # historical counts cannot diagnose current staffing
+            continue
         basket = grid["basket"] or 0
         door = grid["door"]
 
-        # Each capped hour is held by its own limit: a roster that runs one
-        # person at night and a full floor by day is short of staff at night and
-        # up against the door by day, and a verdict for the week as a whole
-        # would be wrong about one of them. A site asking for more than one
-        # skill serves nobody until every role is manned, but only a role
-        # holding the site's own minimum that hour is holding it back: hiring
-        # into a role that is already faster than the slowest one buys nothing.
-        # An hour is filed under everything holding it at once, so the trade
-        # through it is priced once however many roles are tied on it.
         office = grid.get("office", False)
-        # Keyed by role, so a hairdresser's chairs and head wash stay apart:
-        # both short of Hair Stylists on one hour is two people to hire, not one.
         roles = {_role_key(role): role for role in grid["roles"]}
         by_limit = collections.defaultdict(lambda: collections.defaultdict(set))
         if uncertain:
-            # Equipment capacity is known independently of employee schedules.
-            # Preserve its warning without inferring any historical staff tie.
             for wd, hours in enumerate(grid["customers"]):
                 for hour, seen in enumerate(hours):
                     if door and seen is not None and seen >= door * AT_CAP:
@@ -18837,12 +13414,6 @@ def _hour_findings(grids: list, businesses: list, wages: dict) -> list:
                 by_limit[tuple(sorted(tied, key=_limit_order))][wd].add(hour)
                 continue
             site_staffed = grid["staffed"][wd][hour]
-            # A role holding the minimum is short of people where it has
-            # stations standing empty, and short of stations where every one of
-            # them is manned. Both can be true of one hour at one site, and then
-            # the hour carries both answers on one line: a gym with a spare
-            # board and a single manned register is fixed by neither alone, so
-            # neither alone is worth the money going through that hour.
             here = tuple(sorted(
                 (
                     (
@@ -18856,9 +13427,6 @@ def _hour_findings(grids: list, businesses: list, wages: dict) -> list:
                 ),
                 key=_limit_order,
             ))
-            # The site's capacity is the minimum across its roles, so some role
-            # always stands at it and a capped hour always has one. The guard is
-            # defensive: a grid with no roles at all is never capped either.
             if here:
                 by_limit[here][wd].add(hour)
 
@@ -18878,17 +13446,10 @@ def _hour_findings(grids: list, businesses: list, wages: dict) -> list:
                 "cap": min(ceilings),
                 "capTop": max(ceilings),
                 "basket": basket,
-                # What is measurably flowing through the ceiling, hour by
-                # hour. What is being turned away above it is not in the
-                # save at all.
                 "throughput": money(
                     sum(grid["customers"][wd][h] for wd, h in cells) * basket / 7
                 ),
             }
-            # What held those hours, as data: the page lights the grid's cells
-            # and draws the chip's icons by it, never by the words. ["door"]
-            # for the building, ["furniture"] for cinema equipment, else a
-            # ["staff" or "post", role key] per role.
             finding["heldBy"] = [
                 ["door"] if kind == "the building"
                 else ["furniture"] if kind == "cinema furniture"
@@ -18916,17 +13477,9 @@ def _hour_findings(grids: list, businesses: list, wages: dict) -> list:
                     finding["fix"] = _sp_list([finding["fix"], *[w[1] for w in staff_words]], " and ")
                     finding["limits"] += len(staff_words)
             elif limits[0][0] == "the building":
-                # The building's capacity comes with the lease, and the board
-                # has no advice for it: the finding names the ceiling and what
-                # goes through it, and no fix. _alerts() raises no line for it;
-                # it shows on the site page's hour grid and chip only.
                 finding["limit"] = msg("sp.py.limit.building", "the building")
                 finding["fix"] = ""
             else:
-                # One role reads exactly as it always has, which is what keeps
-                # a shop's and an office's alert ids. Roles tied on the same
-                # hours are joined, in the order they were sorted into, so the
-                # words and the id do not move between runs.
                 said = [
                     (
                         _role_words(roles[skill], office),
@@ -18945,17 +13498,8 @@ def _hour_findings(grids: list, businesses: list, wages: dict) -> list:
             out.append(finding)
 
         if uncertain:
-            continue  # no retrospective overstaffing claim from imported counts
+            continue
 
-        # Overstaffing is a property of the roster that was on, so each role is
-        # read on its own: a gym's spare trainer-hours are real even on an hour
-        # when the site was held up by another role. Only a role with a known
-        # wage can be priced, so only its runs are counted: the best of those
-        # across roles and weekdays leads, first past the post on a tie, and a
-        # worse run of a priced role is not lost behind a bigger one nobody can
-        # put a wage on. Every priced run is kept beside it in `runs`, so the
-        # site's one Today line and its page's hours block both price and name
-        # the whole week rather than its worst day.
         wages_here = wages.get(grid["key"], {})
         best = None
         runs_here = []
@@ -18979,10 +13523,6 @@ def _hour_findings(grids: list, businesses: list, wages: dict) -> list:
                         run.append((hour, on - needed, seen, on))
                         continue
                     role_wage = wages_here.get(role["skill"])
-                    # The whole unbroken run is what qualifies, however many
-                    # were on in it; it is then told in pieces of one headcount
-                    # each, so two people 8-12 and four 12-20 never read as
-                    # four all day. The pieces add up to the run.
                     if len(run) >= IDLE_RUN and role_wage:
                         for _, piece in itertools.groupby(run, key=lambda r: r[3]):
                             piece = list(piece)
@@ -19033,21 +13573,6 @@ def _hour_findings(grids: list, businesses: list, wages: dict) -> list:
 
 
 def _idle_week(runs: list) -> dict:
-    """Every overstaffed run at one site, as the one line Today gives it.
-
-    A site that runs spare counters all Tuesday usually runs them all Wednesday
-    too; one cause is one line, so the runs are summed into a week and each
-    role's hours are named as a shape ("Tue, Wed 0-24"). Each run comes in with
-    one headcount for all its hours (_hour_findings() splits an unbroken run
-    where the number on changes), and a part is one role at one headcount: 2 on
-    Monday and 4 on Tuesday, or 2 from 8 and 4 from 12, are two parts, so no
-    hour is said to have run more people than it did. A part's own day shapes
-    are joined with " and ", since the parts are kept apart by "; ". Each part
-    carries its spare staff-hours, so the line can name the biggest. `seen` is the
-    customers an hour over every hour named, each hour counted once however
-    many roles were idle in it. `cells` is every weekday-hour named, as
-    [weekday, hour] pairs, so the site page lights the hours the line names.
-    """
     parts = collections.OrderedDict()
     seen = {}
     for run in runs:
@@ -19072,20 +13597,10 @@ def _idle_week(runs: list) -> dict:
     }
 
 
-IDLE_PARTS = 2  # how many parts of an overstaffed week the line names
+IDLE_PARTS = 2
 
 
 def _idle_parts(parts: list, default):
-    """The overstaffed week's parts as the line says them: the IDLE_PARTS with
-    the most spare staff-hours, in the week's own order, then "(and N more)" --
-    in brackets, since "; and 2 more for 10 customers an hour" would read as
-    one more part.
-
-    A part's hours can end "and 5 scattered hours" and join day shapes with
-    "and", so the parts are kept apart by a semicolon. spIdleWeek() on the
-    site page says them the same way. A message (sp.py.idle.*); `default`,
-    the noun of a part whose role has none, is best _sp_counters(office), so
-    it is a message too."""
     ranked = sorted(range(len(parts)), key=lambda i: (-(parts[i].get("spare") or 0), i))
     named = sorted(ranked[:IDLE_PARTS])
     said = _sp_list([
@@ -19100,20 +13615,16 @@ def _idle_parts(parts: list, default):
     return said
 
 
-# --------------------------------------------------------------------- market
 GLOBAL_HOOD = "ba:neighborhood_global"
-HYPE_EVENT = 2  # "Citizens in {hood} are showing strong demand for {item}"
+HYPE_EVENT = 2
 SUPPLIER_EVENTS = {
     3: "Product shortage",
     4: "Supplier strain",
     5: "Backorder",
     6: "Supplier strain",
 }
-HISTORY_DAYS = 60  # how much demand history to keep on disk
-TREND_WINDOW = 7  # compare against this many days back when the history reaches it
-# The browser's history lives in localStorage (about 5 MB for the site, the
-# player's en.json included; a day's demand snapshot is about 22 KB), so it
-# keeps two weeks of demand for the characters opened most recently.
+HISTORY_DAYS = 60
+TREND_WINDOW = 7
 BROWSER_HISTORY_DAYS = 14
 BROWSER_HISTORY_CHARACTERS = 8
 
@@ -19124,14 +13635,6 @@ def _market_event_active(event, day):
 
 
 def _wiki_market_prices(save, day):
-    """MarketInsider's observed minimum, only where eligibility is reproducible.
-
-    GetLowestMarketPrice includes player shops, all business types, and positive
-    prices at named, non-closed businesses in the neighbourhood. Rival shelf
-    availability defaults to 1 outside supplier events. Withhold affected items
-    rather than guessing event/supplier eligibility or the no-seller fallback.
-    Only active type 3/4 events reach the game's shelf-availability checks.
-    """
     blocked = {
         e.get("itemName"): "Supply-event pricing unavailable"
         for e in save.items(save.root.get("marketEvents"))
@@ -19152,7 +13655,6 @@ def _wiki_market_prices(save, day):
                 continue
             item = line["itemName"]
             if not hood:
-                # An unmapped seller could be in any compared neighbourhood.
                 blocked[item] = "Seller location unavailable"
                 continue
             key = (item, hood)
@@ -19163,21 +13665,12 @@ def _wiki_market_prices(save, day):
 def _market(
     save: Save, names: Names, businesses: list, day: int, history, character: str
 ) -> dict:
-    """Demand per product per neighbourhood, plus what is moving and why.
-
-    The save stores only today's demand, so a rolling snapshot is kept on disk
-    next to the dashboard. Until that fills up, the game's own hype events are
-    the trend signal — they are authoritative about what just rose.
-    """
-    # Shops and offices both sell into a neighbourhood's market: an office's
-    # hourly fee has a demand reading there like any product on a shelf.
     trading = [
         b
         for b in businesses
         if b["neighbourhood"] and b["status"] in ("retail", "office")
     ]
 
-    # What we sell, and where. What we make, anywhere.
     sells = collections.defaultdict(set)
     for b in trading:
         for line in b["lines"]:
@@ -19191,7 +13684,6 @@ def _market(
             for target in save.items(dest["stockTargets"]):
                 makes.add(target["itemName"])
 
-    # Active events.
     hype = {}
     starts = {}
     shortages = []
@@ -19212,14 +13704,10 @@ def _market(
                     "item": names.label(item),
                     "slug": item,
                     "kind": SUPPLIER_EVENTS[event["type"]],
-                    # An importer by the game's name for it, not its pier.
                     "where": _importer_name(names, save.address(event.get("address")))
                     if event.get("address")
                     else names.label(event.get("neighbourhood"), "-"),
-                    # The neighbourhood `where` names, by key; None for an address.
                     "hood": None if event.get("address") else event.get("neighbourhood") or None,
-                    # The address `where` names, as the map's key; None for a
-                    # neighbourhood. The page pins it by this, never by the words.
                     "siteKey": site_key(save.address(event.get("address"))) or None
                     if event.get("address")
                     else None,
@@ -19229,7 +13717,6 @@ def _market(
             )
     shortages.sort(key=lambda s: (not s["mine"], s["daysLeft"]))
 
-    # Today's demand, and the trend against whatever history exists.
     hoods, today_snapshot, rows = [], {}, []
     market_prices, price_gaps = _wiki_market_prices(save, day)
     for entry in save.items(save.root["productMarketEntries"]):
@@ -19241,7 +13728,6 @@ def _market(
             hood = value["neighborhood"]
             if hood not in hoods:
                 hoods.append(hood)
-            # The history on disk was keyed by the English name; it stays so.
             today_snapshot[f"{item}|{names.label(hood)}"] = value["demand"]
             market_price = None if item in price_gaps else market_prices.get((item, hood))
             price_note = price_gaps.get(item) or (
@@ -19284,7 +13770,6 @@ def _market(
             was = seen["was"].get(f"{row['slug']}|{names.label(cell['hood'])}")
             cell["delta"] = (cell["demand"] - was) if was is not None else None
 
-    # Columns in the order of their English names, as they always were.
     hoods.sort(key=names.label)
     for row in rows:
         by_hood = {c["hood"]: c for c in row["cells"]}
@@ -19306,10 +13791,8 @@ def _market(
             if best
             else None
         )
-    # What we touch first, then the loudest demand.
     rows.sort(key=lambda r: (not (r["sell"] or r["make"]), -r["peak"]))
 
-    # Somewhere with real demand and few sellers that we are not in yet.
     gaps = []
     for row in rows:
         for cell in row["cells"]:
@@ -19343,8 +13826,6 @@ def _market(
                             "sell": cell["sell"],
                         }
                     )
-    # One hype wave, or one shop opening, moves a whole family of products in one
-    # neighbourhood at once. That is one event, so it gets one line.
     opened_in = collections.defaultdict(list)
     if span:
         for b in trading:
@@ -19357,22 +13838,15 @@ def _market(
     stores = {(b["typeSlug"], b["neighbourhood"]) for b in trading}
     shops = {k: v for k, v in catalogue.items() if k not in OFFICE_TYPES}
     offices = {k: v for k, v in catalogue.items() if k in OFFICE_TYPES}
-    # An office fee is served, not made, so its product row has no chain to plan.
     fees = set().union(*offices.values())
     for row in rows:
         row["office"] = row["slug"] in fees
     types = _type_demand(shops, by_item_hood, hoods, names, mine_types, stores)
-    # Where the city has no office building at all, the game keeps no reading
-    # for a fee either, and the grid can say why the cell is empty.
     office_hoods = {hood_key(r) for r in load_buildings(save).values() if r.get("t") == "office"}
     return {
         "hoods": hoods,
         "rows": rows,
-        # The planner needs the same catalogue, so it travels once and extract
-        # moves it across rather than deriving it twice.
         "catalogue": {kind: sorted(items) for kind, items in catalogue.items()},
-        # Every type ranks on its average demand, so a one-product type reads
-        # that product's own demand and needs no minimum range to be listed.
         "types": types,
         "offices": _office_demand(offices, by_item_hood, hoods, names, mine_types, stores),
         "noOffices": [h for h in hoods if h not in office_hoods] if office_hoods else [],
@@ -19386,13 +13860,6 @@ def _market(
 
 
 def _family_of(catalogue: dict, names: Names, mine: set) -> dict:
-    """Which kind of shop a product belongs to, learned from the city's shops.
-
-    A smartwatch is stocked by jewellers as well as electronics stores. Where we
-    run one of the shops that sells it, that is the family it belongs to here —
-    otherwise a single wave across one shop's range would still read as several
-    unrelated moves. Failing that, the narrowest catalogue wins.
-    """
     best = {}
     ordered = sorted(catalogue.items(), key=lambda kv: (kv[0] not in mine, len(kv[1])))
     for kind, items in ordered:
@@ -19402,7 +13869,6 @@ def _family_of(catalogue: dict, names: Names, mine: set) -> dict:
 
 
 def _group_movers(singles: list, family: dict, opened_in: dict) -> list:
-    """Group demand moves by neighbourhood and product family."""
     buckets = collections.OrderedDict()
     for row in sorted(singles, key=lambda m: (not m["sell"], -abs(m["delta"]))):
         key = (row["hood"], row["delta"] > 0, family.get(row["slug"], row["item"]))
@@ -19425,10 +13891,6 @@ def _group_movers(singles: list, family: dict, opened_in: dict) -> list:
     out = []
     for bucket in buckets.values():
         deltas = bucket["deltas"]
-        # A drop across a whole family where we just opened a shop of that very
-        # kind is our own shop taking the unmet demand, not the market cooling.
-        # A phone shop opening does not explain apples getting cheaper, so the
-        # kind has to match before the note is worth making.
         opened = opened_in.get((bucket["hood"], bucket["family"]), [])
         blame = opened[0] if opened and not bucket["up"] else None
         out.append(
@@ -19451,16 +13913,6 @@ def _group_movers(singles: list, family: dict, opened_in: dict) -> list:
 
 
 def _type_catalogue(names: Names, tradeable: set) -> dict:
-    """Which products each kind of business the player can open sells.
-
-    The game's F1 help lists every business type a player can open, each with
-    its own page — see _type_catalogue_from_help() — and the game text shipped
-    with the board carries those pages too, so the list never has to be
-    guessed. It holds a type whether or not anybody in the city runs one. The
-    city's own gas stations, wholesalers and casino sell products as well but
-    have no page, because nobody can open one; learning types from the city's
-    shops once let them rank as a business to open.
-    """
     catalogue = {}
     for kind, items in _type_catalogue_from_help(names).items():
         kept = items & tradeable
@@ -19472,14 +13924,6 @@ def _type_catalogue(names: Names, tradeable: set) -> dict:
 def _type_demand(
     catalogue: dict, demand: dict, hoods: list, names: Names, mine: set, stores: set
 ) -> list:
-    """Demand for a business type is the whole basket it sells, not one product.
-
-    Opening a shop is a commitment to its entire range, so the reading is the
-    average demand across its primary products, which is all the catalogue
-    holds. Each product counts at its own demand rather than in or out of the
-    60 line, so a one-product type reads that product's demand and ranks on the
-    same scale as an eight-product one.
-    """
     rows = []
     for kind, items in catalogue.items():
         cells = []
@@ -19501,8 +13945,6 @@ def _type_demand(
                         sum(x["providers"] for x in scores) / len(scores)
                     ),
                     "sell": sum(1 for x in scores if x["sell"]),
-                    # A shop of this very type in this neighbourhood, from the
-                    # building table or the [XX] prefix in its name.
                     "here": (kind, hood) in stores,
                 }
             )
@@ -19525,12 +13967,6 @@ def _type_demand(
 def _office_demand(
     catalogue: dict, demand: dict, hoods: list, names: Names, mine: set, stores: set
 ) -> list:
-    """An office sells one hourly fee, so its reading is that fee's own demand.
-
-    Rolled up like a shop's range it would read 1/1 or 0/1 in every cell. The
-    fee's score and the number of firms already charging it, the player's own
-    included, are what decide whether another office is worth opening there.
-    """
     rows = []
     for kind, fees in catalogue.items():
         cells = []
@@ -19568,7 +14004,6 @@ def _office_demand(
 
 
 def _group_hype(hype: dict, starts: dict, names: Names, sells: dict, makes: set) -> list:
-    """A hype wave usually hits a whole product family at once; say it once."""
     waves = collections.defaultdict(list)
     for (item, hood), left in hype.items():
         waves[(hood, left)].append(item)
@@ -19591,7 +14026,6 @@ def _group_hype(hype: dict, starts: dict, names: Names, sells: dict, makes: set)
 
 
 def _group_shortages(shortages: list) -> list:
-    """One product short at three suppliers is one problem, not three."""
     grouped = collections.OrderedDict()
     for row in shortages:
         key = (row["slug"], row["kind"])
@@ -19604,14 +14038,6 @@ def _group_shortages(shortages: list) -> list:
 
 
 def _prune_days(store: dict, keep: int, day: int | None = None) -> None:
-    """Keep the ``keep`` latest days of a day-keyed record.
-
-    With ``day`` (the save being read), the count is taken up to that day, and
-    the ``keep`` latest days after it stay too: an older save reloaded after a
-    newer one keeps its own day and the days before it, and the newer save's
-    days are there for when it is opened again. Stepping back through older
-    and older saves never holds more than twice ``keep``.
-    """
     keys = sorted(store, key=int)
     if day is None:
         drop = keys[:-keep]
@@ -19624,14 +14050,6 @@ def _prune_days(store: dict, keep: int, day: int | None = None) -> None:
 
 
 def _counts_only(grids: list) -> None:
-    """Mark every shop and office grid as read from its customer reports alone.
-
-    Old counts cannot name today's bottleneck, so the hour findings stay off
-    for them (_hour_findings()); the demand plans read them as they are
-    (_need_curve() over _run_measured()), with no measurement to start
-    (docs/dashboard-reference.md, "What's on the board"). An office whose save holds no opening hours is
-    open around the clock, as the office default plans it.
-    """
     for grid in grids:
         grid["capHours"] = 0
         grid["countsOnly"] = True
@@ -19640,38 +14058,14 @@ def _counts_only(grids: list) -> None:
 
 
 class History:
-    """The on-disk record the save itself does not keep.
-
-    The save stores only today: today's demand, today's cash, today's net worth.
-    Anything that compares one day with another has to be remembered here. Every
-    character is a separately generated city and a separate company, so the
-    histories are kept apart; mixing them would invent movement that never
-    happened.
-
-    Two records live side by side under each character: ``days`` holds a demand
-    snapshot per game day, ``ledger`` holds cash, net worth and that day's profit.
-    Both are keyed by the game day, so rebuilding twice on the same day updates
-    the entry rather than adding a second one.
-    """
-
     def __init__(self, path: str | None):
         self.path = path
-        # False when the file on disk could not be read: this run then never
-        # writes, so a file locked for a moment or damaged is not replaced by
-        # one day's snapshot and weeks of history lost with it.
         self.writable = True
         self.book = self._load()
-        self._touched = set()  # (character, rid) names this instance changed
+        self._touched = set()
         self._retention = None
 
     def _load(self) -> dict:
-        """The book on disk; {} when there is none or it cannot be used.
-
-        A file that exists but does not parse is moved aside to ``.bad`` so
-        the next run starts clean and the damaged copy can still be looked at;
-        one that cannot be opened (another program holds it) is left alone.
-        Either way this run does not write.
-        """
         if not self.path or not os.path.exists(self.path):
             return {}
         try:
@@ -19685,13 +14079,13 @@ class History:
                     raise ValueError("invalid character record")
                 for name in ("days", "ledger", "rivalry", "recipes", "lineNames"):
                     if name not in record:
-                        continue  # older records need not have every table
+                        continue
                     table = record[name]
                     if not isinstance(table, dict):
                         raise ValueError(f"invalid {name} table")
                     if name in ("days", "ledger", "rivalry"):
                         for day, entry in table.items():
-                            int(day)  # the readers order these keys numerically
+                            int(day)
                             if not isinstance(entry, dict):
                                 raise ValueError(f"invalid {name} day record")
             return book
@@ -19725,34 +14119,16 @@ class History:
         }
 
     def ledger_entries(self, character: str) -> list:
-        """The balance sheets already on record, oldest first, without writing."""
         store = self._for(character).get("ledger", {})
         return [dict(store[d], day=int(d)) for d in sorted(store, key=int)]
 
     def ledger(self, character: str, day: int, entry: dict) -> list:
-        """Record today's balance sheet and hand back the whole run of them.
-
-        Merged rather than replaced: a later save on the same day may carry
-        fewer fields than an earlier one, and dropping a figure the game has
-        since stopped reporting would lose it for good.
-        """
         store = self._for(character).setdefault("ledger", {})
         store[str(day)] = {**store.get(str(day), {}), **entry}
         _prune_days(store, HISTORY_DAYS, day)
-        # Days after today are from a later save of this character: the player
-        # reloaded an older one, or picked it to look back. They are kept for
-        # when that later save is opened again, but never read as today's run.
         return [dict(store[d], day=int(d)) for d in sorted(store, key=int) if int(d) <= day]
 
     def rivalry(self, character: str, day: int, today: dict, earlier: dict) -> list:
-        """Record today's place on the Rivals leaderboard, and the earlier days
-        the save can still tell (``earlier``, {day: record}) where nothing is
-        on record yet; hand back the run up to today, oldest first.
-
-        Kept beside the ledger rather than in it: a day filled in from the
-        save has no cash of its own. A day already on record keeps what it
-        holds, since the board saw it then.
-        """
         store = self._for(character).get("rivalry")
         if not isinstance(store, dict):
             store = self._for(character)["rivalry"] = {}
@@ -19763,16 +14139,6 @@ class History:
         return [dict(store[d], day=int(d)) for d in sorted(store, key=int) if int(d) <= day]
 
     def payback(self, character: str) -> dict:
-        """What the statements forget after 61 days, kept for _payback(): per
-        site key, {"opened", "bill", "firm": [day, investment], "self": [...]},
-        and for a trading site its run from the opening (_payback_trail()):
-        "trail" ([day, profit, sales] from the opening, capped), "before" (the
-        lease's cost before the opening), "since" (the first day the record
-        held), or "rolled" once the record moved past the trail; per chain
-        name the same without the bill and the trail; and "vehicleFees", the
-        delivery paid per vehicle id, company-wide, since a truck changes
-        slots. Changed in place; a record whose `opened` no longer matches is
-        a new business at that address."""
         store = self._for(character).setdefault("payback", {})
         if not isinstance(store, dict):
             store = self._for(character)["payback"] = {}
@@ -19782,7 +14148,6 @@ class History:
         return store
 
     def named(self, character: str, updates: dict | None = None) -> dict:
-        """Lines the player named by hand, by recipe id; a None clears one."""
         store = self._for(character).setdefault("lineNames", {})
         for rid, slug in (updates or {}).items():
             self._touched.add((character, rid))
@@ -19793,15 +14158,6 @@ class History:
         return dict(store)
 
     def keep_recent(self, character: str, days: int, characters: int, day: int | None = None) -> None:
-        """Bound the book, for a store with a small quota (the browser's).
-
-        ``character`` becomes the most recent; only the ``characters`` most
-        recently built are kept, each with its last ``days`` demand snapshots.
-        The trend compares with about a week back, so two weeks of snapshots
-        lose nothing the board shows; the ledger and the rivalry record are small and keep their 60.
-        ``day`` is the save just built: an older save of ``character`` keeps
-        its own two weeks up to that day, as well as the later days on record.
-        """
         self._retention = (character, days, characters, day)
         if character in self.book:
             self.book[character] = self.book.pop(character)
@@ -19811,7 +14167,6 @@ class History:
             _prune_days(record.get("days", {}), days, day if name == character else None)
 
     def write(self) -> bool:
-        """Save the book; False when it was not saved (no path counts as saved)."""
         if not self.path:
             return True
         if not self.writable:
@@ -19823,11 +14178,6 @@ class History:
         disk = self._load()
         if not self.writable:
             return False
-        # A different character first recorded during this build must survive
-        # too. For the bounded browser book, use the latest disk order before
-        # choosing evictions again: a character dropped earlier may have just
-        # become recent in another build. Ours-only records stay before that
-        # order; keep_recent() then moves this build's character to the end.
         for character, record in disk.items():
             if self._retention is not None:
                 self.book[character] = self.book.pop(character, record)
@@ -19837,8 +14187,6 @@ class History:
             self.keep_recent(*self._retention)
         for character, ours in self.book.items():
             theirs = disk.get(character, {})
-            # The office demand measurements' record (October 2026), which
-            # nothing reads any more: an older file loses it on its next write.
             ours.pop("staffingEvidence", None)
             names = dict(theirs.get("lineNames", {}))
             mine = ours.get("lineNames", {})
@@ -19852,8 +14200,6 @@ class History:
             learnt = dict(theirs.get("recipes", {}))
             learnt.update(ours.get("recipes", {}))
             ours["recipes"] = learnt
-        # Written beside it and swapped in, so a run stopped mid-write leaves
-        # the old file whole instead of half a file.
         tmp = self.path + ".tmp"
         try:
             with open(tmp, "w", encoding="utf-8") as fh:
@@ -19869,12 +14215,6 @@ class History:
 
 
 def _cash_flow(ledger: list, daily: list, day: int) -> dict | None:
-    """Where the profit went: what the books earned against what cash did.
-
-    Profit is a claim about trading; cash is what is left after paying for the
-    next shop and the next week's stock. The gap between them is the number
-    worth seeing, and it needs at least two readings to exist at all.
-    """
     if len(ledger) < 2:
         return None
     latest = ledger[-1]
@@ -19897,8 +14237,6 @@ def _cash_flow(ledger: list, daily: list, day: int) -> dict | None:
         "netWorthTo": None,
         "netWorthChange": None,
     }
-    # Build 3672 stopped reporting net worth, so the ledger carries it only for
-    # the days the game still did. Cash and profit stand on their own.
     if ref.get("netWorth") is not None and latest.get("netWorth") is not None:
         flow["netWorthFrom"] = ref["netWorth"]
         flow["netWorthTo"] = latest["netWorth"]
@@ -19908,12 +14246,6 @@ def _cash_flow(ledger: list, daily: list, day: int) -> dict | None:
 
 ENDS_A_CHAIN = ("retail", "office")
 
-# The sites that turn what they are sent into something else, so that a product
-# which goes no further than one has still reached the shops that site serves.
-# Named rather than inferred from "off the shop floor and not a warehouse": a
-# storage type the game renames or adds would land in that gap and be read as a
-# factory. The plans carry the same fact for a site whose production is set up,
-# and either signal is enough.
 MAKES_GOODS = frozenset({
     "ba:businesstype_factory",
     "ba:businesstype_foodfactory",
@@ -19922,31 +14254,7 @@ MAKES_GOODS = frozenset({
 
 
 def _chains(save: Save, businesses: list, trends: list) -> list:
-    """Which sites work as one business, read off the logistics plans.
-
-    A shop, the depot that fills it and the factory behind that depot are one
-    trading operation; judged apart, a 98% shop margin sits next to a factory
-    running -80% and neither figure means anything.
-
-    Connected components would put everything in one bucket — the food factory
-    sends soda to the electronics depot, which links the two chains through a
-    side line. So a chain is named by the kind of shop at the end of it, and each
-    warehouse and factory joins the kind of shop it mostly feeds.
-
-    What it mostly feeds is read one stock line at a time. Every delivery of a
-    product to a shop or an office is an end, and every line a site ships is one
-    vote, divided between the kinds of shop at the ends that line reaches.
-    Counting sites rather than goods would hand a shared depot's whole trade to
-    anyone who puts a single product into it — one crate of phones into the
-    depot that stocks twelve fast food outlets, and the electronics factory
-    lands in the fast food chain. A line that reaches no end is no evidence and
-    casts no vote, which is what a half-set-up depot looks like until it is
-    plumbed in. Nothing here is hand-written; it all comes out of the plans.
-    """
     by_key = {b["key"]: b for b in businesses}
-    # source -> the stock lines it ships, in plan order. The dict is an ordered
-    # set: the same product to the same place, named in two plans, is one supply
-    # line, and a real set would order the votes by the hash seed.
     lines = collections.defaultdict(dict)
     arriving = collections.defaultdict(dict)
     fed_by = {}
@@ -19967,42 +14275,23 @@ def _chains(save: Save, businesses: list, trends: list) -> list:
                 lines[source][(target, item)] = None
                 arriving[target][item] = None
 
-    # What each site sends out, whatever the destination, so that a product
-    # arriving at a factory can be told from one it is only passing along.
     ships = {key: {item: None for _, item in shipped} for key, shipped in lines.items()}
 
-    # Which ends a product can reach once it is at a site. Depots stock each
-    # other and factories supply factories, so this cannot be had by walking
-    # down the plans: a walk would have to cut those loops somewhere, and where
-    # it cut them would depend on which site the save happened to list first.
-    # It is read by repetition instead, from nothing known, and every step only
-    # ever adds ends, so each reading widens to one exact answer and stops
-    # there however the plans loop back on themselves.
     carries = collections.defaultdict(bool)
     ends = collections.defaultdict(frozenset)
     made = collections.defaultdict(frozenset)
 
     def carried(target: str, item, known: dict) -> frozenset:
-        """The shop deliveries this product feeds, arriving at this site."""
         if by_key[target]["status"] in ENDS_A_CHAIN:
             return frozenset(((target, item),))
         return known[(target, item)]
 
-    # First, whether a product gets anywhere on its own: handed from site to
-    # site under its own name until it reaches a shop, or reaches a factory that
-    # keeps it and turns it into what that factory ships. Either way it is on
-    # its way somewhere, and the site that sent it is not the one to ask about
-    # it. That question has to be settled by itself and before anything else,
-    # because it is what says whether a product arriving at a factory was handed
-    # on or used up. Reading it off the answer below as that answer grew would
-    # let a reading shrink again — a ring of factories passing one product round
-    # would swap between two answers for ever.
     def gets_somewhere(target: str, item) -> bool:
         site = by_key[target]
         if site["status"] in ENDS_A_CHAIN:
             return True
         if target in makers and item not in ships.get(target, ()):
-            return True  # kept here, and made into whatever this factory ships
+            return True
         return carries[(target, item)]
 
     settling = True
@@ -20018,13 +14307,6 @@ def _chains(save: Save, businesses: list, trends: list) -> list:
                     carries[(source, item)] = True
                     settling = True
 
-    # Then the reading proper, over the same plans. Which reading a product gets
-    # was settled above, so none of them can take an end away and each pass only
-    # ever adds: the widening reaches one exact answer and stops there. One pass
-    # carries an end one site further back, so a save settles in as many passes
-    # as it has readings; the bound is that, and running it out means the steps
-    # stopped only ever adding, which is a fault in this code rather than
-    # anything a save can ask for.
     readings = sum(len(items) for items in arriving.values())
     settling = True
     passes = readings + 2
@@ -20035,26 +14317,6 @@ def _chains(save: Save, businesses: list, trends: list) -> list:
             if by_key[source]["status"] in ENDS_A_CHAIN:
                 continue
             if source in makers:
-                # What this factory makes: everything it ships, less the goods
-                # it was handed to pass along, which are somebody else's trade
-                # and say nothing about what the factory turns its inputs into.
-                #
-                # A product that both arrives here and leaves is read as passing
-                # through, and a factory where every line is such a product is
-                # read as making nothing of its own — so whoever supplies its
-                # inputs waits in Head office and support. That is the one thing
-                # the plans genuinely cannot answer: they record where goods go,
-                # never whether a delivery was a recipe's input or a crate being
-                # moved on, and the two look identical. Reading those lines as
-                # the factory's own making instead would file the site behind
-                # them under whatever the factory happens to be carrying for
-                # somebody else, which is the complaint this whole reading
-                # exists to answer. Better to say nothing than to say that.
-                #
-                # Which lines count is settled before this reading starts:
-                # choosing on whether their ends happen to be filled in yet
-                # would let this set shrink again from one pass to the next, and
-                # then the plan the save stores first would decide the answer.
                 own = [step for step in shipped if not carries[(source, step[1])]]
                 everything = frozenset().union(
                     *(carried(t, i, ends) for t, i in own)
@@ -20067,45 +14329,26 @@ def _chains(save: Save, businesses: list, trends: list) -> list:
                     *(carried(t, i, ends) for t, i in shipped if i == item)
                 )
                 if not carries[(source, item)] and source in makers:
-                    # It reaches no shop as itself and this site makes goods, so
-                    # it became what the factory ships — the plans never say
-                    # which arrival was a recipe input, so all of that factory's
-                    # own ends stand behind it.
                     found = made[source]
                 else:
-                    # Either it goes on from here under its own name, which is
-                    # the plainest evidence there is, or this site only stores
-                    # and forwards, in which case where its onward lines end up
-                    # is the whole of what can be said. A depot holding goods it
-                    # never sends on has no onward line, so it reaches nobody.
                     found = onward
                 if found != ends[(source, item)]:
                     ends[(source, item)] = found
                     settling = True
 
     def votes(key: str) -> collections.Counter:
-        """Which kinds of shop this site's goods end up in, and how heavily."""
         cast = collections.Counter()
         for target, item in lines.get(key, ()):
             found = carried(target, item, ends)
             if not found:
-                continue  # these goods reach no shop floor: no chain to vote for
+                continue
             kinds = collections.Counter(by_key[shop]["typeSlug"] for shop, _ in found)
-            # One line is one vote wherever it ends up, so a product going to
-            # nine fast food counters and one electronics store divides nine to
-            # one. Exact fractions rather than 0.9: a tie between two kinds is
-            # settled by the name order in `winner`, not by a rounding.
             reach = sum(kinds.values())
             for slug, count in kinds.items():
                 cast[slug] += fractions.Fraction(count, reach)
         return cast
 
     def winner(cast: collections.Counter):
-        """The kind of shop a site is grouped under, or None if it feeds none.
-
-        A tie goes to the kind of shop named first; most_common() would hand it
-        to whichever the count happened to yield first this run.
-        """
         return min(cast, key=lambda k: (-cast[k], str(k))) if cast else None
 
     groups = collections.OrderedDict()
@@ -20127,8 +14370,6 @@ def _chains(save: Save, businesses: list, trends: list) -> list:
         elif key == "\0support":
             name = msg("co.chain.name.support", "Head office and support")
         else:
-            # The English plural is English's; another language names the
-            # chain by its type's game name, {type}.
             b = shops[0] if shops else members[0]
             name = msg("co.chain.name.type", "{chain}", chain=_plural(b["type"]) if shops else b["type"],
                        type=tok(b.get("typeSlug"), b["type"]))
@@ -20140,11 +14381,8 @@ def _chains(save: Save, businesses: list, trends: list) -> list:
 def _plural(label: str) -> str:
     if label.endswith("s"):
         return label
-    # "Travel Agency" chains as "Travel Agencies"; "Gift Shop" just takes an s.
     if len(label) > 1 and label.endswith("y") and label[-2].lower() not in "aeiou":
         return label[:-1] + "ies"
-    # A station's name goes into a sentence too: "another hairdresser headwash"
-    # is one, "the hairdresser headwashes" is two of them.
     if label.endswith(("sh", "ch", "x", "z")):
         return label + "es"
     return label + "s"
@@ -20159,19 +14397,12 @@ def _chain(name: str, members: list, fed_by: dict, by_key: dict, by_trend: dict)
     cost = sum(sum(b[k] for k in COST_KEYS) + b.get("economyExpansion", {}).get("cost", 0)
                + b.get("economyExpansion", {}).get("installation", 0) for b in members)
     profit = sum(b["profit"] for b in members)
-    # Revenue booked away from the shop counter is a sale to somebody outside the
-    # company — a factory shipping to a pier. It is real money, but it is not
-    # what the shops took, so it is named rather than folded in. An office's fees
-    # are its trading, the way a shop's takings are.
     external = sum(b["revenue"] for b in members if b["status"] not in ENDS_A_CHAIN)
     outside = {
         fed_by[b["key"]]
         for b in members
         if b["key"] in fed_by and fed_by[b["key"]] not in index
     }
-    # A chain's week only compares with the week before it if every member that
-    # traded has both weeks behind it. One shop opened mid-window and the whole
-    # comparison is measuring the opening, not the trading.
     earners = [b for b in members if b["revenue"] > 0]
     rows = [by_trend[b["key"]] for b in earners if b["key"] in by_trend]
     ready = bool(rows) and len(rows) == len(earners) and all(r["ready"] for r in rows)
@@ -20206,7 +14437,6 @@ def _chain(name: str, members: list, fed_by: dict, by_key: dict, by_trend: dict)
 
 
 def _site_trends(businesses: list, day: int) -> list:
-    """Each site's last seven days of revenue against the seven before them."""
     out = []
     for i, b in enumerate(businesses):
         if b["status"] == "vacant":
@@ -20214,8 +14444,6 @@ def _site_trends(businesses: list, day: int) -> list:
         series = {s["day"]: s["revenue"] for s in b["series"]}
         last = [series[d] for d in range(day - 7, day) if d in series]
         prev = [series[d] for d in range(day - 14, day - 7) if d in series]
-        # A shop open under two weeks has no previous week to be compared with,
-        # and its first days are a ramp, not a trend.
         ready = (
             day - b["opened"] >= TREND_MIN_DAYS and len(last) == 7 and len(prev) == 7
         )
@@ -20235,29 +14463,9 @@ def _site_trends(businesses: list, day: int) -> list:
     return out
 
 
-# ------------------------------------------------------------------- payback
-# What a site cost to set up, and when its profit paid that back
-# (docs/dashboard-reference.md, "Payback"). The rules are the game's own, read
-# from its code and checked against six real bills to the coin:
-#   installation firm  586 x the building's m² + every item at its default
-#                      price; walls and floors cost nothing
-#                      (InteriorInstallationFirmHelper.GetInstallationFee)
-#   self-installation  every item at its default price + each paid wall and
-#                      floor slot at its material's price
-# and the deposit in both, although the game refunds it when the lease ends.
-# The firm's real bill also credits a trade-in of what stood in the building
-# (sellingMultiplier x its worth, stock included). An estimate leaves that out
-# on purpose: it depends on what the building held, not on the store.
 INSTALL_FEE_PER_M2 = 586
-# The forward estimate's rate: the average day over the last this many finished
-# days since the site first sold anything, closed days included, because rent
-# is paid on those too and the estimate counts calendar days.
 PAYBACK_RECENT_DAYS = 14
-# How many finished days of statements the game keeps (Safara on day 185 holds
-# days 124 to 184); a shorter run has lost nothing yet.
 STATEMENT_WINDOW = 61
-# A remembered break-even day stands while the investment it was reached
-# against moves by less than this share (a painting added, a plant sold).
 PAYBACK_REMEMBER_SLACK = 0.01
 
 _ORDINAL_WORDS = (
@@ -20275,15 +14483,11 @@ _ORDINALS = {word: _ordinal(i) for i, word in enumerate(_ORDINAL_WORDS, 1)}
 
 
 def _address_words(text: str) -> str:
-    """An address as comparable words: "4 Third Avenue" and the game's own
-    "4 3rd Avenue" (the text a transaction carries) read the same."""
     words = re.findall(r"[a-z0-9]+", str(text or "").lower())
     return " ".join(_ORDINALS.get(w, w) for w in words)
 
 
 def item_price(name: str, paid, prices: dict | None = None) -> float:
-    """What a piece of furniture is worth: what was paid for it, or its default
-    price where the save records nothing, as the game's ItemHelper.GetWorth does."""
     if paid:
         return float(paid)
     table = (prices if prices is not None else load_item_prices())["items"]
@@ -20292,18 +14496,6 @@ def item_price(name: str, paid, prices: dict | None = None) -> float:
 
 def setup_cost(items, materials, square_metres, deposit, prices: dict | None = None,
                vehicles: float = 0, occupancy_setup: float = 0) -> dict:
-    """What a store costs to set up, in both install modes.
-
-    `items` are (item name, price paid) pairs, the paid price 0 or None where
-    nothing was paid yet; `materials` the MaterialIDs of the wall and floor
-    slots; `square_metres` the building's floor (ba_buildings.json `m`). A store
-    that exists passes its save's furniture and slots and its lastDeposit; a
-    planned one passes its shopping list and its deposit estimate. `vehicles`
-    is what the business's own vehicles cost, delivery included
-    (_site_vehicles()). `occupancy_setup` is EE's observed setup investment.
-    `firm` and `self` are the investment in each mode,
-    deposit and vehicles included.
-    """
     prices = prices if prices is not None else load_item_prices()
     furniture = sum(item_price(name, paid, prices) for name, paid in items)
     table = prices["materials"]
@@ -20324,24 +14516,11 @@ def setup_cost(items, materials, square_metres, deposit, prices: dict | None = N
 
 
 def _vehicle_type(vehicle: dict):
-    """A vehicle instance's type slug; None in a save too old to name it."""
     name = (vehicle or {}).get("vehicleTypeName")
     return name if isinstance(name, str) else None
 
 
 def _vehicle_deliveries(save: Save, table: dict) -> dict:
-    """What was paid to have a vehicle delivered, per vehicle id, for the
-    purchases the transaction log still holds (about a week).
-
-    A purchase is ba:transaction_vehiclebought, its transactionData naming the
-    type (`vehicleName`) but neither the vehicle nor where it went: a Freight
-    Truck T1 bought for delivery costs $103,000 against its $98,000 price, one
-    collected at the dealer the price alone. VehicleInstances grows in the
-    order vehicles are bought, so the log's purchases of a type, oldest first,
-    are the last instances of that type in the list; the excess over the
-    type's price (ba_store_rules.json `vehicles`) is the delivery. This table
-    contains motor purchase prices, never non-motor zero wealth values.
-    """
     bought = collections.defaultdict(list)
     for t in save.items(save.root.get("Transactions")):
         if not isinstance(t, dict) or t.get("transactionType") != "ba:transaction_vehiclebought":
@@ -20364,14 +14543,6 @@ def _vehicle_deliveries(save: Save, table: dict) -> dict:
 
 
 def _site_vehicles(save: Save, registration: dict, table: dict) -> dict:
-    """The vehicles a business holds, {vehicle id: price by type}.
-
-    The tie is the building registration's `vehicleSlots`, a warehouse's or a
-    factory's parking (Entities.VehicleSlot: `vehicleInstanceId`, and the
-    `employeeDriverId` driving it), each id one of the save's VehicleInstances.
-    A vehicle in no slot, such as the player's own car, belongs to no
-    business. A type with no price (a hand truck, a flatbed) counts nothing.
-    """
     instances = {v.get("id"): v for v in save.items(save.root.get("VehicleInstances")) if isinstance(v, dict)}
     out = {}
     for slot in save.items(registration.get("vehicleSlots")):
@@ -20382,10 +14553,7 @@ def _site_vehicles(save: Save, registration: dict, table: dict) -> dict:
 
 
 def _site_setup(save: Save, registration: dict, addr, prices: dict, vehicles: float = 0) -> dict:
-    """setup_cost() for a rented building, read off its registration;
-    `vehicles` the business's own, as _payback() prices them."""
     items = []
-    # Stacked items are top-level instances too; stackedItems only points at them.
     for item in _item_instances(save, registration.get("itemInstances")):
         if item.get("itemName"):
             items.append((item["itemName"], item.get("priceOnPurchase")))
@@ -20399,9 +14567,6 @@ def _site_setup(save: Save, registration: dict, addr, prices: dict, vehicles: fl
 
 
 def _install_bills(save: Save, names: Names, addresses: dict) -> dict:
-    """The installation firm's bills the transaction log still holds (about a
-    week), per site key: [(day, amount)]. A bill names its address as text,
-    "4 3rd Avenue"; `addresses` maps each site key to its (street, number)."""
     by_words = {_address_words(names.addr(addr)): key for key, addr in addresses.items()
                 if isinstance(addr[0], str)}
     by_addr = {addr: key for key, addr in addresses.items()}
@@ -20422,21 +14587,6 @@ def _install_bills(save: Save, names: Names, addresses: dict) -> dict:
 
 
 def payback_outcome(investment: float, days: list, exact: bool, opened: int, rate, not_before=None) -> dict:
-    """When `days` of profit, (day, profit) oldest first, pay `investment` back.
-
-    `reached`: the first day the running total reached it, and how many days
-    after opening, where `days` start with the lease. `latest`: the same day
-    where they start inside it, so the site paid back by then at the latest.
-    Otherwise, from the lease's start, `togo`: the days still needed at `rate`
-    a day, or `never` when the rate earns nothing. From inside the lease the
-    profit before the record is unknown, so neither can be said: `window`
-    gives the whole payback period at `rate` instead (`days`, and `day`, the
-    opening plus that; both absent when the rate earns nothing). `unknown`
-    with no rate at all, from the lease's start.
-
-    `not_before`: no day earlier counts as the crossing -- a chain's newest
-    member's opening, before which its investment was not yet spent.
-    """
     total = 0.0
     for day, profit in days:
         total += profit
@@ -20457,9 +14607,6 @@ def payback_outcome(investment: float, days: list, exact: bool, opened: int, rat
 
 
 def _payback_rate(days: list, opened: int):
-    """The average day over the last PAYBACK_RECENT_DAYS finished days after
-    opening, counted from the first day anything sold; None before that.
-    `days` are (day, profit, sales)."""
     selling = [i for i, (day, _p, sales) in enumerate(days) if day > opened and sales > 0]
     if not selling:
         return None
@@ -20468,19 +14615,10 @@ def _payback_rate(days: list, opened: int):
 
 
 def chain_window_day(members: list):
-    """The day a chain that grew over time pays back at recent profit: the
-    first day t, no earlier than its newest member's opening, on which
-    sum(rate x (t - opened)) over its members reaches sum(investment).
-    `members` are (opened, rate, investment); a rate of None earns nothing.
-    The newest member's opening when the members before it had already
-    covered the investment by then; None when they had not and together
-    earn nothing a day."""
     if not members:
         return None
     newest = max(opened for opened, _r, _i in members)
     invested = sum(inv for _o, _r, inv in members)
-    # The members that opened first may have paid it all back by the day
-    # the newest opened, whatever the rate together is now.
     if sum((rate or 0) * (newest - opened) for opened, rate, _i in members) >= invested:
         return newest
     slope = sum(rate or 0 for _o, rate, _i in members)
@@ -20491,42 +14629,15 @@ def chain_window_day(members: list):
 
 
 def _member_rate(days: list, opened: int):
-    """A chain member's recent daily profit, sales or none (a cost centre, or
-    a site with no sale yet): the average of its
-    last PAYBACK_RECENT_DAYS days after opening; None before that."""
     recent = [p for day, p, _s in days if day > opened][-PAYBACK_RECENT_DAYS:]
     return sum(recent) / len(recent) if recent else None
 
 
-# How long a site's day-by-day trail is kept once the record no longer reaches
-# its opening: up to break even plus PAYBACK_TRAIL_AFTER days, and never more
-# than PAYBACK_TRAIL_DAYS days from the opening.
 PAYBACK_TRAIL_DAYS = 180
 PAYBACK_TRAIL_AFTER = 30
 
 
 def _payback_trail(days: list, exact: bool, opened: int, memory: dict, invest: float, last_day=None):
-    """A trading site's days from its opening, beyond the record's 61.
-
-    The whole run from the opening is the record's own days while the record
-    reaches the opening (`exact`), and after that the kept trail with the
-    record's newer days after it, as long as the two meet. Every save that
-    knows the whole run writes it back to `memory["trail"]` ([day, profit,
-    sales] from the opening), with the lease's cost before the opening as
-    `memory["before"]` and the first day the record held as `memory["since"]`,
-    capped at PAYBACK_TRAIL_DAYS days, and at PAYBACK_TRAIL_AFTER days past the
-    day the larger investment, `invest`, is covered.
-
-    Once the record starts after the trail's last day, the days between are
-    lost: the trail is dropped and `memory["rolled"]` set, for good.
-
-    A trail a newer save wrote may run past this save's last statement,
-    `last_day`: only the days up to it are this save's, so the rest is left
-    out before the two are joined and before the gap is judged.
-
-    Returns ((trail, before, since), rolled): the whole run where it is known,
-    else None; `rolled` is True for a site whose trail rolled off.
-    """
     if exact:
         full = [[d, money(p), money(s)] for d, p, s in days if d >= opened]
         before = money(sum(p for d, p, _s in days if d < opened))
@@ -20544,8 +14655,6 @@ def _payback_trail(days: list, exact: bool, opened: int, memory: dict, invest: f
             kept = [d for d in kept if d[0] <= last_day]
         if not kept:
             return None, False
-        # The record must pick up the day after the trail ends, or the days
-        # between are unknown.
         if days and days[0][0] > kept[-1][0] + 1:
             for field in ("trail", "before", "since"):
                 memory.pop(field, None)
@@ -20568,9 +14677,6 @@ def _payback_trail(days: list, exact: bool, opened: int, memory: dict, invest: f
 
 def _payback_row(days: list, cost: dict, exact: bool, opened: int, memory: dict, last_day,
                  not_before=None) -> dict:
-    """Profit so far, the recent rate and the outcome in each install mode,
-    with a break-even day remembered from an earlier save where the statements
-    no longer reach it. `not_before` as payback_outcome() takes it."""
     rate = _payback_rate(days, opened)
     row = {
         "since": days[0][0] if days else None,
@@ -20594,22 +14700,6 @@ def _payback_row(days: list, cost: dict, exact: bool, opened: int, memory: dict,
 
 def _payback(save: Save, names: Names, buildings: list, businesses: list, chains: list,
              stmt_history: list, history, character: str) -> dict:
-    """Investment, profit so far and break-even per site and per chain.
-
-    A factory, a depot and a head office are cost centres: they get no payback
-    of their own, and their investment counts in their chain, where a shop fed
-    by its own factory stops looking free of goods costs. A chain's investment
-    and profit are the sums over its sites. A chain of cost centres alone has a
-    row only when it sells something (a factory selling outside the company);
-    one that sells nothing has nothing to pay anything back with.
-
-    A site's investment takes in the vehicles it holds (_site_vehicles()), so
-    a chain's counts its depots' and factories' trucks.
-
-    The history keeps what the statements forget. An older save of the same
-    character reads it and changes nothing, as the ledger does, so going back
-    to an earlier save and forward again loses no remembered day.
-    """
     prices = load_item_prices()
     regs = {site_key(_address_of(b, strict=True)): b for b in buildings}
     addresses = {key: _address_of(b, strict=True) for key, b in regs.items()}
@@ -20619,24 +14709,17 @@ def _payback(save: Save, names: Names, buildings: list, businesses: list, chains
     deliveries = _vehicle_deliveries(save, vehicle_prices)
     start = stmt_history[0][0] if stmt_history else None
     last_day = stmt_history[-1][0] if stmt_history else None
-    # Fewer statements than the game keeps: nothing has dropped out yet.
     whole = len(stmt_history) < STATEMENT_WINDOW
     store = history.payback(character)
-    # How far this save reaches: its last statement, or the day before its
-    # own for a save with none yet (a first day), to compare with the newest
-    # save the memory has seen before anything in it changes.
     today = save.root.get("Day")
     now = last_day if last_day is not None else (today - 1 if isinstance(today, int) else None)
     kept_day = store.get("day") if isinstance(store.get("day"), int) else None
     older = kept_day is not None and (now is None or now < kept_day)
-    if older:  # read the newer save's memory, write none of it
+    if older:
         store = json.loads(json.dumps(store))
     elif now is not None:
         store["day"] = now
     kept_sites, kept_chains = store["sites"], store["chains"]
-    # Each vehicle's delivery, by vehicle id for the whole company: the log
-    # shows it for a week, and the truck may change slots after that. An
-    # entry goes when the vehicle is gone from the save.
     existing = {v.get("id") for v in save.items(save.root.get("VehicleInstances")) if isinstance(v, dict)}
     kept_fees = store["vehicleFees"]
     vehicle_fees = {vid: deliveries.get(vid, kept_fees.get(vid)) for vid in existing if vid}
@@ -20653,12 +14736,7 @@ def _payback(save: Save, names: Names, buildings: list, businesses: list, chains
         days = [(day, by[addr].get("TotalProfit", 0), by[addr].get("TotalSales", 0))
                 for day, by in stmt_history if addr in by]
         opened = b["opened"]
-        # The record reaches back to the lease, or at least to the opening:
-        # rent paid on an empty lease before the record is the lease's own,
-        # not trading the record has lost.
         exact = not days or whole or days[0][0] > start or opened > start
-        # Sales before the opening day were another business on the same
-        # lease, whose setup is not this one's: count from the day after them.
         prior = [i for i, (day, _p, sales) in enumerate(days) if day < opened and sales > 0]
         if prior:
             days, exact = days[prior[-1] + 1:], True
@@ -20666,16 +14744,9 @@ def _payback(save: Save, names: Names, buildings: list, businesses: list, chains
         memory = kept_sites.get(key)
         if not isinstance(memory, dict) or memory.get("opened") != opened:
             memory = {"opened": opened}
-        # The business's own vehicles at their type's price, and the delivery
-        # paid for each, wherever it is parked now.
         held = _site_vehicles(save, regs[key], vehicle_prices)
         cost = _site_setup(save, regs[key], addr, prices,
                            sum(held.values()) + sum(vehicle_fees.get(vid, 0) for vid in held))
-        # The firm's real bill where the log still holds it, and remembered
-        # after it drops out, so the investment does not jump a week later.
-        # Only the bill that set the site up counts: the lease starts inside
-        # the record and the bill comes no later than the first day with
-        # sales. A re-layout months on is a new bill for an old site.
         lease = min(opened, first) if first is not None else opened
         selling = next((day for day, _p, sales in days if sales > 0), None)
         billed = sum(amount for day, amount in bills.get(key, ())
@@ -20686,15 +14757,9 @@ def _payback(save: Save, names: Names, buildings: list, businesses: list, chains
         if billed:
             cost["billed"] = money(billed)
             cost["firm"] = money(cost["deposit"] + billed + cost["vehicles"])
-        # Keep observed setup fees by accounting day as the short transaction
-        # log rolls off. Re-reading an overlapping save never counts a fee twice.
-        # Internet installation is in statement profit; software/cloud purchases
-        # are cash-only in this EE DLL and must not be added back to profit.
         if occupancy is not None:
             fees = {str(stamp): [amount, deducted] for stamp, amount, deducted in memory.get("eeSetup", [])
                     if stamp <= today}
-            # This memory belongs to the same business opening. Already accepted
-            # pre-opening fees survive even after its lease statements roll off.
             observed = collections.defaultdict(lambda: [0, 0])
             for stamp, amount, deducted in occupancy["setup"].get(addr, ()):
                 if stamp >= lease and stamp <= today:
@@ -20722,23 +14787,15 @@ def _payback(save: Save, names: Names, buildings: list, businesses: list, chains
             full, rolled = _payback_trail(days, exact, opened, memory, max(cost["firm"], cost["self"]), last_day)
             if full is not None:
                 trail, before, since = full
-                # The whole run from the lease on: the record's own days, or
-                # the kept trail with the record's newer days after it.
                 run = ([(since, before, 0)] if since is not None and since < opened else []) + [tuple(d) for d in trail]
                 runs[key] = run
                 row.update(_payback_row(run, cost, True, opened, memory, last_day))
                 row["since"] = since if since is not None else row["since"]
-                # Day by day from the opening, for a plan's After opening
-                # (Open a store, step 6): [day, profit, sales]. What the lease
-                # cost before the opening day is one sum, `before`; both add up
-                # to `profit`.
                 row["days"] = [list(d) for d in trail]
                 row["before"] = before
             else:
                 row.update(_payback_row(days, cost, exact, opened, memory, last_day))
                 if rolled:
-                    # The site was seen from its opening once, but the days
-                    # between the kept trail and the record were lost.
                     row["rolled"] = True
         if ba_economy.report(save, "rlo") is not None:
             row["basis"] = "statement-profit"
@@ -20747,7 +14804,6 @@ def _payback(save: Save, names: Names, buildings: list, businesses: list, chains
                 "coverage": "unavailable", "knownOmittedCategories": [], "rows": [],
                 "statementAdjustment": "none", "balancesAreSeparate": True}
         sites[key] = row
-    # A site given up since the last save leaves the memory with it.
     for key in [k for k in kept_sites if k not in sites]:
         del kept_sites[key]
 
@@ -20761,9 +14817,6 @@ def _payback(save: Save, names: Names, buildings: list, businesses: list, chains
                 for field in ("furniture", "materials", "fee", "deposit", "vehicles", "billed", "firm", "self")}
         if any("economyExpansion" in sites[k]["cost"] for k in members):
             cost["economyExpansion"] = money(sum(sites[k]["cost"].get("economyExpansion", 0) for k in members))
-        # Every member's whole run known (the record's, or a kept trail): the
-        # chain's is their sum and exact. Otherwise the record's days, and
-        # the record's own reach.
         whole = all(k in runs for k in members)
         by_day = collections.defaultdict(lambda: [0.0, 0.0])
         for k in members:
@@ -20777,17 +14830,10 @@ def _payback(save: Save, names: Names, buildings: list, businesses: list, chains
         memory = kept_chains.get(name)
         if not isinstance(memory, dict) or memory.get("opened") != opened:
             memory = {"opened": opened}
-        # Each member's investment is spent on its own opening day: the whole
-        # is not paid back before the newest member has opened, whatever the
-        # others earned before it (as chain_window_day() counts it).
         newest = max(sites[k]["opened"] for k in members)
         row = {"sites": members, "cost": cost, **_payback_row(days, cost, exact, opened, memory, last_day, newest)}
-        # A chain that grew over time: each member pays from its own opening,
-        # at its own rate, so the day is not the first opening plus the whole.
         for mode in ("firm", "self"):
             if row[mode]["state"] == "window":
-                # A member with no sales yet still pays rent and wages: its
-                # recent days count, as a cost centre's do.
                 rates = [(sites[k]["opened"],
                           sites[k].get("rate") if sites[k].get("rate") is not None
                           else _member_rate(series[k], sites[k]["opened"]),
@@ -20810,35 +14856,10 @@ def _payback(save: Save, names: Names, buildings: list, businesses: list, chains
     return {"sites": sites, "chains": out_chains, "recentDays": PAYBACK_RECENT_DAYS}
 
 
-# ------------------------------------------------------------- open a store
-# Expansion › Open a store (docs/dashboard-reference.md, "Open a store"): the facts a
-# plan for a store that does not exist yet is worked out from. Python says what
-# the save and the game's tables hold -- what a type needs to be fully outfitted
-# in each layout, what every product meets in every neighbourhood, the player's
-# own shops of the type and what they really earn, the company's borrowing room
-# -- and the board script does the arithmetic the reader moves: the building,
-# the install mode, the marketing mix and the loan, as Plan a factory does.
-# The profit rules are the game's own, read from its code and checked against
-# 108 real shops; docs/dashboard-reference.md, "Open a store", writes them out.
-
 _store_rules = None
 
 
 def load_store_rules() -> dict:
-    """ba_store_rules.json, read once: the game's tables a plan needs.
-
-    `products` per item (wholesale and default price, sales ratio, whether it
-    has a neighbourhood demand, a service, a ticket), `furniture` per item (the
-    customers an hour it adds, the products it holds, its tags, what it stands
-    on, who sells it), `types` per business type (products and their impact,
-    requirements, customer demands), `hoods`, `banks` and `vendors`. Generated
-    by make_store_rules.py and written to /data/ by the browser worker. `rival`
-    adds the AI layouts' purchasers/workstation skills, sourcing, size areas,
-    rent multipliers and shortage delay for the rival product breakdown. A
-    missing file is not an error: the view then has nothing to plan with.
-    `vehicles` holds motor purchase prices for payback; `nonMotorVehicles`
-    separately names the types finance knows contribute zero to bank wealth.
-    """
     global _store_rules
     if _store_rules is None:
         _store_rules = _load_data(
@@ -20852,66 +14873,32 @@ def load_store_rules() -> dict:
 
 
 STORE_RULE_PARTS = ("products", "furniture", "types", "hoods", "banks", "vendors", "vehicles", "skills", "rival")
-# The building kinds a store can be planned in.
 PLAN_KINDS = ("retail", "office", "cinema", "theater")
 PLAN_HQ = "ba:businesstype_headquarters"
 WORK_COMPUTER_FLAG = 8388608
-# The structural wage estimate (research PROFIT_MODEL.md, "Costs"): base
-# hourly wages of a cashier, a cleaner and a security guard, which a skill of
-# 100 lifts by 1 + 1.05^100 / 100, and the customers an hour one cashier serves.
 PLAN_WAGES = {"cashier": 16, "cleaner": 12, "guard": 15, "perCashier": 30}
-# An office's staff are its own profession (SkillData.baseHourlyWage, research
-# PROFIT_COSTS.md, C1): one person at a computer bills one client an hour.
 PLAN_OFFICE_WAGES = {
     "ba:skill_lawyer": 50, "ba:skill_programmer": 36, "ba:skill_graphicdesigner": 35,
     "ba:skill_eventplanner": 33, "ba:skill_travelagent": 31,
 }
-# The six campaigns (MARKETING_TYPES) by the plan's lowercase ids: price a
-# day and the square metres each reaches. One of each at most per business.
 MARKETING_CAMPAIGNS = tuple((name.lower(), price, reach) for name, price, reach in MARKETING_TYPES)
-# The lenders' BankSettings assets carry rates and caps but no name and no
-# address; these are the banks the game shows (research LOANS.md, section 1).
 BANK_PLACES = {
     "VantanderBankSettings": ("Vantander Bank", ("ba:street_secondavenue", 6)),
     "JensenCapitalSettings": ("Jensen Capital", ("ba:street_fourthavenue", 17)),
 }
-LOAN_MINIMUM = 500  # Dialogs.BankDialog: less is "too low"
-# Dialogs.BankDialog: while the tutorial is on and its objective "Get a $15,000
-# loan from Jensen Capital" is open, a bank lends against at least this.
+LOAN_MINIMUM = 500
 TUTORIAL_LOAN_FLOOR = 15500
 TUTORIAL_LOAN_OBJECTIVE = "tutorial_quest_establish_first_business_objective_1"
-# BoatTypes..cctor: each BoatData.type's price, which counts as the player's
-# wealth. Hard-coded in the game, as the marketing campaigns are.
 BOAT_PRICES = {0: 3_200_000, 1: 2_500_000, 2: 90_000_000}
-# The satisfaction a well-run new shop settles at (all four parts near 95)
-# where the player runs none of the type to take it from.
 PLAN_SATISFACTION = 95
-# CitizenHelper.Init: the price a working-, middle- and upper-class customer
-# accepts, as a multiple of the reference price; a neighbourhood's index is
-# their average over its class shares (ba_store_rules.json hoods w, m, u).
 PRICE_ACCEPTANCE = (1.2, 1.4, 1.7)
-# What a shop of the player's own is measured over: its last finished trading
-# days after the opening, the window the profit model was validated on.
 OWN_PROFIT_DAYS = 14
-# The days after its first sale a new shop still earns below its steady
-# state (research RAMP.md: satisfaction starts at 50, new staff climb 0.6 an
-# hour): each day's gross margin as a share of the steady one, from the
-# opening day on. The board's plan reads them from openStore.game.ramp.
 RAMP = (0.55, 0.92, 0.94, 0.97, 0.99)
 RAMP_DAYS = len(RAMP)
-# The shops a new one would take demand from, measured over their last week.
 SALES_DAYS = 7
-# FurnitureStoreManagerDialog: one flat fee per furniture delivery contract.
 FURNITURE_DELIVERY_FEE = 250
-# The item type bits that meet a customer demand (the items bundle's flags).
 MUSIC_FLAG, SEATING_FLAG, SINK_FLAG, TOILET_FLAG = 1024, 4096, 16777216, 33554432
-# WorkoutVarietyCustomerDemand: a gym's machines train this many distinct
-# WorkoutExercise.workoutTypes (research NOTES.md, customer demands).
 WORKOUT_VARIETY = 5
-# Interior elements, floor slots and wall slots of each layout, read from the
-# interiorDesigns of real saves (research NOTES.md, section 3); a layout the
-# player rents is read from their own save instead. Wall counts vary by one or
-# two between saves of the same layout.
 LAYOUT_SLOTS = {
     "A1": (121, 75, 61), "A2": (176, 120, 74), "B1": (102, 54, 49), "C1": (290, 225, 84),
     "C2": (306, 225, 114), "D2": (416, 345, 95), "F1": (158, 96, 82), "J1": (444, 360, 107),
@@ -20921,35 +14908,18 @@ LAYOUT_SLOTS = {
 
 
 def _plan_initial(build_at_start, model: str | None, size_cap, type_slug: str, sqm, products) -> float:
-    """The start of every open hour's arrivals for a store the model plans:
-    _initial_customers(), shared with the staffing assistant's ceiling. An
-    office starts from its building's customer capacity whatever build the
-    game started on: every office in the saves checked on 29 Sep 2026, a game
-    started on build 2701 among them, bills at the rate that capacity gives
-    (check_profit_model.py), not its floor times the fee's sales ratio."""
     if model == "office":
         return _initial_customers(CAPPED_INITIAL_BUILD, size_cap, type_slug, sqm, products)
     return _initial_customers(build_at_start, size_cap, type_slug, sqm, products)
 
 
 def optimal_providers(default_price: float) -> int:
-    """Item.GetOptimalProviders: how many sellers a neighbourhood holds before
-    demand starts to fall, fewer for dear goods."""
     if not default_price:
         return 7
     return min(math.ceil(math.sqrt(1300 / default_price)), 7)
 
 
 def decor_route(elements: int, floor_slots: int, wall_slots: int, materials: dict, target: int) -> dict | None:
-    """The cheapest paid walls and floors that lift a bare shell to `target`.
-
-    The game's score (InteriorScoreCalculator) is the floor of the average of
-    two parts: the spend per interior element, at most 100, and the share of
-    slots with a paid material. Every paid slot adds to both, so the cheapest
-    route paints the cheapest kind of slot first. `materials` is
-    ba_item_prices.json's table; only materials the designer sells count. None
-    when the layout's slots are unknown or the target cannot be reached.
-    """
     if not elements or not floor_slots and not wall_slots:
         return None
     if target <= 0:
@@ -20983,7 +14953,6 @@ def decor_route(elements: int, floor_slots: int, wall_slots: int, materials: dic
 
 
 def _decor_routes(elements, floor_slots, wall_slots, materials):
-    """Every distinct reached score in one greedy walk, for owner decor targets."""
     if not elements or not floor_slots and not wall_slots:
         return {}
     def cheapest(kind):
@@ -21012,13 +14981,6 @@ def _decor_routes(elements, floor_slots, wall_slots, materials):
 
 
 def works_in(facts: dict, kind: str) -> bool:
-    """Whether the game lets a piece of furniture work in a business type
-    (`kind`, no prefix): its "Can only be used in ..." requirement, "o" the
-    only types, "no" the types it does not work in. A piece whose requirement
-    is unmet stands in the shop but the game leaves it out of the business
-    (ItemHelper.HasAnyMissingRequirements): a concession stand register in a
-    clothing store is no point of sale, though the opening check counts it.
-    A business of no known type is not judged."""
     if not kind:
         return True
     only = facts.get("o")
@@ -21026,12 +14988,6 @@ def works_in(facts: dict, kind: str) -> bool:
 
 
 class _OutfitCatalogue:
-    """Catalogue indexes scoped to one planner invocation, never to a save.
-
-    Flags follow price-table order; displays follow furniture-table order.
-    Type decisions are reused across layouts, while quantities and copied
-    shelving remain local to outfit_lines().
-    """
     def __init__(self, rules, prices):
         self.furniture = rules.get("furniture") or {}
         self.table = prices.get("items") or {}
@@ -21051,7 +15007,6 @@ class _OutfitCatalogue:
                     self.displays[product].append(name)
 
     def flagged(self, mask):
-        # Requirements can ask for a union of flags; retain table order.
         if mask > 0 and mask & (mask - 1) == 0:
             return self.flag_items.get(mask, ())
         if mask not in self.flag_queries:
@@ -21083,12 +15038,6 @@ class _OutfitType:
         return self.catalogue.furniture.get(name) or {}
 
     def sold(self, name, typed=True):
-        """On sale, and made for this type where the item says what it is for
-        (the designer's categories): a liquor store gets no cinema register.
-        Those tags only sort the catalogue (FurnitureTagMatcher), never where
-        a piece may stand, so an item that answers a customer demand (a
-        speaker, a sink) is any the stores sell: `typed` False. Where the game
-        itself limits a piece to some types, it is that (works_in())."""
         key = (name, typed)
         if key in self.sold_cache:
             return self.sold_cache[key]
@@ -21099,9 +15048,6 @@ class _OutfitType:
         return result
 
     def mounts(self, name):
-        """What a station has to be attached to: the cheapest sold piece of
-        each placement requirement's group (a desk and a chair for a
-        computer). A table written before the groups is one group."""
         if name in self.mount_cache:
             return self.mount_cache[name]
         groups = self.facts(name).get("m") or []
@@ -21110,10 +15056,6 @@ class _OutfitType:
         out = []
         for group in groups:
             under = [m for m in group if self.sold(m)]
-            # Where the designer made pieces for this type, one of those; else
-            # one the station's own store sells, bought with it on the same
-            # delivery (a computer's chair from the computer shop, not the
-            # beach towel that also seats and costs least).
             stores = set(self.facts(name).get("v") or ())
             under = ([m for m in under if self.kind in (self.facts(m).get("bt") or ())]
                      or [m for m in under if stores & set(self.facts(m).get("v") or ())] or under)
@@ -21130,32 +15072,6 @@ class _OutfitType:
 
 
 def outfit_lines(type_slug: str, rules: dict, prices: dict, cap, sqm, copied=None, *, _catalogue=None) -> list:
-    """What a 100% outfitted store of a type holds, as shopping-list lines.
-
-    Each line is {"item", "qty", "group", "why"}: `group` is "req" (the
-    type's requirements, one each, and the scale a self-service shop showing
-    produce needs), "cap" (the more of a capacity station it
-    takes for its customers an hour to cover the building's `cap`), "dem" (one
-    item per customer demand the type makes), "staff" (an HQ's default
-    workstations, one per role) or "shelf" (the displays), and
-    `why` what the line answers: a requirement's name, a demand, or the
-    products a display holds. Every item is one somebody sells, at its default
-    price, and made for the type where the item names the types it is for
-    (the display of a main product, or of one a requirement names, falls back
-    to any that works in the type when none is made for it); the cheapest one
-    that does the job wins.
-
-    The displays are `copied` -- (item, qty, products) from the player's own
-    site of the type and layout -- and, for every product the type sells that
-    those do not hold (all of them with nothing to copy), enough of its
-    cheapest display for the building's customers an hour: a single one would
-    cap the whole shop at its own rate (the game groups shelf capacity per
-    product), and the profit model sells the type's whole range. A station
-    that must stand on or beside other furniture (a computer on a desk, with a
-    chair) takes the cheapest of each placement requirement's group. A gym's
-    workout variety is WORKOUT_VARIETY distinct workout types among its
-    machines. The interior-design demand is walls and floors, not an item.
-    """
     t = (rules.get("types") or {}).get(type_slug) or {}
     furniture = rules.get("furniture") or {}
     products = rules.get("products") or {}
@@ -21172,7 +15088,6 @@ def outfit_lines(type_slug: str, rules: dict, prices: dict, cap, sqm, copied=Non
         return min(names, key=lambda n: (unit_cost(n), n)) if names else None
 
     def sized(names, typed=True):
-        """The station that covers `cap` customers an hour for the least."""
         best = None
         for n in _in_order(set(names)):
             if not sold(n, typed):
@@ -21197,21 +15112,14 @@ def outfit_lines(type_slug: str, rules: dict, prices: dict, cap, sqm, copied=Non
         return {line["item"] for line in lines}
 
     shelf_products = []
-    # HQ has no opening requirements or customers. Its roles work at the
-    # same computers as office professionals (STATION_SKILLS). Plan one per
-    # skill in the game's type table, with each computer's own desk/chair
-    # mounts, rather than sizing them to customer capacity. This is a default,
-    # not a claim about how many managers the company needs.
     if type_slug == PLAN_HQ:
         add(cheapest(catalogue.flagged(WORK_COMPUTER_FLAG)), len(t.get("sk") or ()), "staff", "workcomputer")
     for req in t.get("rq") or ():
         if req.get("any") or req.get("lic"):
-            continue  # a product on a shelf (the displays), or a fee paid in game
+            continue
         if req.get("i"):
             names = [n for n in req["i"] if n in furniture]
             if not names:
-                # A requirement for stock on a shelf (a hairdresser's hair-care
-                # product) is a display for that product.
                 shelf_products.extend(n for n in req["i"] if n in products)
                 continue
         elif req.get("t"):
@@ -21244,16 +15152,11 @@ def outfit_lines(type_slug: str, rules: dict, prices: dict, cap, sqm, copied=Non
         elif demand == "employeeuniforms" and not has(lambda n: "uniform" in (facts(n).get("x") or ())):
             add(cheapest([n for n in furniture if "uniform" in (facts(n).get("x") or ())], False), 1, "dem", demand)
         elif demand in ("toilet", "toiletprivacy") and not has(lambda n: flags(n) & TOILET_FLAG):
-            # One stall meets both: it is a toilet, and the first toilet found
-            # carries the privacy tag. A plain toilet beside it could be the
-            # one found first and fail the privacy demand.
             private = "toiletprivacy" in demands
             pool = [n for n in catalogue.flagged(TOILET_FLAG) if n in furniture
                     and (not private or "privacy" in (facts(n).get("x") or ()))]
             add(cheapest(pool, False), 1, "dem", "toilet+privacy" if private and "toilet" in demands else demand)
         elif demand == "workoutvariety":
-            # The cheapest machine of each workout type the gym does not train
-            # yet, until WORKOUT_VARIETY distinct types stand in it.
             trained = {facts(n).get("wt") for n in held() if facts(n).get("wt") is not None}
             offer = {}
             for n in _in_order({n for n in furniture if facts(n).get("wt") is not None}):
@@ -21264,9 +15167,6 @@ def outfit_lines(type_slug: str, rules: dict, prices: dict, cap, sqm, copied=Non
             for _key, n in sorted(offer.values())[:max(0, WORKOUT_VARIETY - len(trained))]:
                 add(n, 1, "dem", demand)
 
-    # A cinema's or a theatre's audience sits: the seats made for the venue
-    # (the cheapest a seat), enough for the building's customers an hour,
-    # shared across a cinema's screens so each screen seats its part.
     if t.get("b") in ("cinema", "theater") and cap:
         seats = [n for n in furniture if (facts(n).get("st") or 0) > 0 and kind in (facts(n).get("bt") or ()) and sold(n)]
         if seats:
@@ -21278,21 +15178,13 @@ def outfit_lines(type_slug: str, rules: dict, prices: dict, cap, sqm, copied=Non
     for item, qty, held_products in copied or ():
         add(item, qty, "shelf", list(held_products) or "storage")
         covered.update(held_products)
-    # Every product the model sells needs a display: the copied shelves' own,
-    # else enough of its cheapest. A display several products share is summed
-    # first and added once, so what it stands on counts it whole.
     shelves = {}
     main = dict(t.get("i") or ())
     for p in [*main, *shelf_products]:
         row = products.get(p) or {}
         if p in covered or row.get("s") or row.get("k") or p in (t.get("f"), t.get("fw")):
-            continue  # shown already, or a service, a ticket or an entrance fee: no shelf
+            continue
         shows = catalogue.displays.get(p, ())
-        # A main product, or one a requirement names, with no display made
-        # for the type takes any that works in it: a fast food restaurant's
-        # ice cream stands in the coffee shop's counter (docs/dashboard-reference.md,
-        # "Open a store"). An extra
-        # (weight under 1) is left to outfit_optional(), which allows the same.
         item, qty = sized(shows)
         if not item and (main.get(p, 0) >= 1 or p in shelf_products):
             item, qty = sized(shows, False)
@@ -21303,9 +15195,6 @@ def outfit_lines(type_slug: str, rules: dict, prices: dict, cap, sqm, copied=Non
         got[1].append(p)
     for item, (qty, held_products) in shelves.items():
         add(item, qty, "shelf", held_products)
-    # A self-service customer weighs fruit and vegetables at a scale and leaves
-    # them on the shelf without one (Item.requiresWeighing), so a supermarket
-    # showing produce needs a scale, on the cabinet it stands on.
     if t.get("ss") and not has(lambda n: "scale" in (facts(n).get("x") or ())) and any(
             (products.get(p) or {}).get("wg")
             for line in lines if line["group"] == "shelf" and isinstance(line["why"], list) for p in line["why"]):
@@ -21319,13 +15208,6 @@ SECURITY_CAMERAS = ("ba:itemname_securitycamera", "ba:itemname_securitycameraroo
 
 
 def expansion_displays(type_slug: str, rules: dict, prices: dict, *, _catalogue=None) -> dict:
-    """Purchasable display kits for a single added product, including mounts.
-
-    Keep alternatives: the JS model chooses the cheapest complete kit at the
-    actual building capacity. No credit for existing furniture: it may already
-    serve another product. Self-service produce also needs its own scale kit.
-    Services and entrance fees cannot be added with a display alone.
-    """
     catalogue = _catalogue or _OutfitCatalogue(rules, prices)
     typed = catalogue.for_type(type_slug)
     t = (rules.get("types") or {}).get(type_slug) or {}
@@ -21356,18 +15238,6 @@ def expansion_displays(type_slug: str, rules: dict, prices: dict, *, _catalogue=
 
 
 def outfit_optional(type_slug: str, rules: dict, prices: dict, lines: list, *, _catalogue=None) -> list:
-    """What a store of a type can stand beside its outfit (`lines`, from
-    outfit_lines()) without needing it to open, as lines of group "opt":
-    a Cleaning station where the type takes one ("cleaning"), a Security guard
-    locker and the cheapest camera where the type can be robbed ("security"),
-    and one display for each product the type can additionally sell that no
-    shelf of the outfit holds yet (`why` its products, the heaviest by the
-    game's weight first, _plan_extra()). The cleaning and security pieces are
-    the ones made for the type, left out where the outfit holds them already;
-    a display is the cheapest that works in it (works_in()), wherever the
-    designer files it, even one the outfit's own shelves use. The board adds
-    these only when the reader asks for optional items.
-    """
     catalogue = _catalogue or _OutfitCatalogue(rules, prices)
     type_facts = catalogue.for_type(type_slug)
     sold, mounts, unit_cost = type_facts.sold, type_facts.mounts, type_facts.unit_cost
@@ -21394,7 +15264,7 @@ def outfit_optional(type_slug: str, rules: dict, prices: dict, lines: list, *, _
     for product, _weight in _plan_extra(type_slug, shelved, rules):
         row = products.get(product) or {}
         if row.get("s") or row.get("k"):
-            continue  # a service or a ticket: no shelf
+            continue
         shows = [n for n in catalogue.displays.get(product, ()) if sold(n, False)]
         if shows:
             shelves.setdefault(min(shows, key=lambda n: (unit_cost(n), n)), []).append(product)
@@ -21404,11 +15274,6 @@ def outfit_optional(type_slug: str, rules: dict, prices: dict, lines: list, *, _
 
 
 def plan_layout(row: dict) -> str | None:
-    """What a plan's outfit is kept by: a building's layout (size and version,
-    a premises row's `layout` or a ba_buildings.json row). Older payload rows
-    without a layout fall back to the building table, preserving a venue's
-    version-specific capacity (S1 150, S3 100). The board reads the same key
-    (osLayout(), from `venues`)."""
     if row.get("layoutKnown") is False:
         return None
     if "layout" in row or "size" in row:
@@ -21427,9 +15292,6 @@ def _building_row(reg: dict, save=None) -> dict:
 
 
 def _cheapest_cover(need: int, pieces: dict) -> list:
-    """[(piece, count)] whose places add up to `need` or more for the least:
-    `pieces` is {piece: (places, price)}. Six four-seat rows and a single seat
-    can beat seven rows."""
     if need <= 0 or not pieces:
         return []
     top = need + max(places for places, _price in pieces.values())
@@ -21449,14 +15311,10 @@ def _cheapest_cover(need: int, pieces: dict) -> list:
 
 
 def _setup_items(lines: list) -> list:
-    """Outfit lines as setup_cost()'s (item, price paid) pairs: nothing is paid
-    yet, so every piece counts at its default price."""
     return [(line["item"], None) for line in lines for _ in range(line["qty"])]
 
 
 def _layout_slots(save: Save, regs: list, prices: dict) -> dict:
-    """{layout: (elements, floor slots, wall slots)}: LAYOUT_SLOTS, with each
-    layout the player rents read off its own interiorDesigns."""
     table = load_buildings(save)
     materials = prices.get("materials") or {}
     out = dict(LAYOUT_SLOTS)
@@ -21477,9 +15335,6 @@ def _layout_slots(save: Save, regs: list, prices: dict) -> dict:
 
 
 def _copied_shelving(save: Save, reg: dict, type_slug: str, rules: dict) -> list:
-    """The displays and stock shelves at one of the player's own sites, as
-    (item, count, products it holds for the type) -- what a plan of the same
-    type and layout copies."""
     furniture = rules.get("furniture") or {}
     sells = {p for p, _impact in ((rules.get("types") or {}).get(type_slug) or {}).get("i") or ()}
     counts = collections.Counter()
@@ -21498,21 +15353,6 @@ def _copied_shelving(save: Save, reg: dict, type_slug: str, rules: dict) -> list
 
 def required_placed(placed: collections.Counter, type_slug: str, rules: dict, prices: dict, sqm,
                     available=None, stocked=None) -> list:
-    """What a business of a type still lacks of its opening requirements.
-
-    `placed` counts the item names standing in it. Each row is [requirement
-    name, needed, placed]: a requirement is met by any item of its named set
-    or carrying its tag, one of them, or for a per-area one (sinks and toilet
-    stalls in an office) one per `sq` m², at most `mx` when the rule has one.
-    The stock shelf every shop needs (`any`) is met by a display for a product
-    the type sells. `available` is
-    the registration's cachedAvailableProducts, when the save has it: a
-    product the shop lists as available meets either requirement even where
-    the displays are not known to hold it. A requirement that names a product
-    is met only by that availability or by the product actually on a display
-    (`stocked`, the cargo in the placed items): an empty shelf can hold it but
-    does not. A fee paid in game (`lic`) is not furniture and has no row.
-    """
     t = (rules.get("types") or {}).get(type_slug) or {}
     furniture = rules.get("furniture") or {}
     table = prices.get("items") or {}
@@ -21553,11 +15393,7 @@ def required_placed(placed: collections.Counter, type_slug: str, rules: dict, pr
             need = max(1, math.ceil(float(sqm) / req["sq"])) if sqm else 1
             if req.get("mx"):
                 need = min(need, req["mx"])
-        # A piece the type cannot use is no help, though the game's own opening
-        # check counts it (works_in()).
         out.append([req.get("n") or "", need, sum(placed[n] for n in names if n in placed and works_in(furniture.get(n) or {}, kind))])
-    # Produce a self-service shop shows or offers sells only beside a scale
-    # (outfit_lines()); a fruit and vegetable store has it among its own.
     produce = {p for p, row in (rules.get("products") or {}).items() if row.get("wg")}
     if t.get("ss") and not any(row[0] == "scale" for row in out) and (
             holding(sells & produce) or produce & sells & (offered | on_display)):
@@ -21566,7 +15402,6 @@ def required_placed(placed: collections.Counter, type_slug: str, rules: dict, pr
 
 
 def _placed_items(save: Save, reg: dict) -> collections.Counter:
-    """The furniture standing in a rented building, per item name."""
     placed = collections.Counter()
     for item in _item_instances(save, reg.get("itemInstances")):
         if item.get("itemName"):
@@ -21575,9 +15410,6 @@ def _placed_items(save: Save, reg: dict) -> collections.Counter:
 
 
 def _stocked_products(save: Save, reg: dict, furniture: dict) -> set:
-    """The products actually on a building's displays: cargo with an amount,
-    held by an item whose furniture facts (`h`) list that product. Stock in
-    storage shelving is not on display."""
     out = set()
     for item in _item_instances(save, reg.get("itemInstances")):
         shows = set((furniture.get(item.get("itemName")) or {}).get("h") or ())
@@ -21588,12 +15420,6 @@ def _stocked_products(save: Save, reg: dict, furniture: dict) -> set:
 
 
 def _opened_stores(save: Save, regs: dict, businesses: list, types: dict, rules: dict, prices: dict) -> dict:
-    """{site key: {"placed", "req", "seating", "sells"}} for every business of a
-    planned type: how much furniture stands in it, which opening requirements
-    it meets, whether anything to sit on does, and what it offers for sale
-    (cachedAvailableProducts, which the game counts it a provider of). The
-    checklist until opening reads it (Open a store, step 5); the model reads
-    `sells` for a store already at a plan's address."""
     out = {}
     table = prices.get("items") or {}
     for b in businesses:
@@ -21614,20 +15440,6 @@ def _opened_stores(save: Save, regs: dict, businesses: list, types: dict, rules:
 
 def _store_market(save: Save, rules: dict, items: set, mpm: float, agent: int,
                   mod_rules: ModRules | None = None) -> dict:
-    """What each product meets in each neighbourhood today.
-
-    Per item: its default price, sales ratio, whether it has a neighbourhood
-    demand, whether it is a service, how many sellers the market holds before
-    demand falls (`opt`) and the import unit cost -- wholesale x the save's
-    import price index x the difficulty's price multiplier x the best
-    purchasing agent's discount, never the income statement's goods, which
-    are near nothing where the player's own factories supply. Per
-    neighbourhood: the sellers there now (the player's included), whether a
-    rival company sells it (no monopoly bonus then), the lowest price asked
-    there (a rival's for what it stocks, the player's as set), and the last day
-    anyone sold it there (NeighborhoodDemand.lastDaySold), which a first
-    seller's hype waits on.
-    """
     table = load_buildings(save)
     products = rules.get("products") or {}
     idx, sellers, last_sold = {}, {}, {}
@@ -21640,13 +15452,8 @@ def _store_market(save: Save, rules: dict, items: set, mpm: float, agent: int,
             hood = value.get("neighborhood")
             if hood and hood != GLOBAL_HOOD:
                 sellers[(name, hood)] = int(value.get("providers") or 0)
-                # NeighborhoodDemand.lastDaySold: a hype waits on 21 days without
-                # it. Every save the board reads (MIN_BUILD on) has it; None where one does not.
                 last = value.get("lastDaySold")
                 last_sold[(name, hood)] = int(last) if isinstance(last, (int, float)) else None
-    # The lowest price a customer sees there: the player's own shops at their
-    # configured price, stocked or not (PROFIT_MODEL.md), and a rival's only
-    # for an item on its shelves (cachedAvailableProducts).
     rival_sells, lowest = set(), {}
     for reg in save.items(save.root.get("BuildingRegistrations")):
         if not reg or not reg.get("BusinessName") or reg.get("temporarilyClosed"):
@@ -21664,8 +15471,6 @@ def _store_market(save: Save, rules: dict, items: set, mpm: float, agent: int,
         if reg.get("businessOwnerRivalId"):
             rival_sells.update((name, hood) for name in stocked)
     discount = 1 - 0.25 * max(0, min(100, agent)) / 100
-    # Alcware Seasons rescales 27 products' sales ratio each game day
-    # (ba_mods.sales_ratio()); without its calendar the ratio is the game's.
     mod_rules, today = mod_rules or ModRules(save), save.root.get("Day") or 0
     hoods = _in_order({h for (_n, h) in sellers} | {h for (_n, h) in lowest})
     out = {}
@@ -21687,23 +15492,8 @@ def _store_market(save: Save, rules: dict, items: set, mpm: float, agent: int,
 
 def _own_shops(save: Save, regs: dict, businesses: list, grids: list, stmt_history: list,
                market: dict, caps: dict, day: int, models: dict) -> dict:
-    """Per business type, each of the player's trading shops as the profit
-    model sees it, with what it really earned.
-
-    What it earned is the average of its last OWN_PROFIT_DAYS finished days
-    after its first day with sales: sales less every unit sold at the import
-    cost, wages, rent, marketing and licensing fees. A shop can stand a few
-    days between its setup and its first sale, and those days hold costs and
-    no sales, so the window starts from the sales, not the lease (research
-    RAMP.md, 3c). The board runs the model over the shop's own building,
-    hours and marketing and puts the two side by side; `k`, for a shop still
-    in its first days, is each window day's distance from that first sale, so
-    the board holds it to its ramp (osDayProfit()).
-    """
     table = load_buildings(save)
     hours = {g["key"]: g.get("open") for g in grids}
-    # An office bills one client an hour per staffed computer, so its own
-    # staffing bounds what it can earn; a shop's stations are the model's.
     staffed = {g["key"]: g.get("staffed") for g in grids if g.get("office")}
     out = collections.defaultdict(list)
     for b in businesses:
@@ -21735,8 +15525,6 @@ def _own_shops(save: Save, regs: dict, businesses: list, grids: list, stmt_histo
                     - by_day[d].get("RentExpenses", 0) - by_day[d].get("MarketingExpenses", 0)
                     - by_day[d].get("LicensingFees", 0) for d in days)
         door = _size_cap(row, caps)
-        # What the game starts each hour from for this shop: its own shelves
-        # in an old game, as _plan_site() reads them.
         initial = _plan_initial(save.root.get("buildNumberAtStart"), models.get(slug), door, slug,
                                 row.get("m") or 0, save.items(reg.get("cachedAvailableProducts")))
         out[slug].append({
@@ -21759,9 +15547,6 @@ def _own_shops(save: Save, regs: dict, businesses: list, grids: list, stmt_histo
 
 
 def _own_sales(save: Save, regs: dict, businesses: list, market: dict, day: int) -> dict:
-    """{hood: {item: [[site key, units a day, margin a unit]]}}: what the
-    player's own shops sell of each planned product in each neighbourhood over
-    their last SALES_DAYS days, for the demand a new shop there takes away."""
     out = collections.defaultdict(lambda: collections.defaultdict(list))
     for b in businesses:
         reg = regs.get(b["key"])
@@ -21787,19 +15572,6 @@ def _own_sales(save: Save, regs: dict, businesses: list, market: dict, day: int)
 
 
 def _finance_facts(save: Save, daily: list, rules: dict, mod_rules: ModRules | None = None) -> dict:
-    """What the banks weigh before they lend (Dialogs.BankDialog.LoanRequest),
-    and their terms.
-
-    The most a bank lends is the lower of its own cap less what the company
-    owes it, and the largest of the player's wealth, a quarter of the last
-    seven days' average profit over the loan's term and, while the tutorial
-    still asks for the first loan, TUTORIAL_LOAN_FLOOR, less everything owed.
-    Wealth (PlayerHelper.GetPersonalWealth) is cash, investment funds, the
-    motor vehicles at their type's price (ba_store_rules.json), the boats at
-    theirs (BOAT_PRICES) and the property bought. A loan is the bank's whose
-    address it names; one at an address that is no bank still counts in
-    what is owed overall.
-    """
     mod_rules = mod_rules or ModRules(save)
     root = save.root
     gv = save.deref(root.get("gameVariables")) or {}
@@ -21838,9 +15610,6 @@ def _finance_facts(save: Save, daily: list, rules: dict, mod_rules: ModRules | N
     owner = mod_rules.data("rlo", "bankTerms")
     native = mod_rules.native_economy("banks")
     if owner is not None and (owner["additionalCreditIncluded"] or owner["principalIsExpense"]):
-        # The native loan model has neither the additional credit ledger
-        # nor a principal-as-expense projection. Keep recorded totals, but
-        # do not present its native-only eligibility as a complete quote.
         banks = []
         finance_unavailable = ("additional-credit-eligibility" if owner["additionalCreditIncluded"]
                                else "principal-expense-basis")
@@ -21885,7 +15654,6 @@ def _finance_facts(save: Save, daily: list, rules: dict, mod_rules: ModRules | N
 def _open_store(save: Save, names: Names, regs_list: list, businesses: list, premises: dict,
                 grids: list, stmt_history: list, daily: list, staff: list,
                 mod_rules: ModRules | None = None) -> dict:
-    """The facts Expansion › Open a store plans with (see the section note)."""
     rules = load_store_rules()
     if not rules.get("types"):
         return {}
@@ -21897,8 +15665,6 @@ def _open_store(save: Save, names: Names, regs_list: list, businesses: list, pre
     day = root["Day"]
     gv = save.deref(root.get("gameVariables")) or {}
     mpm = gv.get("marketPriceMultiplier") or 1.0
-    # The best purchasing agent's skill sets the import discount; a company
-    # with none yet is planned as if it hires a good one, as its shops will.
     agents = [p.get("level") or 0 for p in staff if p.get("skill") == "ba:skill_purchasingagent"]
     agent = int(max(agents)) if agents else 100
     regs = {site_key(_address_of(r, strict=True)): r for r in regs_list}
@@ -21908,10 +15674,6 @@ def _open_store(save: Save, names: Names, regs_list: list, businesses: list, pre
     types, items_used, product_items, models = {}, set(), set(), {}
     slots = _layout_slots(save, regs_list, prices)
     build_at_start = root.get("buildNumberAtStart")
-    # The city indexed once, not rescanned per type and layout (issue #310):
-    # per building type, the layouts a vacant, rival or own building of it
-    # has; per (type, layout), its buildings in premises order, the first the
-    # layout's sample.
     offered, by_layout = {}, {}
     for b in buildings:
         layout = plan_layout(b)
@@ -21920,10 +15682,6 @@ def _open_store(save: Save, names: Names, regs_list: list, businesses: list, pre
         by_layout.setdefault((b["type"], layout), []).append(b)
         if b["status"] in ("vacant", "rival", "mine"):
             offered.setdefault(b["type"], set()).add(layout)
-    # One outfit and its setup cost per (type, capacity, area, copied
-    # shelving) in this invocation. Since #282 a building's capacity and area
-    # can be its own, so the key is the numbers, not the layout. Nothing is
-    # kept across invocations: the catalogue is read afresh each time.
     outfits = {}
 
     def outfit(slug, cap, m2, copied):
@@ -21944,8 +15702,6 @@ def _open_store(save: Save, names: Names, regs_list: list, businesses: list, pre
             "furniture": cost["furniture"],
             "fee": cost["fee"],
             "from": source["key"] if source else None,
-            # Optional items (outfit_optional()), counted only when the
-            # reader includes them: their lines and their furniture total.
             **({"opt": listed(opt), "optFurniture": opt_cost} if opt else {}),
         }
 
@@ -21953,9 +15709,6 @@ def _open_store(save: Save, names: Names, regs_list: list, businesses: list, pre
         cat = t.get("b")
         if not t.get("c") or slug not in RETAIL_TYPES | OFFICE_TYPES | {PLAN_HQ} or cat not in PLAN_KINDS:
             continue
-        # The rules reproduce shops and offices; a cinema's screens and seats
-        # and a theatre's actors cap them in ways the model does not follow.
-        # Headquarters earns nothing: it has an outfit, never a profit model.
         model = None if slug == PLAN_HQ or cat in ("cinema", "theater") else "office" if slug in OFFICE_TYPES else "retail"
         models[slug] = model
         sells = [[p, round(impact, 4)] for p, impact in t.get("i") or ()]
@@ -21969,14 +15722,10 @@ def _open_store(save: Save, names: Names, regs_list: list, businesses: list, pre
             if same and slug != PLAN_HQ:
                 source = max(same, key=lambda b: (sum(s["profit"] for s in (b.get("series") or [])[-7:]), b["key"]))
             copied = _copied_shelving(save, regs[source["key"]], slug, rules) if source else None
-            # A venue's own version seats its own crowd (S1 150, S3 100).
             cap = sample.get("cap")
             layouts[layout] = plan_entry(*outfit(slug, cap, sample.get("m2"), copied), source)
-            # The shop fully stocked with the type's range, as the plan has it.
             initial[layout] = round(_plan_initial(build_at_start, model, cap, slug,
                                                   sample.get("m2"), [p for p, _i in sells]), 4)
-            # Same geometry need not mean the same capacity or area after a mod.
-            # Only differing configurations need their own outfit/arrival entry.
             for candidate in same_layout:
                 if (candidate.get("cap"), candidate.get("m2")) == (cap, sample.get("m2")):
                     continue
@@ -22008,25 +15757,19 @@ def _open_store(save: Save, names: Names, regs_list: list, businesses: list, pre
             "layouts": layouts,
             "initial": initial,
             **({"staffSkills": list(t.get("sk") or ())} if slug == PLAN_HQ else {}),
-            # An office's hourly wage at skill 0 for the profession it bills.
             **({"wage": max((PLAN_OFFICE_WAGES.get(k, 0) for k in t.get("sk") or ()), default=0)}
                if model == "office" else {}),
         }
 
     market = _store_market(save, rules, product_items, mpm, agent, mod_rules)
-    # The cheapest walls and floors to each interior score a neighbourhood
-    # asks for (Midtown's 50 today), per layout: {layout: {score: route}}.
     decor = {}
     materials = prices.get("materials") or {}
     targets = sorted({int(h.get("mi") or 0) for h in (rules.get("hoods") or {}).values()} - {0})
     mod_interiors = mod_rules.data("rlo", "interiors") is not None
     for layout in _in_order({layout for t in types.values() for layout in t["layouts"]}):
-        # A layout nobody has read is costed as another version of its size.
         near = layout if layout in slots else next((k for k in sorted(slots) if k[:1] == layout[:1]), None)
         if mod_interiors:
             routes = _decor_routes(*slots[near], materials) if near else {}
-            # A native target lookup remains available to callers without a
-            # business type, even where one painted slot jumps over its score.
             distinct = list(routes.values())
             for target in targets:
                 first = next((route for route in distinct if route["score"] >= target), None)
@@ -22045,7 +15788,6 @@ def _open_store(save: Save, names: Names, regs_list: list, businesses: list, pre
         shares = (h.get("w") or 0, h.get("m") or 0, h.get("u") or 0)
         total = sum(shares) or 1
         hoods[hood] = {
-            # The price everyone accepts, as a multiple of the reference price.
             "idx": round(sum(w * s for w, s in zip(PRICE_ACCEPTANCE, shares)) / total, 4),
             "strength": h.get("ms") or 0,
             "demands": h.get("cw") or 0,
@@ -22088,39 +15830,22 @@ def _open_store(save: Save, names: Names, regs_list: list, businesses: list, pre
         "built": _opened_stores(save, regs, businesses, types, rules, prices),
         "campaigns": ([[r["name"].lower(), r["price"], r["reach"]] for r in save.facts["marketingTypes"]]
                       if getattr(save, "facts", None) and save.facts.get("marketingTypes") else [list(c) for c in MARKETING_CAMPAIGNS]),
-        # Each cinema and theatre: its size and version, and what that seats.
         "venues": {b["key"]: [plan_layout(b), b.get("cap")]
                    for b in buildings if b["type"] in ("cinema", "theater") and plan_layout(b)},
         "finance": _finance_facts(save, daily, rules, mod_rules),
     }
 
 
-# ----------------------------------------------------------- plan a factory
-# Expansion › Plan a factory (docs/dashboard-reference.md, "Plan a factory";
-# mockup/factory-flow/NOTES.md on the factory-flow-canvas branch): the facts a
-# factory plan is priced from. As for
-# a store, Python says what the save and the game's tables hold and the board
-# does the arithmetic the reader moves (the lines, the building, the install
-# mode, the loan). No break-even: a factory is a cost centre of its chain.
-# The vehicle a factory plans, and a depot the plan adds: the game's own
-# delivery vehicles. A Freight Truck T1 wants a driver at 95% skill, a Vord
-# Courier D500 one at 75% (the help pages). Both are sold by General US Trucks.
 FACTORY_TRUCK = "ba:vehicletype_freighttruckt1"
 DEPOT_VAN = "ba:vehicletype_deliverytruck"
 VEHICLE_DEALER = ("General US Trucks", "ba:street_seventhavenue#1", "ba:neighborhood_industrycity")
 PALLET_SHELF = "ba:itemname_palletshelf"
-# The boxes a pallet shelf holds (its furniture row's cc in ba_store_rules.json),
-# for rules that lack the row.
 PALLET_SHELF_BOXES = 60
-# The game pays a delivery driver a flat 5.7 hours a day, whatever the round
-# takes (NOTES.md, decision 15); a hire at headquarters is planned at 40 h.
 DRIVER_DAY_HOURS = 5.7
 HQ_WEEK_HOURS = 40
 
 
 def _factory_kits(names: Names, prices: dict) -> dict:
-    """Each workstation's kit, priced: {workstation: [[item, price], ...]},
-    the assembly machine first, as the help page lists them."""
     table = prices.get("items") or {}
     out = {}
     for key, text in sorted(names.locale.items()):
@@ -22137,21 +15862,6 @@ def _factory_kits(names: Names, prices: dict) -> dict:
 
 
 def _factory_days(save: Save, reg: dict) -> dict:
-    """What left a factory each finished day, per item:
-    {"first": day, "out": {item: [units a day, ...]}, "sold": {item: [...]}},
-    each list one entry a day from `first` to yesterday.
-
-    The save keeps no count of what a factory made. What it keeps is what
-    left: its delivery log (deliveryTransactions, the last DELIVERY_LOG_SIZE
-    transactions), where every pickup is a negative amount -- the logistics
-    rounds to the player's own sites and the piers' pickup of the exports
-    alike -- and its sales (orderHistory's itemSales, amountSold), which are
-    the exports alone and count the same units again. So `out` is the log's
-    goods leaving, and `sold` (None on a day the sales history no longer
-    holds; `covered` says which days it holds) the part of it sold to the piers. A full log has lost part of its
-    oldest day, so that day is left out; today is still running and is left
-    out too. What is made and still held is in neither. {} with no log.
-    """
     today = save.root.get("Day")
     log = [t for t in save.items(reg.get("deliveryTransactions")) if isinstance(t, dict) and isinstance(t.get("dayOfDelivery"), int)]
     if not log:
@@ -22177,7 +15887,6 @@ def _factory_days(save: Save, reg: dict) -> dict:
         return {}
     return {
         "first": first,
-        # Which days the sales history holds: a day it holds with no exports is a 0.
         "covered": [int(d in covered) for d in days],
         "out": {item: [int(out[item][d]) for d in days] for item in _in_order(out)},
         "sold": {item: [int(sold[item].get(d, 0)) if d in covered else None for d in days] for item in _in_order(sold)},
@@ -22186,28 +15895,6 @@ def _factory_days(save: Save, reg: dict) -> dict:
 
 def _open_factory(save: Save, names: Names, regs_list: list, businesses: list, recipes: dict,
                   staff: list, mod_rules: ModRules | None = None) -> dict:
-    """The facts Expansion › Plan a factory prices a plan from.
-
-    `products`: per recipe product and ingredient, its wholesale price (`w`),
-    the save's import price index (`i`, 1 where the market has none, as for
-    raw material), the units a box holds (`bx`) and the most one importer
-    takes a week (`mo`). An ingredient the help names one way and the city
-    trades another (Bag of Tomatoes: rawtomato and tomato) is read under the
-    name the store rules know, by its label, as the supply walk resolves it.
-    The board prices an import at w x i x the public prices, less the best
-    purchasing agent's discount, and an export at w x i x the public prices x
-    the export price, with no discount (ItemHelper.GetWholesalePrice,
-    ProductMarketHelper.GetProductExportPrice).
-
-    `kits`, each workstation's machines at list price; `shelf`, the Pallet
-    Shelf and the boxes it holds; `vehicles`, the factory's truck and a new
-    depot's van at their price with the dealer; `items` and `vendors`, who
-    sells the machines and the shelf. `sites`, per warehouse and factory the
-    player runs: its pallet shelves, the products import contracts deliver to
-    it ([slug, active]) and its vehicles ([type, has a driver]). `hq`: the
-    purchasing agents and import contracts, the logistics managers and the
-    warehouses and factories they manage (one each, the help pages).
-    """
     rules = load_store_rules()
     products = rules.get("products") or {}
     if not products:
@@ -22294,8 +15981,6 @@ def _open_factory(save: Save, names: Names, regs_list: list, businesses: list, r
     hq_support = {}
     if mod_rules.planner:
         headquarters = [b for b in businesses if b.get("typeSlug") == PLAN_HQ and b.get("key") in regs]
-        # A single actual HQ has a known site. Multiple HQs need an explicit
-        # placement choice before assigning incremental utilities to one.
         if len(headquarters) == 1:
             hq = headquarters[0]
             hq_reg = regs[hq["key"]]
@@ -22325,8 +16010,6 @@ def _open_factory(save: Save, names: Names, regs_list: list, businesses: list, r
             items[item] = {"p": float((table.get(item) or {}).get("p") or 0), "v": (furniture.get(item) or {}).get("v") or []}
             sold_by.update(items[item]["v"])
     compatibility = mod_rules.capabilities
-    # Recipe names can be aliases for registered products. Validate the actual
-    # catalogue identity, then report any missing input under the planner's key.
     missing_prices = set(mod_rules.price_unavailable(used | set(product_identities.values())))
     missing_prices = sorted((missing_prices & used) | {
         slug for slug, identity in product_identities.items() if identity in missing_prices})
@@ -22366,12 +16049,6 @@ def _open_factory(save: Save, names: Names, regs_list: list, businesses: list, r
 
 
 def _hype_exposure(businesses: list, market: dict) -> list:
-    """What each running hype wave is worth, and what the day after looks like.
-
-    The game says a wave is running and when it ends; it does not say what it is
-    worth. The only honest answer is the same kind of shop where no wave is
-    running — and where there is no such shop, the answer is that we cannot say.
-    """
     retail = [b for b in businesses if b["status"] == "retail" and b["revenue"] > 0]
     hyped_hoods = {w["hood"] for w in market.get("hype", [])}
 
@@ -22401,10 +16078,6 @@ def _hype_exposure(businesses: list, market: dict) -> list:
         top = max(sites, key=lambda s: s["revenue"])
         best = next(b for b in retail if b["key"] == top["key"])
 
-        # First choice is the shop's own trading before the wave landed: same
-        # shop, same street, nothing else changed. Failing that, the same kind of
-        # shop somewhere no wave is running — never a different kind of shop, and
-        # never nothing dressed up as a number.
         before = [
             s["revenue"]
             for s in best["series"]
@@ -22454,30 +16127,7 @@ def _hype_exposure(businesses: list, market: dict) -> list:
     return out
 
 
-# ----------------------------------------------------------------------- plan
 def _ingredient_prices(save: Save, names: Names, supply: dict, businesses: list) -> dict:
-    """What a unit of each raw material actually cost, from the owner's books.
-
-    The save carries no importer price list — `importPartnerships.products` holds
-    an item, an amount and a warehouse, and nothing about money. What it does
-    carry is what was paid: each site's goods cost per item, booked where the
-    goods are used (a factory, not the depot that imported them), and the
-    units the delivery log shows reaching that site. The round logged on day
-    d + 1 restocks what day d's cost paid for, so each cost day is paired with
-    the next day's arrivals; a cost day whose round has not run yet drops out
-    on both sides. Over the last PRICE_DAYS cost days, company-wide, the one
-    divided by the other gives a real unit price for every material this
-    company already buys, and nothing at all for one it does not. Something
-    the company makes itself reaches its users at no cost, so it has no price
-    here. Guessing the rest would be inventing a price list.
-
-    Every cost day the site's log covers counts, whether or not a round came
-    the next day, so a weekly import delivered straight to a factory is the
-    week's cost against its one delivery. A known limit: that is right only
-    where the delivery matches the week's use; a window holding two such
-    deliveries misprices it, and one holding none leaves that site out, since
-    nothing arrived there to divide by.
-    """
     summaries = sorted(save.items(save.root["financialSummaries"]), key=lambda s: s["dayNumber"])
     if not summaries:
         return {"unit": {}, "day": None, "from": None}
@@ -22490,12 +16140,6 @@ def _ingredient_prices(save: Save, names: Names, supply: dict, businesses: list)
                 if line.get("ItemName") and line.get("Amount"):
                     spend[(key, line["ItemName"])][summary["dayNumber"]] += line["Amount"]
 
-    # Each site's cost days: every window day whose next day its log covers,
-    # a day with nothing delivered included (it brought 0). A log short of
-    # its full length holds everything since its first delivery, so it covers
-    # from that day (what came before it was never logged); a full one has
-    # lost part of its oldest day, so it covers from the day after. Today's round, not yet
-    # logged, covers nothing yet, so the last cost day waits on both sides.
     today = save.root.get("Day")
     arrived = collections.defaultdict(lambda: collections.defaultdict(float))
     covered = collections.defaultdict(set)
@@ -22506,7 +16150,7 @@ def _ingredient_prices(save: Save, names: Names, supply: dict, businesses: list)
         log = save.items(building.get("deliveryTransactions"))
         days = {t.get("dayOfDelivery") for t in log if isinstance(t.get("dayOfDelivery"), int)}
         if not days:
-            continue  # no log, so nothing to divide by: a shop
+            continue
         reach = min(days) + 1 if len(log) >= DELIVERY_LOG_SIZE else min(days)
         covered[key] = {d for d in window
                         if d + 1 >= reach and (d + 1 != today or today in days)}
@@ -22526,8 +16170,6 @@ def _ingredient_prices(save: Save, names: Names, supply: dict, businesses: list)
     for (key, slug), by_day in spend.items():
         if slug in made:
             continue
-        # Only the cost days this site's log covers, each against the next
-        # day's arrivals, and only where goods came in at all.
         days = covered.get(key, ())
         got = sum(arrived[(key, slug)].get(d + 1, 0.0) for d in days)
         if got <= 0:
@@ -22543,15 +16185,6 @@ def _ingredient_prices(save: Save, names: Names, supply: dict, businesses: list)
 
 
 def _plan_extra(kind: str, taken: set, rules: dict | None = None) -> list:
-    """What a type can additionally sell, as [[slug, weight], ...], heaviest first.
-
-    The game's own product list for the type (ba_store_rules.json, `types[kind].i`)
-    gives each product a weight; a main product is 1, and those under 1 are the
-    extras its shelves also take. A product already in the type's range, or a
-    service, is left out. Equal weights keep the game's order. Read lazily
-    through load_store_rules(), never at import (the browser worker writes the
-    file first), unless the caller passes the `rules` it already holds.
-    """
     listed = (((rules or load_store_rules()).get("types") or {}).get(kind) or {}).get("i") or []
     extra = [[slug, weight] for slug, weight in listed
              if isinstance(weight, (int, float)) and 0 < weight < 1 and slug not in taken]
@@ -22568,18 +16201,6 @@ def _plan(
     prices: dict,
     rhythm: dict,
 ) -> dict:
-    """Everything a chain calculator needs, so the sliders can run in the browser.
-
-    Nothing is decided here. The recipes, the workstations and the prices go
-    across as they were read, and the arithmetic happens where the slider is.
-    """
-    # A fee link — (fees-haircut), say — charges for work done, never for a
-    # good a shop stocks or a factory makes, so no fee belongs in a chain the
-    # sliders plan. Every business help page is read once: its fees classify
-    # services across the whole game, and its text is kept for the furniture
-    # block a service type's range is read from below. A ticket is issued, not
-    # made or imported, so it counts as a service too, though its page links it
-    # as a product.
     fee_re = re.compile(r"\[([^\]]+)\]\(fees-([a-z0-9_]+)\)")
     good_re = re.compile(r"\[([^\]]+)\]\(products-([a-z0-9_]+)\)")
     services = set(ISSUED_ITEMS)
@@ -22597,20 +16218,12 @@ def _plan(
         header = _SELLS_HEADER_RE.search(text) if text else None
         sells = text[header.end() :].lstrip("\n").split("\n\n", 1)[0] if header else ""
         before = text[: header.start()] if header else (text or "")
-        # What the type charges for is its service line: recorded for the page
-        # to explain, and kept out of the products the planner can stock.
         charged = {"ba:itemname_" + s for _n, s in fee_re.findall(sells)}
         kind_services = sorted(charged | (sold & services))
         physical = sold - services
         if kind_services:
-            # A service business still runs on goods — the hairdresser's chair
-            # is stocked with a haircare product — and the required-furniture
-            # block above its sell list names them with product links. Those
-            # links, deduplicated, are what the planner can plan for the type.
             physical.update("ba:itemname_" + s for _n, s in good_re.findall(before))
         if sold & ISSUED_ITEMS and header:
-            # A cinema or theater's ticket is its whole primary range, so its
-            # concessions (popcorn, martinis) are what the planner can plan.
             extra = _EXTRAS_HEADER_RE.search(text, header.end())
             if extra:
                 block = text[extra.end() :].lstrip("\n").split("\n\n", 1)[0]
@@ -22622,8 +16235,6 @@ def _plan(
             "extra": _plan_extra(kind, physical | set(kind_services) | services),
         }
 
-    # What the owner's own shops of each type actually sell, per product per day,
-    # so the default target is his trading rather than a guess.
     mine = collections.defaultdict(lambda: collections.defaultdict(list))
     sites = collections.Counter()
     for b in businesses:
@@ -22635,33 +16246,21 @@ def _plan(
                 mine[b["typeSlug"]][line["slug"]].append(line["rate"])
     own = {}
     for kind, products in mine.items():
-        # Only physical lines count as trade the planner can plan; what the
-        # shops make from a service fee is dropped. A type whose measured
-        # sales were all services keeps its site count all the same — the
-        # shops exist even where nothing plan-able was sold.
         entry = catalogue_out.get(kind, {})
-        # A product the type can additionally sell counts too: what the shops
-        # already sell of it is measured, and beats the rate the player types.
         planable = set(entry.get("products", ())) | {s for s, _w in entry.get("extra", ())}
         own[kind] = {
             "sites": sites[kind],
-            # The same count under the name the chain planner prints.
             "shops": sites[kind],
             "perDay": {
                 s: round(sum(v) / len(v), 1)
                 for s, v in products.items()
                 if s in planable
             },
-            # How many of those shops sell each product the type can
-            # additionally sell: a product only some of them trial is spread
-            # over all of them on the page, and stays the player's to type.
             "sellers": {
                 s: len(v)
                 for s, v in products.items()
                 if s in planable and s not in entry.get("products", ())
             },
-            # The same for its main products: perDay is their average over
-            # the shops that stock them, which Plan a factory spreads over all.
             "stocked": {
                 s: len(v)
                 for s, v in products.items()
@@ -22678,21 +16277,6 @@ def _plan(
         for slug in entry["products"] + entry["services"] + [s for s, _w in entry["extra"]]:
             labels.setdefault(slug, names.label(slug))
 
-    # Orders are placed importer by importer in the game, and each one already
-    # has a number in the box. One product can sit on several contracts, so the
-    # running totals are summed — a later contract, or a line ordered at zero,
-    # adds what it has and never overwrites what came before — and every
-    # contract is kept, so the shopping list can still be typed in per importer.
-    #
-    # A Smart Delivery contract (isTarget) holds a stock level rather than
-    # bringing its amount, so a depot's week is what one delivery brings into
-    # it empty, as _supply() counts it: two levels on one depot hold the
-    # higher, and a level beside a plain order follows the delivery order.
-    # "ordered" is that week summed over depots, the one company-wide total
-    # the target needs. A level belongs to its depot and is never summed:
-    # "depots" says per depot how the line is set (level, plain amount on top
-    # of it, or a weekly amount), and "smart" whether any counted depot runs
-    # on a level.
     partnerships = save.items(save.root["importPartnerships"])
     ranks = _import_ranks(save, partnerships)
     sources, drops = {}, collections.defaultdict(lambda: {"active": [], "paused": []})
@@ -22765,49 +16349,22 @@ def _plan(
         "priceFrom": prices.get("from"),
         "priceCount": len(prices["unit"]),
         "peak": round(uplift, 3),
-        # By the workstation's key, never its name.
         "stations": {s: rate for s, (_skill, rate) in stations.items()},
     }
 
 
-# --------------------------------------------------------------------- alerts
-# The findings, _alerts() and its helpers with ALERT_UNITS and SUMMARIES, are
-# ba_alerts.py's, imported at the end of this file.
 
-
-# ------------------------------------------------------------------- render
-
-# Where the payload waits while render() fills the other placeholders: a NUL
-# pair, which no asset carries and json.dumps() always escapes.
 DATA_SLOT = "\x00__DATA__\x00"
-# Where the wiki and the map wait the same way. They go in near the end, after
-# the title, so a save named "/*__MAP_PAYLOAD__*/" must not hold the marker
-# their count-1 .replace() finds first.
 WIKI_SLOT = "\x00__WIKI_PAYLOAD__\x00"
 MAP_SLOT = "\x00__MAP_PAYLOAD__\x00"
 
 
 def script_json(text: str) -> str:
-    """JSON text made safe to sit inside a <script> element.
-
-    Every "<" becomes \\u003c, the same character to the JSON (a "<" only
-    ever stands inside a string there), so no saved name can close the script
-    ("</script>") or open a comment that swallows its end ("<!--<script").
-    """
     return text.replace("<", "\\u003c")
 
 
-# The wiki catalogue as the page receives it. web/wiki-data.json is committed
-# indented, so a rebuild's diff can be read; a quarter of it is indentation,
-# which the page would only download and parse. The site fetches this compact
-# copy (WIKI_URL in web/wiki.js), which build_web.py writes beside it, the
-# watch server answers the same path, and an export embeds the same text.
 WIKI_SERVED = "wiki-data.min.json"
 
-# Workshop covers shown by the curated catalogue. The hosted page serves
-# these files locally; a CLI page carries their bytes so it works from any
-# folder, including with no network. Keep imports safe in Pyodide: render()
-# alone reads the files, never module import or save extraction.
 MOD_ART_FILES = {
     "3822355169": "mods/street-food.webp",
     "3803289067": "mods/seasons.webp",
@@ -22822,7 +16379,6 @@ MOD_ART_FILES = {
 
 
 def compact_wiki(text: str) -> str:
-    """web/wiki-data.json's text without its indentation; the same JSON."""
     return json.dumps(json.loads(text), ensure_ascii=False, separators=(",", ":"))
 
 
@@ -22838,39 +16394,13 @@ def render(
     names: dict | None = None,
     ui: dict | None = None,
 ) -> str:
-    """The page. With live=True it asks its data source for fresh numbers.
-
-    ``data`` may be None for a page that receives its numbers later, as the
-    in-browser board does. ``banner`` is markup placed above the board,
-    ``before_script`` goes just ahead of the board's own script, which is where
-    a host page defines ``window.LEDGER_SOURCE``, and ``head`` is extra markup
-    for the document head (a viewport tag, an analytics beacon).
-
-    The doctype comes first so the page runs in standards mode: without it the
-    viewport height reads as the document's, tables do not inherit line-height
-    and the tooltip layer has to guess where the window ends.
-
-    A save name is the player's own text, so it is escaped on the way into the
-    title, and every ``<`` is escaped inside the JSON (script_json()) so a name
-    can never close the script tag it sits in.
-
-    ``names`` is ``{"lang": code, "names": table}``, a name_table() the page
-    lays over the payload's names (``--lang``); None keeps them English.
-    ``ui`` is ``{"lang": code, "table": table}``, Big Copilot's own text in
-    that language (web/i18n/<code>.json, ``--lang``); None keeps it English.
-    """
     names_json = "null" if not names else script_json(json.dumps(names, ensure_ascii=False, separators=(",", ":")))
     ui_json = "null" if not ui else script_json(json.dumps(ui, ensure_ascii=False, separators=(",", ":")))
     if data is None:
         payload, title = "null", "Big Copilot"
     else:
         payload = script_json(json.dumps(data, separators=(",", ":")))
-        # A NUL is never a real character of a save name, and the title goes
-        # in ahead of the NUL-wrapped slots below, so it becomes U+FFFD there.
-        # The payload keeps the name as saved (json.dumps() escapes a NUL).
         title = f"{data['meta']['save']} · Big Copilot".replace("\x00", "\ufffd")
-    # UI source stays shared between the local HTML and browser build. Static
-    # exports embed geography so opening a file needs no local server or fetch.
     asset_root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web")
     if not site:
         import base64
@@ -22883,10 +16413,6 @@ def render(
     with open(os.path.join(asset_root, "changelog.json"), encoding="utf-8") as fh:
         changes = json.load(fh)
     changes = sorted(changes, key=lambda entry: (entry["date"], entry["pr"]), reverse=True)
-    # The hosted page ships the newest entry only (it also dates the New
-    # badges) and fetches the rest from web/changelog.json on the dialog's
-    # first open (issue #328). A local page has nothing to fetch from, so it
-    # carries them all.
     if site:
         changes = changes[:1]
     changelog = "".join(
@@ -22904,10 +16430,6 @@ def render(
     with open(os.path.join(asset_root, "map.css"), encoding="utf-8") as fh:
         map_css = fh.read()
 
-    # The wiki travels the same way as the map: one source, shared by the local
-    # HTML and the browser build. A checkout without the two files still renders
-    # a whole board — the Wiki page then says so instead of throwing, and the
-    # tab is left out of the top navigation.
     def optional_asset(name: str) -> str:
         try:
             with open(os.path.join(asset_root, name), encoding="utf-8") as fh:
@@ -22917,15 +16439,7 @@ def render(
 
     wiki_script = optional_asset("wiki.js")
     wiki_css = optional_asset("wiki.css")
-    # Big Copilot's own text in another language (docs/architecture.md, "UI
-    # text"): tt() and the table loader, at the end of the head (after the
-    # stylesheets), ahead of every script that may call it, with the table a --lang page carries. It is spliced
-    # last, and only at the first marker (the head's), so no other
-    # placeholder's .replace() runs over the table, and a marker inside the
-    # payload is left alone.
     with open(os.path.join(asset_root, "i18n.js"), encoding="utf-8") as fh:
-        # The site's page also remembers the footer's Language (TT_SITE); a
-        # local page's language is its --lang.
         i18n_script = (fh.read().replace("/*__TT_SITE__*/false", "true" if site else "false", 1)
                        .replace("/*__UI_TABLE__*/null", ui_json))
     map_payload = ""
@@ -22936,35 +16450,19 @@ def render(
         with open(os.path.join(asset_root, "maps", locations["image"]), "rb") as fh:
             image = "data:image/svg+xml;base64," + base64.b64encode(fh.read()).decode("ascii")
         embedded = {"data": locations, "image": image}
-        # The finder's floor plans travel with the map in a page opened from a
-        # file; without them the finder simply shows no plan.
         try:
             with open(os.path.join(asset_root, "maps", "floor-plans.json"), encoding="utf-8") as fh:
                 embedded["plans"] = json.load(fh)
         except (OSError, ValueError):
             pass
         map_payload = "window.BIG_COPILOT_MAP=" + script_json(json.dumps(embedded, separators=(",", ":"))) + ";"
-    # A page that is saved and opened from a file has nowhere to fetch the help
-    # from, so an export carries it. The hosted build fetches it instead, with
-    # the build stamp on it, and would only be made heavier by a copy. The wiki
-    # needs no save, so this travels even in an export that has no numbers.
     wiki_payload = ""
     if wiki_script and not live:
         catalogue = optional_asset("wiki-data.json")
         if catalogue:
             wiki_payload = ("window.BIG_COPILOT_WIKI="
                             + script_json(compact_wiki(catalogue)) + ";")
-    # The <html> start tag is optional and the page never closed one, so this
-    # only names the language of the element the parser makes anyway.
     return "<!doctype html>" + chr(10) + '<html lang="en">' + chr(10) + '<meta charset="utf-8">' + chr(10) + head + (
-        # The small placeholders first and the big ones last, so the wiki
-        # (1.5 MB) and the map (11.5 MB in an export) are not copied again by
-        # every .replace() after them. They wait in WIKI_SLOT and MAP_SLOT, so
-        # a marker in the save's name (the title) is not taken for theirs. The
-        # language table still follows both, at the head's marker ahead of
-        # them, so no placeholder runs over the table, and the payload comes
-        # last, through DATA_SLOT, so no placeholder's .replace() runs over
-        # the save's own text.
         load_template().replace("/*__DATA__*/null", DATA_SLOT)
         .replace("/*__WIKI_PAYLOAD__*/", WIKI_SLOT, 1)
         .replace("/*__MAP_PAYLOAD__*/", MAP_SLOT, 1)
@@ -22973,12 +16471,8 @@ def render(
         .replace("/*__MAP_SCRIPT__*/", map_script)
         .replace("/*__WIKI_CSS__*/", wiki_css)
         .replace("/*__WIKI_SCRIPT__*/", wiki_script)
-        # One table of neighbourhood tags, written once here, so a wiki address
-        # wears the same two letters a business does.
         .replace("/*__HOOD_TAGS__*/{}", json.dumps(HOOD_TAG, separators=(",", ":")))
-        # And their English names by the same keys, for a board without game text.
         .replace("/*__HOOD_NAMES__*/{}", json.dumps(HOOD_LABEL, separators=(",", ":")))
-        # The game names in another language, for a local page built with --lang.
         .replace("/*__NAMES__*/null", names_json)
         .replace("<!--__CHANGELOG__-->", changelog)
         .replace("__CHANGELOG_SRC__", "changelog.json" if site else "", 1)
@@ -22994,31 +16488,18 @@ def render(
     )
 
 
-# The board's HTML and CSS (template/board.html) and its script
-# (template/board.js, the parts of it kept in files of their own, and the
-# open-store/open-factory calculation models), beside this file. They are read on the first render(),
-# never at import: the Pyodide worker imports this module with only its
-# fetched files on disk and never renders.
 _template = None
-# Where the board script stands in board.html: a line of its own, the whole
-# body of the page's last <script> block.
 BOARD_SCRIPT_SLOT = "/*__BOARD_SCRIPT__*/\n"
 
 
 def splice_board_script(page: str, script: str, slot: str = BOARD_SCRIPT_SLOT,
                         where: str = "template/board.html") -> str:
-    """`page` with `script` in its slot, a line of its own that `where` carries
-    once: board.html with the board script in it, or board.js with one of its
-    parts back where it was taken from."""
     if page.count(slot) != 1:
         raise ValueError("%s must carry %r once" % (where, slot.strip()))
     return page.replace(slot, script, 1)
 
 
 def load_template() -> str:
-    """template/board.html with the calculation cores and board.js spliced in,
-    read once, with LF line endings. The splice comes before every other
-    placeholder, so render() sees the page as if it were one file."""
     global _template
     if _template is None:
         folder = os.path.join(os.path.dirname(os.path.abspath(__file__)), "template")
@@ -23027,10 +16508,6 @@ def load_template() -> str:
             with open(os.path.join(folder, name), encoding="utf-8") as fh:
                 return fh.read()
 
-        # The board script's parts that live in files of their own, each put
-        # back at its placeholder line in board.js: the same text in the same
-        # order as one file, so every top-level declaration is reached when it
-        # was before (a const read before its line throws).
         board = read("board.js")
         for slot, name in (("/*__BOARD_STAFF__*/\n", "board-staff.js"), ("/*__BOARD_WRITE__*/\n", "board-write.js")):
             board = splice_board_script(board, read(name), slot, "template/board.js")
@@ -23040,9 +16517,8 @@ def load_template() -> str:
     return _template
 
 
-# ------------------------------------------------ safe builds and the browser
 class SaveShapeError(Exception):
-    """The save parsed, but a field the board relies on was not where expected."""
+    pass
 
 
 def safe_extract(save: Save, names: Names, history_path: str | None) -> dict:
@@ -23056,17 +16532,14 @@ def safe_extract(save: Save, names: Names, history_path: str | None) -> dict:
 
 
 def safe_build(save: Save, names: Names, history_path: str | None, generation=None, *, planning_cache=None) -> Build:
-    """build_core(), its failures said as safe_extract() says them."""
     return _safely(save, lambda: build_core(save, names, history_path, generation, planning_cache=planning_cache))
 
 
 def safe_section(build: Build, name: str) -> dict:
-    """section(), its failures said as safe_extract() says them."""
     return _safely(build.save, lambda: section(build, name))
 
 
 def _safely(save: Save, work):
-    """`work()`, with a save too old refused first and a failure in one sentence."""
     build = save.root.get("buildNumberAtLastSave")
     if build is not None and build < MIN_BUILD:
         raise SaveShapeError(
@@ -23084,7 +16557,7 @@ def _safely(save: Save, work):
             f"build {VERIFIED_BUILD}"
             + (": the game has probably changed its save format" if newer else "")
         ) from exc
-    except Exception as exc:  # a bug of the board's own: say where, so a screenshot finds it
+    except Exception as exc:
         raise SaveShapeError(
             f"the board hit a bug reading this save ({type(exc).__name__}: {exc}{_raised_at(exc)}). "
             f"Game build {build}"
@@ -23092,10 +16565,6 @@ def _safely(save: Save, work):
 
 
 def _raised_at(exc: BaseException) -> str:
-    """", in fn, line N": the innermost frame of the board's own code (this file,
-    ba_msg.py, ba_alerts.py or ba_save.py) that ``exc`` passed through; the
-    worker's copy has no comments and empty docstrings but keeps every line, so
-    the line is the source's at that release."""
     where = ""
     tb = exc.__traceback__
     while tb is not None:
@@ -23106,36 +16575,18 @@ def _raised_at(exc: BaseException) -> str:
     return where
 
 
-# The build the worker holds for browser_section(): its latest, or None once
-# a new one has started (the old save's memory goes first).
 _BROWSER_BUILD = {"build": None}
 _BROWSER_PLANNING_CACHE = PlanningCache()
 
 
 class StaleBuild(Exception):
-    """A section asked for a build the worker no longer holds."""
+    pass
 
 
 def browser_build(
     save_path: str, locale_path: str, history_path: str, names_path: str | None = None,
     generation=None, live_source=False, facts_path: str | None = None,
 ) -> str:
-    """One rebuild for the in-browser board: parse, the core, JSON.
-
-    Everything arrives as a path on Pyodide's virtual filesystem, so the same
-    build_core() runs unchanged; only this wrapper knows it is in a browser.
-    The sections wait for browser_section(), over the Build kept here under
-    `generation`, the worker's number for this build. The character id is
-    kept beside the history so a later browser_name() can file the name under
-    the right company without parsing the save again.
-
-    ``names_path`` is the table of display names shipped with the page; the
-    player's own en.json, when given, is laid over it and adds the help pages
-    that recipes and station capacities are read from. A file in another
-    language is left out: web/app.js refuses one before keeping it, so this
-    only meets one kept before that check, and the shipped names beat
-    translated ones with every recipe and capacity missing.
-    """
     _BROWSER_BUILD["build"] = None
     locale = dict(load_locale(names_path)) if names_path else {}
     own = load_locale(locale_path)
@@ -23144,21 +16595,15 @@ def browser_build(
     names = Names(locale)
     try:
         save = load_save(save_path, facts_path=facts_path) if facts_path else load_save(save_path)
-    except Exception as exc:  # gzip, struct and format errors alike
+    except Exception as exc:
         raise SaveShapeError(
             f"{os.path.basename(save_path)} is not a Big Ambitions save this board can "
             f"read ({type(exc).__name__}: {exc})"
         ) from exc
     save.live_source = live_source
     build = safe_build(save, names, history_path, generation)
-    # Core does no placement; attach the browser-owned cache only after it has
-    # succeeded, before any on-demand section can run.
     build.planning_cache = _BROWSER_PLANNING_CACHE
     character = save.root.get("characterId") or "default"
-    # The page keeps this file in localStorage, a few MB for the whole site:
-    # sixty days of demand for every character ever opened would fill it.
-    # No file here means extract() did not write one (it set a damaged one
-    # aside), and this run writes nothing either.
     if os.path.exists(history_path):
         history = History(history_path)
         history.keep_recent(character, BROWSER_HISTORY_DAYS, BROWSER_HISTORY_CHARACTERS, save.root.get("Day"))
@@ -23170,33 +16615,18 @@ def browser_build(
 
 
 def browser_section(name: str, generation, have=None) -> str:
-    """One section of the build the worker holds, as JSON: {"generation", "sections"}.
-
-    `sections` is {name: {key: value}} for the section asked for and every
-    section it needs, however deep, less those in `have`: the sections the
-    page already holds for this build (odNeed() in the board script lists
-    them). The section asked for is always sent. With no `have` (a page
-    that lists none) the whole chain goes, so the page holds all of it after.
-    A build other than `generation` is stale (StaleBuild): the page dropped
-    the board it asked for, or the worker has started a newer one. Writes no
-    history: only a build records one.
-    """
     build = _BROWSER_BUILD["build"]
     if build is None or build.generation != generation:
         raise StaleBuild(f"build {generation} is no longer held")
     if name not in SECTIONS:
         raise ValueError(f"no section {name!r}")
     safe_section(build, name)
-    # Every section it needs too, computed now or before, that the page does
-    # not hold: it may never have had one computed on the way to a request
-    # that then failed. What it holds is not sent again (issue #327).
     chain = _section_chain(name) - set(have or ()) | {name}
     sent = {done: build.sections[done] for done in SECTIONS if done in chain}
     return json.dumps({"generation": generation, "sections": sent}, separators=(",", ":"))
 
 
 def _section_chain(name: str) -> set:
-    """Section `name` and every section it needs, however deep."""
     out = {name}
     for need in SECTIONS[name]["needs"]:
         out |= _section_chain(need)
@@ -23204,7 +16634,6 @@ def _section_chain(name: str) -> set:
 
 
 def browser_name(history_path: str, rid: str, slug: str | None) -> None:
-    """A factory line the player named in the browser; the next build follows."""
     try:
         with open(history_path + ".character", encoding="utf-8") as fh:
             character = fh.read().strip() or "default"
@@ -23216,11 +16645,6 @@ def browser_name(history_path: str, rid: str, slug: str | None) -> None:
 
 
 def game_text() -> tuple[str | None, dict[str, str]]:
-    """load_best_locale() for a local run, which stops on a non-English file.
-
-    BA_LOCALE pointed at de.json would give translated names and no recipes,
-    capacities or door caps; the run says so instead of drawing that board.
-    """
     try:
         return load_best_locale()
     except NotEnglishText as exc:
@@ -23228,17 +16652,6 @@ def game_text() -> tuple[str | None, dict[str, str]]:
 
 
 def locale_note(source: str | None, locale: dict[str, str]) -> str:
-    """One line naming the game text a local run used, for the CLI summary.
-
-    The bundled English keeps labels reading properly even with no game
-    installed, which is the point of detecting it -- but it is a filtered copy
-    of whatever build shipped it, so a run that fell back has to say so rather
-    than look identical to one reading the player's own install.
-
-    Reports the table that loaded, not a path that merely exists: a truncated
-    en.json is the likeliest way this goes wrong, and naming the file while
-    every label falls back to a slug would hide exactly what it is here to show.
-    """
     if not locale:
         return "game text: none found, so names fall back to raw slugs"
     if bundled_locale(source):
@@ -23249,11 +16662,6 @@ def locale_note(source: str | None, locale: dict[str, str]) -> str:
     return f"game text: {source}"
 
 
-# The findings are ba_alerts.py's. That module reads this one's helpers by
-# name, so it is imported last, once every helper exists, and it imports them
-# at its own end for the same reason: either module can then be imported
-# first. Each name is re-exported (`X as X`) for the importers and tests that
-# read it off ba_dashboard.
 from ba_alerts import (  # noqa: E402
     ALERT_UNITS as ALERT_UNITS, CONDENSE_AT as CONDENSE_AT, SUMMARIES as SUMMARIES,
     WORST_FIRST as WORST_FIRST, _alert_id as _alert_id, _alerts as _alerts, _amt as _amt,
@@ -23268,7 +16676,6 @@ from ba_alerts import (  # noqa: E402
 
 
 if __name__ == "__main__":
-    # The command line, the watch server and the game link (ba_cli.py).
     from ba_cli import main
 
     main()

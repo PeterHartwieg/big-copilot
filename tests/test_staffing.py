@@ -1,10 +1,3 @@
-"""The need curve, its four bases, the ceiling that only bounds it, and the roster.
-
-Synthetic fixtures throughout, never a real save. The ceiling is checked as a
-bound and never as a demand, which is the one thing this feature must not get
-wrong, and every shift the builder produces is checked against the game's own
-rules rather than against a hand-copied expectation.
-"""
 import collections
 import contextlib
 import io
@@ -49,7 +42,6 @@ THEATER = "ba:businesstype_theater"
 
 
 def role(skill, rates, staffed=None):
-    """One of a grid's roles, as _hourly() builds it."""
     return {
         "skill": skill,
         "label": skill,
@@ -63,7 +55,6 @@ def role(skill, rates, staffed=None):
 
 
 def grid(roles, customers=None, weeks=None, door=0, thin=None):
-    """A site's hour grid with only the keys the need curve reads."""
     customers = customers or [[None] * 24 for _ in range(7)]
     weeks = weeks if weeks is not None else [2] * 7
     staffed = [
@@ -84,18 +75,14 @@ def grid(roles, customers=None, weeks=None, door=0, thin=None):
 
 
 class NeedCurveTest(unittest.TestCase):
-    """measured, censored, scaled and none, one case at a time."""
-
     def test_measured_hour_is_the_customers_that_came(self):
         customers = [[None] * 24 for _ in range(7)]
         customers[1][12] = 37.0
-        # Plenty of capacity on, so the hour is nowhere near its ceiling.
         staffed = [[0] * 24 for _ in range(7)]
         staffed[1][12] = 200
         out = _need_curve(grid([role(SERVICE, [20, 20, 20], staffed)], customers))
         self.assertEqual(out[SERVICE]["basis"][1][12], "measured")
         self.assertEqual(out[SERVICE]["demand"][1][12], 37.0)
-        # 37 customers an hour fills two of the three twenty-an-hour registers.
         self.assertEqual(out[SERVICE]["need"][1][12], 2)
 
     def test_an_hour_with_no_report_on_a_measured_day_has_no_basis(self):
@@ -107,7 +94,7 @@ class NeedCurveTest(unittest.TestCase):
 
     def test_a_capped_hour_is_censored_and_asks_for_one_more_station(self):
         customers = [[None] * 24 for _ in range(7)]
-        customers[1][12] = 40.0  # exactly what two manned registers could serve
+        customers[1][12] = 40.0
         staffed = [[0] * 24 for _ in range(7)]
         staffed[1][12] = 40
         out = _need_curve(grid([role(SERVICE, [20, 20, 20], staffed)], customers))
@@ -120,7 +107,6 @@ class NeedCurveTest(unittest.TestCase):
         customers[1][12] = 40.0
         staffed = [[0] * 24 for _ in range(7)]
         staffed[1][12] = 40
-        # Both registers already manned: there is no third one to add.
         out = _need_curve(grid([role(SERVICE, [20, 20], staffed)], customers))
         self.assertEqual(out[SERVICE]["basis"][1][12], "censored")
         self.assertEqual(out[SERVICE]["demand"][1][12], 40.0)
@@ -150,7 +136,6 @@ class NeedCurveTest(unittest.TestCase):
         self.assertEqual(out[SERVICE]["demand"][1][12], 44.0)
 
     def test_a_ceiling_below_what_was_measured_never_lowers_the_demand(self):
-        """The ceiling is an upper bound on arrivals, not a correction downwards."""
         customers = [[None] * 24 for _ in range(7)]
         customers[1][12] = 40.0
         staffed = [[0] * 24 for _ in range(7)]
@@ -163,8 +148,8 @@ class NeedCurveTest(unittest.TestCase):
 
     def test_a_thin_weekday_is_scaled_from_a_measured_one(self):
         customers = [[None] * 24 for _ in range(7)]
-        customers[1][12] = 40.0  # Monday, measured
-        customers[2][12] = 3.0  # Tuesday, one week only
+        customers[1][12] = 40.0
+        customers[2][12] = 3.0
         staffed = [[0] * 24 for _ in range(7)]
         staffed[1][12] = 200
         weeks = [0, 2, 1, 0, 0, 0, 0]
@@ -196,10 +181,9 @@ class NeedCurveTest(unittest.TestCase):
         self.assertEqual(out[SERVICE]["need"][3][9], 0)
 
     def test_the_scaled_weekday_reads_off_the_best_measured_one(self):
-        """Most weeks wins, and the earliest weekday breaks a tie, so it never moves."""
         customers = [[None] * 24 for _ in range(7)]
-        customers[1][12] = 10.0  # Monday, 2 weeks
-        customers[3][12] = 40.0  # Wednesday, 4 weeks: the source
+        customers[1][12] = 10.0
+        customers[3][12] = 40.0
         weeks = [0, 2, 1, 4, 0, 0, 0]
         day = [1.0, 1.0, 1.0, 2.0, 1.0, 1.0, 1.0]
         out = _need_curve(
@@ -208,14 +192,13 @@ class NeedCurveTest(unittest.TestCase):
         self.assertEqual(out[SERVICE]["demand"][2][12], 20.0)
 
     def test_a_multi_role_site_answers_per_role(self):
-        """A theatre's roles each pack their own stations against the same demand."""
         customers = [[None] * 24 for _ in range(7)]
         customers[1][12] = 60.0
         staffed = [[0] * 24 for _ in range(7)]
         staffed[1][12] = 500
         roles = [
-            role(SERVICE, [50, 50], staffed),  # ticket booths
-            role(TRAINER, [20, 20, 20, 20], staffed),  # slower stations
+            role(SERVICE, [50, 50], staffed),
+            role(TRAINER, [20, 20, 20, 20], staffed),
         ]
         out = _need_curve(grid(roles, customers))
         self.assertEqual(out[SERVICE]["need"][1][12], 2)
@@ -241,13 +224,10 @@ class NeedCurveTest(unittest.TestCase):
 
 
 class FillStationsTest(unittest.TestCase):
-    """The smallest set of a role's stations that covers the demand, largest first."""
-
     def test_zero_demand_needs_nobody(self):
         self.assertEqual(_fill_stations(0, [20, 20]), 0)
 
     def test_largest_first(self):
-        # The 30 goes first, so one station covers 30 and two cover 35.
         self.assertEqual(_fill_stations(30, [20, 30, 5]), 1)
         self.assertEqual(_fill_stations(35, [20, 30, 5]), 2)
         self.assertEqual(_fill_stations(35, [20, 20, 20]), 2)
@@ -260,8 +240,6 @@ class FillStationsTest(unittest.TestCase):
 
 
 class ArrivalCeilingTest(unittest.TestCase):
-    """GetCustomersByHour, which the board may bound with and never print."""
-
     def setUp(self):
         self.curves = {
             "types": {
@@ -285,14 +263,10 @@ class ArrivalCeilingTest(unittest.TestCase):
         initial = _initial_customers(build, size_cap, type_slug, sqm, products)
         return _arrival_ceiling(type_slug, initial, promotion, 0.55, door)
 
-    # A game started before build 2847 sizes a shop off its shelves.
-
     def test_only_the_types_own_primary_products_size_an_old_game(self):
-        # 0.5 x 100 sqm x 0.55, rounded up. The towel's 9.0 is not primary here.
         self.assertEqual(self.ceiling()[1][12], 28)
 
     def test_promotion_lifts_it(self):
-        # base 0.55 + 0.75 x 100/100 = 1.3, times 50.
         self.assertEqual(self.ceiling(promotion=100)[1][12], 65)
 
     def test_the_door_cap_is_the_games_own_minimum(self):
@@ -305,7 +279,6 @@ class ArrivalCeilingTest(unittest.TestCase):
         self.assertIsNone(self.ceiling(type_slug="ba:businesstype_nowhere"))
 
     def test_a_shop_stocking_nothing_primary_has_no_ceiling_at_all(self):
-        """Not a grid of zeros: that would read off the page as "nobody can come"."""
         self.assertIsNone(self.ceiling(products=["ba:itemname_towel"]))
 
     def test_an_unknown_building_size_has_no_ceiling_either(self):
@@ -314,21 +287,16 @@ class ArrivalCeilingTest(unittest.TestCase):
     def test_a_save_that_does_not_say_when_it_started_is_an_old_game(self):
         self.assertEqual(self.ceiling(build=None)[1][12], 28)
 
-    # Every game started at build 2847 or later sizes it off the building.
-
     def test_a_new_game_sizes_it_off_the_buildings_capacity(self):
-        # 30 x 0.55 = 16.5, rounded up; square metres and products play no part.
         new = CAPPED_INITIAL_BUILD
         self.assertEqual(self.ceiling(build=new)[1][12], 17)
         self.assertEqual(self.ceiling(build=new, sqm=0, products=())[1][12], 17)
 
     def test_a_new_games_promotion_lifts_it_to_the_door(self):
-        # 30 x 1.3 = 39, and the registration's own capacity clips it.
         self.assertEqual(self.ceiling(build=3682, promotion=100)[1][12], 39)
         self.assertEqual(self.ceiling(build=3682, promotion=100, door=30)[1][12], 30)
 
     def test_a_venue_layouts_own_capacity_sizes_it(self):
-        # An R2 theatre's 175 x 0.55 = 96.25, rounded up (issue #159: no range).
         self.assertEqual(self.ceiling(build=3682, size_cap=175)[1][12], 97)
 
     def test_a_new_game_on_an_unknown_size_has_no_ceiling(self):
@@ -339,10 +307,7 @@ class ArrivalCeilingTest(unittest.TestCase):
 
 
 class SiteCeilingTest(unittest.TestCase):
-    """_staffing() picks the game's rule from the save's buildNumberAtStart."""
-
     def test_a_new_game_sizes_the_ceiling_off_its_buildings_capacity(self):
-        # Second Avenue 12 is a C retail floor: 30 customers, whatever it stocks.
         row = plan([(1, REGISTER)], [employee("p0", [SERVICE])], FLAT,
                    build_at_start=3682)
         curve = load_demand_curves()["types"][SHOP]
@@ -359,8 +324,6 @@ class SiteCeilingTest(unittest.TestCase):
 
 
 class DemandCurvesFileTest(unittest.TestCase):
-    """The committed ba_demand_curves.json is present and the shape the board reads."""
-
     def setUp(self):
         ba_dashboard._demand_curves = None
         self.addCleanup(setattr, ba_dashboard, "_demand_curves", None)
@@ -412,8 +375,6 @@ NUMBER = 12
 KEY = site_key((STREET, NUMBER))
 REGISTER = "ba:itemname_cashregister"
 BOARD = "ba:itemname_fitnessplanningboard"
-# A 50-an-hour Customer Service station with no business-type limit (a ticket
-# booth works in theaters only, so a shop would not count it: works_in()).
 BOOTH = "ba:itemname_coatcheckleft"
 CLEAN_STATION = "ba:itemname_cleaningstation"
 LOCKER = "ba:itemname_securityguardlocker"
@@ -438,7 +399,6 @@ LABELS = Names(
 
 
 def employee(eid, skills, wage=20.0, here=True, demands=(), number=NUMBER):
-    """One hired person; `here` false leaves them on the unassigned bench."""
     return {
         "id": eid,
         "hourlyWage": wage,
@@ -468,18 +428,6 @@ def registration(
     days=None,
     report_opens=None,
 ):
-    """A rented retail floor, its stations, its opening hours and a measured week.
-
-    `opens` is a list of [start, end) slots, the way the game's openingHourSlots
-    is a list, and `weeks` is how many weeks of hour reports are behind it: 2 is
-    measured, 1 is thin, 0 is a site that has never reported at all.
-    Reports are filed the way the game files them: only on a day the shop
-    opens, only for an hour inside its opening slots, and only for an hour
-    somebody came (the game files no report for an empty hour). `hours`
-    limits them further. `days` files that many days, days 1 to `days`, in
-    place of `weeks` whole weeks. `report_opens` are the opening slots the
-    reports were filed under, where the shop has changed its hours since.
-    """
     shop_hours = {h for a, b in (report_opens or opens) for h in range(a, b)}
     reports = {"$items": [{"hour": h, "customers": c} for h, c in hourly.items()
                           if c > 0 and h in shop_hours and (hours is None or h in hours)]}
@@ -540,25 +488,14 @@ def business(status="retail", number=NUMBER, days_open=14):
 
 
 def plan_sites(specs, employees, status="retail", day=None, build_at_start=None):
-    """Several rented sites and one staff list, planned together.
-
-    A spec may carry `days_open`, which belongs to the business rather than to
-    the registration: it is how long the doors have been open, and the page
-    calls a shop new by it.
-    """
     save, names, sites, grids, staff = plan_inputs(specs, employees, status, day, build_at_start)
     return _staffing(save, names, sites, grids, staff, 0.55)
 
 
 def plan_inputs(specs, employees, status="retail", day=None, build_at_start=None):
-    """What plan_sites() hands _staffing(): (save, names, sites, grids, staff)."""
     specs = [dict(spec) for spec in specs]
     opened = [spec.pop("days_open", 14) for spec in specs]
-    # How many people work there, where a test says: the board opens a shop
-    # nobody works at on its open-hours plan (_opens_first()).
     manned = [spec.pop("staff", None) for spec in specs]
-    # The business type, where a test needs one other than a clothing store:
-    # a station the type takes nobody for is left out of every plan.
     types = [spec.pop("type_slug", SHOP) for spec in specs]
     regs = [dict(registration(**spec), businessTypeName=t) for spec, t in zip(specs, types)]
     save = Save(
@@ -585,11 +522,6 @@ def plan_inputs(specs, employees, status="retail", day=None, build_at_start=None
 
 
 def place_station_hours(days, people=(), skill=SERVICE, current=None):
-    """_place_week() on one station of `skill` wanted the given runs: {weekday: [(from, to)]}.
-
-    The factory's way of handing the placer its hours (need `stations`), so
-    no need curve stands between a test and the week it asks for.
-    """
     grid = {"roles": [{"skill": skill, "label": "x"}],
             "stations": [{"id": "st", "skill": skill, "rate": 1, "name": "St"}]}
     runs = {0: [set() for _ in range(7)]}
@@ -607,22 +539,14 @@ def place_station_hours(days, people=(), skill=SERVICE, current=None):
 
 
 def plan(items, employees, hourly, day=None, build_at_start=None, **kw):
-    """Run the whole chain one site's row comes out of, and return that row."""
     rows = plan_sites([dict(kw, items=items, hourly=hourly)], employees, day=day,
                       build_at_start=build_at_start)
     return rows[0] if rows else None
 
 
-FLAT = {h: 15 for h in range(24)}  # 15 customers an hour, all day, every day
+FLAT = {h: 15 for h in range(24)}
 
-# Every demand kind that bears on a roster, and one person per demand that holds
-# one. Both are taken from JOB_DEMANDS rather than copied out of it, so a kind a
-# future game build adds fails the property test until somebody decides what the
-# roster builder should do with it.
 SCHEDULING = ("hours", "days", "daysoff", "noshift", "nocleaning")
-# The rest: what a person is given rather than when they work. The two lists
-# have to partition JOB_DEMANDS exactly, so a kind a future game build adds
-# belongs to neither and trips the guard below.
 NON_SCHEDULING = ("desk", "building", "insurance", "happiness", "clean")
 SCHEDULING_DEMANDS = [
     (slug,) for slug in sorted(JOB_DEMANDS) if JOB_DEMANDS[slug][0] in SCHEDULING
@@ -630,12 +554,9 @@ SCHEDULING_DEMANDS = [
 
 
 def classified(table):
-    """Whether every kind in a demand table is one the roster builder knows."""
     return {rule[0] for rule in table.values()} == set(SCHEDULING) | set(NON_SCHEDULING)
 
 
-# A roster row is d/s/f/t/p, plus k on anything but an ordinary serving shift,
-# with s and p indexing the row's own stations and people tables.
 def kind(row):
     return row.get("k", "serve")
 
@@ -649,18 +570,10 @@ def who(site, row):
 
 
 def staffed(site):
-    """The shifts somebody actually works.
-
-    `shifts` also carries the lines nobody here may legally work, with `p:
-    null`, so the page can draw the hiring line where the hours are rather than
-    only counting it. They are nobody's work: they earn no hours, no days and
-    no wage, so every rule about what a person may be given is asked of these.
-    """
     return [row for row in site["shifts"] if row["p"] is not None]
 
 
 def open_lines(site):
-    """The other half: the lines the plan wants and has nobody for."""
     return [row for row in site["shifts"] if row["p"] is None]
 
 
@@ -671,7 +584,6 @@ FIVE_DAYS = "ba:jobdemand_fivedaysweek"
 
 
 def demands_of(person):
-    """One employee's contract, read the way the planner reads it."""
     held = [d for d in person["demands"]["$items"] if d in JOB_DEMANDS]
     rules = [JOB_DEMANDS[slug] for slug in held]
     return {
@@ -685,7 +597,6 @@ def demands_of(person):
 
 
 def opens_of(spec):
-    """The opening slots of one RosterInvariantTest shop."""
     return spec[2]
 
 
@@ -698,8 +609,6 @@ def where(site, row):
 
 
 class CutTest(unittest.TestCase):
-    """No shift over twelve hours, and the fewest of them."""
-
     def test_every_run_length_one_to_twenty_four(self):
         for length in range(1, 25):
             cuts = _cut_run(0, length)
@@ -707,10 +616,8 @@ class CutTest(unittest.TestCase):
             self.assertEqual(sum(hours), length, length)
             self.assertEqual(len(cuts), math.ceil(length / SHIFT_CAP), length)
             self.assertLessEqual(max(hours), SHIFT_CAP, length)
-            # As equal as possible, and the longer piece first.
             self.assertLessEqual(max(hours) - min(hours), 1, length)
             self.assertEqual(hours, sorted(hours, reverse=True), length)
-            # Contiguous, covering the run exactly.
             self.assertEqual(cuts[0][0], 0, length)
             self.assertEqual(cuts[-1][1], length, length)
 
@@ -725,12 +632,6 @@ class CutTest(unittest.TestCase):
 
 
 class TwelveHourDayTest(unittest.TestCase):
-    """Nobody is planned more than 12 hours in one day, a hire included (#107).
-
-    The game's own auto-filler stops at 12 a day; sickness starts above 14,
-    but the board says 12 and plans 12.
-    """
-
     def person(self):
         return {"id": "a", "skills": {SERVICE}, "band": None, "days": None,
                 "weekendsOff": False, "blackouts": [], "nocleaning": False}
@@ -748,7 +649,6 @@ class TwelveHourDayTest(unittest.TestCase):
         self.assertFalse(ba_dashboard._can_work(self.person(), state, self.slot(10, 15)))
 
     def test_a_hire_with_eight_hours_takes_four_more_and_not_five(self):
-        # A hire is a placeholder person the same rules are asked of.
         hire = ba_dashboard._placeholder(SERVICE, 0)
         state = ba_dashboard._fresh_state()
         state["busy"][2].update(range(0, 8))
@@ -758,8 +658,6 @@ class TwelveHourDayTest(unittest.TestCase):
         self.assertFalse(ba_dashboard._can_work(hire, state, self.slot(10, 15)))
 
     def test_a_day_of_two_long_entries_needs_two_hires(self):
-        # 0-7 and 12-19 are 14 hours with no overlap: one person under the old
-        # 14-hour day, two under the 12-hour one.
         week = place_station_hours({2: [(0, 7), (12, 19)]})
         self.assertEqual(week["headcount"][SERVICE]["hire"], 2)
         self.assertEqual(sorted(w["hours"] for w in week["hireWeeks"][SERVICE]), [7, 7])
@@ -768,15 +666,11 @@ class TwelveHourDayTest(unittest.TestCase):
 
 
 class HireBandTest(unittest.TestCase):
-    """A hire week says which contract it suits (review round 1, item 2)."""
-
     FULL = {"id": "f", "name": "F", "skills": {SERVICE}, "wage": 20.0, "addr": (STREET, NUMBER),
             "demands": [], "band": (30, 50), "days": None, "weekendsOff": False, "blackouts": [],
             "nocleaning": False, "training": False, "now": 0, "home": set(), "desks": []}
 
     def test_a_hire_too_short_for_full_time_is_lifted_to_part_time(self):
-        # Four twelve-hour days and a six-hour one: the full-timer takes the
-        # four, the hire the six. Thirty is out of reach (18 spare), ten is not.
         week = place_station_hours({0: [(8, 20)], 1: [(8, 20)], 2: [(8, 20)], 3: [(8, 20)],
                                     4: [(8, 14)]}, people=[dict(self.FULL)])
         [hire] = week["hireWeeks"][SERVICE]
@@ -799,13 +693,11 @@ class HireBandTest(unittest.TestCase):
 
 
 class RosterRulesTest(unittest.TestCase):
-    """A property test: no produced shift may break any rule, on any fixture."""
-
     SCHEDULING = SCHEDULING
     DEMANDS = SCHEDULING_DEMANDS + [
         (),
         ("ba:jobdemand_fulltime", "ba:jobdemand_nonights", "ba:jobdemand_freeweekends"),
-        ("ba:jobdemand_cleanworkplace",),  # nothing to do with when they work
+        ("ba:jobdemand_cleanworkplace",),
     ]
 
     def test_the_fixture_covers_every_kind_that_bears_on_a_roster(self):
@@ -816,7 +708,6 @@ class RosterRulesTest(unittest.TestCase):
         self.assertTrue(classified(JOB_DEMANDS))
 
     def test_a_kind_a_future_build_adds_trips_the_guard(self):
-        """The point of the two lists: an unclassified kind must not pass quietly."""
         future = dict(JOB_DEMANDS)
         future["ba:jobdemand_neveralone"] = ("nosolo", None, 1)
         self.assertFalse(classified(future))
@@ -827,8 +718,6 @@ class RosterRulesTest(unittest.TestCase):
             employee(f"p{i:02d}", [SERVICE, CLEANING, GUARD], wage=20 + i, demands=d)
             for i, d in enumerate(self.DEMANDS)
         ]
-        # One person who can only ever work a register: deleting the skill check
-        # in _can_work() puts them on the cleaning station and fails the test.
         people.append(
             employee("only", [SERVICE], wage=1.0, demands=("ba:jobdemand_fulltime",))
         )
@@ -844,8 +733,6 @@ class RosterRulesTest(unittest.TestCase):
         row, people = self.roster()
         self.assertTrue(staffed(row))
         by_person = collections.defaultdict(list)
-        # A line nobody works breaks no rule about a person, but it still
-        # belongs to a station this site holds and to one hour of one day.
         for shift in row["shifts"]:
             self.assertLessEqual(hours(shift), SHIFT_CAP)
             self.assertIsNotNone(where(row, shift))
@@ -894,7 +781,6 @@ class RosterRulesTest(unittest.TestCase):
         return f"p{self.DEMANDS.index((slug,)):02d}"
 
     def test_a_blackout_is_tested_by_overlap_not_containment(self):
-        """Someone who wants no nights never touches 22-24 or 0-4, even by an hour."""
         row, _people = self.roster()
         nights = [
             s
@@ -914,12 +800,7 @@ class RosterRulesTest(unittest.TestCase):
 
 
 class HeadcountTest(unittest.TestCase):
-    """The arithmetic the player most wants, worked by hand on the fixture."""
-
     def test_one_register_all_week_against_a_hand_worked_fixture(self):
-        # One register, one customer an hour: one station manned 24 x 7 = 168
-        # station-hours. ceil(168/50) = 4 people on full-time contracts, and
-        # 168 // 30 = 5 is the most who could all still get a legal week.
         row = plan([(1, REGISTER)], [employee("a", [SERVICE])], {h: 1 for h in range(24)})
         counts = row["headcount"][SERVICE]
         self.assertEqual(counts["needed"], 168)
@@ -935,13 +816,6 @@ class HeadcountTest(unittest.TestCase):
         self.assertEqual((counts["have"], counts["hire"], counts["spare"]), (9, 0, 5))
 
     def test_spare_is_counted_off_the_plan_not_off_the_arithmetic(self):
-        """`have - min` is not the same number, and this is a shop that shows it.
-
-        Three full-timers who work no evenings, one register open 18-22 only.
-        28 station-hours want one person, so `have - min` is two -- while the
-        plan, which cannot put anybody on the hours their contracts shut out,
-        uses none of them. Three spare, and a hire, and the page has to say so.
-        """
         calls = []
         real = ba_dashboard._place_cut_week
 
@@ -955,8 +829,6 @@ class HeadcountTest(unittest.TestCase):
                          demands=("ba:jobdemand_fulltime", "ba:jobdemand_noevenings"))
                 for i in range(3)
             ], {h: 1 for h in range(24)}, opens=((18, 22),))
-        # The window's edges are the 18-22 line's own, so no week cut against
-        # those hours is placed twice; only full cover, open 0-24, is cut again.
         evening = [cut for opened, cut in calls if opened == [[18, 22]]]
         self.assertTrue(evening, calls)
         self.assertEqual(set(map(repr, evening)), {"None"}, calls)
@@ -966,10 +838,6 @@ class HeadcountTest(unittest.TestCase):
         self.assertEqual(staffed(row), [])
 
     def test_no_nights_staff_are_used_before_anybody_is_hired(self):
-        """Issue #409: a salon open around the clock, eleven hair stylists with
-        no nights on no hours and thirteen to hire. 0-12 and 12-24 both touch
-        the night, so the day is cut again at the window's edge (_cut_at())
-        and the no-nights people take the daytime lines."""
         people = [employee(f"n{i}", [SERVICE], demands=("ba:jobdemand_fulltime",))
                   for i in range(2)]
         people += [employee(f"d{i}", [SERVICE],
@@ -986,9 +854,6 @@ class HeadcountTest(unittest.TestCase):
                 self.assertTrue(4 <= s["f"] and s["t"] <= 22, s)
 
     def test_a_cut_no_edge_moves_in_is_placed_once(self):
-        """No mornings (06-10) inside a day open around the clock: neither edge
-        is near a run's end, so moving edges and dropping them cut the same
-        lines and the re-cut week is placed once, not twice."""
         calls = []
         real = ba_dashboard._place_cut_week
 
@@ -1007,10 +872,6 @@ class HeadcountTest(unittest.TestCase):
         self.assertNotIn(False, recut, calls)
 
     def test_a_worked_person_s_window_is_cut_around_too(self):
-        """PR #410 review: a lone part-time, four-day, no-nights cashier on a
-        register open 03-21 works three 12-21 days under the plain cut and
-        cannot take a fourth; cut at the window's edge they work four days
-        and one fewer person is hired."""
         row = plan([(1, REGISTER)], [
             employee("p", [SERVICE], demands=("ba:jobdemand_parttime", "ba:jobdemand_fourdaysweek",
                                               "ba:jobdemand_nonights")),
@@ -1019,8 +880,6 @@ class HeadcountTest(unittest.TestCase):
         self.assertEqual(row["shortDays"], [])
 
     def test_a_plain_cut_is_kept_where_a_re_cut_hires_nobody_fewer(self):
-        """The re-cut is only kept when it is better: with nobody to hire the
-        lines stay the plain 0-12 and 12-24."""
         people = [employee(f"n{i}", [SERVICE], demands=("ba:jobdemand_fulltime",))
                   for i in range(4)]
         people.append(employee("d0", [SERVICE],
@@ -1030,14 +889,12 @@ class HeadcountTest(unittest.TestCase):
         self.assertEqual({(s["f"], s["t"]) for s in row["shifts"]}, {(0, 12), (12, 24)})
 
     def test_security_hiring_is_marked_as_its_own_kind_of_spending(self):
-        """A locker nobody staffs asks for real new money, not another shift."""
         row = plan(
             [(1, REGISTER), (9, LOCKER)], [employee("a", [SERVICE])], {h: 1 for h in range(24)}
         )
         guard = row["headcount"][GUARD]
         self.assertEqual(guard["kind"], "security")
         self.assertEqual((guard["have"], guard["hire"]), (0, 4))
-        # The hours the four hires' weeks hold: the locker's whole week.
         self.assertEqual(guard["hireHours"], 168)
         self.assertEqual(guard["hireHours"],
                          sum(w["hours"] for w in row["_hire"]["hireWeeks"] if w["skill"] == GUARD))
@@ -1048,21 +905,13 @@ class HeadcountTest(unittest.TestCase):
         self.assertEqual(staffed(row), [])
         self.assertEqual(row["headcount"][SERVICE]["have"], 0)
         self.assertGreater(row["headcount"][SERVICE]["hire"], 0)
-        # The week the player would be hiring for is on the page, not just
-        # counted: every line of it, with nobody on it.
         self.assertTrue(open_lines(row))
         self.assertEqual(len(open_lines(row)), len(row["shifts"]))
 
 
 class CoverTest(unittest.TestCase):
-    """Cleaning and security are covered, not derived, and come after the queue."""
-
     def test_cleaning_and_security_cover_every_open_hour(self):
         items = [(1, REGISTER), (8, CLEAN_STATION), (9, LOCKER)]
-        # Cleaners of their own, because a customer service employee is never
-        # put on a cleaning station: a crew that all served would leave every
-        # cleaning line with nobody on it, and `staffed()` below would be empty
-        # while the hours still added up.
         people = [employee(f"p{i}", [SERVICE]) for i in range(4)]
         people += [employee(f"g{i}", [GUARD]) for i in range(4)]
         people += [employee(f"c{i}", [CLEANING]) for i in range(6)]
@@ -1083,19 +932,11 @@ class CoverTest(unittest.TestCase):
         self.assertEqual(row["open"][1], [[0, 24]])
 
     def test_a_customer_service_employee_is_never_put_on_a_cleaning_station(self):
-        """The game allows it; the plan does not offer it.
-
-        A register standing empty while the person who could be on it mops costs
-        more than a cleaner's wage, so cleaning a shop's own crew could do is a
-        hiring line instead: hire a cleaner.
-        """
         people = [employee(f"p{i}", [SERVICE, CLEANING]) for i in range(6)]
         row = plan([(1, REGISTER), (8, CLEAN_STATION)], people, FLAT)
         self.assertTrue(staffed(row), "the register is still covered")
         for shift in staffed(row):
             self.assertNotEqual(kind(shift), "clean", named(row, shift))
-        # Every cleaning hour is a line with nobody on it, and the role asks for
-        # people the site does not have -- not for the servers it does.
         self.assertTrue(open_lines(row))
         for shift in open_lines(row):
             self.assertEqual(kind(shift), "clean")
@@ -1104,7 +945,6 @@ class CoverTest(unittest.TestCase):
         self.assertGreater(counts["hire"], 0)
 
     def test_a_cleaner_who_cannot_serve_still_cleans(self):
-        """The rule is about who is spent on what, not about the station."""
         row = plan(
             [(1, REGISTER), (8, CLEAN_STATION)],
             [employee(f"p{i}", [SERVICE]) for i in range(4)]
@@ -1127,10 +967,7 @@ class CoverTest(unittest.TestCase):
 
 
 class SlackTest(unittest.TestCase):
-    """Troughs are bridged greedily, and never past the budget."""
-
     def test_slack_never_passes_its_budget(self):
-        # A dip to nothing in the middle of the day, and a longer dead evening.
         hourly = {h: 15 for h in range(24)}
         hourly[13] = 0
         for h in range(18, 23):
@@ -1139,7 +976,6 @@ class SlackTest(unittest.TestCase):
         row = plan([(1, REGISTER)], people, hourly)
         self.assertLessEqual(row["slack"]["hours"], row["slack"]["budget"])
         self.assertGreater(row["slack"]["hours"], 0)
-        # The cheap one-hour lunch dip is bought; the five-hour evening is not.
         covered = {
             hour
             for s in row["shifts"]
@@ -1151,13 +987,8 @@ class SlackTest(unittest.TestCase):
 
 
 class PayloadTest(unittest.TestCase):
-    """The row's shape, and the parts of it that are not numbers."""
-
     def row(self):
         items = [(1, REGISTER), (2, REGISTER), (8, CLEAN_STATION)]
-        # Cleaners of their own: a customer service employee is never put on a
-        # cleaning station, so a crew that only holds Customer Service leaves
-        # every cleaning line with nobody on it.
         people = [employee(f"p{i}", [SERVICE]) for i in range(8)]
         people += [employee(f"c{i}", [CLEANING]) for i in range(4)]
         return plan(items, people, FLAT)
@@ -1172,15 +1003,10 @@ class PayloadTest(unittest.TestCase):
                 "shortHours", "shortDays", "placed", "bench", "slack", "cost",
                 "current", "measure", "addPeople", "fullCover", "demandDataComplete",
                 "unmeasured",
-                # The Staff page's plan, which never opens the shop longer.
                 "openCover",
-                # The Staff page's part, which _hiring() takes off in extract().
                 "_hire",
             },
         )
-        # The full-cover plan is the same shape as the demand plan, less the need
-        # grids (every station every hour, read off `roles` on the page), plus
-        # the opening hours it assumes and whether the game already runs it.
         self.assertEqual(
             set(row["fullCover"]),
             {
@@ -1197,7 +1023,6 @@ class PayloadTest(unittest.TestCase):
         for shift in row["shifts"]:
             if kind(shift) == "serve":
                 self.assertIn(shift["s"], known)
-        # The cleaning station is a station of the site but of no serving role.
         self.assertTrue([s for s in row["shifts"] if kind(s) == "clean"])
         self.assertEqual({row["stations"][i]["skill"] for i in known}, {SERVICE})
 
@@ -1212,9 +1037,7 @@ class PayloadTest(unittest.TestCase):
         self.assertEqual(len(posts), len(set(posts)), "no station is listed twice")
 
     def test_the_cover_scraps_are_counted_beside_the_rest(self):
-        """`coverFragments`: the two-hour pieces on the side the plan replaces."""
         shifts = [
-            # Two cleaning scraps and one long serving shift.
             {"wd": 1, "employeeId": "p1", "itemInstanceId": 8,
              "startingHour": 0, "endingHour": 2, "type": 0},
             {"wd": 2, "employeeId": "p1", "itemInstanceId": 8,
@@ -1257,9 +1080,6 @@ class PayloadTest(unittest.TestCase):
         current = row["current"]
         self.assertEqual((current["shifts"], current["fragments"]), (2, 1))
         self.assertEqual(current["cleaning"], 1)
-        # Sorted by weekday then by the hour it starts, so the all-day
-        # cleaning duty comes before the morning register shift. A serving
-        # shift carries no k at all, which is what "serve" looks like.
         cleaning, serving = current["list"]
         self.assertEqual(
             cleaning, {"d": 1, "s": 1, "f": 0, "t": 24, "p": 1, "k": "clean"}
@@ -1270,12 +1090,6 @@ class PayloadTest(unittest.TestCase):
         self.assertEqual((where(row, cleaning), named(row, cleaning)), (8, "P1"))
 
     def test_the_cover_wage_is_the_part_of_the_bill_the_plan_replaces(self):
-        """A plan that only covers cleaning and security is only cheaper than that.
-
-        On a shop with no measured hour the serving shifts in the game stay
-        where they are, so pricing the plan against the whole wage bill would
-        promise a saving made of shifts nobody is replacing.
-        """
         shifts = [
             {"wd": 1, "employeeId": "p0", "itemInstanceId": 1,
              "startingHour": 8, "endingHour": 10, "type": 1},
@@ -1285,18 +1099,10 @@ class PayloadTest(unittest.TestCase):
         items = [(1, REGISTER), (8, CLEAN_STATION)]
         people = [employee(f"p{i}", [SERVICE, CLEANING]) for i in range(4)]
         row = plan(items, people, FLAT, shifts=shifts)
-        # 2 hours on the register and 24 on the cleaning station, at 20 an hour.
         self.assertEqual(row["cost"]["current"], 520.0)
         self.assertEqual(row["cost"]["currentCover"], 480.0)
 
     def test_a_short_week_says_whether_the_plan_could_have_used_them(self):
-        """`planned` on a shop that can only be half planned.
-
-        With no measured hour there are serving staff the plan could never have
-        given a shift to, and cover staff it really did plan around. Only the
-        second is somebody the player can act on, and the page cannot tell them
-        apart from the roster alone.
-        """
         row = plan(
             [(1, REGISTER), (8, CLEAN_STATION)],
             [
@@ -1309,19 +1115,13 @@ class PayloadTest(unittest.TestCase):
         )
         by_name = {row["people"][r["p"]]["name"]: r for r in row["shortHours"]}
         self.assertEqual(set(by_name), {"P0", "C0"})
-        # The cleaner works the 28 hours there are and is short of thirty: a
-        # week in a role this plan did work out.
         self.assertTrue(by_name["C0"]["planned"])
         self.assertEqual(by_name["C0"]["hours"], 28)
-        # The cashier holds nothing the plan covers, so their empty week says
-        # nothing about them at all.
         self.assertFalse(by_name["P0"]["planned"])
         self.assertEqual(by_name["P0"]["hours"], 0)
 
     def test_the_measure_block_says_how_far_off_a_week_of_its_own_is(self):
         row = self.row()
-        # Two weeks of reports, and the mark is the same HOUR_WEEKS_THIN the
-        # need curve reads a weekday by.
         self.assertEqual(row["measure"], {"days": 14, "need": 2, "open": 14})
 
     def test_a_shop_with_no_reports_counts_none_rather_than_dropping_the_block(self):
@@ -1332,15 +1132,10 @@ class PayloadTest(unittest.TestCase):
             weeks=0,
         )
         self.assertEqual(row["measure"]["days"], 0)
-        # And the row is still a plan: its cleaning cover does not wait on a
-        # measurement, which is the whole reason the page has to say why the
-        # serving rows are empty.
         self.assertTrue(row["shifts"])
 
     def test_a_thin_week_is_counted_even_though_it_reads_nothing(self):
         row = plan([(1, REGISTER)], [employee("p0", [SERVICE])], FLAT, weeks=1)
-        # Seven reports, one of each weekday, and not one of them enough on its
-        # own: the shop has traded and still cannot be read.
         self.assertEqual(row["measure"]["days"], 7)
         self.assertTrue(all(b == "none" for days in row["basis"].values()
                             for day in days for b in day))
@@ -1354,14 +1149,10 @@ class PayloadTest(unittest.TestCase):
         self.assertTrue(row["shifts"])
         self.assertEqual(row["people"], [{"id": "bench", "name": "BENCH"}])
         self.assertEqual(row["bench"], [{"p": 0, "skill": SERVICE, "skills": [SERVICE]}])
-        # One person off the bench, so every shift they can take is theirs and
-        # the hours they cannot reach are hiring lines.
         self.assertTrue(all(s["p"] == 0 for s in staffed(row)))
 
     def test_a_site_with_no_measured_weekday_gets_no_recommendation(self):
-        """basis none end to end: the site is too new to say anything about."""
         reg = registration([(1, REGISTER)], FLAT)
-        # One week of reports only, so every weekday is thin.
         reg["orderHistory"]["$items"] = reg["orderHistory"]["$items"][:7]
         save = Save(
             {
@@ -1383,14 +1174,7 @@ class PayloadTest(unittest.TestCase):
 
 
 class MultiRoleTest(unittest.TestCase):
-    """A site whose every customer passes through every role sizes each alone."""
-
     def test_each_role_packs_its_own_stations(self):
-        """A theatre as the game builds it (issue #159): each business
-        requirement is its own queue, planned alone, and the people are one
-        pool per skill. 60 an hour want both 50-an-hour ticket booths and both
-        concessions stand registers, but one each of the 100-an-hour costume,
-        lighting and sound booths and the 80-an-hour dressing room."""
         actor, ticket, concession, costume, lighting, sound, dressing = (
             "ba:skill_actor", "ba:itemname_boothticket", "ba:itemname_concessionsstandregister",
             "ba:itemname_boothcostume", LIGHTS, "ba:itemname_boothsound",
@@ -1423,16 +1207,9 @@ class MultiRoleTest(unittest.TestCase):
                   for s in staffed(row) if kind(s) == "serve" and s["d"] == 1
                   and s["f"] <= 12 < s["t"]}
         self.assertEqual(served, {1, 2, 3, 4, 5, 6, 7, 8})
-        # One pool of people per skill, not one per queue.
         self.assertEqual(sorted(row["headcount"]), sorted([actor, SERVICE, STAGECREW]))
 
     def test_a_hairdresser_plans_its_chairs_and_its_head_wash(self):
-        """Issue #154: the chairs were never planned, only the head wash.
-
-        One skill, two kinds of work: a chair cuts at 5 an hour and a head wash
-        shampoos at 10, and one cannot do the other's job. 8 customers an hour
-        want two chairs and one head wash, all worked by Hair Stylists.
-        """
         stylist, chair, wash = ("ba:skill_hairstylist", "ba:itemname_hairdresserchair",
                                 "ba:itemname_hairdresserheadwash")
 
@@ -1465,13 +1242,10 @@ class MultiRoleTest(unittest.TestCase):
                   and s["f"] <= 12 < s["t"]}
         self.assertEqual(len(served & {2, 3, 4}), 2)
         self.assertIn(1, served)
-        # One pool of Hair Stylists, not one per queue.
         self.assertEqual(list(row["headcount"]), [stylist])
 
 
 class SkillPreferenceTest(unittest.TestCase):
-    """Staffing uses each employee's primary profession only."""
-
     STYLIST = "ba:skill_hairstylist"
     CHAIR = "ba:itemname_hairdresserchair"
     WASH = "ba:itemname_hairdresserheadwash"
@@ -1620,16 +1394,6 @@ class SkillPreferenceTest(unittest.TestCase):
 
 
 class HeadWashTest(unittest.TestCase):
-    """The head wash is its own role in every plan, not only the demand plan.
-
-    The open-hours plan staffs an hour nothing has read with every station of
-    the role (_open_floor()), and it counted stations by skill while the need
-    is keyed by role: the head wash got none, so a new hairdresser was hired
-    chair stylists and nobody for the head wash (staffing revisit, 28
-    September 2026). Two head washes and three chairs, open 9 to 21, 8
-    customers an hour where anything is read.
-    """
-
     STYLIST, CHAIR, WASH = ("ba:skill_hairstylist", "ba:itemname_hairdresserchair",
                             "ba:itemname_hairdresserheadwash")
 
@@ -1665,7 +1429,6 @@ class HeadWashTest(unittest.TestCase):
         return {i for i, s in enumerate(row["stations"]) if s["id"] in (1, 2)}
 
     def serving(self, row, shifts):
-        """Hours a week on the head washes and on the chairs."""
         wash = self.washes(row)
         out = collections.Counter()
         for s in shifts:
@@ -1681,8 +1444,6 @@ class HeadWashTest(unittest.TestCase):
             hours = self.serving(row, variants[name])
             self.assertGreater(hours["wash"], 0, name)
             self.assertGreater(hours["chair"], 0, name)
-        # Every open hour nothing has read has both head washes on in the
-        # open-hours plan.
         wash = self.washes(row)
         on = collections.Counter()
         for s in row["openCover"]["shifts"]:
@@ -1692,7 +1453,6 @@ class HeadWashTest(unittest.TestCase):
         unread = [(wd, h) for wd in range(7) for h in range(9, 21) if row["basis"][split][wd][h] == "none"]
         self.assertTrue(unread)
         self.assertEqual({on[cell] for cell in unread}, {2})
-        # The Staff page hires into that plan, head washes included.
         weeks = site["plans"]["open"]["hireWeeks"]
         at = collections.Counter()
         for week in weeks:
@@ -1707,12 +1467,9 @@ class HeadWashTest(unittest.TestCase):
         self.check(row, site, ("fullCover", "openCover"))
 
     def test_a_shop_with_under_nine_days_plans_its_head_washes_everywhere(self):
-        # Two weeks of reports for 10 to 14 only, six days since it opened.
         row, site = self.shop(2, day=7, weeks=2, days_open=6, hours=set(range(10, 14)))
         self.assertFalse(row["openCover"]["complete"])
         self.check(row, site, ("demand", "fullCover", "openCover"))
-        # Staff with no hours on that plan: both stylists have none in the
-        # game's week, so every hour the plan gives them counts, head wash too.
         own = [s for s in row["openCover"]["shifts"] if s["p"] is not None and kind(s) == "serve"]
         self.assertGreater(self.serving(row, own)["wash"], 0)
         gap = site["unstaffed"]["open"]
@@ -1721,8 +1478,6 @@ class HeadWashTest(unittest.TestCase):
 
 
 class SurvivalTest(unittest.TestCase):
-    """Saves are messy: none of this may raise."""
-
     def test_a_save_with_no_retail_site_plans_nothing(self):
         save = Save({"EmployeeInstances": {"$items": []},
                      "BuildingRegistrations": {"$items": []}}, {}, "t.hsg")
@@ -1749,7 +1504,6 @@ class SurvivalTest(unittest.TestCase):
             "demands": None,
         }
         row = plan([(1, REGISTER)], [broken], FLAT)
-        # No skills, so nobody may be posted: every line is a hiring line.
         self.assertEqual(staffed(row), [])
         self.assertTrue(open_lines(row))
 
@@ -1757,8 +1511,6 @@ class SurvivalTest(unittest.TestCase):
         row = plan([(1, BOARD)], [employee("a", [SERVICE])], FLAT, type_slug=GYM)
         self.assertEqual(staffed(row), [])
         self.assertGreater(row["headcount"][TRAINER]["hire"], 0)
-        # The board the gym owns and nobody may work is drawn as the hours it
-        # wants, so the hiring count has somewhere to point.
         self.assertTrue(open_lines(row))
         self.assertEqual({r["s"] for r in open_lines(row)}, {0})
 
@@ -1774,7 +1526,6 @@ class SurvivalTest(unittest.TestCase):
         self.assertEqual((row["shifts"], row["roles"], row["headcount"]), ([], [], {}))
 
     def test_the_whole_row_survives_json(self):
-        # No assertion: the test passes when json.dumps() does not raise.
         json.dumps(self.row_for_json())
 
     def row_for_json(self):
@@ -1783,8 +1534,6 @@ class SurvivalTest(unittest.TestCase):
 
 
 class OneWeekPerPersonTest(unittest.TestCase):
-    """A bench member is one person, not one per site (review round 1, item 1)."""
-
     def sites(self):
         return plan_sites(
             [
@@ -1822,10 +1571,7 @@ class OneWeekPerPersonTest(unittest.TestCase):
         self.assertTrue(staffed(first))
         self.assertEqual(first["bench"], [{"p": 0, "skill": SERVICE, "skills": [SERVICE]}])
         self.assertEqual(second["bench"], [])
-        # The second site is offered the same bench member and gets nobody, so
-        # its whole week is hiring lines.
         self.assertEqual(staffed(second), [])
-        # And only the site that took them counts them as staff it has.
         self.assertEqual(first["headcount"][SERVICE]["have"], 1)
         self.assertEqual(second["headcount"][SERVICE]["have"], 0)
 
@@ -1836,9 +1582,6 @@ class OneWeekPerPersonTest(unittest.TestCase):
 
 
 class BenchReservationTest(unittest.TestCase):
-    """Only the plan a shop is on by default holds a bench member back from the
-    offices and factories (review round 1, item 4)."""
-
     def world_after(self, spec, crew):
         save, names, sites, grids, staff = plan_inputs([spec], crew)
         world = ba_dashboard._plan_world(save, staff)
@@ -1846,8 +1589,6 @@ class BenchReservationTest(unittest.TestCase):
         return row, [p["id"] for p in world["bench"]]
 
     def test_full_cover_draws_on_the_bench_but_reserves_nobody(self):
-        # A measured shop with a cashier of its own, on its demand plan: its
-        # 24/7 full cover needs more hands and draws the unassigned one.
         crew = [employee("own", [SERVICE], demands=("ba:jobdemand_fulltime",)),
                 employee("free", [SERVICE], here=False)]
         row, left = self.world_after(dict(items=[(1, REGISTER)], hourly={h: 1 for h in range(8, 12)},
@@ -1865,8 +1606,6 @@ class BenchReservationTest(unittest.TestCase):
 
 
 class UnmeasuredSiteTest(unittest.TestCase):
-    """A shop that has never reported an hour is still a shop (item 2)."""
-
     def row(self):
         return plan(
             [(1, REGISTER), (8, CLEAN_STATION), (9, LOCKER)],
@@ -1887,7 +1626,6 @@ class UnmeasuredSiteTest(unittest.TestCase):
         self.assertGreater(row["headcount"][GUARD]["hire"], 0)
 
     def test_the_hour_grid_still_skips_it(self):
-        """The panel must not start drawing an empty grid for a new shop."""
         reg = registration([(1, REGISTER)], {}, weeks=0)
         save = Save(
             {"EmployeeInstances": {"$items": []},
@@ -1899,14 +1637,7 @@ class UnmeasuredSiteTest(unittest.TestCase):
 
 
 class CensoredBaseTest(unittest.TestCase):
-    """A censored hour starts from what the site served, not from one role (item 3)."""
-
     def test_a_fast_role_is_not_told_to_grow_for_a_slow_one(self):
-        # A gym with three boards, two of them manned (40/h), and one register
-        # manned (20/h). The site served 20 an hour and the hour is capped, so
-        # the trainers are wanted for 20 + one more board = 40, two boards --
-        # not their own 40 + 20 = 60, which would buy a third board to serve
-        # customers the single register cannot let through anyway.
         customers = [[None] * 24 for _ in range(7)]
         customers[1][12] = 20.0
         trainers = [[0] * 24 for _ in range(7)]
@@ -1924,8 +1655,6 @@ class CensoredBaseTest(unittest.TestCase):
 
 
 class BridgeOrderTest(unittest.TestCase):
-    """One budget for the site, spent cheapest gap first (items 4 and 5)."""
-
     def wanted(self, gaps):
         out = {}
         for skill, missing in gaps.items():
@@ -1936,9 +1665,6 @@ class BridgeOrderTest(unittest.TestCase):
         return out
 
     def test_a_cheap_long_gap_beats_an_expensive_short_one(self):
-        # Customer Service, sorted first, has a one-hour gap at a wage of 100;
-        # the Gym Trainers have a two-hour gap at a wage of 1. The budget buys
-        # two hours, so the cheap gap has to win outright.
         wanted = self.wanted({SERVICE: [12], TRAINER: [12, 13]})
         spent, cost = _bridge_troughs(
             wanted, {SERVICE: 100.0, TRAINER: 1.0}, 2, [[[0, 24]]] * 7
@@ -1957,8 +1683,6 @@ class BridgeOrderTest(unittest.TestCase):
 
 
 class TwoOpeningSlotsTest(unittest.TestCase):
-    """The hour between two slots is the doors shut, not a dip in trade (item 5)."""
-
     def row(self):
         items = [(1, REGISTER), (8, CLEAN_STATION)]
         people = [employee(f"p{i}", [SERVICE, CLEANING]) for i in range(8)]
@@ -1977,13 +1701,7 @@ class TwoOpeningSlotsTest(unittest.TestCase):
 
 
 class HiringResidueTest(unittest.TestCase):
-    """Hours alone understate the hires a residue needs (item 6)."""
-
     def test_two_shifts_on_one_day_cannot_be_one_hire(self):
-        # Every one of the four staff demands free weekends, so Saturday and
-        # Sunday are uncovered: two 12-hour shifts each, 48 hours. A single
-        # full-time hire could take 48 hours in a week but not two twelves on
-        # the same day, so the honest answer is two.
         people = [
             employee(f"p{i}", [SERVICE], demands=("ba:jobdemand_freeweekends",))
             for i in range(4)
@@ -1991,20 +1709,11 @@ class HiringResidueTest(unittest.TestCase):
         row = plan([(1, REGISTER)], people, {h: 1 for h in range(24)})
         counts = row["headcount"][SERVICE]
         self.assertEqual(counts["have"], 4)
-        self.assertEqual(math.ceil(48 / FULL_TIME[1]), 1)  # what hours alone say
+        self.assertEqual(math.ceil(48 / FULL_TIME[1]), 1)
         self.assertEqual(counts["hire"], 2)
         self.assertEqual([s for s in staffed(row) if s["d"] in (6, 0)], [])
 
     def test_the_uncovered_weekend_is_on_the_page_as_well_as_in_the_count(self):
-        """A hiring count with no hours behind it cannot be acted on.
-
-        The same fixture: the board says "hire 2", and the player's next
-        question is *for when*. Those four twelve-hour lines are the answer,
-        and they are in `shifts` with nobody on them so the page can draw them
-        where they fall rather than only counting them. The two hires also
-        take a weekday line each off the staff's surplus, so each of them has
-        a full week rather than 24 hours (_place_hires()).
-        """
         people = [
             employee(f"p{i}", [SERVICE], demands=("ba:jobdemand_freeweekends",))
             for i in range(4)
@@ -2016,8 +1725,6 @@ class HiringResidueTest(unittest.TestCase):
             [(0, 0, 12), (0, 12, 24), (6, 0, 12), (6, 12, 24)],
         )
         self.assertEqual([r for r in staffed(row) if r["d"] in (6, 0)], [])
-        # Still one line per station per hour, and still priced at nothing:
-        # there is no wage to quote until somebody is hired at one.
         self.assertEqual({r["s"] for r in open_rows}, {0})
         weekend = sum(hours(r) for r in open_rows if r["d"] in (6, 0))
         self.assertEqual(weekend, 48)
@@ -2025,9 +1732,6 @@ class HiringResidueTest(unittest.TestCase):
         self.assertEqual(len(weeks), 2)
         self.assertTrue(all(w["hours"] >= FULL_TIME[0] for w in weeks), weeks)
         self.assertEqual(sum(w["hours"] for w in weeks), sum(hours(r) for r in open_rows))
-        # `cost.weekly` still means what it always did: what the plan pays the
-        # people it can price. The same week without the hiring lines costs
-        # exactly the same, which is the whole claim.
         without = plan(
             [(1, REGISTER)],
             [employee(f"p{i}", [SERVICE]) for i in range(4)],
@@ -2035,16 +1739,11 @@ class HiringResidueTest(unittest.TestCase):
         )
         self.assertEqual(open_lines(without), [])
         paid = sum(hours(r) for r in staffed(row))
-        self.assertEqual(paid * 20.0, row["cost"]["weekly"])  # employee()'s wage
+        self.assertEqual(paid * 20.0, row["cost"]["weekly"])
 
 
 class ShortfallTest(unittest.TestCase):
-    """Who the plan leaves short, in hours and in days (items 7 and 9)."""
-
     def test_somebody_given_no_shift_at_all_is_still_short(self):
-        # One register, one cleaning station, and three full-time staff: the
-        # plan cannot find 30 hours for all of them, and whoever gets nothing is
-        # the most short, not absent from the list.
         people = [
             employee(f"p{i:02d}", [SERVICE, CLEANING],
                      demands=("ba:jobdemand_fulltime",))
@@ -2054,12 +1753,9 @@ class ShortfallTest(unittest.TestCase):
         idle = [r for r in row["shortHours"] if r["hours"] == 0]
         self.assertTrue(idle)
         self.assertEqual(idle[0]["min"], 30)
-        # The worst off sort first.
         self.assertEqual(row["shortHours"][0]["hours"], 0)
 
     def test_a_four_day_week_is_four_days_not_at_most_four(self):
-        # A site open four hours a day has nowhere near enough work for a
-        # four-day week per person, so the demand goes unmet and is reported.
         people = [
             employee(f"p{i}", [SERVICE], demands=("ba:jobdemand_fourdaysweek",))
             for i in range(7)
@@ -2073,8 +1769,6 @@ class ShortfallTest(unittest.TestCase):
         for entry in row["shortDays"]:
             self.assertEqual(entry["want"], 4)
             self.assertLess(entry["days"], 4)
-        # Nobody was pushed past their count to make it up, and anybody who did
-        # reach four is not on the list.
         for person, days in days_of.items():
             self.assertLessEqual(len(days), 4)
             if len(days) == 4:
@@ -2090,24 +1784,13 @@ class ShortfallTest(unittest.TestCase):
 
 
 class OneBusinessEachTest(unittest.TestCase):
-    """The fewest people, each on a full week, because nobody works two shops.
-
-    `assignedAddress` binds an employee to one building, so the thirty hours full
-    time demands have to come from this site or from nowhere. That makes the
-    headcount the objective rather than an even share of the hours.
-    """
-
     def hours_of(self, row):
-        """Hours a week per person, for everybody the plan gives a shift."""
         out = collections.Counter()
         for shift in staffed(row):
             out[named(row, shift)] += hours(shift)
         return out
 
     def test_a_week_is_filled_a_person_at_a_time_not_spread_over_everybody(self):
-        # One register, one customer an hour: 168 station-hours. Levelling them
-        # across nine full-timers gave nine people 18 hours and nine failed
-        # demands. Four is what 168 hours can employ, and it is what they get.
         people = [
             employee(f"p{i}", [SERVICE], demands=("ba:jobdemand_fulltime",))
             for i in range(9)
@@ -2116,12 +1799,8 @@ class OneBusinessEachTest(unittest.TestCase):
         worked = self.hours_of(row)
         self.assertEqual(len(worked), row["headcount"][SERVICE]["min"])
         self.assertEqual(sum(worked.values()), row["headcount"][SERVICE]["needed"])
-        # Everybody the plan does roster gets a full-time week out of this site
-        # alone, and nobody is left in between.
         for name, worked_hours in worked.items():
             self.assertGreaterEqual(worked_hours, FULL_TIME[0], name)
-        # The rest are named as people this site has no week for, which is the
-        # player's cue to post them somewhere else.
         self.assertEqual(row["headcount"][SERVICE]["spare"], 9 - len(worked))
         self.assertEqual(
             {row["people"][r["p"]]["name"] for r in row["shortHours"]},
@@ -2129,29 +1808,13 @@ class OneBusinessEachTest(unittest.TestCase):
         )
 
     def test_nobody_is_given_more_than_a_full_time_week(self):
-        """Not even somebody with no hours demand to cap them.
-
-        Filling one person before starting the next has to stop somewhere. A
-        person the save gives no hours demand has no band, and the plan may not
-        invent one -- they are never reported short -- but full time's own
-        ceiling is the most it will hand anybody: without it, the one cleaner on
-        a shop open around the clock was given 84 hours, twelve a day for seven
-        days.
-        """
         people = [employee(f"p{i}", [SERVICE, CLEANING]) for i in range(9)]
         row = plan([(1, REGISTER), (8, CLEAN_STATION)], people, {h: 1 for h in range(24)})
         for name, worked_hours in self.hours_of(row).items():
             self.assertLessEqual(worked_hours, FULL_TIME[1], name)
-        # Nobody holds an hours demand here, so nobody is short of one either.
         self.assertEqual(row["shortHours"], [])
 
     def test_the_bigger_contract_starts_the_week(self):
-        """Which name is started decides the headcount, so it cannot be the id.
-
-        48 station-hours is one full-timer's week. Offer them beside a part-timer
-        whose band stops at thirty and the site must still end up with one name,
-        whichever of the two the save happens to list first.
-        """
         for ids in (("a_part", "b_full"), ("a_full", "b_part")):
             part, full = (ids[0], ids[1]) if "part" in ids[0] else (ids[1], ids[0])
             row = plan([(1, REGISTER)], [
@@ -2163,11 +1826,6 @@ class OneBusinessEachTest(unittest.TestCase):
             self.assertEqual(worked[full.upper()], 48, ids)
 
     def test_the_site_s_only_guard_is_not_spent_on_a_register(self):
-        """The guard's primary profession stays available for security coverage.
-
-        Two full-timers and two stations: the guard's secondary Customer Service
-        skill must not make their security coverage depend on employee id.
-        """
         for skills in (([GUARD, SERVICE], [SERVICE]), ([SERVICE], [GUARD, SERVICE])):
             row = plan([(1, REGISTER), (9, LOCKER)], [
                 employee("p0", skills[0], demands=("ba:jobdemand_fulltime",)),
@@ -2177,7 +1835,6 @@ class OneBusinessEachTest(unittest.TestCase):
             self.assertEqual(row["headcount"][GUARD]["hire"], 0, skills)
 
     def test_the_bench_is_a_last_resort_even_at_equal_hours(self):
-        """Drawing on the bench costs a MyEmployees step and binds them here."""
         people = [
             employee(f"p{i}", [SERVICE], demands=("ba:jobdemand_fulltime",))
             for i in range(4)
@@ -2188,12 +1845,6 @@ class OneBusinessEachTest(unittest.TestCase):
         self.assertNotIn("FREE", self.hours_of(row))
 
     def test_the_residue_is_not_left_on_whoever_was_rostered_last(self):
-        """Two registers, 08-20, seven days: 168 hours.
-
-        Filling one person at a time hands out 48, 48, 48 and 24, and that 24 is
-        a full-time demand failed for six hours. It is the same 14 lines with two
-        names moved, so a shift comes off the fullest week: 48, 48, 36, 36.
-        """
         people = [
             employee(f"p{i}", [SERVICE, GUARD], demands=("ba:jobdemand_fulltime",))
             for i in range(6)
@@ -2204,16 +1855,9 @@ class OneBusinessEachTest(unittest.TestCase):
         worked = self.hours_of(row)
         self.assertEqual(sorted(worked.values()), [36, 36, 48, 48])
         self.assertEqual([r["hours"] for r in row["shortHours"]], [0, 0])
-        # Nobody was topped up into a name the plan had not used: the two left
-        # over are spare, which is the player's cue to post them elsewhere.
         self.assertEqual(len(worked), 4)
 
     def test_a_week_too_small_to_share_is_not_shuffled_for_nothing(self):
-        """56 station-hours will not give two people thirty each, whatever moves.
-
-        One of them is short however the hours fall, so the plan says so instead
-        of handing shifts about to change names on the page and fix nothing.
-        """
         people = [
             employee(f"p{i}", [SERVICE], demands=("ba:jobdemand_fulltime",))
             for i in range(4)
@@ -2225,7 +1869,6 @@ class OneBusinessEachTest(unittest.TestCase):
             [r["hours"] for r in row["shortHours"] if r["hours"]], [8])
 
     def test_security_cover_does_not_use_a_servers_secondary_skill(self):
-        """Separate professions need separate people even in disjoint opening slots."""
         people = [employee("server", [SERVICE, GUARD], wage=10.0),
                   employee("guard", [GUARD], wage=20.0)]
         row = plan([(1, REGISTER), (9, LOCKER)], people,
@@ -2240,17 +1883,7 @@ class OneBusinessEachTest(unittest.TestCase):
 
 
 class DayCountTest(unittest.TestCase):
-    """`fourdaysweek` and `fivedaysweek` ask for *exactly* that many days.
-
-    The game's own `DaysWorkingPerWeek.Fulfilled()` (build 3680) fails on `!=`,
-    not on `>`, so three days breaks a four-day demand as surely as five does.
-    Five twelve-hour days is 60 hours and full time's ceiling is 50, so on a site
-    whose doors are open long enough to cut twelve-hour shifts a five-day week
-    cannot be built out of them: one shift has to be shared.
-    """
-
     def weeks(self, row):
-        """Hours, days and lines per person."""
         out = {}
         for shift in staffed(row):
             who = named(row, shift)
@@ -2268,28 +1901,15 @@ class DayCountTest(unittest.TestCase):
         ]
         row = plan([(1, REGISTER)], people, FLAT, opens=((8, 20),))
         weeks = self.weeks(row)
-        # Nobody the plan rosters is left short of a day. The two it has no week
-        # for at all are spare, and a spare person is short of every day there
-        # is -- that is the hiring answer, not a scheduling one.
         self.assertTrue(all(r["days"] == 0 for r in row["shortDays"]))
         self.assertEqual(len(weeks) + len(row["shortDays"]), len(people))
         for who, mine in weeks.items():
             self.assertEqual(len(mine["days"]), 5, who)
             self.assertGreaterEqual(mine["hours"], FULL_TIME[0], who)
             self.assertLessEqual(mine["hours"], FULL_TIME[1], who)
-        # Seven twelve-hour days cannot give two people five days each without
-        # sharing three of them, so the week is ten lines rather than seven.
         self.assertEqual(len(staffed(row)), 10)
 
     def test_no_line_is_shorter_than_four_hours(self):
-        """The week this feature replaces is two-hour scraps; it may not make more.
-
-        Four is written out rather than read from `MIN_SPLIT`, because a test
-        that asserts against the constant moves with it: drop `MIN_SPLIT` to one
-        and this same shop is planned with a two-hour line, which is the thing
-        being ruled out. Doors 08-19 is the shape that tempts it -- eleven-hour
-        days, a five-day demand, and a two-hour tail that would settle it.
-        """
         row = plan([(1, REGISTER)], [
             employee("a_five", [SERVICE],
                      demands=("ba:jobdemand_fulltime", "ba:jobdemand_fivedaysweek")),
@@ -2299,11 +1919,9 @@ class DayCountTest(unittest.TestCase):
         for shift in row["shifts"]:
             self.assertGreaterEqual(hours(shift), 4, shift)
             self.assertLessEqual(hours(shift), SHIFT_CAP, shift)
-        # And the day the tail would have bought is bought anyway, by sharing.
         self.assertEqual(row["shortDays"], [])
 
     def test_a_four_day_week_needs_no_cutting_when_the_days_are_there(self):
-        """Four twelves is 48 hours, inside the band: nothing has to be split."""
         row = plan(
             [(1, REGISTER)],
             [employee("one", [SERVICE],
@@ -2315,13 +1933,6 @@ class DayCountTest(unittest.TestCase):
         self.assertEqual(mine["hours"], 48)
 
     def test_a_day_nobody_can_spare_is_reported_rather_than_forced(self):
-        """A site whose every week is already full has no day left to share.
-
-        One person assigned to a shop open twelve hours a day, four days a
-        week: they take all four days, 48 hours. The fifth day would have to
-        come out of somebody else's shift, and there is nobody else.
-        """
-        # Open four days: with a fifth, a hire would work it and share it.
         people = [
             employee("a_five", [SERVICE],
                      demands=("ba:jobdemand_fulltime", "ba:jobdemand_fivedaysweek"))
@@ -2330,14 +1941,11 @@ class DayCountTest(unittest.TestCase):
         short = {row["people"][r["p"]]["name"]: (r["days"], r["want"])
                  for r in row["shortDays"]}
         self.assertEqual(short, {"A_FIVE": (4, 5)})
-        # And nothing was cut to chase it: the week is still whole shifts.
         for shift in row["shifts"]:
             self.assertEqual(hours(shift), SHIFT_CAP, shift)
 
 
 class ExchangeTest(unittest.TestCase):
-    """The trades `_top_up_short()` makes, and the ones it refuses to make."""
-
     def weeks(self, row):
         out = {}
         for shift in staffed(row):
@@ -2347,14 +1955,6 @@ class ExchangeTest(unittest.TestCase):
         return out
 
     def test_a_crowded_shop_settles_everybody(self):
-        """A shop that needs the whole machinery, taken from a random sweep.
-
-        Two registers, a cleaning station and a locker, open 06-23 six days a
-        week, eight people between them holding part-time and full-time bands,
-        four-day weeks, free weekends, no mornings, no evenings, and one cleaner
-        on the bench. Every demand it is possible to meet is met, which takes
-        whole shifts moved, shifts cut and days shared between them.
-        """
         people = [
             employee("p00", [GUARD], wage=26.0,
                      demands=("ba:jobdemand_fulltime", "ba:jobdemand_freeweekends")),
@@ -2376,9 +1976,6 @@ class ExchangeTest(unittest.TestCase):
             [(1, REGISTER), (2, REGISTER), (8, CLEAN_STATION), (9, LOCKER)],
             people, FLAT, opens=((6, 23),), open_days=(0, 1, 2, 4, 5, 6),
         )
-        # Somebody with no hours at all is spare, not short (Peter, 29
-        # September 2026: "0 h is fine"): a part-timer the hires' settling cut
-        # to 21 hours is stood down whole where the others can take it.
         self.assertEqual([r for r in row["shortDays"] if r["days"]], [],
                          "every day count is met")
         self.assertEqual([r for r in row["shortHours"] if r["hours"]], [],
@@ -2388,11 +1985,6 @@ class ExchangeTest(unittest.TestCase):
             self.assertLessEqual(week["hours"], FULL_TIME[1], who)
 
     def test_two_guards_who_share_the_locker_are_kept(self):
-        """QA on a real hub-and-spoke save: a locker open 08-20 and two
-        full-time guards, one with no evenings and one with no mornings.
-        Neither may take the 08-20 line whole, and the game's own week has
-        them share it; the plan used to give both no hours and hire two more.
-        It cuts the line for them instead: no hire, both kept."""
         row = plan([(9, LOCKER)], [
             employee("g1", [GUARD], demands=("ba:jobdemand_fulltime", "ba:jobdemand_noevenings")),
             employee("g2", [GUARD], demands=("ba:jobdemand_fulltime", "ba:jobdemand_nomornings")),
@@ -2409,13 +2001,6 @@ class ExchangeTest(unittest.TestCase):
             self.assertFalse(0 < week["hours"] < band_floor[who], (who, week))
 
     def test_a_cut_that_leaves_a_guard_short_is_not_made(self):
-        """Round 7: the same locker, the no-mornings guard on a four-day week.
-        The pieces go out a line at a time, and after four afternoons that
-        guard may take no more: four days cut, 24 h each, three for a hire,
-        two full-time guards under 30. The role's pass is all or nothing, so
-        it is undone. The blackout re-cut (_place_week(), issue #409) then
-        finds a better week: the no-evenings guard on the mornings and one
-        hire, the four-day guard spare."""
         row = plan([(9, LOCKER)], [
             employee("g1", [GUARD], demands=("ba:jobdemand_fulltime", "ba:jobdemand_noevenings")),
             employee("g2", [GUARD], demands=("ba:jobdemand_fulltime", "ba:jobdemand_nomornings",
@@ -2426,10 +2011,6 @@ class ExchangeTest(unittest.TestCase):
         self.assertEqual(sum(h["hire"] for h in row["headcount"].values()), 1)
 
     def test_one_role_s_failed_cut_leaves_another_s_alone(self):
-        """Round 8: a cleaning station and a locker, both 08-20, each with one
-        member of staff who will not work evenings and one who will not work
-        mornings; the second guard also on a four-day week. The guards' cut
-        is undone, and the cleaners' stands: no cleaner to hire."""
         row = plan([(8, CLEAN_STATION), (9, LOCKER)], [
             employee("c1", [CLEANING], demands=("ba:jobdemand_fulltime", "ba:jobdemand_noevenings")),
             employee("c2", [CLEANING], demands=("ba:jobdemand_fulltime", "ba:jobdemand_nomornings")),
@@ -2441,10 +2022,6 @@ class ExchangeTest(unittest.TestCase):
         self.assert_no_short_week(row, {"C1": 30, "C2": 30, "G1": 30, "G2": 30})
 
     def test_another_cut_hour_where_the_middle_leaves_a_line(self):
-        """Round 8: six days of a locker 08-20, a full-time guard with no
-        evenings and a part-time one with no mornings. Cut at 14 the part-timer
-        reaches 30 h on the fifth afternoon and the sixth goes to a hire; cut
-        at 15 it is 42 h and 30 h, and nobody to hire."""
         row = plan([(9, LOCKER)], [
             employee("g1", [GUARD], demands=("ba:jobdemand_fulltime", "ba:jobdemand_noevenings")),
             employee("g2", [GUARD], demands=("ba:jobdemand_parttime", "ba:jobdemand_nomornings")),
@@ -2453,10 +2030,6 @@ class ExchangeTest(unittest.TestCase):
         self.assertEqual(sorted(week["hours"] for week in self.weeks(row).values()), [30, 42])
 
     def test_a_full_timer_is_not_cut_to_part_time_by_the_pieces(self):
-        """Round 7 and 9: four days open, a full-time guard with no evenings
-        and a part-time one with no mornings. Cut at 14 the full-timer would
-        have 24 h, under their 30, so that pass fails; the cut at 16 gives
-        32 h and 16 h, both bands met, and nobody to hire."""
         row = plan([(9, LOCKER)], [
             employee("g1", [GUARD], demands=("ba:jobdemand_fulltime", "ba:jobdemand_noevenings")),
             employee("g2", [GUARD], demands=("ba:jobdemand_parttime", "ba:jobdemand_nomornings")),
@@ -2467,9 +2040,6 @@ class ExchangeTest(unittest.TestCase):
                          {"G1": 32, "G2": 16})
 
     def test_one_role_s_undo_keeps_a_two_role_person_s_other_pieces(self):
-        """Round 9: X cleans and guards and will not work mornings. The
-        cleaners' cut pairs X with C1; the guards' cut, a four-day guard
-        short, is undone, and X keeps the cleaning afternoons."""
         row = plan([(8, CLEAN_STATION), (9, LOCKER)], [
             employee("c1", [CLEANING], demands=("ba:jobdemand_fulltime", "ba:jobdemand_noevenings")),
             employee("x", [CLEANING, GUARD],
@@ -2483,34 +2053,16 @@ class ExchangeTest(unittest.TestCase):
         self.assert_no_short_week(row, {"C1": 30, "X": 30, "G1": 30, "G2": 30})
 
     def test_a_week_that_cannot_be_reached_is_not_cut_at_all(self):
-        """All or nothing: a shortfall that cannot be closed moves no shift.
-
-        Handing over whatever a donor could spare and seeing how far it got left
-        people with a scrap of a line *and* a failed demand. 56 station-hours
-        will not give two people thirty hours each however they are shared, so
-        the plan says so and leaves the week whole.
-        """
         row = plan([(1, REGISTER)], [
             employee(f"p{i}", [SERVICE], demands=("ba:jobdemand_fulltime",))
             for i in range(4)
         ], FLAT, opens=((10, 18),))
         worked = sorted(week["hours"] for week in self.weeks(row).values())
         self.assertEqual(worked, [8, 48])
-        # Eight-hour days, every one of them whole: nothing was cut chasing the
-        # thirty that was never in reach.
         for shift in row["shifts"]:
             self.assertEqual(hours(shift), 8, shift)
 
     def test_a_donor_on_their_ceiling_can_still_be_paid_back(self):
-        """The ceiling is judged on the finished weeks, not one leg at a time.
-
-        An exchange moves hours both ways, so asking `_can_work()` about the
-        weekly ceiling mid-trade refuses the very compensation that makes room
-        for it. Hand-built shops did not reach it; this one came out of a random
-        sweep, where judging the ceiling per leg costs a five-day week on four
-        shops in four hundred. Two registers around the clock, seven people, and
-        P04 is the one whose five days hang on the trade.
-        """
         people = [
             employee("p00", [SERVICE], wage=25.0,
                      demands=("ba:jobdemand_fulltime", "ba:jobdemand_nomornings")),
@@ -2533,13 +2085,6 @@ class ExchangeTest(unittest.TestCase):
                                  for r in row["shortDays"]})
 
     def test_a_tail_that_will_not_fit_is_tried_shorter(self):
-        """One length of piece, tried once, leaves a Critical demand failed.
-
-        Also from the sweep, and rarer: two shops in two thousand. Doors 10-18,
-        two registers and a cleaning station, and the full-timer's last three
-        hours only fit as three -- the four the plan would rather cut runs into a
-        shift they already work.
-        """
         row = plan(
             [(1, REGISTER), (2, REGISTER), (8, CLEAN_STATION)],
             [employee("p00", [SERVICE], wage=17.0, demands=("ba:jobdemand_parttime",)),
@@ -2556,15 +2101,6 @@ class ExchangeTest(unittest.TestCase):
             self.assertGreaterEqual(week["hours"], FULL_TIME[0], who)
 
     def test_the_exchange_is_refused_when_the_finished_weeks_would_not_do(self):
-        """`keeps_promises()` is the last word on a trade, and it is load-bearing.
-
-        Taken from a random sweep, because hand-built shops kept missing it: on
-        this one, letting the exchange write whatever its two legs allowed moves
-        eight hours from one week to the other. On other shops of the same sweep
-        it writes a part-timer a 31-hour week against a 30-hour ceiling, which is
-        what `RosterInvariantTest` would catch; this pins the cheaper symptom,
-        which is that the trade happens at all.
-        """
         row = plan([(1, REGISTER)], [
             employee("p00", [SERVICE], wage=12.0,
                      demands=("ba:jobdemand_fulltime", "ba:jobdemand_fivedaysweek")),
@@ -2581,14 +2117,6 @@ class ExchangeTest(unittest.TestCase):
                          {"P00": 40, "P01": 16})
 
     def test_a_week_goes_to_the_contract_that_fits_it(self):
-        """Who started the week is not who should keep it.
-
-        Among new names the rank can only compare contracts and wages, so a
-        cheaper person with no hours demand can take a whole week while a
-        full-timer beside them is reported 0 of 30. Four twelve-hour days is a
-        week that fits full time exactly, so it is handed over -- whichever way
-        the wages fall.
-        """
         for wages in ((20.0, 10.0), (10.0, 20.0)):
             row = plan([(1, REGISTER)], [
                 employee("full", [SERVICE], wage=wages[0],
@@ -2600,14 +2128,6 @@ class ExchangeTest(unittest.TestCase):
             self.assertEqual(row["shortHours"], [], f"wages {wages}")
 
     def test_a_day_count_that_cannot_be_met_leaves_the_week_where_it_is(self):
-        """`would_suit()` asks for the taker's day count exactly, not at most.
-
-        Twenty-one hours over three days fits a part-timer's band, so without the
-        exact test the week is handed to somebody whose contract asks for four
-        days -- trading a person the player could post elsewhere for one trapped
-        on a week that still fails. Left alone, the part-timer is spare and the
-        unbanded person keeps the hours.
-        """
         row = plan([(1, REGISTER)], [
             employee("none", [SERVICE], wage=10.0),
             employee("part", [SERVICE], wage=20.0,
@@ -2618,13 +2138,6 @@ class ExchangeTest(unittest.TestCase):
         self.assertEqual([(r["days"], r["want"]) for r in row["shortDays"]], [(0, 4)])
 
     def test_a_week_too_small_for_the_band_is_left_where_it_is(self):
-        """And the shop that has too few hours to fill one keeps its own answer.
-
-        Twenty-eight hours cannot make a full-time week, so handing it over would
-        only move the failed demand from one name to the other -- and leaving the
-        full-timer spare is something the player can act on, where trapping them
-        on a partial week is not.
-        """
         row = plan([(1, REGISTER)], [
             employee("full", [SERVICE], wage=20.0, demands=("ba:jobdemand_fulltime",)),
             employee("none", [SERVICE], wage=10.0),
@@ -2634,21 +2147,6 @@ class ExchangeTest(unittest.TestCase):
         self.assertEqual([r["hours"] for r in row["shortHours"]], [0])
 
     def test_the_hours_are_settled_again_once_the_days_have_moved(self):
-        """Sharing a day moves hours, and somebody written off may now be reachable.
-
-        `settle()` gives up on a week for good the moment it cannot reach the
-        floor, so without a second pass after the day loop the person the day
-        pass has since given hours to is never looked at again. This shop was
-        removed from the plan once on the strength of three thousand random shops
-        that could not produce it: the shape needs one person holding an hours
-        band *and* a day count *and* a blackout window at the same time, which
-        two generators offered only as alternatives. P06 is that person, and
-        without the second pass they finish on 14 hours over two days with both
-        demands failed instead of 30 over five with neither. It is not free: the
-        week goes from 15 lines to 20, and P06's thirty hours come as eight of
-        them, two an hour long, out of the sub-MIN_SPLIT fallback that closing a
-        Critical demand is allowed to use.
-        """
         row = plan([(4, BOOTH)], [
             employee("p01", [SERVICE, TRAINER], wage=9.0,
                      demands=("ba:jobdemand_fourdaysweek", "ba:jobdemand_noafternoons")),
@@ -2668,26 +2166,11 @@ class ExchangeTest(unittest.TestCase):
         self.assertEqual(len(week["P06"]["days"]), 5)
         self.assertEqual(row["shortHours"], [])
         self.assertEqual(row["shortDays"], [])
-        # And what it costs, which is the half a reader needs to judge the
-        # trade: 15 lines become 20, and P06's thirty hours arrive as eight of
-        # them, two an hour long. The hours band is the game's Critical demand
-        # and a short line is not a broken one, but the price belongs in the
-        # test rather than only in the reasoning that chose it.
         self.assertEqual(len(row["shifts"]), 20)
         self.assertLessEqual(
             len([s for s in staffed(row) if named(row, s) == "P06"]), 8)
 
     def test_a_third_person_can_take_the_hours_the_donor_cannot(self):
-        """The donor is asked first, but they are not always able.
-
-        One register around the clock, five days, three people. What the wider
-        search buys *here* is the shape of the week rather than the fifth day:
-        restricted to the donor, P01 keeps six hours that P02 should have, and it
-        comes out 36 and 34 instead of 30 and 40. The day it rescues elsewhere is
-        rarer -- three per thousand shops on a crew built for the shape -- and no
-        fixture in this file pins that, which is worth knowing before anybody
-        decides the branch is decoration.
-        """
         row = plan([(1, REGISTER)], [
             employee("p00", [SERVICE], wage=28.0,
                      demands=("ba:jobdemand_fulltime", "ba:jobdemand_fivedaysweek")),
@@ -2700,13 +2183,10 @@ class ExchangeTest(unittest.TestCase):
         week = self.weeks(row)
         self.assertEqual(row["shortDays"], [], "the fifth day is bought")
         self.assertEqual(len(week["P00"]["days"]), 5)
-        # The trade the donor could not take: restricted to them, P01 keeps six
-        # hours P02 should have had, and the week comes out 36 and 34 instead.
         self.assertEqual({who: mine["hours"] for who, mine in week.items()},
                          {"P00": 50, "P01": 30, "P02": 40})
 
     def test_a_donor_is_not_stripped_of_the_only_day_they_work(self):
-        """An hours repair takes pieces rather than breaking a donor's four-day demand."""
         employees = [employee("donor", [SERVICE], demands=(PARTTIME, FOUR_DAYS)),
                      employee("taker", [SERVICE], demands=(FULLTIME,))]
         save = Save({"EmployeeInstances": {"$items": employees}}, {}, "synthetic.hsg")
@@ -2729,11 +2209,6 @@ class ExchangeTest(unittest.TestCase):
         self.assertTrue(all(state["donor"]["busy"][day] for day in range(4)))
 
     def test_the_bench_is_listed_under_the_roles_it_would_really_work(self):
-        """`have` counts a bench member per role, and the page takes them off it.
-
-        Listing a role the plan would never use them for took the site's own
-        cleaner off the line to make room for a bench member who serves.
-        """
         row = plan(
             [(1, REGISTER), (8, CLEAN_STATION)],
             [employee("bench", [SERVICE, CLEANING], here=False),
@@ -2745,34 +2220,11 @@ class ExchangeTest(unittest.TestCase):
 
 
 class RosterInvariantTest(unittest.TestCase):
-    """Every rule a finished week may not break, over a spread of shops.
-
-    The tests above each pin one decision. This pins the guards that hold
-    whatever the plan decides -- nobody over their ceiling, over their day count,
-    in two places, on a station they cannot work, inside a window their contract
-    shuts, or on a day the doors never open -- and that the two warning lists
-    name exactly the people the week leaves short, with the figures their
-    contracts actually ask for.
-
-    It exists because a review found that removing any one of those guards left
-    every other test green: a part-timer was written a 31-hour week and nothing
-    said so. A first attempt at this class had the same hole in miniature -- it
-    checked that the warnings it was given were consistent, never that the ones
-    it was owed were there, so emptying both lists passed. Both halves are here
-    now, and the shops are chosen to reach the passes that can break them.
-    """
-
-    # Cover duties by the skill their station takes, so a line is judged by what
-    # it is rather than by the label the planner wrote on it.
     DUTY = {skill: duty for duty, skill in COVER_STATIONS.values()}
 
     SHOPS = [
-        # (label, stations, doors, open days, customers, crew)
         ("one register, four long days", [(1, REGISTER)], ((8, 20),), (0, 1, 2, 3), FLAT,
          [("p0", [SERVICE], 10.0, (), True), ("p1", [SERVICE], 20.0, (FULLTIME,), True)]),
-        # Two registers around the clock with a crew that has to trade hours to
-        # settle: this is the shop where dropping `keeps_promises()` writes
-        # somebody a 52-hour week against a 50-hour ceiling.
         ("two registers around the clock", [(1, REGISTER), (2, REGISTER)],
          ((0, 24),), tuple(range(7)),
          {hour: max(1, int(41 * (1 - abs(hour - 14) / 14))) for hour in range(24)},
@@ -2804,39 +2256,21 @@ class RosterInvariantTest(unittest.TestCase):
           ("week", [SERVICE], 13.0, (FULLTIME, "ba:jobdemand_freeweekends"), True),
           ("cleanA", [CLEANING], 14.0, (FULLTIME,), True),
           ("cleanB", [CLEANING], 15.0, (PARTTIME,), True)]),
-        # Sixty station-hours in twelve-hour pieces, which only settle by cutting
-        # one. Here that is a week to check the rules against, cut shifts and
-        # all; that the cut *happens* is pinned by the residue test, which
-        # compares 36/36 against 48/24.
         ("a week that only settles by cutting", [(1, REGISTER)], ((0, 12),),
          (1, 2, 3, 4, 5), FLAT,
          [("a_five", [SERVICE], 10.0, (FULLTIME, FIVE_DAYS), True),
           ("b_full", [SERVICE], 20.0, (FULLTIME,), True)]),
-        # And one that still has a day demand it cannot meet, so the `shortDays`
-        # half of the warning check has something to check.
         ("nobody to share a fifth day with", [(1, REGISTER)], ((8, 20),),
          tuple(range(7)), FLAT,
          [("lonely", [SERVICE], 10.0, (FULLTIME, FIVE_DAYS), True)]),
-        # The hours pass moves shifts between people, and its two legality tests
-        # are the only ones it has. A crew that cannot reach thirty hours off the
-        # doors alone forces it to run: without those tests the guard here ends
-        # up on the register, on a station they cannot work, twice over.
         ("a crew the doors cannot fill", [(1, REGISTER), (9, LOCKER)], ((8, 20),),
          (0, 1, 2, 3, 4), {hour: 30 for hour in range(24)},
          [("g", [GUARD], 10.0, (FULLTIME,), True),
           ("s", [SERVICE], 11.0, (FULLTIME,), True),
           ("t", [SERVICE], 12.0, (FULLTIME,), True)]),
-        # Two stations wanted at the same hours, each under half a day, so one
-        # person could legally hold both at once inside the 14-hour rule. Only
-        # the overlap test stops it, and the rank actively prefers a name already
-        # on the roster.
         ("two counters at the same hours", [(1, REGISTER), (2, REGISTER)], ((9, 15),),
          tuple(range(7)), {hour: 60 for hour in range(24)},
          [(f"p{i}", [SERVICE], 10.0 + i, (FULLTIME,), True) for i in range(3)]),
-        # A part-timer beside a week that has to be traded to settle: the day
-        # exchange strips the ceiling out of its own legality test and leaves it
-        # to `keeps_promises()`, so this is the shop that catches that clause
-        # going missing rather than the whole function.
         ("a part-timer in the middle of a trade", [(1, REGISTER), (9, LOCKER)],
          ((0, 24),), (0, 1, 2, 3),
          {hour: max(2, 40 - abs(hour - 11) * 3) for hour in range(24)},
@@ -2854,7 +2288,6 @@ class RosterInvariantTest(unittest.TestCase):
         return plan(items, people, customers, opens=opens, open_days=days), people
 
     def weeks_of(self, row):
-        """Hours, days and the hours busy per day, per employee id."""
         out = collections.defaultdict(
             lambda: {"hours": 0, "days": set(), "busy": collections.defaultdict(set)})
         for shift in staffed(row):
@@ -2897,9 +2330,6 @@ class RosterInvariantTest(unittest.TestCase):
                     self.assertFalse(rule["nocleaning"], f"{label}: {pid} refuses cleaning")
                 if rule["weekendsOff"]:
                     self.assertNotIn(shift["d"], WEEKEND_WEEKDAYS, f"{label}: {pid}")
-                # Built as the shifts are walked, not from the finished union: two
-                # shifts that overlap *exactly* leave a union the size of either
-                # one, so comparing lengths against it cannot see them.
                 self.assertFalse(
                     set(range(shift["f"], shift["t"])) & taken[(pid, shift["d"])],
                     f"{label}: {pid} is in two places on day {shift['d']}")
@@ -2917,12 +2347,6 @@ class RosterInvariantTest(unittest.TestCase):
                     self.assertLessEqual(len(busy), SHIFT_CAP, f"{label}: {pid} day {day}")
 
     def test_the_warnings_name_everybody_the_week_leaves_short(self):
-        """Both directions: no warning invented, and none owed and missing.
-
-        The first version of this checked only the warnings it was handed, so a
-        plan that simply forgot to report a shortfall -- or reported one against
-        a figure no contract asks for -- passed it.
-        """
         for spec in self.SHOPS:
             label = spec[0]
             row, people = self.shop(spec)
@@ -2953,7 +2377,6 @@ class RosterInvariantTest(unittest.TestCase):
                 owed_days, f"{label}: shortDays")
 
     def test_the_hours_are_conserved(self):
-        """A split may move an hour between people; it may not invent or lose one."""
         for spec in self.SHOPS:
             label = spec[0]
             row, _people = self.shop(spec)
@@ -2968,19 +2391,12 @@ class RosterInvariantTest(unittest.TestCase):
 
 
 class KeptWeekTest(unittest.TestCase):
-    """Somebody already working here may be given no hours, or a week that
-    still meets every demand they hold; nothing in between (Peter, 28 and 29
-    September 2026: "0 h is fine" -- they are spare, and the Staff page offers
-    to move them). A week that would cut them short keeps the week they have.
-    """
-
     def shop(self, crew, shifts, hourly=None, **kw):
         return plan([(1, REGISTER), (2, REGISTER)], crew,
                     hourly or {h: (12 if 8 <= h < 20 else 0) for h in range(24)},
                     opens=((6, 22),), shifts=shifts, **kw)
 
     def week(self, i, days, start=6, end=18, register=1):
-        """Shifts now for s<i> (or the id `i` itself, a string)."""
         return [{"wd": d, "employeeId": i if isinstance(i, str) else f"s{i}", "itemInstanceId": register,
                  "startingHour": start, "endingHour": end, "type": 1} for d in days]
 
@@ -2991,9 +2407,6 @@ class KeptWeekTest(unittest.TestCase):
         return out
 
     def test_nobody_satisfied_now_is_cut_to_a_stub(self):
-        # Two registers; each of six full-timers works two days 06-18 and two
-        # evenings 18-22 on one of them now, 32 hours, and the customers want
-        # about one register 08-20.
         crew = [employee(f"s{i}", [SERVICE], demands=(FULLTIME,)) for i in range(6)]
         pairs = [(reg, day) for reg in (1, 2) for day in range(7)]
         shifts = []
@@ -3006,14 +2419,10 @@ class KeptWeekTest(unittest.TestCase):
             for s in staffed(plan_row):
                 got[who(row, s)] = got.get(who(row, s), 0) + hours(s)
             self.assertTrue(all(h >= 30 for h in got.values()), got)
-            # Everybody else here has no week at all: spare, to be moved.
             idle = {f"s{i}" for i in range(6)} - set(got)
             self.assertEqual(set(plan_row["_hire"]["spare"]), idle)
 
     def test_a_stub_keeps_the_week_they_have(self):
-        """56 hours of one register 08-16 and two full-timers on 32 each now:
-        the fewest people is 48 and 8, and no swap lifts the 8 to 30. The one
-        it would cut short keeps their week; without the rule they would not."""
         crew = [employee("a", [SERVICE], demands=(FULLTIME,)),
                 employee("b", [SERVICE], demands=(FULLTIME,))]
         shifts = self.week("a", [0, 1, 2, 3], 8, 16) + self.week("b", [3, 4, 5, 6], 8, 16, 2)
@@ -3031,7 +2440,6 @@ class KeptWeekTest(unittest.TestCase):
         self.assertTrue(any(0 < h < 30 for h in bare.values()), bare)
 
     def test_a_cut_that_keeps_them_satisfied_is_made_and_named(self):
-        """50 hours now, a plan needing fewer: they may go down to their floor."""
         crew = [employee("a", [SERVICE], demands=(FULLTIME,)),
                 employee("b", [SERVICE], demands=(FULLTIME,))]
         for e in crew:
@@ -3046,8 +2454,6 @@ class KeptWeekTest(unittest.TestCase):
         self.assertEqual({f["id"] for f in row["_hire"]["fewer"]}, cut)
 
     def test_somebody_with_no_hours_demand_gives_way(self):
-        """Six hours a day for one register: the full-timer keeps a full week,
-        and whoever holds no hours demand works what is left, or nothing."""
         crew = [employee("a", [SERVICE], demands=(FULLTIME,)), employee("z", [SERVICE])]
         shifts = self.week("a", [0, 1, 2]) + self.week("z", [3, 4, 5], register=2)
         row = self.shop(crew, shifts, {h: (6 if 8 <= h < 14 else 0) for h in range(24)})
@@ -3056,7 +2462,6 @@ class KeptWeekTest(unittest.TestCase):
         self.assertLessEqual(got["a"] + got["z"], 42)
 
     def test_somebody_short_now_is_not_made_shorter(self):
-        """20 of 30 hours now: they may stay short, or go, not sink under 20."""
         crew = [employee(f"s{i}", [SERVICE], demands=(FULLTIME,)) for i in range(4)]
         shifts = []
         shifts += self.week(0, [0, 1, 2]) + self.week(1, [3, 4, 5])
@@ -3066,8 +2471,6 @@ class KeptWeekTest(unittest.TestCase):
 
 
 class CurrentSecurityTest(unittest.TestCase):
-    """A guard on a locker is security, not service (item 8)."""
-
     def test_a_locker_shift_is_counted_as_security(self):
         shifts = [
             {"wd": 1, "employeeId": "g", "itemInstanceId": 9,
@@ -3085,12 +2488,7 @@ class CurrentSecurityTest(unittest.TestCase):
 
 
 class ResidueMembershipTest(unittest.TestCase):
-    """A site's residue is a site's own people (review round 2, item 1)."""
-
     def test_an_assigned_employee_given_no_day_at_all_is_in_shortdays(self):
-        # Forty people all demanding a four-day week and one register to work:
-        # most of them get nothing, and nothing is the worst case of not
-        # reaching four days rather than an absence of one.
         people = [
             employee(f"p{i:02d}", [SERVICE], demands=("ba:jobdemand_fourdaysweek",))
             for i in range(40)
@@ -3101,14 +2499,12 @@ class ResidueMembershipTest(unittest.TestCase):
         self.assertTrue(idle, "somebody with no day at all is still short of four")
         self.assertEqual(idle[0]["want"], 4)
         self.assertNotIn(idle[0]["p"], worked)
-        # Everybody the plan left short is listed, whether or not they worked.
         self.assertEqual(len(row["shortDays"]), 40 - len(
             [p for p in worked if p is not None
              and sum(1 for s in row["shifts"] if s["p"] == p) >= 4]
         ))
 
     def sites_with_an_unplaceable_bench(self):
-        """Two shops, and one unassigned guard no shop has a locker for."""
         return plan_sites(
             [
                 dict(items=[(1, REGISTER)], hourly={h: 1 for h in range(24)}, number=12),
@@ -3140,14 +2536,10 @@ class ResidueMembershipTest(unittest.TestCase):
         self.assertEqual([p["id"] for p in second["people"]], ["here14"])
         self.assertEqual(first["headcount"][SERVICE]["have"], 1)
         self.assertEqual(second["headcount"][SERVICE]["have"], 1)
-        # The guard is on nobody's payroll here, so nobody is told to keep them
-        # busy and no hiring line counts them as cover they already have.
         self.assertNotIn(GUARD, first["headcount"])
 
 
 class OddSaveTest(unittest.TestCase):
-    """Nothing about one site may take the whole board down (item 2)."""
-
     def test_a_product_that_is_not_a_name_is_ignored(self):
         row = plan(
             [(1, REGISTER)],
@@ -3175,8 +2567,6 @@ class OddSaveTest(unittest.TestCase):
         with unittest.mock.patch.object(ba_dashboard, "_plan_site", explode), \
                 contextlib.redirect_stderr(io.StringIO()):
             rows = plan_sites(self.SPECS, people)
-        # Two sites in, two rows out: the failed one is named, not dropped,
-        # and says what broke (issue #308).
         self.assertEqual(len(rows), 2)
         broken, whole = rows
         self.assertTrue(broken.pop("error").startswith("ValueError: this site is broken, in "))
@@ -3189,7 +2579,6 @@ class OddSaveTest(unittest.TestCase):
         self.assertTrue(whole["shifts"])
 
     def test_a_site_that_fails_after_placing_people_leaves_no_trace(self):
-        """The failure has to be transactional: it rosters, then falls over."""
         people = [
             employee("b", [SERVICE], number=14, demands=("ba:jobdemand_fulltime",)),
             employee("free", [SERVICE], here=False,
@@ -3209,8 +2598,6 @@ class OddSaveTest(unittest.TestCase):
         broken, whole = rows
         self.assertTrue(broken["failed"])
 
-        # Site 12 placed the bench employee before it fell over. Site 14 has to
-        # see a week and a bench that never heard of site 12.
         alone = plan_sites([self.SPECS[1]], people)[0]
         self.assertEqual(
             json.dumps(whole["shifts"], sort_keys=True),
@@ -3225,8 +2612,6 @@ class OddSaveTest(unittest.TestCase):
 
 
 class HashSeedTest(unittest.TestCase):
-    """Set iteration order follows the hash seed, so two seeds must agree."""
-
     SCRIPT = """
 import json
 from tests import test_staffing as t
@@ -3248,14 +2633,6 @@ print(json.dumps(row["shifts"], sort_keys=True))
 
 
 class WeekTakeTest(unittest.TestCase):
-    """`_week_take()` and `_week_off()`, the one place a week gives hours up.
-
-    Every caller that takes hours off somebody's week goes through these two:
-    a piece cut off the end of a line (the day stays), a whole line on a trial
-    copy (the day goes once it is empty), and a whole line off the real week
-    (the station and the row as well).
-    """
-
     @staticmethod
     def person(pid):
         return {"id": pid, "name": pid.upper(), "addr": 1}
@@ -3279,8 +2656,6 @@ class WeekTakeTest(unittest.TestCase):
         self.assertEqual(week["hours"], 4)
         self.assertEqual(week["busy"][2], set(range(8, 12)))
         self.assertEqual(week["days"], {2})
-        # The partial form never drops the day, even when nothing is left busy
-        # (`_top_up_short()` hands a whole line over this way).
         ba_dashboard._week_take(week, 2, 8, 12)
         self.assertEqual(week["busy"][2], set())
         self.assertEqual(week["days"], {2})

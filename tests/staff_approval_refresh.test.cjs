@@ -30,8 +30,6 @@ async function waiting(t, oneClick = false, clock = false) {
   await H.loadPayload(page, require('./fixtures/payload_snapshot/link.json'));
   await page.evaluate(oneClick => {
     window.full = JSON.parse(JSON.stringify(D));
-    // The shared confirm used by both staffing and hiring. The stub controls
-    // the game's answer; rendering and on-demand refresh are production code.
     gwConfirm({kind: 'hire', icon: 'roster', title: 'Staff massage salon',
       needs: ['hiring'], scope: odScope(), oneClick, body: () => ({day: D.meta.day}),
       applyLabel: () => 'Apply', verdict: () => 'Checked', draw: () => ''});

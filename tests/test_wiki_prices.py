@@ -1,4 +1,3 @@
-"""Configured prices and the supported part of MarketInsider's minimum."""
 import unittest
 from unittest.mock import patch
 
@@ -127,9 +126,6 @@ class WikiPricesTests(unittest.TestCase):
         self.assertIsNone(lines["unpriced"]["configuredPrice"])
 
     def test_sold_price_is_takings_over_units_unrounded(self):
-        """Products & prices' average sold price: one $10 sale in a week is $10,
-        not the rounded daily revenue over the rounded daily rate ($14.30),
-        and a line that sold nothing has none."""
         day = lambda n, sales: {"dayNumber": n, "totalCustomers": 1 if sales else 0,
                                 "itemSales": {"$items": sales}}
         b = shop(1, 10.0, businessTypeName="ba:businesstype_coffeeshop", orderHistory={"$items": [

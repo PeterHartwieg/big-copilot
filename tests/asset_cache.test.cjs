@@ -1,5 +1,3 @@
-// Real HTTP caching and real Pyodide, with only synthetic saves. No route
-// interception (which disables Chromium's cache), timing or private fixtures.
 const {test, before, after} = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -23,8 +21,6 @@ before(async () => {
   const raw = fs.readFileSync(path.join(web, 'index.html'), 'utf8');
   const release = JSON.parse(fs.readFileSync(path.join(web, 'version.json'), 'utf8'));
   const pinned = JSON.parse(/window\.LEDGER_ASSETS = (.+?);<\/script>/.exec(raw)[1]);
-  // A real broad release stamp for a report-only source patch, applied in
-  // memory. Its public script is not requested in an ordinary save opening.
   const reportPatch = '\n// synthetic unrelated report change\n';
   const revised = spawnSync(process.env.PYTHON || 'python', ['-c', `
 import builtins, io, os
@@ -82,11 +78,8 @@ with patch("builtins.open", changed):
     if (style) {
       const block = [...page.matchAll(/<style>([\s\S]*?)<\/style>/g)].reduce((a,b)=>a[1].length>b[1].length?a:b);
       const at = block.index + block[0].lastIndexOf('</style>');
-      // A rule, not a comment: the optimizer minifies CSS and drops comments.
       page = page.slice(0, at) + '\n.asset-cache-fixture{order:1}\n' + page.slice(at);
     }
-    // Write and serve the actual optimizer outputs, then independently check
-    // the emitted set. No inline-only shortcut can pass this journey.
     const site = path.join(dir, version);
     fs.mkdirSync(path.join(site, 'web'), {recursive:true});
     fs.writeFileSync(path.join(site, 'web/index.html'), page);
@@ -107,7 +100,6 @@ with patch("builtins.open", changed):
     legacy:variant('previous-stamped-page', null, false, true)};
   variants.style=variant('style-change', null, false, false, true);
   const styleUrl=[...variants.a.assets.keys()].find(url=>/^\/assets\/board-.+\.css$/.test(url));
-  // Recovery below needs a new stylesheet path; the same one would wait forever.
   assert.notEqual([...variants.style.assets.keys()].find(url=>/^\/assets\/board-.+\.css$/.test(url)),styleUrl);
   variants.missingStyle={...variants.a,assets:new Map(variants.a.assets)};
   variants.missingStyle.assets.delete(styleUrl);
@@ -128,14 +120,7 @@ with patch("builtins.open", changed):
   variants.oldBytes={...variants.a,oldBytes:true};
   variants.failedRuntime={...variants.a,failedRuntime:true};
   const oldWorker=fs.readFileSync(path.join(root,'tests/fixtures/legacy_worker_53497965.js'));
-  // Release A's own Python is not committed. Worker A fetches only ba_save.py,
-  // ba_dashboard.py and ba_facts.py; today's ba_dashboard.py also needs
-  // ba_msg.py and ba_alerts.py, which no worker of that era fetches. So the
-  // ba_dashboard.py primed into A's cache is a stand-in that, like release A's,
-  // imports with those three files: it loads the cached ba_save.py and the
-  // ba_facts.py fetched after the deploy, and offers the set_progress() hook.
   const oldDashboard=Buffer.from('import ba_save, ba_facts\n\n\ndef set_progress(say):\n    pass\n');
-  // Changes in metadata do not alter the coarse hosted JS/CSS blocks.
   for (const version of ['unrelated','python','data'])
     assert.deepEqual([...variants[version].assets.keys()].filter(u=>u.includes('/board-')),
       [...variants.a.assets.keys()].filter(u=>u.includes('/board-')));
@@ -170,8 +155,6 @@ with patch("builtins.open", changed):
       const entry=current.manifest.files[pathname.split('/').at(-1)];
       if(entry) bytes=current.assets.get('/'+entry.url);
       if(current.oldBytes && pathname==='/py/ba_dashboard.py') bytes=oldDashboard;
-      // Reproduce the actual pre-migration policy when priming old bytes;
-      // new no-store headers cannot invalidate responses already cached.
       if(current.oldBytes) headers['Cache-Control']='public, max-age=31536000, immutable';
     }
     else if(pathname==='/worker.js' && current.oldBytes) {
@@ -188,8 +171,6 @@ with patch("builtins.open", changed):
     }
     const digest = hash(bytes), etag = `"${digest}"`;
     Object.assign(headers, {'Content-Type':types[path.extname(pathname)] || 'text/html', ETag:etag});
-    // The same conservative unstated-policy assumption as the audit: bodies
-    // without an explicit policy revalidate, independent of CDN defaults.
     headers['Cache-Control'] ||= 'public, max-age=0, must-revalidate';
     if (req.headers['if-none-match'] === etag) {
       logs.push({phase, url:req.url, status:304, body:0, digest});
@@ -213,8 +194,6 @@ async function context(t, delayed = false) {
   t.after(()=>ctx.close());
   if (delayed) await ctx.addInitScript(() => {
     const RealWorker = window.Worker, held = [];
-    // Hold only creation, preserving the old page's exact URL and init
-    // message; release after the server switches deployments.
     window.Worker = class {
       constructor(url, options) {this.url=url; this.options=options; this.messages=[]; held.push(this);}
       postMessage(message, transfer) {if(this.real)this.real.postMessage(message,transfer); else this.messages.push([message,transfer]);}
@@ -244,7 +223,6 @@ test('cold, warm and changed releases reuse exact content bodies in a real brows
   const ctx = await context(t);
   for (const [version, label] of [['a','cold-a'],['a','warm-a'],['unrelated','unrelated'],
     ['unrelated','warm-unrelated'],['python','python'],['data','data'],['board','board']]) {
-    // Set the phase after navigation starts; load() normally labels by version.
     active = version;
     const page = await ctx.newPage(), errors=[];
     phase = label;
@@ -375,8 +353,6 @@ for(const broken of ['missingBoard','badIntegrity','uninitializedBoard']) {
     assert.equal(await page.locator('#srcProg').isVisible(),false);
     assert.ok(!requests.some(url=>url.includes('/worker.js') || url.includes('/pyodide/') || url.includes(':18232/')));
     assert.ok(traffic(broken).some(row=>/^\/assets\/board-.+\.js$/.test(row.url) && row.status===(broken==='missingBoard' ? 404 : 200)));
-    // A current release supplies a fresh content path even if a corrupted old
-    // response remains in the browser cache. The reload control stays wired.
     active='board'; phase=broken+'-reload';
     await page.evaluate(()=>localStorage.removeItem('ledger_link'));
     await Promise.all([page.waitForNavigation(),page.locator('#reloadBtn').click()]);
@@ -396,8 +372,6 @@ for (const broken of ['missingStyle','badStyleIntegrity']) {
       }
       window.assetFailureBoardCalls=[];
       let board;
-      // Observe real board entry/render functions before DOMContentLoaded can
-      // open a cold wiki route. No production code or browser events are stubbed.
       Object.defineProperty(window,'BigCopilotBoard',{configurable:true,get:()=>board,set(value){
         board=value;
         for(const name of ['bootShell','showPage']) {
@@ -431,7 +405,6 @@ for (const broken of ['missingStyle','badStyleIntegrity']) {
     assert.equal(await page.locator('#srcProg').isVisible(),false);
     assert.ok(!requests.some(url=>url.includes('/worker.js') || url.includes('/pyodide/') || url.includes(':18232/')));
     assert.ok(traffic(broken).some(row=>/^\/assets\/board-.+\.css$/.test(row.url) && row.status===(broken==='missingStyle'?404:200)));
-    // A new style content path recovers even if the rejected response is cached.
     active='style'; phase=broken+'-reload';
     await page.evaluate(()=>localStorage.removeItem('ledger_link'));
     await Promise.all([page.waitForNavigation(),page.locator('#reloadBtn').click()]);

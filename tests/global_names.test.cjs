@@ -1,13 +1,3 @@
-// Every classic script on the page shares one global scope: web/i18n.js in the
-// head, the inline scripts of template/board.html, and the board script
-// (template/board.js with its parts, such as template/board-write.js, spliced
-// back in by load_template()), which render() splices map.js and wiki.js into. The
-// site's page adds web/update.js (inline) and web/app.js and web/community.js
-// (classic <script src>), and web/report.js, which app.js loads on demand. So a top-level name declared twice is a bug: a second
-// `const` or `let` is a SyntaxError that stops the whole script (a blank board),
-// and a second `function` silently replaces the first. This test reads the
-// column-0 declarations of all of them and wants each name once.
-// Pure text, no build: it reads the source files, not web/index.html.
 'use strict';
 
 const {test} = require('node:test');
@@ -18,9 +8,6 @@ const path = require('node:path');
 const ROOT = path.join(__dirname, '..');
 const read = rel => fs.readFileSync(path.join(ROOT, rel), 'utf8').replace(/\r\n/g, '\n');
 
-// The inline scripts of board.html, each as its own source. The board script's
-// slot and the head's i18n slot are placeholders here; their files are read
-// below. JSON and other non-script blocks are not code.
 function inlineScripts(rel){
   const out = [];
   const re = /<script(\s[^>]*)?>([\s\S]*?)<\/script>/g;
@@ -31,7 +18,6 @@ function inlineScripts(rel){
     if(/\bsrc\s*=/.test(attrs)) continue;
     const type = /\btype\s*=\s*["']?([^"'\s>]+)/.exec(attrs);
     if(type && !/^(text|application)\/javascript$/i.test(type[1])) continue;
-    // Line numbers count from the file's first line, not the block's.
     const before = html.slice(0, m.index + m[0].length - m[2].length - '</script>'.length);
     out.push({name: rel, text: m[2], firstLine: before.split('\n').length});
   }
@@ -60,12 +46,6 @@ const SOURCES = [
 const DECL = /^(?:async\s+)?function\s*\*?\s*([A-Za-z_$][\w$]*)|^class\s+([A-Za-z_$][\w$]*)|^(?:const|let|var)\s+(.*)$/;
 const IDENT_START = /^\s*([A-Za-z_$][\w$]*)\s*(?:=(?![=>])|,|;|$)/;
 
-/* Where the literal that opens at rest[i] ends (the index of its last
-   character): a string, a template (to its next backtick, so a nested one
-   inside `${}` would end it early; none sits on a declaration line today),
-   a regular expression or a block comment. A `/` is a regular expression where
-   an operand is expected, which is after one of ( , = : [ ! & | ? { } ; or at
-   the start. Returns i for anything else. */
 function literalEnd(rest, i){
   const c = rest[i];
   const until = (j, stop) => { for(; j < rest.length; j++){ if(rest[j] === '\\') j++; else if(stop(j)) return j; } return rest.length - 1; };
@@ -81,12 +61,6 @@ function literalEnd(rest, i){
   });
 }
 
-/* The names one column-0 `const`/`let`/`var` line declares: the first, and
-   every further `, name =` at bracket depth 0 on the same line, with strings,
-   templates, regular expressions and comments passed over. A line that ends
-   its declarator list with a comma, or a destructuring pattern, is refused.
-   A declarator whose value spans lines and is followed by another
-   (`const a = f(\n x), b = 1;`) would hide that next name; none does today. */
 function declarators(rest, where){
   if(/^[[{]/.test(rest)) throw new Error(`${where}: destructuring at column 0; teach tests/global_names.test.cjs to read it`);
   const names = [];
@@ -142,8 +116,6 @@ test('every top-level name of the page\'s shared global scope is declared once',
       seen.get(decl.name).push(decl.where);
     }
   }
-  // The board script alone declares well over a thousand names; a reader that
-  // stopped matching would pass the uniqueness check vacuously.
   assert.ok(seen.size > 1500, `only ${seen.size} top-level names found`);
   const dupes = [...seen].filter(([, at]) => at.length > 1).map(([n, at]) => `${n}: ${at.join(', ')}`);
   assert.deepEqual(dupes, [], 'top-level names declared more than once in the shared global scope');

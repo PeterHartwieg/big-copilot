@@ -1,10 +1,6 @@
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const {en} = require('./_i18n.cjs');
-// web/app.js run whole. Startup's last step, resumeSource(), runs through
-// BigCopilotShell.scope with stand-ins for what it hands the source to; the
-// helpers it calls itself, errWords() and the loopback check a remembered
-// link goes through, are the real ones.
 const {loadShell} = require('./_shell.cjs');
 
 async function resume(permission, options = {}) {
@@ -16,7 +12,6 @@ async function resume(permission, options = {}) {
     if (options.supersede) context.sourceGen++;
     return permission;
   }, requestPermission(){throw new Error('Startup must not request permission');}};
-  // A browser without the File System Access API has no folder handle to reopen.
   const {scope: context} = loadShell({globals: options.supported !== false ? {showDirectoryPicker(){}} : {}});
   context.handles.get = async () => (options.missing ? null : handle);
   context.stored.get = (key) => (key === 'ledger_link' && options.link ? options.link : '');
@@ -64,9 +59,6 @@ test('a remembered link that is not this machine is not followed', async () => {
   }
 });
 test('with nothing to reopen, startup offers to choose a picked-once save again', async () => {
-  // U2 in #109: offerReopen() decides from the tab's own record whether a
-  // one-file source was open before the reload; startup only asks it when no
-  // link and no folder handle can bring the board back.
   assert.equal((await resume('granted', {missing:true})).context.reopened, true);
   assert.equal((await resume('granted', {supported:false})).context.reopened, true);
   assert.equal((await resume('granted')).context.reopened, undefined);

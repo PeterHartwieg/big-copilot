@@ -1,33 +1,3 @@
-"""Turn the companion map dump into the building table the board ships.
-
-    python make_buildings.py path\\to\\companion_buildings.json
-    python make_buildings.py --versions
-
-Writes ba_buildings.json beside this script: one compact object per building in
-the city, sorted by street then number. The city map is fixed, so the file only
-needs regenerating when the game adds a street or a neighbourhood.
-
-Keys are single letters to keep the file under 100 KB:
-  s street slug · n number · h neighbourhood id · t building type
-  z size code   · m square metres (the business unit) · x traffic index
-  v building version · q the whole building's square metres (totalSqm)
-
-The companion dump has no version and no building total. `--versions` reads
-each building's BuildingVersion and totalSqm from the installed game's
-buildings bundle and writes them into the existing table. It is owner-side,
-like make_demand_curves.py:
-
-    py -m pip install --target <scratch folder outside this repo> UnityPy
-    set PYTHONPATH=<that folder>
-    python make_buildings.py --versions
-
-Size plus version is the building's layout ("C2"), the key the floor plans use
-(make_floor_plans.py). `q` is what a bought building earns rent on and what its
-market value is priced by (Real estate). A run from the companion dump keeps
-the versions and totals already in the table, so the two steps can run in
-either order.
-"""
-
 from __future__ import annotations
 
 import json
@@ -36,9 +6,6 @@ import sys
 
 OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ba_buildings.json")
 
-# The game's neighbourhood ids (ba:neighborhood_<id>), stored as they are: the
-# board knows a neighbourhood by its key and looks the words up. Keep the set in
-# step with HOOD_IDS in ba_dashboard.py.
 HOODS = {
     "midtown",
     "hellskitchen",
@@ -64,8 +31,7 @@ def _read() -> list:
 
 
 def game_versions() -> dict:
-    """{(street slug, number): (type, size code, version, total m2)} from the game's bundle."""
-    try:  # owner-side only: the board never imports this module
+    try:
         import UnityPy
     except ImportError:  # pragma: no cover - depends on the operator's machine
         raise SystemExit(
@@ -91,20 +57,12 @@ def game_versions() -> dict:
             tree["BuildingType"].removeprefix("ba:buildingtype_"),
             tree["BuildingSize"].removeprefix("ba:buildingsize_").upper(),
             int(tree["BuildingVersion"]),
-            # A prefab field no code writes: the building's total floor area,
-            # which the unit's m (BuildingSizeData.squareMeters) is not.
             int(round(tree["totalSqm"])),
         )
     return out
 
 
 def add_versions() -> None:
-    """Write each building's version and total m2 into the existing table.
-
-    The game and the table have to agree on the type and size of every
-    building both hold; a disagreement means the table is from another game
-    build and has to be regenerated first, so it stops rather than guess.
-    """
     rows = _read()
     if not rows:
         raise SystemExit("no ba_buildings.json to add versions to; run the companion step first")
@@ -147,7 +105,6 @@ def main() -> None:
                 f"unknown neighbourhood id {b['neighborhood_id']!r} on {b['id']}; "
                 "add it to HOODS"
             )
-        # The companion's id is "<number>-<street slug without ba:street_>".
         rows.append(
             {
                 "s": "ba:street_" + b["id"].split("-", 1)[1],
@@ -159,7 +116,6 @@ def main() -> None:
                 "x": b["traffic_index"],
             }
         )
-        # The companion dump has no version or total; keep what --versions wrote.
         rows[-1].update(kept.get((rows[-1]["s"], rows[-1]["n"]), {}))
     rows.sort(key=lambda r: (r["s"], r["n"]))
 

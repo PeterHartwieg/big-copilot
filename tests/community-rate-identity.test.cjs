@@ -1,8 +1,5 @@
 'use strict';
 
-// Limiter keys are the IPv4 address or the IPv6 /64 (server/worker.mjs,
-// rateIdentity). Vote hashes stay on the full address clientIp returns.
-
 const {test, before} = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
@@ -87,7 +84,6 @@ test('an IPv4 address keeps its own limiter key', async () => {
   const one = await assertIdentity({'CF-Connecting-IP': '203.0.113.10'}, '203.0.113.10', 'ipv4');
   const two = await assertIdentity({'CF-Connecting-IP': '203.0.113.11'}, '203.0.113.11', 'other ipv4');
   assert.notEqual(one, two, 'two IPv4 addresses do not share a key');
-  // A real IPv4 in CF-Connecting-IP wins over the IPv6 header.
   const alongside = await assertIdentity({
     'CF-Connecting-IP': '203.0.113.10',
     'CF-Connecting-IPv6': '2001:db8:85a3::1',

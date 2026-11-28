@@ -1,6 +1,3 @@
-"""i18n/base.json, every language's English and draft marks in one file:
-what load(), drafted() and save() read and write, and `fold`, which takes in
-the per-language files it replaced, here after real git merges (tools/i18n.py's docstring)."""
 import json
 import os
 import subprocess
@@ -13,8 +10,6 @@ ENGLISH = {"f.a": "Lost {w:$}", "f.b": "No staff", "f.c": "Fresh", "f.d": "Close
 
 
 class Tree:
-    """A checkout's i18n/ folder in a temporary directory."""
-
     def __init__(self, tables, store=None, legacy=None):
         self.tmp = tempfile.TemporaryDirectory()
         self.root = self.tmp.name
@@ -65,20 +60,15 @@ class StoreTests(unittest.TestCase):
             self.assertEqual(i18n.load(lang, tree.root)[1], base, lang)
             self.assertEqual(i18n.drafted(lang, tree.root), marks, lang)
         self.assertEqual(tree.store(), {
-            # Shared by all three, so stored once.
             "f.a": {"en": "Lost {w:$}", "of": ["de", "fr", "ru"], "ai": {"de": "gpt", "ru": "gpt"}},
-            # On a tie the first language's English is the shared one. ru
-            # translated f.b with no English recorded, so it names ru nowhere.
             "f.b": {"en": "No staff", "of": ["de"], "was": {"fr": "No staff before"}, "ai": {"ru": "codex"}},
             "f.c": {"en": "Fresh", "of": ["fr"]},
-            # fr keeps an English for a key it does not translate: a leftover prune drops.
             "f.d": {"en": "Closed", "of": ["fr"]}})
         lines = tree.text().splitlines()
         self.assertEqual((lines[0], lines[-1], len(lines)), ("{", "}", 6), "one key a line")
 
     def test_saving_one_language_leaves_the_others_as_they_were(self):
         tree = self.tree({}, {"f.a": {"en": "Lost {w:$}", "of": ["fr", "it"], "was": {"de": "Lost {w:$} today"}}})
-        # it now agrees with de: their English becomes the shared one, and fr keeps its own.
         i18n.save("it", base={"f.a": "Lost {w:$} today"}, root=tree.root)
         self.assertEqual(tree.store(), {"f.a": {"en": "Lost {w:$} today", "of": ["de", "it"],
                                                 "was": {"fr": "Lost {w:$}"}}})
@@ -87,9 +77,6 @@ class StoreTests(unittest.TestCase):
                           "it": {"f.a": "Lost {w:$} today"}})
 
     def test_an_english_belongs_to_the_languages_it_names_whatever_their_tables_hold(self):
-        # de translated f.a by hand and fr dropped it by hand, outside the tool:
-        # de has no English recorded (stale until accepted) and fr keeps one (a
-        # leftover), as with the per-language files.
         tree = self.tree({"de": {"f.a": "Verlust {w:$}"}, "fr": {}}, {"f.a": {"en": "Lost {w:$}", "of": ["fr"]}})
         self.assertEqual(i18n.load("de", tree.root), ({"f.a": "Verlust {w:$}"}, {}))
         self.assertEqual(i18n.load("fr", tree.root), ({}, {"f.a": "Lost {w:$}"}))
@@ -116,9 +103,6 @@ class StoreTests(unittest.TestCase):
 
 
 class Repo:
-    """A git repository in a temporary directory: a branch made before
-    base.json, and main, which replaced the old files with it."""
-
     def __init__(self, case):
         self.tmp = tempfile.TemporaryDirectory()
         self.root = self.tmp.name
@@ -135,7 +119,6 @@ class Repo:
         return out
 
     def put(self, files):
-        """Write {name under i18n/: data}; None deletes, a dict under base.json is a store."""
         os.makedirs(os.path.join(self.root, "i18n"), exist_ok=True)
         for name, data in files.items():
             path = os.path.join(self.root, "i18n", name)
@@ -153,8 +136,6 @@ class Repo:
 
     @classmethod
     def merged(cls, case, point, main, branch, *merge):
-        """Commit the branch point, main's and the branch's changes, and merge
-        main into the branch with `merge`'s options (unfinished by default)."""
         repo = cls(case)
         repo.commit(point, "point")
         repo.git("checkout", "-q", "-b", "branch")
@@ -166,7 +147,6 @@ class Repo:
         return repo
 
 
-# German f.a and f.b, both machine drafts, translated from today's English.
 POINT = {"de.json": {"f.a": "Verlust {w:$}", "f.b": "Niemand"},
          "de.base.json": {"f.a": "Lost {w:$}", "f.b": "No staff"},
          "de.ai.json": {"f.a": "gpt", "f.b": "gpt"}}
@@ -176,8 +156,6 @@ STORE = {"f.a": {"en": "Lost {w:$}", "of": ["de"], "ai": {"de": "gpt"}},
 
 class FoldTests(unittest.TestCase):
     def test_a_review_on_the_branch_survives_when_git_deletes_the_unchanged_base_file(self):
-        # The branch reviewed f.a: de.base.json is as it was, so the merge
-        # deletes it; only de.ai.json is left, as a conflict.
         repo = Repo.merged(self, POINT, {"base.json": STORE}, {"de.ai.json": {"f.b": "gpt"}})
         self.assertFalse(os.path.exists(os.path.join(repo.root, "i18n", "de.base.json")))
         self.assertEqual(i18n.fold(ENGLISH, repo.root), {"de": {"bases": [], "marked": [], "unmarked": ["f.a"]}})
@@ -186,8 +164,6 @@ class FoldTests(unittest.TestCase):
         self.assertEqual(i18n.languages(repo.root), ["de"])
 
     def test_a_review_of_the_last_draft_survives_a_clean_merge_and_its_commit(self):
-        # The branch reviewed both keys, so the old _write() deleted
-        # de.ai.json; the merge is clean and leaves no old file at all.
         for merge in (("--no-commit", "--no-ff"), ("--no-edit", "--no-ff")):
             repo = Repo.merged(self, POINT, {"base.json": STORE}, {"de.ai.json": None}, *merge)
             self.assertEqual(i18n._legacy(repo.root), [])
@@ -210,8 +186,6 @@ class FoldTests(unittest.TestCase):
         self.assertEqual(i18n.drafted("de", repo.root), {"f.b": "gpt"})
 
     def test_main_s_mark_stays_when_the_conflict_kept_main_s_redraft(self):
-        # Main redrafted f.a; the branch edited it by hand and reviewed it.
-        # The conflict went to main's words, which nobody has reviewed.
         main = {"de.json": {"f.a": "Verlust (neu) {w:$}", "f.b": "Niemand"},
                 "base.json": {"f.a": {"en": "Lost {w:$}", "of": ["de"], "ai": {"de": "gpt-new"}}, "f.b": STORE["f.b"]}}
         branch = {"de.json": {"f.a": "Verlust (Hand) {w:$}", "f.b": "Niemand"}, "de.ai.json": {"f.b": "gpt"}}
@@ -229,8 +203,6 @@ class FoldTests(unittest.TestCase):
         self.assertEqual(i18n._legacy(repo.root), [], "the work tree's old files are gone")
 
     def test_a_new_english_on_the_branch_goes_with_the_words_the_conflict_kept(self):
-        # The branch changed f.b's English and redrafted it; main changed the
-        # German too, against the old English. The conflict decides.
         english = {"f.b": "No staff at all"}
         point = {"de.json": {"f.b": "Niemand"}, "de.base.json": {"f.b": "No staff"}, "de.ai.json": {"f.b": "gpt"}}
         branch = {"de.json": {"f.b": "Gar niemand"}, "de.base.json": {"f.b": "No staff at all"},
@@ -239,18 +211,14 @@ class FoldTests(unittest.TestCase):
         drafted = {"de.json": {"f.b": "Keiner (Entwurf)"},
                    "base.json": {"f.b": {"en": "No staff", "of": ["de"], "ai": {"de": "gpt-main"}}}}
         for main, kept, base, marks in (
-                # Main's reviewed words kept: its review and old English stand, so they do not ship.
                 (reviewed, reviewed["de.json"], "No staff", {}),
-                # Main's unreviewed redraft kept: its mark stays.
                 (drafted, drafted["de.json"], "No staff", {"f.b": "gpt-main"}),
-                # The branch's words kept: its English and mark come along.
                 (reviewed, branch["de.json"], "No staff at all", {"f.b": "gpt-new"})):
             repo = Repo.merged(self, point, main, branch)
             repo.put({"de.json": kept})
             i18n.fold(english, repo.root)
             self.assertEqual(i18n.load("de", repo.root)[1], {"f.b": base}, kept)
             self.assertEqual(i18n.drafted("de", repo.root), marks, kept)
-        # Left in conflict, the table stops fold before it changes anything.
         repo = Repo.merged(self, point, reviewed, branch)
         with self.assertRaisesRegex(i18n.CatalogueError, "resolve the conflict"):
             i18n.fold(english, repo.root)
@@ -258,9 +226,6 @@ class FoldTests(unittest.TestCase):
         self.assertEqual(i18n._store(repo.root), reviewed["base.json"])
 
     def test_the_branch_s_own_words_keep_the_older_english_they_were_made_from(self):
-        # Main accepted f.d for today's English without touching the German.
-        # The branch rewrote the German by hand against the older English, and
-        # the merge kept the branch's words, so they stay stale and do not ship.
         english = {"f.d": "Closed"}
         point = {"de.json": {"f.d": "Geschlossen"}, "de.base.json": {"f.d": "Closed before"}, "de.ai.json": {}}
         main = {"base.json": {"f.d": {"en": "Closed", "of": ["de"]}}}
@@ -268,7 +233,6 @@ class FoldTests(unittest.TestCase):
         self.assertEqual(i18n.fold(english, repo.root)["de"]["bases"], ["f.d"])
         self.assertEqual(i18n.load("de", repo.root), ({"f.d": "Zu"}, {"f.d": "Closed before"}))
         self.assertEqual(i18n.shipped("de", english, repo.root), {})
-        # Where main's words stand, main's record of them does.
         repo = Repo.merged(self, point, main, {})
         self.assertEqual(i18n.fold(english, repo.root)["de"]["bases"], [])
         self.assertEqual(i18n.shipped("de", english, repo.root), {"f.d": "Geschlossen"})
@@ -284,9 +248,6 @@ class FoldTests(unittest.TestCase):
         self.assertEqual(i18n._store(repo.root), STORE)
 
     def test_the_branch_s_english_fills_and_wins_where_it_is_today_s(self):
-        # Main translated f.a in French alone, from today's English; the branch
-        # drafted German f.a from an older one and f.c afresh, and redid f.b
-        # for a changed English main has not caught up with.
         english = {"f.a": "Lost {w:$} today", "f.b": "No staff at all", "f.c": "Fresh"}
         point = {"de.json": {"f.b": "Niemand"}, "de.base.json": {"f.b": "No staff"}, "de.ai.json": {}}
         main = {"fr.json": {"f.a": "Perte {w:$}"},

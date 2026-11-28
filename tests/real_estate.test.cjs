@@ -1,11 +1,3 @@
-// Real estate on the built page (mockup/real-estate): My buildings and Buy a
-// building, the two findings and their landings, and the rent write through
-// the game link. The company is tests/save_fixtures.py's (four owned
-// buildings and a villa), served by tools/game_link_mock.py, with a stub in
-// place of the Pyodide worker that answers every build with its payload; a
-// second payload is the same company on the last day before tax day. Install
-// Playwright and its Chromium browser to run; NODE_PATH may point at an
-// existing Playwright installation.
 const {test, before, after} = require('node:test');
 const assert = require('node:assert/strict');
 const {en, enRe} = require('./_i18n.cjs');
@@ -21,8 +13,8 @@ const PYTHON = process.env.PYTHON || 'python';
 const TOKEN = 'approvedTokenForThePageAAAAAAAAAAAAAAAAAAAA';
 const ORIGIN = 'http://localhost:9327';
 const TYPES = {'.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml'};
-const PENDING = 'ba:street_tenthavenue#1';   // its best price already waits: never offered again
-const OVER = 'ba:street_eighthstreet#5';     // 1.2 x market rent, emptying: the largest gain
+const PENDING = 'ba:street_tenthavenue#1';
+const OVER = 'ba:street_eighthstreet#5';
 
 let browser, mock, mockUrl, dir, payload, eve, pend;
 
@@ -93,8 +85,6 @@ async function configure(body) {
 }
 const ALL = ['uniforms', 'imports', 'schedule', 'hire', 'marketing', 'rent'];
 
-/* The page, linked to the mock (approved before), on `data`; `writes` is
-   what /health lists. */
 async function linked(t, {writes = ALL, data = payload} = {}) {
   await configure({reset: true, refuseWrite: null, busyWrites: 0, writes, pairDelay: 0.25, pairCooldowns: [0],
     tokens: {[TOKEN]: ORIGIN}});
@@ -141,7 +131,6 @@ test('Real estate is the sixth area: two views, the count of buildings off their
   const flagged = owned(payload).filter(o => o.flag).length;
   assert.ok(flagged > 0);
   assert.equal(await page.locator('#localNav a[data-route="estate/buildings"] small').textContent(), String(flagged));
-  // Buy a building counts only on the last day before tax day.
   assert.equal(await page.locator('#localNav a[data-route="estate/buy"] small').count(), 0);
 });
 
@@ -153,13 +142,10 @@ test('My buildings: a row a building, flagged first by gain, the villa a line, a
   assert.equal(rows[0].key, OVER);
   const villas = JSON.parse(payload).realEstate.villas;
   assert.match(await page.locator('#secEstate tfoot').innerText(), enRe('re.villas', {n: villas}));
-  // Over market: the share it is over, in amber, beside the price.
   assert.match(await page.locator(`#secEstate tr[data-re-row="${OVER}"]`).innerText(), enRe('re.over', {p: /\d+/}));
-  // A pending best price: old → new with its days, the gain set, no Set button.
   const pend = page.locator(`#secEstate tr[data-re-row="${PENDING}"]`);
   assert.match(await pend.innerText(), enRe('re.pending.in', {n: /\d+/}));
   assert.equal(await pend.locator('[data-gw="rent"]').count(), 0);
-  // The row opens: 61 days of occupancy and one facts line; again, it closes.
   await page.locator(`#secEstate tr[data-re-row="${OVER}"] td.bd b`).click();
   const det = page.locator(`#secEstate tr[data-re-of="${OVER}"]`);
   await det.locator('svg.re-spark').waitFor();
@@ -167,7 +153,6 @@ test('My buildings: a row a building, flagged first by gain, the villa a line, a
   assert.equal(await det.locator('.re-spark .pj').count(), 1, 'a flagged building shows the wait and the fill');
   await page.locator(`#secEstate tr[data-re-row="${OVER}"] td.bd b`).click();
   assert.equal(await det.isVisible(), false);
-  // A vanilla save says nothing of the multiplier; a modded one names it, quietly.
   assert.equal(await page.locator('#viewCtl .re-mod').count(), 0);
   await page.evaluate(() => { D.realEstate.mult = {value: 5, source: 'measured', buildings: 3}; drawEstate(); });
   assert.equal(await page.locator('#viewCtl .re-mod b').textContent(), en('re.mult', {x: '5'}));
@@ -191,7 +176,6 @@ test('Set best prices: the dry run lists every change, Apply sets them, Undo put
   assert.equal(await dlg.locator('h2').textContent(), en('re.gw.title.many', {n: flagged.length}));
   assert.equal(await dlg.locator('.gw-shop').count(), flagged.length);
   assert.match(await dlg.locator('.gw-verdict').innerText(), enRe('re.gw.will', {n: flagged.length}, {text: true}));
-  // Once full is each building's own full income at the best price, filling included.
   assert.equal(await dlg.locator('.gw-tally > div').nth(1).locator('.gw-big').textContent(),
     await page.evaluate(keys => fmt(D.realEstate.owned.filter(o => keys.includes(o.key)).reduce((s, o) => s + o.full, 0)), flagged.map(o => o.key)));
   await dlg.locator('[data-gw-b="apply"]').click();
@@ -200,7 +184,6 @@ test('Set best prices: the dry run lists every change, Apply sets them, Undo put
   assert.equal(writes.length, 1);
   const items = writes[0].body.items;
   assert.deepEqual(items.map(i => `${i.address.street}#${i.address.number}`).sort(), flagged.map(o => o.key).sort());
-  // Each asks the best price and expects the price and pending price the board read.
   items.forEach(i => {
     const o = flagged.find(x => x.key === `${i.address.street}#${i.address.number}`);
     assert.equal(i.pricePerSqm, o.best);
@@ -235,7 +218,6 @@ test('Buy a building: cheapest first, Payback by its switch or its head, the ren
   const prices = await page.locator('#secBuy tbody tr').evaluateAll(trs => trs.length);
   assert.equal(prices, Math.min(buy.length, 10));
   const cash = JSON.parse(eve).realEstate.tax.cash;
-  // A building past the cash is dimmed, never hidden, and says by how much.
   const dim = page.locator('#secBuy tr.re-dim').first();
   if (buy.some(x => x.price > cash)) assert.match(await dim.getAttribute('data-tip'), enRe('re.dim.tip', {w: /.+/}));
   await page.locator('#viewCtl [data-re-sort="payback"]').click();
@@ -245,8 +227,6 @@ test('Buy a building: cheapest first, Payback by its switch or its head, the ren
   assert.ok(order.slice(firstOther).every(([saves]) => !saves), 'the buildings you rent in lead the Payback sort');
   assert.equal(await page.locator('#secBuy th[data-re-sort="payback"]').getAttribute('aria-sort'), 'ascending');
   assert.equal(await page.locator('#secBuy th[data-re-sort="price"]').getAttribute('aria-sort'), 'none');
-  // The column head switches back, from a button inside it that the keyboard
-  // reaches; the cell stays a column header, and the focus stays on its button.
   assert.equal(await page.locator('#secBuy th[data-re-sort]:not([role]) > button.supply-sort').count(), 2);
   await page.locator('#secBuy th[data-re-sort="price"] button').focus();
   await page.keyboard.press('Enter');
@@ -254,7 +234,6 @@ test('Buy a building: cheapest first, Payback by its switch or its head, the ren
   assert.equal(await page.locator('#secBuy th[data-re-sort="price"]').getAttribute('aria-sort'), 'ascending');
   assert.equal(await page.locator('#secBuy th[data-re-sort="payback"]').getAttribute('aria-sort'), 'none');
   assert.ok(await page.evaluate(() => document.activeElement.matches('#secBuy th[data-re-sort="price"] button')));
-  // Show all lists the rest.
   await page.evaluate(() => { RE_FIRST.buy = 2; reAll.buy = false; drawEstateBuy(); });
   assert.equal(await page.locator('#secBuy tbody tr:not(.re-hide)').count(), 2);
   await page.locator('#secBuy [data-re-all="buy"]').click();
@@ -282,7 +261,6 @@ test('the rent finding: one opportunity, its picture and Details, landing on eve
   const page = await linked(t);
   const flagged = owned(payload).filter(o => o.flag);
   await go(page, 'overview');
-  // The fixture's warnings fill the first five places: the rest unfold.
   await page.evaluate(() => { ovShowAll = true; drawAlerts(); });
   const row = page.locator('#alerts .find[data-kind="rentprice"]');
   assert.ok(await row.evaluate(f => f.classList.contains('opp')), 'an opportunity');
@@ -295,7 +273,6 @@ test('the rent finding: one opportunity, its picture and Details, landing on eve
   await page.locator('#secEstate tr.re-lit').first().waitFor();
   assert.deepEqual(await page.locator('#secEstate tr.re-row.re-lit').evaluateAll(trs => trs.map(tr => tr.dataset.reRow)), flagged.map(o => o.key));
   assert.match(await page.locator('#arrive').innerText(), enRe('re.arrive.rent', {n: flagged.length}));
-  // The light goes out with the arrival: the view on its own again.
   await page.evaluate(() => { routeArrival = null; drawEstate(); });
   assert.equal(await page.locator('#secEstate tr.re-lit').count(), 0);
 });
@@ -306,12 +283,10 @@ test("a pending price fills where the game says it is under market, and only the
   const rows = owned(pend);
   const harbor = rows.find(o => o.key === 'ba:street_harborstreet#1');
   const twelfth = rows.find(o => o.key === 'ba:street_twelfthstreet#24');
-  // The board's recommended price, pending, where the rounded market rent is that same cent.
   assert.equal(harbor.pending, harbor.best);
   assert.equal(Math.round(harbor.market * 100) / 100, harbor.best);
   assert.equal(harbor.under, true);
   assert.ok(harbor.fill > 0);
-  // A pending price at market rent: not flagged, not full, and it never fills.
   assert.deepEqual([twelfth.under, twelfth.flag, twelfth.risk, twelfth.fill > 0], [false, false, false, true]);
   for (const o of [harbor, twelfth]) await page.locator(`#secEstate tr[data-re-row="${o.key}"] td.bd b`).click();
   const h = page.locator(`#secEstate tr[data-re-of="${harbor.key}"]`), w = page.locator(`#secEstate tr[data-re-of="${twelfth.key}"]`);

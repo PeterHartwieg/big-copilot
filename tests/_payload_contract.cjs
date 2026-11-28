@@ -1,18 +1,3 @@
-// The key contract for hand-built board payloads (`D`).
-//
-// Most Node suites build `D` by hand rather than running extract(), so a key
-// renamed in ba_dashboard.py would leave them passing against a name Python no
-// longer writes. assertPayloadShape(D, label) checks that the fixture's
-// top-level keys, and the keys of every entry in D.businesses, are among the
-// ones a real extract() payload carries: the union over the committed
-// snapshots in tests/fixtures/payload_snapshot/, which test_payload_snapshot.py
-// keeps in step with extract(). It checks names only, never values or depth;
-// a fixture may leave out anything it does not need.
-//
-// A real key the snapshots cannot show -- one the board adds on the client, or
-// one Python writes only in a state the snapshot fixtures do not reach -- is
-// listed in EXTRA_KEYS, one by one with where it comes from; never widen the
-// check any other way.
 'use strict';
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -20,13 +5,9 @@ const path = require('node:path');
 
 const SNAPSHOTS = path.join(__dirname, 'fixtures', 'payload_snapshot');
 
-// Real keys absent from every snapshot, each with its source.
 const EXTRA_KEYS = {
   top: {},
   business: {
-    // _not_trading_notes() writes it only on a retail or office site in its
-    // first days that has booked no revenue yet (the not-trading finding); the
-    // snapshot companies have none.
     notTrading: 'ba_alerts.py _not_trading_notes(), b["notTrading"] = failed',
   },
 };

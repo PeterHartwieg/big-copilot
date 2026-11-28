@@ -1,12 +1,3 @@
-// The redesign's shell (docs/architecture.md, Routes): canonical routes, where a
-// finding or a task lands and stays, the Overview's order and state on the way
-// back, the keyboard, and the counts the shell shows on every page. The board
-// is the CLI page rendered from the synthetic day-47 payload snapshot
-// (tests/fixtures/payload_snapshot/, never a real save); with BOARD_TARGET=web
-// it is the built web/index.html, its own files served beside it, given the
-// same payload on every load (a reload included, as a resumed source is).
-// Install Playwright and its Chromium browser to run; NODE_PATH may point at an
-// existing installation.
 const {test, before, after} = require('node:test');
 const assert = require('node:assert/strict');
 const {en, enRe} = require('./_i18n.cjs');
@@ -31,11 +22,9 @@ sys.stdout.buffer.write(render(d).encode("utf-8"))`], {cwd: ROOT, maxBuffer: 64 
 });
 after(async () => { await browser?.close(); });
 
-/* The board at `hash`, in a context of its own (its storage survives a reload). */
 async function board(t, {hash = '#overview', width = 1440, height = 900, scheme = 'dark', init = null} = {}) {
   const context = await browser.newContext({viewport: {width, height}, reducedMotion: 'reduce', colorScheme: scheme});
   t.after(() => context.close());
-  // Something to set up before the page runs (storage refused, say).
   if(init) await context.addInitScript(init);
   const page = await context.newPage();
   const errors = [];
@@ -45,7 +34,6 @@ async function board(t, {hash = '#overview', width = 1440, height = 900, scheme 
   await context.route('https://shell.test/**', route => {
     const p = new URL(route.request().url()).pathname;
     if(p === '/') return route.fulfill({contentType: 'text/html; charset=utf-8', body: html});
-    // The web build's own files (app.js, i18n.js, community.js, the wiki's data).
     const f = path.join(ROOT, 'web', decodeURIComponent(p));
     return WEB && fs.existsSync(f) ? route.fulfill({path: f}) : route.fulfill({status: 404, body: ''});
   });
@@ -61,8 +49,6 @@ const where = page => page.evaluate(() => ({route, page, hash: location.hash, si
 const back = async page => { await page.goBack(); await page.waitForTimeout(150); };
 const forward = async page => { await page.goForward(); await page.waitForTimeout(150); };
 
-// --- the tables ------------------------------------------------------------------------
-
 test('every finding kind names a real route, and every route is a view of its area', async t => {
   const page = await board(t);
   const got = await page.evaluate(() => ({
@@ -70,8 +56,6 @@ test('every finding kind names a real route, and every route is a view of its ar
     bad: Object.entries(FINDING_ROUTES).filter(([, f]) => !ROUTES[f.route]).map(([k]) => k),
     views: AREAS.flatMap(a => (a.views || []).map(v => `${a.id}/${v}`)).filter(id => !ROUTES[id]),
   }));
-  // Every kind in the catalogue, each once: a new FINDING_KINDS record is
-  // counted without a number to bump here.
   assert.ok(got.ids.length > 0, 'the finding catalogue was read');
   assert.equal(new Set(got.ids).size, got.ids.length, 'each kind once');
   assert.deepEqual(got.kinds, got.ids, 'ALERT_GROUPS holds every FINDING_KINDS id, in order');
@@ -100,16 +84,12 @@ test('a share is shown with its decimals: 64.0% satisfied is 64, and 64.5% is 64
   ]);
   assert.deepEqual(amounts, ['64%<small>satisfied</small>', '64.5%<small>satisfied</small>',
     '80%<small>promotion</small>', '72.5%<small>promotion</small>']);
-  // And on the Overview itself: no "0%" beside a 64.0% sentence, and no "64%"
-  // either, since the sentence already holds it (declutter G6).
   const row = page.locator('#alerts .find[data-kind="satisfaction"]').first();
   assert.match(await row.locator('.what').textContent(), /64\.0%/);
   assert.equal(await row.locator('.amt').count(), 0);
   assert.equal(await page.evaluate(() => ovEcho('64%<small>satisfied</small>', 'Customer satisfaction at 64.0%')), true);
   assert.equal(await page.evaluate(() => ovEcho('$450<small>/day</small>', 'Umbrella import is paused')), false);
 });
-
-// --- landings keep their route -----------------------------------------------------------
 
 test('a promotion finding lands on Businesses › Standards, and Results gets its own portfolio back', async t => {
   const page = await board(t);
@@ -132,7 +112,6 @@ test('a shop opened from Products & prices stays under it: two shops, Back, Forw
   assert.ok(shops.length >= 2, 'the fixture runs two shops');
   for (const key of shops.slice(0, 2)) {
     await page.evaluate(() => openRoute('businesses/prices'));
-    // Its prices beside the market's, then its shelves on its own page.
     await page.locator(`#viewCtl [data-price-pick="${key}"]`).click();
     assert.equal(await page.locator(`#viewCtl [data-price-pick="${key}"]`).getAttribute('aria-pressed'), 'true');
     await page.locator(`#secPrices [data-price-site="${key}"]`).click();
@@ -195,7 +174,6 @@ test('staffing landings use a factory\'s Production without supply facts', async
 test("an office's nobody-staffed finding lands on Schedules with the office picked before office plans load", async t => {
   const page = await board(t);
   const got = await page.evaluate(() => {
-    // The fixture has no office: one of its shops stands in.
     const office = Object.assign(D.businesses.find(b => b.status === 'retail'), {status: 'office'});
     delete D.officeStaffing;
     goToAlert({group: 'staff', site: office.name, siteKey: office.key, ev: {}});
@@ -204,8 +182,6 @@ test("an office's nobody-staffed finding lands on Schedules with the office pick
   assert.equal(got.route, 'staffing/schedules');
   assert.equal(got.picked, got.key);
 });
-
-// --- Find a location keeps its filters ---------------------------------------------------
 
 test('Find a location opened without a preset keeps the reader\'s filters through Back, Forward and a reload', async t => {
   const page = await board(t);
@@ -230,11 +206,8 @@ test('Find a location opened without a preset keeps the reader\'s filters throug
   assert.equal((await where(page)).route, 'expansion/finder');
 });
 
-// --- Supply: the diagram is Goods flow -----------------------------------------------------
-
 test('Goods flow is a view of its own: its tab moves Supply to the picture, a reload keeps it, and Back returns to the view before', async t => {
   const page = await board(t, {hash: '#supply/imports'});
-  // No second way there on the view, and no Table toggle on the picture: the row of views does both.
   assert.equal(await page.locator('#secImports .sbv-bar [data-sb-toflow]').count(), 0);
   await page.locator('#localNav a[data-route="supply/flow"]').click();
   let w = await where(page);
@@ -250,8 +223,6 @@ test('Goods flow is a view of its own: its tab moves Supply to the picture, a re
   assert.equal(w.route, 'supply/imports', 'Back goes to the view the reader came from');
   assert.equal(w.lit, 'supply/imports');
 });
-
-// --- the Overview's order and state --------------------------------------------------------
 
 test('after the masthead brings the Overview back, a refresh appends a new finding and says so', async t => {
   const page = await board(t, {hash: '#supply/changes'});
@@ -286,7 +257,6 @@ test('a filtered list is never an empty one with its rows folded away', async t 
   assert.ok(kept > 8, 'the fixture has more findings than the folded list');
   assert.equal(shown, kept, 'every finding retained by the filter is visible');
   assert.equal(await page.locator('#ovMore').isHidden(), true);
-  // The filters are switches in full-strength text, off drawn as an outline.
   const off = await page.locator('#alertHead .sev[data-kind="crit"]').evaluate(b =>
     [b.getAttribute('aria-pressed'), getComputedStyle(b).opacity]);
   assert.deepEqual(off, ['false', '1']);
@@ -294,8 +264,6 @@ test('a filtered list is never an empty one with its rows folded away', async t 
 
 test('a finding below the line comes back as itself, not as gone', async t => {
   const page = await board(t);
-  // Imported counts no longer prove a staffing bottleneck. The fixture's
-  // remaining below-threshold finding is a demand wave, disabled by default.
   await page.evaluate(() => { alertGroupPrefs.hype = true; drawAlerts(); });
   await page.locator('#alertMinor [data-td-toggle="below"]').click();
   const row = page.locator('#alertMinor .find').first();
@@ -328,8 +296,6 @@ test('the keyboard goes with a finding and comes back to it', async t => {
   }), id, 'back on the finding\'s action');
 });
 
-// --- the shell's counts ------------------------------------------------------------------
-
 test('the critical count follows a refresh made away from the Overview, which waits for its visit', async t => {
   const page = await board(t, {hash: '#supply/imports'});
   const count = () => page.$eval('#nav [data-nav-crit]', b => b.hidden ? 0 : +b.textContent);
@@ -344,8 +310,6 @@ test('the critical count follows a refresh made away from the Overview, which wa
     'the list itself is drawn when the Overview opens');
 });
 
-// --- Staffing: Payroll and Staff needs are two views --------------------------------------
-
 test('Staffing › Payroll draws Payroll; Staff needs carries the demands and the hiring page', async t => {
   const page = await board(t, {hash: '#staffing/payroll'});
   assert.equal(await page.locator('[data-view-ctl="staffing/payroll"] h2').textContent(), en("co.pay.title"));
@@ -355,28 +319,22 @@ test('Staffing › Payroll draws Payroll; Staff needs carries the demands and th
   assert.equal(await page.locator('#secPayroll').isHidden(), true);
 });
 
-// --- review round 2 (c1-final-code-review, c1-final-visual-qa, c1-final-functional-qa) -------
-
 test('the dark theme keeps the shell\'s own colours, and a finding\'s kind label reads on the ground and a surface', async t => {
   for (const scheme of ['dark', 'light']) {
     const page = await board(t, {scheme});
     const got = await page.evaluate(() => {
-      /* A colour as [r, g, b], and the contrast of two, as WCAG counts it. */
       const rgbOf = c => { const p = document.createElement('i'); p.style.color = c; document.body.append(p);
         const m = getComputedStyle(p).color.match(/[\d.]+/g).map(Number); p.remove(); return m.slice(0, 3); };
       const lum = ([r, g, b]) => { const f = c => { c /= 255; return c <= .03928 ? c / 12.92 : ((c + .055) / 1.055) ** 2.4; };
         return .2126 * f(r) + .7152 * f(g) + .0722 * f(b); };
       const ratio = (a, b) => { const x = lum(a), y = lum(b); return (Math.max(x, y) + .05) / (Math.min(x, y) + .05); };
       const v = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
-      /* The small-caps label a row carries (its "new" marker): a probe where
-         no row is new, since the kind tag is the headline's tip now. */
       let label = document.querySelector('#alerts .find .ov-k');
       if(!label){ label = document.createElement('span'); label.className = 'ov-k'; label.textContent = 'KIND';
         document.querySelector('#alerts .find .ov-l1').append(label); }
       const ink = getComputedStyle(label).color.match(/[\d.]+/g).map(Number).slice(0, 3);
       return {soft: ['--neg-soft', '--warn-soft', '--info-soft'].map(v), ink3: v('--ink-3'),
         ground: ratio(ink, rgbOf(v('--ground'))), surface: ratio(ink, rgbOf(v('--surface'))),
-        // the critical mark's ring is painted with --neg-soft
         ring: getComputedStyle(document.querySelector('#alerts .find.crit .mark')).boxShadow};
     });
     assert.ok(got.soft.every(Boolean), `${scheme}: the soft tints are set: ${got.soft}`);
@@ -421,8 +379,6 @@ test('the finder switch moves the page between City map and Expansion › Find a
     view: 'expansion/finder', on: true});
   await page.locator('#cityMapPage [data-f="tog"]').click();
   assert.deepEqual(await lit(), {route: 'map', hash: '#map', area: null, ref: 'map', view: null, on: false});
-  // Switched on and left on, the City map from the masthead is still the
-  // City map (chunk 3: the finder is its own route, and Back moves between them).
   await page.locator('#cityMapPage [data-f="tog"]').click();
   await page.evaluate(() => openRoute('overview'));
   await page.locator('#navRefs a[data-id="map"]').click();
@@ -461,7 +417,6 @@ test('on a 320 x 568 phone, and at 130% on 390 x 844, the first critical finding
     });
     const what = `${width}x${height}${zoom ? ' at 130%' : ''}`;
     assert.ok(m.what < m.bar && m.act <= m.bar, `${what}: headline ${m.what}, action ${m.act}, bar ${m.bar}`);
-    // The day is in the sidebar, a drawer here: one tap on Map & more.
     await page.locator('#phoneMore').click();
     assert.equal(await page.locator('#clock > b').isVisible(), true, `${what}: the day is in the drawer`);
     await page.keyboard.press('Escape');
@@ -474,15 +429,12 @@ test('on a 320 x 568 phone, and at 130% on 390 x 844, the first critical finding
 
 test('Staffing › Schedules is named for shops and offices, in the board\'s words', async t => {
   const page = await board(t, {hash: '#staffing/schedules'});
-  // The heading, for screen readers: the lit tab shows the view, and no line under it restates it (declutter G1, G9).
   const head = await page.locator('#secSchedules > .sechead').textContent();
   assert.match(head, enRe("co.sched.title.all"));
   assert.equal(await page.locator('#secSchedules > .sechead .quiet').count(), 0);
-  // Pins the wording: scheduling vocabulary excludes roster, shift and post.
   assert.doesNotMatch(head, /\b(roster|shifts?|posts?)\b/i);
 });
 
-/* Chunk 1's office line (review note 2): the plural follows the computers. */
 test('Staffing › Schedules counts an office default\'s computers in the right number', async t => {
   const page = await board(t, {hash: '#staffing/schedules'});
   const line = n => page.evaluate(n => {
@@ -497,9 +449,6 @@ test('Staffing › Schedules counts an office default\'s computers in the right 
   assert.equal(await line(3), en("co.sched.office.plan", {s: "1", n: 3}));
 });
 
-/* The attention journey of the redesign's acceptance: a finding opens its
-   import on Imports, Goods flow follows the depot, and the way back finds
-   the finding where the reader left it. */
 test('a finding opens Imports on its line, Goods flow follows the depot, and the way back finds the finding', async t => {
   const page = await board(t);
   const hub = 'ba:street_eighthavenue#4';
@@ -510,29 +459,22 @@ test('a finding opens Imports on its line, Goods flow follows the depot, and the
   }, hub);
   await page.locator('#alerts .find[data-id="jny-order"] .ov-act').click();
   await page.waitForFunction(() => route === 'supply/imports');
-  // The card reviews the line, lit, and the strip says why the reader is here.
   assert.match(await page.locator('#sbCard[data-sb-at] .sbi-title').textContent(), /Water · HART\. Hub/);
-  // The place and the item; the kind is the card's to say, and the back button says where from.
   assert.match(await page.locator('#arrive').textContent(), /Water · HART\. Hub/);
-  // Pins the wording: the obsolete arrival prompt must stay absent.
   assert.doesNotMatch(await page.locator('#arrive').textContent(), new RegExp(enRe("nav.kind.order.label").source + "|You came from"));
-  // Its supply route, followed.
   await page.locator('#sbCard [data-sb-toflow]').click();
   await page.waitForFunction(() => route === 'supply/flow');
   assert.equal(await page.evaluate(() => flowPickId), hub);
   assert.match(await page.locator('#sbFlowPanel').textContent(), /HART\. Hub/);
   assert.match(await page.locator('#arrive').textContent(), /Water · HART\. Hub/, 'the arrival rides along');
-  // Back: Imports, the card as it was.
   await back(page);
   assert.equal((await where(page)).route, 'supply/imports');
   assert.match(await page.locator('#sbCard .sbi-title').textContent(), /Water · HART\. Hub/);
   await forward(page);
   assert.equal((await where(page)).route, 'supply/flow');
-  // The strip's way back: the Overview, the finding in its place, with the focus.
   await page.locator('#arrive [data-nx="back"]').click();
   await page.waitForFunction(() => route === 'overview');
   await page.waitForFunction(() => document.activeElement && document.activeElement.closest && document.activeElement.closest('.find[data-id="jny-order"]'));
-  // A reload of Imports keeps its line, its scope and its filter.
   await page.goto('https://shell.test/#supply/imports', {waitUntil: 'load'});
   await page.waitForFunction(() => typeof hasData === 'function' && hasData());
   await page.evaluate(() => { sbScope.imports = 'warehouses'; sbMode.imports = 'all'; sbAgain('imports'); });
@@ -548,7 +490,6 @@ test('the building picked in Find a location comes back after a reload; one no l
     await page.evaluate(() => cityMapPage.ready);
   };
   await ready();
-  // The synthetic save's rivals: its city has no empty retail floor to rent.
   await page.locator('#cityMapPage [data-show="takeover"]').click();
   await page.waitForSelector('#cityMapPage .place[data-pick]');
   const key = await page.locator('#cityMapPage .place[data-pick]').first().getAttribute('data-pick');
@@ -561,7 +502,6 @@ test('the building picked in Find a location comes back after a reload; one no l
   await page.waitForFunction(k => cityMapPage.selected === k && document.querySelector('#cityMapPage .place.on'), key);
   assert.deepEqual(await picked(), {selected: key, pressed: key, state: key}, 'a reload picks it again');
   assert.equal((await where(page)).route, 'expansion/finder');
-  // A pick the results no longer hold is dropped, not faked.
   await page.evaluate(() => history.replaceState({...(history.state || {}), nxPick: 'ba:street_nowhere#0'}, '', location.href));
   await page.reload();
   await ready();
@@ -569,10 +509,6 @@ test('the building picked in Find a location comes back after a reload; one no l
   assert.deepEqual(await picked(), {selected: null, pressed: null, state: null});
 });
 
-// --- recheck (c1-recheck-code-sol, c1-recheck-functional): the finder's pick and history ------
-
-/* Find a location on the takeover list, ready, with the picked building's
-   state: the live pick, the pressed row, its card and the entry's nxPick. */
 async function finderOn(page){
   await page.waitForFunction(() => typeof cityMapPage !== 'undefined' && cityMapPage && cityMapPage.finderOn());
   await page.evaluate(() => cityMapPage.ready);
@@ -588,8 +524,6 @@ const settled = (page, key) => page.waitForFunction(k => cityMapPage.selected ==
 test('two visits to Find a location keep their own picks through Back and Forward', async t => {
   const page = await board(t, {hash: '#expansion/finder'});
   await finderOn(page);
-  // The synthetic save has one rival to take over; a second, on another street
-  // address the map knows, gives two picks to tell apart. Nothing reloads here.
   await page.evaluate(() => {
     const P = premises(), rival = P.buildings.find(x => x.status === 'rival');
     const other = [...cityMapPage.assets.byKey.keys()].find(k => /^ba:street_/.test(k) && !P.buildings.some(x => x.key === k));
@@ -601,7 +535,6 @@ test('two visits to Find a location keep their own picks through Back and Forwar
   assert.ok(a && b && a !== b, 'two rivals to pick between');
   await page.locator(`#cityMapPage .place[data-pick="${a}"]`).click();
   await settled(page, a);
-  // Overview, then Expansion from the masthead: a new visit, which takes the pick on screen.
   await page.locator('#nav a[data-id="overview"]').click();
   await page.locator('#nav a[data-id="expansion"]').click();
   await finderOn(page);
@@ -610,11 +543,9 @@ test('two visits to Find a location keep their own picks through Back and Forwar
   await page.locator(`#cityMapPage .place[data-pick="${b}"]`).click();
   await settled(page, b);
   assert.equal((await finderPick(page)).state, b);
-  // Back to the Overview, then Back to the first visit: its own pick, not the one on screen.
   await back(page); await back(page);
   await settled(page, a);
   assert.deepEqual(await finderPick(page), {selected: a, pressed: a, card: true, state: a, route: 'expansion/finder'}, 'Back');
-  // Forward twice: the second visit's pick again.
   await forward(page); await forward(page);
   await settled(page, b);
   assert.deepEqual(await finderPick(page), {selected: b, pressed: b, card: true, state: b, route: 'expansion/finder'}, 'Forward');
@@ -638,8 +569,6 @@ test('a pick carried into Find a location by the masthead survives a reload of t
   assert.deepEqual(await finderPick(page), {selected: key, pressed: key, card: true, state: key, route: 'expansion/finder'});
 });
 
-// --- final review: Back returns to the view left inside an area ---------------------
-
 test('a Changes row opens its view as a new visit: Back returns to Changes; a section of another view does the same', async t => {
   const page = await board(t, {hash: '#supply/changes'});
   const len = () => page.evaluate(() => history.length);
@@ -653,7 +582,6 @@ test('a Changes row opens its view as a new visit: Back returns to Changes; a se
   await back(page);
   w = await where(page);
   assert.equal(w.route, 'supply/changes', 'Back returns to Changes');
-  // The search palette's way to a section on another view of the page on screen.
   await page.evaluate(() => openRoute('businesses/results'));
   await page.evaluate(() => reveal('secGoals'));
   assert.equal((await where(page)).route, 'businesses/milestones');
@@ -678,7 +606,6 @@ test('Schedules keeps the business, its day and its now / plan view through Back
   await page.locator('#localNav a[data-route="staffing/payroll"]').click();
   await back(page);
   assert.deepEqual(await state(), want, 'Back');
-  // Forward to Payroll and Back again: the same visit, as it was left.
   await forward(page);
   assert.equal((await where(page)).route, 'staffing/payroll');
   await back(page);
@@ -688,10 +615,6 @@ test('Schedules keeps the business, its day and its now / plan view through Back
   assert.deepEqual(await state(), want, 'a reload');
 });
 
-// --- the sidebar (the navigation canvas's variant B) ---------------------------------------
-
-/* Where the open area's views are, whether the top of the page holds them,
-   and what the row there holds. */
 const shell = page => page.evaluate(() => {
   const views = document.getElementById('localNav'), row = document.getElementById('localRow');
   const r = el => { const b = el.getBoundingClientRect(); return [Math.round(b.left), Math.round(b.top), Math.round(b.right), Math.round(b.bottom)]; };
@@ -708,24 +631,19 @@ test("the full sidebar holds the open area's views; the page starts with the vie
   let s = await shell(page);
   assert.equal(s.rail, false);
   assert.ok(s.side[2] - s.side[0] >= 250 && s.side[2] - s.side[0] <= 260, `a 256 px sidebar: ${s.side}`);
-  // The views under Supply, the only area open; the others fold theirs away.
   assert.equal(s.inSide, true);
   assert.equal(s.under, 'supply');
   assert.deepEqual(await page.locator('#localNav a[data-route]').evaluateAll(as => as.map(a => a.dataset.route)),
     ['supply/changes', 'supply/roles', 'supply/imports', 'supply/deliveries', 'supply/production', 'supply/flow']);
   assert.equal(await page.locator('#nav > a[data-id="businesses"] .sd-cv').isVisible(), true);
   assert.equal(await page.locator('#nav > a[data-id="supply"] .sd-cv').isVisible(), false);
-  // The top of the page: the scope, the mode and the basis, and no row of views.
   assert.equal(s.rowShown, true);
   assert.equal(s.rowViews, false);
   assert.equal(await bar.locator('select[data-sb-scope], [data-sb-mode]').count() >= 3, true);
   assert.equal(await page.locator('#secImports .sb-verdict, #secImports .sbv-bar').count(), 0);
-  // The summary is the view's tip, in the sidebar.
   assert.match(await page.locator('#localNav a[data-route="supply/imports"]').getAttribute('data-tip'), enRe("sb.wh.room"));
-  // The sidebar comes first to the keyboard, then the page.
   assert.ok(await page.evaluate(() => !!(document.getElementById('mast').compareDocumentPosition(document.querySelector('.wrap')) & Node.DOCUMENT_POSITION_FOLLOWING)));
   assert.equal(await page.evaluate(() => document.getElementById('mast').tagName + ':' + document.getElementById('mast').getAttribute('aria-label')), 'NAV:' + en('nav.label'));
-  // Another view from the sidebar: its controls take the top, the last view's go home.
   await page.locator('#localNav a[data-route="supply/deliveries"]').click();
   await page.locator('#viewCtl [data-view-ctl="supply/deliveries"]').waitFor();
   assert.equal(await page.locator('#viewCtl [data-view-ctl]').count(), 1);
@@ -733,12 +651,10 @@ test("the full sidebar holds the open area's views; the page starts with the vie
   await page.locator('#viewCtl [data-sb-mode="all"]').click();
   assert.equal(await page.evaluate(() => sbMode.deliveries), 'all');
   assert.equal(await page.locator('#viewCtl [data-view-ctl]').count(), 1, 'the redrawn row replaces the old one');
-  // Another area: its views move under it; Results keeps its chart switch on top.
   await page.locator('#nav > a[data-id="businesses"]').click();
   await page.locator('#viewCtl #chartTools').waitFor();
   s = await shell(page);
   assert.equal(s.under, 'businesses');
-  // A view with no controls, and the Overview, which has no views: the page starts with its content.
   await page.evaluate(() => openRoute('businesses/milestones'));
   assert.equal((await shell(page)).rowShown, false);
   await page.locator('#nav > a[data-id="overview"]').click();
@@ -762,17 +678,13 @@ test('the fold button makes the sidebar a rail and back, remembered on this devi
   assert.equal(s.stored, 'rail');
   assert.equal(await fold.getAttribute('aria-label'), en("nav.side.expand"));
   assert.equal(await fold.getAttribute('aria-expanded'), 'false');
-  // The views are back at the top of the page, before the controls, on one line at 1440.
   assert.equal(s.inSide, false);
   assert.equal(s.rowViews, true);
   const boxes = await page.evaluate(() => ['localNav', 'viewCtl'].map(id => { const r = document.getElementById(id).getBoundingClientRect(); return [r.left, r.top, r.bottom]; }));
   assert.ok(boxes[0][0] < boxes[1][0] && boxes[1][1] < boxes[0][2] && boxes[0][1] < boxes[1][2], `one row: ${JSON.stringify(boxes)}`);
-  // The rail keeps icons: each place says its name on hover.
   assert.equal(await page.locator('#nav > a[data-id="staffing"]').getAttribute('data-tip'), en("nav.area.staffing"));
-  // Its word stays in the link for a screen reader, out of sight.
   assert.ok(await page.locator('#nav > a[data-id="staffing"] > span').evaluate(el => el.getBoundingClientRect().width <= 1));
   assert.equal(await page.locator('#ssFieldBtn').isVisible(), true);
-  // Remembered through a reload, and on another route.
   await page.reload();
   await page.waitForFunction(() => typeof hasData === 'function' && hasData());
   s = await shell(page);
@@ -793,12 +705,9 @@ test('a window of 1100 px or less starts on the rail and keeps it: only a folded
   assert.equal(s.rail, true);
   assert.equal(s.stored, null, 'the default is not a choice');
   assert.equal(s.rowViews, true);
-  // The views on the first line, the controls wrapping to the right below them.
   const [tabs, ctl] = await page.evaluate(() => ['localNav', 'viewCtl'].map(id => { const r = document.getElementById(id).getBoundingClientRect(); return {top: r.top, bottom: r.bottom, right: r.right}; }));
   assert.ok(ctl.top >= tabs.bottom - 1, JSON.stringify({tabs, ctl}));
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), 'nothing scrolls sideways');
-  // Unfolded here, it is full for this visit; a reload in a narrow window
-  // (a snapped half-screen, say) starts on the rail again (review item).
   await page.locator('#sdToggle').click();
   assert.equal((await shell(page)).rail, false);
   await page.reload();
@@ -806,19 +715,15 @@ test('a window of 1100 px or less starts on the rail and keeps it: only a folded
   s = await shell(page);
   assert.equal(s.rail, true);
   assert.equal(s.stored, 'full');
-  // The same stored choice is full wider than 1100 px.
   await page.setViewportSize({width: 1300, height: 900});
   await page.waitForFunction(() => !document.body.classList.contains('sd-rail'));
-  // A folded choice holds at every width.
   await page.locator('#sdToggle').click();
   await page.setViewportSize({width: 1440, height: 900});
   await page.reload();
   await page.waitForFunction(() => typeof hasData === 'function' && hasData());
   assert.equal((await shell(page)).rail, true);
-  // Wider than 1100 with no choice made: full.
   const wide = await board(t, {hash: '#overview', width: 1101});
   assert.equal((await shell(wide)).rail, false);
-  // With storage refused the fold still works, for the visit.
   const refused = await board(t, {hash: '#supply/imports', width: 1440, init: () => {
     const no = () => { throw new Error('storage refused'); };
     Object.defineProperty(window, 'localStorage', {configurable: true, get: () => ({getItem: no, setItem: no, removeItem: no})});
@@ -832,9 +737,6 @@ test('a window of 1100 px or less starts on the rail and keeps it: only a folded
 test("the sidebar's one ··· opens beside it with What's new, Preferences and Help & feedback", async t => {
   const page = await board(t, {hash: '#overview', width: 1440});
   assert.equal(await page.locator('#mast [aria-haspopup]:visible').count(), 1, 'one ···');
-  /* The local server page's own ··· (#navMore); on the hosted board, once it
-     has placed its save source, that menu's ··· (#menuBtn) takes the three
-     in under the source (tests/restore.test.cjs has the whole menu). */
   const own = await page.locator('#navMore').isVisible();
   const more = page.locator(own ? '#navMore' : '#menuBtn');
   const menu = page.locator(own ? '#nxMenu' : '#srcMenu .menu-panel');
@@ -848,8 +750,6 @@ test("the sidebar's one ··· opens beside it with What's new, Preferences and 
   assert.equal(await menu.isVisible(), false);
   if (own) assert.equal(await page.evaluate(() => document.activeElement.id), 'navMore');
 });
-
-// --- user testing, 28 September 2026 ---------------------------------------------------
 
 test("every select on the board wears the board's look, with no native arrow", async t => {
   const page = await board(t, {hash: '#supply/imports', width: 1440});

@@ -1,7 +1,3 @@
-// New feature badges retire: every badge id carries the date its feature
-// shipped, and a badge shows only inside a window counted to the newest
-// changelog entry the page ships with (docs/contributing.md, "New feature
-// badges"). The day is always injected, so nothing here ages with the clock.
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -13,9 +9,8 @@ const {loadBoard} = require('./_board.cjs');
 const root = path.join(__dirname, '..');
 const read = name => fs.readFileSync(path.join(root, name), 'utf8');
 const markup = read('template/board.html');
-const HELPER = between(markup, 'const featureDiscovery =', '/* --- changelog dialog');
+const HELPER = between(markup, 'const featureDiscovery =', 'const openChangelog =');
 
-/* The helper over a document holding `badges` (ids) and a changelog of `dates`. */
 function discovery({badges = [], dates = [], saved = {}} = {}){
   const nodes = badges.map(id => ({dataset: {newFeature: id}, hidden: true}));
   const times = dates.map(d => ({getAttribute: () => d}));
@@ -73,7 +68,6 @@ test('without a date or a changelog the badge stays, so a missing date is notice
   assert.deepEqual(shown(), ['unregistered']);
 });
 
-/* Every id a badge or an entry point uses, read from the sources that draw them. */
 function badgeIds(){
   const ids = new Set();
   const grab = (text, re) => { for (const m of text.matchAll(re)) ids.add(m[1]); };
@@ -84,10 +78,8 @@ function badgeIds(){
     grab(text, /data-visit-feature="([a-z0-9-]+)"/g);
     grab(text, /newFeature\s*[:=]\s*["']([a-z0-9-]+)["']/g);
     grab(text, /featureDiscovery\.visit\(\s*["']([a-z0-9-]+)["']/g);
-    if (name === 'ba_dashboard.py') grab(text, /feature="([a-z0-9-]+)"/g);   // _sf_out(..., feature=)
+    if (name === 'ba_dashboard.py') grab(text, /feature="([a-z0-9-]+)"/g);
   }
-  // The board's view badges and the wiki's, read from the board script with
-  // web/wiki.js spliced in, as render() splices it.
   const board = loadBoard({}, {edit: source => source.replace('/*__WIKI_SCRIPT__*/', () => read('web/wiki.js'))});
   Object.values(vm.runInContext('VIEW_NEW', board)).forEach(id => ids.add(id));
   const wikiNew = vm.runInContext('WIKI_NEW', board);

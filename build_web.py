@@ -1,26 +1,3 @@
-"""Assemble the in-browser board under web/.
-
-    python build_web.py
-    python build_web.py --assemble
-    python build_web.py --check
-
-Writes web/index.html from the same template the local server uses, with the
-landing screen above the board and the worker data source wired in ahead of
-the board's script, and ships the Python files and data tables (PY_COPIED)
-into web/py/ for the worker to fetch, ba_dashboard.py without comments or
-docstrings but with every line where it was (strip_copy()). It also writes the static wiki pages under web/wiki/,
-web/sitemap.xml and web/robots.txt from web/wiki-data.json (tools/wiki_pages.py).
-web/app.js and web/worker.js are kept by hand. Nothing else
-is needed: the folder is a static site.
-
---assemble needs no installed game: it writes every file --check compares from
-the committed sources, taking gametext.json, web/names/ and the game's part of
-web/wiki-data.json as they stand. Only a change to the game text, the game names
-or the wiki's game data needs the full build.
-
---check writes nothing and needs no installed game: it reports the files under
-web/ that no longer match the sources, so a review catches a forgotten rebuild.
-"""
 from __future__ import annotations
 
 import argparse
@@ -49,30 +26,19 @@ from tools import wiki_pages
 from tools.build_wiki_data import wiki_data as _builder_wiki_data
 from tools.wiki_paths import game_data_dir
 
-# The wiki builder imports wiki_data as a top-level module, so the SourceError it
-# raises is not tools.wiki_data.SourceError: catch the builder's own class.
 SourceError = _builder_wiki_data.SourceError
-
-# The game text shipped with the page: the display names of items, business
-# types, neighbourhoods, stations and skills, and the few help pages the
-# analysis reads: recipes, the item pages that state a station's customer
-# capacity, each business type's range, and the workstation pages. Nothing
-# else from the locale travels. A player's own en.json, when given, is laid
-# over this, so a newer game wins. The name keys are ba_dashboard's
-# NAME_PREFIXES, the same ones the payload's `names` carries.
 
 
 def ships(key: str, text: str) -> bool:
-    """Whether one locale entry travels with the page."""
     if key.startswith(NAME_PREFIXES) or key.startswith("recipes_"):
         return True
-    if key.startswith(IMPORTER_TEXT):  # the importers' names, which the payload's `names` carries too
+    if key.startswith(IMPORTER_TEXT):
         return True
     if key.startswith("help_factory_workstation_"):
         return True
-    if key == "help_building_types_content":  # size code -> door cap, for the premises table
+    if key == "help_building_types_content":
         return True
-    if key == "help_ba:itemname_computergroup_content":  # the computers an office posts staff to
+    if key == "help_ba:itemname_computergroup_content":
         return True
     if not key.endswith("_content"):
         return False
@@ -85,22 +51,11 @@ def ships(key: str, text: str) -> bool:
 HERE = os.path.dirname(os.path.abspath(__file__))
 WEB = os.path.join(HERE, "web")
 
-# The game names in every other language the game ships, one table each under
-# web/names/, which the page fetches when the footer's "Game names" picks it.
-# The list is ba_dashboard's GAME_NAME_LANGS, which also names each language in
-# the picker, so --check knows the files without the game; the build stops when
-# the installed game's locale.json no longer agrees with it.
 NAME_LANGS = tuple(code for code in GAME_NAME_LANGS if code != "en")
 NAMES_DIR = "web/names"
 
 
 def name_tables(locale_dir: str, english: dict[str, str]) -> tuple[dict[str, dict[str, str]], dict[str, float]]:
-    """Every language locale.json lists but English, as name_table()s, and
-    the coverage of each language left out for naming too few of the keys.
-
-    Read from the folder of the game's en.json. A language listed without a
-    file of its own counts as naming nothing.
-    """
     with open(os.path.join(locale_dir, "locale.json"), encoding="utf-8") as fh:
         listed = json.load(fh)
     tables, dropped = {}, {}
@@ -117,7 +72,6 @@ def name_tables(locale_dir: str, english: dict[str, str]) -> tuple[dict[str, dic
 
 
 def write_name_tables(locale_path: str, english: dict[str, str], web: str = WEB) -> dict[str, dict[str, str]]:
-    """Write web/names/<code>.json for NAME_LANGS from the installed game."""
     tables, dropped = name_tables(os.path.dirname(locale_path), english)
     if set(tables) != set(NAME_LANGS):
         new = sorted(set(tables) - set(NAME_LANGS))
@@ -139,28 +93,13 @@ def write_name_tables(locale_path: str, english: dict[str, str], web: str = WEB)
     if dropped:
         print("names: left out " + ", ".join(f"{c} ({share:.0%})" for c, share in sorted(dropped.items())))
     return tables
-# The board template's font links, swapped for the site's own copies.
 GOOGLE_FONTS = (
     '<link rel="preconnect" href="https://fonts.googleapis.com">\n'
     '<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>\n'
     '<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;500;600;800&family=IBM+Plex+Mono:wght@400;500;600&display=swap">'
 )
 
-# One set of controls, two homes.
-#
-# The landing is a screen you leave: the wordmark, one sentence, the drop zone,
-# the folder button, and the site footer, which ba_dashboard.py builds for both
-# this screen and the board. When a save loads, app.js moves the source
-# strip into the slot the template leaves empty under the masthead, the rarer
-# controls into the strip's More menu, and drops the landing. The elements
-# below carry ids; app.js knows which slot each one belongs to in each mode.
-# Layout after mockup/revamp/build_canvas.py (Landing, SourceStates): the
-# class names without a prefix are the generator's, the CSS for them is copied
-# from it; anything this shell invents is prefixed lg- so it cannot collide
-# with the board's stylesheet.
 ICON_FOLDER = '<svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path></svg>'
-# The chain link for "Link to the game": the one button on the landing that
-# leads to no file at all, but to the mod serving the running game.
 ICON_LINK = ('<svg viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path>'
              '<path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path></svg>')
 ICON_MORE = '<svg viewBox="0 0 24 24"><circle cx="6" cy="12" r="1.4"></circle><circle cx="12" cy="12" r="1.4"></circle><circle cx="18" cy="12" r="1.4"></circle></svg>'
@@ -523,43 +462,21 @@ details.help[open] summary::after{content:"\2013"}
 </template>
 """.replace("__ICON_FOLDER__", ICON_FOLDER).replace("__ICON_LINK__", ICON_LINK).replace("__ICON_MORE__", ICON_MORE).replace("__BUILD__", str(VERIFIED_BUILD)).replace("<!--__FOOTER__-->", footer_html(landing=True, site=True))
 
-# What web/worker.js fetches from web/py/ into Pyodide's filesystem, in the
-# order it lists them (downloads run together): the code, without which the worker never becomes
-# ready, and the data, written only when its fetch succeeds. The worker names
-# each file itself; tests/test_web_fresh.py holds it to these two lists.
 PY_CODE = ("ba_save.py", "ba_dashboard.py", "ba_msg.py", "ba_alerts.py", "ba_facts.py", "ba_mods.py", "ba_street_food.py", "ba_rlo.py", "ba_companion.py", "ba_hart.py", "ba_economy.py", "ba_rlo_planning.py")
 PY_DATA = ("gametext.json", "ba_buildings.json", "ba_demand_curves.json", "ba_item_prices.json", "ba_store_rules.json", "ba_street_food_rules.json", "ba_street_food_stops.json")
-# The ones shipped into web/py/ from the top of the checkout. gametext.json is
-# written there from the installed game instead (main()).
 PY_COPIED = tuple(name for name in PY_CODE + PY_DATA if name != "gametext.json")
-# Strip comments and docstring contents only from these, preserving source lines.
 STRIPPED = ("ba_dashboard.py", "ba_msg.py", "ba_alerts.py")
 _PY_DATA_SHIPPED = tuple(f"web/py/{name}" for name in PY_DATA)
 
-# Everything the page fetches, together with the build inputs that shape it,
-# build_web.py itself among them. Generators whose output is listed here (the
-# wiki builder and its wording, tools/i18n.py, tools/translation_catalogue.py)
-# are not: their output carries any change that reaches a visitor, --check
-# compares that output, and an edit that changes nothing served must not tell
-# every open tab to update. stamp() hashes the entries in the order below;
-# changing that order, or appending to the list, changes the stamp, which is
-# the point for an append: a deploy busts caches.
 STAMP_INPUTS = (
     "build_web.py", "web/app.js", "web/community.js", "web/community.css", "web/update.js", "web/_headers", "web/worker.js", "web/map.js", "web/map.css", "web/maps/locations.json", "web/maps/map-background.svg", "web/changelog.json",
-    # The Python code is hashed from the checkout, the data from web/py/. The
-    # prices and the store rules came later and sit further down: the order is the stamp.
     *PY_CODE, *_PY_DATA_SHIPPED[:3],
     "web/wiki.js", "web/wiki.css", "web/wiki-data.json",
     "web/fonts/fonts.css", "web/maps/floor-plans.json",
     *(f"{NAMES_DIR}/{code}.json" for code in NAME_LANGS),
-    # Big Copilot's own text: tt() (inlined in the page) and each language's
-    # table, which the page fetches (tools/i18n.py ship writes them).
     "web/i18n.js", *(f"web/i18n/{lang}.json" for lang in ui_text.languages()),
-    # The furniture and material prices the payback figures read (make_item_prices.py).
     _PY_DATA_SHIPPED[3],
-    # What a store sells, needs and can buy where, for the store planner (make_store_rules.py).
     _PY_DATA_SHIPPED[4], _PY_DATA_SHIPPED[5], _PY_DATA_SHIPPED[6],
-    # The board's markup and CSS, and its script, which render() reads (ba_dashboard.load_template()).
     "template/board.html",
     "template/board.js",
     "template/board-staff.js",
@@ -570,10 +487,7 @@ STAMP_INPUTS = (
     "template/open-factory-model.js",
     "template/street-food-model.js",
     *(f"web/{path}" for path in MOD_ART_FILES.values()),
-    # The deployment transform and its pinned compiler affect the served page.
-    # stamp() selects only esbuild's lock entry, not unrelated dev dependencies.
     "tools/optimize_web.mjs", "package-lock.json",
-    # The bug report form, which web/app.js loads on demand with the stamp.
     "web/report.js", "web/report.css",
     "template/translate.html",
     "web/translate.js", "web/translate.css",
@@ -582,14 +496,6 @@ STAMP_INPUTS = (
 
 
 def floor_plan_gaps(root: str = HERE) -> list[str]:
-    """Layouts the building table uses that web/maps/floor-plans.json cannot draw.
-
-    make_floor_plans.py writes the plans straight into web/ from the installed
-    game, so the build cannot make them; it can only refuse a set that no longer
-    covers ba_buildings.json (a new layout, or versions added after the plans).
-    A missing or unreadable file is one gap. The finder shows nothing for a row
-    it has no plan for, so a gap is never a broken page, only a stale one.
-    """
     try:
         with open(os.path.join(root, "web", "maps", "floor-plans.json"), encoding="utf-8") as fh:
             plans = json.load(fh)
@@ -611,12 +517,6 @@ def floor_plan_gaps(root: str = HERE) -> list[str]:
 
 
 def stamp(root: str = HERE) -> str:
-    """A short hash of everything the page fetches, so a deploy busts caches.
-
-    Text is hashed with LF line endings, so a CRLF checkout on Windows and an
-    LF one on Linux stamp the same commit alike. The map background is marked
-    -text in .gitattributes and travels byte for byte, so it is hashed raw.
-    """
     import hashlib
 
     h = hashlib.md5()
@@ -633,24 +533,18 @@ def stamp(root: str = HERE) -> str:
 
 
 def read_text(path: str) -> str:
-    """One file's text with \\r\\n turned into \\n, so line endings never differ."""
     with open(path, encoding="utf-8", newline="") as fh:
         return fh.read().replace("\r\n", "\n")
 
 
 @functools.lru_cache(maxsize=4)
 def strip_copy(text: str) -> str:
-    """LF text without its comments and with every docstring emptied, each line where it was.
-
-    The worker's copy of ba_dashboard.py: Pyodide compiles it on every page load,
-    and tracebacks and _raised_at() still name the source's lines."""
     lines = text.split("\n")
     starts = [0]
     for line in lines[:-1]:
         starts.append(starts[-1] + len(line) + 1)
 
     def offset(lineno: int, byte_column: int) -> int:
-        # AST columns count UTF-8 bytes; tokenize columns count characters.
         column = len(lines[lineno - 1].encode("utf-8")[:byte_column].decode("utf-8"))
         return starts[lineno - 1] + column
 
@@ -666,7 +560,6 @@ def strip_copy(text: str) -> str:
             edits.append((offset(expr.lineno, expr.col_offset),
                           offset(expr.end_lineno, expr.end_col_offset),
                           '"""' + "\n" * (expr.end_lineno - expr.lineno) + '"""'))
-    # Spans are disjoint. Joining slices avoids repeatedly copying a large file.
     chunks = []
     cursor = 0
     for start, end, replacement in sorted(edits):
@@ -675,8 +568,6 @@ def strip_copy(text: str) -> str:
     chunks.append(text[cursor:])
     stripped = "".join(chunks)
     lines = stripped.split("\n")
-    # Retokenize after replacing docstrings: comments inside a concatenated
-    # docstring's expression have already gone, and suffix columns may change.
     for token in tokenize.generate_tokens(io.StringIO(stripped).readline):
         if token.type == tokenize.COMMENT:
             row, column = token.start
@@ -685,18 +576,11 @@ def strip_copy(text: str) -> str:
 
 
 def shipped_text(root: str, name: str) -> str:
-    """The LF text shipped for a checkout file, including its worker transform."""
     text = read_text(os.path.join(root, name))
     return strip_copy(text) if name in STRIPPED else text
 
 
 def worker_assets(root: str = HERE) -> tuple[dict, dict[str, bytes]]:
-    """Pin the exact LF bytes of the worker and its dependencies to the page.
-
-    The inline manifest is the authority for this page, never a later fetch
-    of a mutable manifest. Paths carry full SHA-256 digests; a deployment that
-    drops an older path returns 404 rather than newer bytes under its name.
-    """
     outputs = {}
 
     def asset(name: str, source: str) -> dict:
@@ -718,10 +602,6 @@ def worker_assets(root: str = HERE) -> tuple[dict, dict[str, bytes]]:
     return manifest, outputs
 
 
-# app.js is fetched with the build stamp, and starts the worker named by the
-# page's pinned manifest. The broad stamp still drives update detection. The
-# stamp itself is set in the head (page_html()), because web/i18n.js runs there
-# and fetches the UI language's table with it.
 BEFORE_SCRIPT = (
     '<script>window.LEDGER_RELEASE = __RELEASE__;</script>' + chr(10)
     + '<script>__UPDATE_SCRIPT__</script>' + chr(10)
@@ -731,34 +611,27 @@ BEFORE_SCRIPT = (
 
 
 def release_info(root: str = HERE) -> dict:
-    """The build stamp and the newest changelog entry the page ships with."""
     with open(os.path.join(root, "web", "changelog.json"), encoding="utf-8") as fh:
         changes = json.load(fh)
-    # changelog.json is kept newest first, so among entries of one date the first listed is the newest.
     newest = max(range(len(changes)), key=lambda i: (changes[i]["date"], -i), default=None)
     return {"version": stamp(root), "latest": None if newest is None else changes[newest]}
 
 
 def release_json(release: dict) -> str:
-    """One release as the page and web/version.json both carry it."""
     return json.dumps(release, ensure_ascii=False, separators=(",", ":"))
 
 
 def translation_revisions(root: str = HERE) -> str:
-    """Pin the source contract to the page, even across a later deployment."""
     revisions = {}
     for lang in ui_text.languages():
         try:
             revisions[lang] = json.loads(read_text(os.path.join(root, "web", "translations", f"{lang}.manifest.json")))["revision"]
         except (OSError, ValueError, KeyError, TypeError):
-            # check() reports missing/stale generated files without crashing.
-            # No pin means fail closed until assembly repairs the file.
             continue
     return json.dumps(revisions, separators=(",", ":"))
 
 
 def translation_page_html(release: dict, root: str = HERE) -> str:
-    """Standalone community translation page, carrying the hosted text loader."""
     from html import escape
     source = read_text(os.path.join(root, "template", "translate.html"))
     source = re.sub(r'<link[^>]+href="https://fonts\.(?:googleapis|gstatic)\.com[^>]*>\n?', '', source)
@@ -774,31 +647,16 @@ def translation_page_html(release: dict, root: str = HERE) -> str:
 
 
 def inline_style(path: str, css: str | None = None) -> str:
-    """One stylesheet as a <style> block, for the hosted page's head."""
     css = read_text(path) if css is None else css
-    # The HTML parser ends a <style> element at the first "</style", wherever it is.
     if re.search(r"</style", css, re.I):
         raise SystemExit(f"{os.path.relpath(path, HERE)} contains '</style' and cannot be inlined")
     return "<style>" + chr(10) + css.strip() + chr(10) + "</style>"
 
 
-# The two font files every page paints with first: Archivo's variable Latin
-# file (every weight) and Plex Mono 400 Latin. The page discovers fonts only
-# once the board's stylesheet has arrived and text is laid out, so these are
-# preloaded from the head; the other weights and the Latin Extended files load
-# when a glyph needs them. The hrefs must equal the inlined @font-face URLs, or
-# the browser fetches each file twice.
 PRELOAD_FONTS = ("archivo-v25-latin.woff2", "ibm-plex-mono-v20-400-latin.woff2")
 
 
 def font_faces(root: str = HERE) -> str:
-    """web/fonts/fonts.css inlined for web/index.html, with its two preloads.
-
-    The @font-face URLs name files beside fonts.css; inlined in a page at the
-    site root they gain the fonts/ folder. Linking the file instead cost a
-    render-blocking round trip before first paint (issue #323). The static
-    pages (privacy, impressum, supporters, the wiki) still link /fonts/fonts.css.
-    """
     path = os.path.join(root, "web", "fonts", "fonts.css")
     css = read_text(path)
     urls = re.findall(r"url\(([^)]*)\)", css)
@@ -814,30 +672,10 @@ def font_faces(root: str = HERE) -> str:
 
 
 def page_html(release: dict, root: str = HERE) -> str:
-    """web/index.html for one release: the same string the build writes.
-
-    root redirects the one file read here, web/update.js. It does not reach
-    render(): the board template (template/board.html and board.js), the footer changelog
-    and the embedded map.js, map.css, wiki.js and wiki.css all come from beside
-    the imported ba_dashboard.py, whatever root says. So a page built for
-    another root mixes that root's update.js and stamp with this checkout's
-    board. For check() that is the intent -- the shared board is the one under
-    review -- but it makes page_html unfit for rendering a foreign checkout.
-    """
-    # render() writes the doctype, <html lang="en"> and the charset tag itself and places head
-    # straight after them. The template carries the inline SVG favicon, so this
-    # door never asks for /favicon.ico either; a viewport tag is all this page
-    # adds.
-    # No analytics script: the privacy notice says the site runs none, and
-    # Cloudflare's automatic Web Analytics injection is off for this domain.
     head = '<meta name="viewport" content="width=device-width, initial-scale=1">' + chr(10)
-    # The stamp comes first, ahead of the template's head scripts: web/i18n.js
-    # runs there and fetches a language's table with it.
     head += '<script>window.LEDGER_BUILD = "' + release["version"] + '";</script>' + chr(10)
     manifest, _ = worker_assets(root)
     head += '<script>window.LEDGER_ASSETS = ' + release_json(manifest).replace("<", "\\u003c") + ';</script>' + chr(10)
-    # Hosted CSS can fail before app.js runs. Record either board resource's
-    # failure here, ahead of all styles, then let the shell show reload recovery.
     head += '''<script>window.LEDGER_ASSET_FAILURE = false;
 window.addEventListener("error", function(event) {
   const resource = event.target;
@@ -847,10 +685,6 @@ window.addEventListener("error", function(event) {
     window.dispatchEvent(new Event("ledger-asset-failure"));
   }
 }, true);</script>''' + chr(10)
-    # community.css is small and every visitor needs it before first paint, so
-    # it is inlined rather than linked: a <link> here blocked rendering for a
-    # round trip of its own (issue #323). Inlined, it needs no stamp; the file
-    # stays a stamp input so a change still announces a new release.
     head += inline_style(os.path.join(root, "web", "community.css")) + chr(10)
     with open(os.path.join(root, "web", "update.js"), encoding="utf-8") as fh:
         update_script = fh.read()
@@ -861,9 +695,6 @@ window.addEventListener("error", function(event) {
         None, live=True, banner=BANNER, before_script=scripts,
         head=head, site=True,
     )
-    # The board template loads its fonts from Google, which is fine for a local
-    # dashboard.html. The site serves its own copies instead (web/fonts/), so no
-    # visitor's IP address reaches Google; the privacy notice relies on that.
     if GOOGLE_FONTS not in page:
         raise SystemExit("the board template's Google Fonts links changed; update GOOGLE_FONTS in build_web.py")
     return (page.replace(GOOGLE_FONTS, font_faces(root))
@@ -871,22 +702,6 @@ window.addEventListener("error", function(event) {
 
 
 def check(root: str = HERE) -> list[str]:
-    """The paths under web/ that no longer match the shipped sources, forward-slashed.
-
-    Writes nothing and never reads the installed game: the committed
-    gametext.json and wiki-data.json feed the stamp as they stand. Line endings
-    are ignored on both sides, so a CRLF checkout is not stale by itself.
-
-    root redirects everything read directly here: the PY_COPIED files and
-    their copies under web/py/, every STAMP_INPUTS entry, tools/wiki_topics.json, web/changelog.json,
-    web/update.js, web/version.json and web/index.html. It does not redirect
-    what render() reads through the imported ba_dashboard -- the board
-    template, the footer changelog and the embedded map.js, map.css, wiki.js
-    and wiki.css come from this checkout's template/ and web/ folders. A check against another
-    root therefore compares that root's index.html with a page built from this
-    checkout's board, which is only meaningful when the two share it, as the
-    tests' temporary copies do.
-    """
     stale = []
 
     def differs(path: str, expected: str) -> bool:
@@ -908,14 +723,8 @@ def check(root: str = HERE) -> list[str]:
             actual = None
         if actual != expected:
             stale.append(path)
-    # The name tables are committed and not rebuilt here, like gametext.json;
-    # one that is missing leaves nothing to stamp, so it is all that is said.
     missing = [f"{NAMES_DIR}/{code}.json" for code in NAME_LANGS
                if not os.path.isfile(os.path.join(root, NAMES_DIR, f"{code}.json"))]
-    # The UI tables are rebuilt from i18n/ without the game, so they are
-    # compared; one that is missing or stale also leaves the stamp unreadable
-    # or wrong, so it is all that is said.
-    # One scan of the call sites serves both: it tokenises every script.
     found = ui_text.calls()
     english, params = ui_text.catalogue(found), ui_text.passed(found)
     missing += ui_text.ship(check=True, root=root, english=english, params=params)
@@ -924,10 +733,6 @@ def check(root: str = HERE) -> list[str]:
     missing += [path for path in catalogue_stale if not os.path.isfile(os.path.join(root, path))]
     if missing:
         return stale + missing
-    # The hand-written articles travel into wiki-data.json as they stand, so an
-    # edit to tools/wiki_topics.json names the payload. (An edit to
-    # tools/wiki_sample.json does not show here: what the wording does to the
-    # payload cannot be known without the installed game.)
     try:
         with open(os.path.join(root, "web", "wiki-data.json"), encoding="utf-8") as fh:
             shipped_topics = json.load(fh).get("topics")
@@ -935,7 +740,6 @@ def check(root: str = HERE) -> list[str]:
         shipped_topics = None
     if shipped_topics != wiki_topics(os.path.join(root, "tools", "wiki_topics.json")):
         stale.append("web/wiki-data.json")
-    # The compact copy the page fetches, from the committed catalogue.
     try:
         if differs("web/" + WIKI_SERVED, served_wiki(root)):
             stale.append("web/" + WIKI_SERVED)
@@ -948,8 +752,6 @@ def check(root: str = HERE) -> list[str]:
         stale.append("web/index.html")
     if differs("web/translate/index.html", translation_page_html(release, root)):
         stale.append("web/translate/index.html")
-    # The static wiki pages, the sitemap and robots.txt, from the committed
-    # wiki-data.json: a missing, edited or orphaned page is stale.
     stale.extend("web/" + rel for rel in wiki_pages.check(os.path.join(root, "web")))
     if floor_plan_gaps(root):
         stale.append("web/maps/floor-plans.json")
@@ -957,11 +759,6 @@ def check(root: str = HERE) -> list[str]:
 
 
 def refuse_floor_plan_gaps(root: str = HERE) -> None:
-    """Stop the build when the floor plans miss a layout the table uses.
-
-    The floor plans come from the game through make_floor_plans.py, not from
-    this build, so neither main() nor assemble() can mend a gap.
-    """
     gaps = floor_plan_gaps(root)
     if gaps:
         raise SystemExit(
@@ -971,13 +768,6 @@ def refuse_floor_plan_gaps(root: str = HERE) -> None:
 
 
 def splice_wiki_topics(root: str = HERE) -> bool:
-    """Carry tools/wiki_topics.json into the committed web/wiki-data.json.
-
-    The hand-written articles are the one part of the wiki payload the game
-    does not write: write_public_wiki() copies them in as they stand and counts
-    them. So replacing them in the committed payload gives the bytes a full
-    build would write, without the game. Returns whether the file changed.
-    """
     path = os.path.join(root, "web", "wiki-data.json")
     rows = wiki_topics(os.path.join(root, "tools", "wiki_topics.json"))
     with open(path, encoding="utf-8") as fh:
@@ -994,25 +784,11 @@ def splice_wiki_topics(root: str = HERE) -> bool:
 
 
 def served_wiki(root: str = HERE) -> str:
-    """web/wiki-data.min.json: the committed catalogue without its indentation.
-
-    The committed file stays indented so a rebuild's diff reads line by line
-    (docs/game-update.md); the page fetches this copy instead (WIKI_URL in
-    web/wiki.js). Gitignored, like the rest of the assembled site.
-    """
     with open(os.path.join(root, "web", "wiki-data.json"), encoding="utf-8") as fh:
         return compact_wiki(fh.read())
 
 
 def assemble(root: str = HERE) -> None:
-    """Write every file check() compares, from the committed sources; no game.
-
-    The game's part -- web/py/gametext.json, web/names/ and web/wiki-data.json
-    but for its hand-written articles -- is read as committed; main() rebuilds
-    it from the installed game first and then calls this. root redirects what
-    is written, with the limits check() describes: render() reads this
-    checkout's board whatever root says.
-    """
     web = os.path.join(root, "web")
     refuse_floor_plan_gaps(root)
     missing = [f"{NAMES_DIR}/{code}.json" for code in NAME_LANGS
@@ -1030,20 +806,12 @@ def assemble(root: str = HERE) -> None:
         print("web/wiki-data.json: hand-written articles updated from tools/wiki_topics.json")
     with open(os.path.join(web, WIKI_SERVED), "w", encoding="utf-8", newline="\n") as fh:
         fh.write(served_wiki(root))
-    # The static wiki pages, sitemap.xml and robots.txt follow the payload.
     pages = wiki_pages.write(web)
     print(f"web/wiki/: {pages} static pages, sitemap.xml and robots.txt")
     os.makedirs(os.path.join(web, "py"), exist_ok=True)
-    # The building table, the arrival curves, the item prices and the store
-    # rules travel with the code; make_buildings.py, make_demand_curves.py,
-    # make_item_prices.py and make_store_rules.py have to have been run, since
-    # the worker hands them to Python as data.
     for name in PY_COPIED:
         with open(os.path.join(web, "py", name), "w", encoding="utf-8", newline="\n") as fh:
             fh.write(shipped_text(root, name))
-    # Emit only this assembly's assets. No retention promise: an uncached old
-    # tab must reload when a removed dependency is needed. Hosted optimization
-    # adds its JS/CSS here afterwards, without changing raw assembly/check.
     assets_dir = os.path.join(web, "assets")
     if os.path.isdir(assets_dir):
         shutil.rmtree(assets_dir)
@@ -1053,14 +821,11 @@ def assemble(root: str = HERE) -> None:
         os.makedirs(os.path.dirname(out), exist_ok=True)
         with open(out, "wb") as fh:
             fh.write(data)
-    # Big Copilot's own text in other languages, from i18n/ (tools/i18n.py).
     found = ui_text.calls()
     english, params = ui_text.catalogue(found), ui_text.passed(found)
     ui_text.ship(root=root, english=english, params=params)
     translation_catalogue.ship(root=root, found=found, english=english, params=params)
     print(f"web/i18n/: {', '.join(ui_text.languages(root)) or 'no'} UI tables")
-    # Everything the stamp reads is now in place, so the page and version.json
-    # describe the folder as it stands.
     release = release_info(root)
     page = page_html(release, root)
     translate_dir = os.path.join(web, "translate")
@@ -1078,13 +843,9 @@ def assemble(root: str = HERE) -> None:
 def main(allow_fewer_guides: bool = False) -> None:
     os.makedirs(os.path.join(WEB, "py"), exist_ok=True)
     refuse_floor_plan_gaps()
-    # Resolve the game text before anything else is written. Every step below
-    # needs it, and the wiki reads helpstructure.json beside it, so a path that
-    # is not the game's own has to stop the build here with a message that says
-    # what is wrong, rather than surface as a missing file two steps later.
     try:
         locale_path, locale = load_game_locale()
-    except NotEnglishText as exc:  # gametext.json and the wiki are built from English
+    except NotEnglishText as exc:
         raise SystemExit(str(exc)) from None
     if not locale_path:
         raise SystemExit(
@@ -1094,9 +855,6 @@ def main(allow_fewer_guides: bool = False) -> None:
             "helpstructure.json beside it.\nLooked in:\n  "
             + "\n  ".join(locale_search_paths())
         )
-    # The search skips the bundle, but BA_LOCALE and an edited candidate can
-    # both name it outright, and rebuilding gametext.json from gametext.json
-    # changes nothing while reporting success.
     if bundled_locale(locale_path):
         raise SystemExit(
             f"{locale_path} is the text this build ships, not the game's; rebuilding "
@@ -1110,17 +868,11 @@ def main(allow_fewer_guides: bool = False) -> None:
             "<game>/.../StreamingAssets/locale/en.json"
         )
 
-    # Refresh reference content before stamping assets, so a game update also
-    # invalidates browser caches for the Wiki catalogue.
-    # A build that loses a guide or authored copy stops here unless the loss is
-    # accepted with --allow-fewer-guides (refuse_losses() in build_wiki_data.py).
     try:
         wiki_text = write_public_wiki(os.path.join(WEB, "wiki-data.json"),
                                       allow_fewer_guides=allow_fewer_guides)
     except SourceError as exc:
         raise SystemExit(f"wiki: {exc}") from None
-    # what the wiki build had to leave out (a reworded phrase, a missing
-    # supplier): recorded in the payload's provenance, and said here
     for kind, rows in json.loads(wiki_text)["provenance"]["issues"].items():
         for row in rows:
             print(f"wiki {kind} issue: {row.get('key') or ''} {row.get('reason') or row}".strip())
@@ -1130,7 +882,6 @@ def main(allow_fewer_guides: bool = False) -> None:
     print(f"gametext.json: {len(text)} entries")
     tables = write_name_tables(locale_path, locale)
     print(f"names: {len(tables)} languages under {NAMES_DIR}/")
-    # Everything else follows from the committed sources and what was just written.
     assemble()
 
 

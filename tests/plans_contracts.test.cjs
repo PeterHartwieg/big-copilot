@@ -1,11 +1,3 @@
-// Supply › Plans & contracts (drawRolesView() in template/board.js): every
-// Logistics Manager's plan and every Purchasing Agent's contract, from
-// supply.roles (_supply_roles() in ba_dashboard.py), in the game's order. Its
-// own flags are its sidebar count; a finding another view owns shows as that
-// kind's chip and lands there; the ways in (Goods flow, the heads of Imports,
-// a site's Feeds) land here with the row lit and opened.
-// Runs on the synthetic R8 fixture (tests/fixtures/r8_supply.json) with a
-// hand-built supply.roles over its sites.
 const {test, before, after} = require('node:test');
 const assert = require('node:assert/strict');
 const {en} = require('./_i18n.cjs');
@@ -31,10 +23,6 @@ before(async () => {
 after(async () => { await browser?.close(); });
 
 const target = (slug, amount) => ({slug, item: slug[0].toUpperCase() + slug.slice(1), amount});
-/* The R8 company's plans and contracts: the hub's plan with more stops than
-   its one truck reaches, a stop with nothing set, the factory's plan with an
-   export, a manager with no plan, a warehouse nobody picks up from; a running
-   contract, one with no agent, an agent with no contract. */
 function roles(){
   const tenStops = Array.from({length: 10}, (_, k) => k === 9
     ? {s: 5, key: 'dist#6', kind: 'wh', name: '[CD] Cake Distr.', targets: []}
@@ -50,7 +38,6 @@ function roles(){
        vehicles: [{type: 'ba:vehicletype_mersaididash', name: 'Mersaidi Dash', driver: 'Ivo Brenner', reach: 2}], reach: 4,
        dests: [{s: 0, key: 'hub#1', kind: 'wh', name: '[IH] Import Hub', targets: [target('cake', 5000)]},
                {s: null, key: 'ba:street_pier#3', kind: 'pier', name: 'United Ocean Import', pier: '3 Pier', targets: [target('cake', 2000)]}]},
-      // A plan nobody runs, its one stop a factory's inputs.
       {plan: 'P3', who: null, id: null, skill: null, s: 5, key: 'dist#6', where: '6 Dist', factory: false, vehicles: [], reach: 0,
        dests: [{s: 1, key: 'factory#2', kind: 'fac', name: '[FB] Bakery Factory', targets: [target('flour', 500)]}]},
       {who: 'Yara Holm', id: 'E3', skill: 100, idle: true},
@@ -83,8 +70,6 @@ async function board(data){
   page.errors = errors;
   return page;
 }
-/* The R8 fixture is a supply payload, not a whole board: the Supply views
-   are drawn, as tests/import_routes.test.cjs draws them. */
 const seed = (page, data) => page.evaluate(data => {
   takeData(data);
   document.body.classList.add('has-board');
@@ -94,8 +79,6 @@ const seed = (page, data) => page.evaluate(data => {
   drawSupplyStrip(); drawRolesView(); drawImportsView(); drawFlowView(); paintLocal(); wireAll();
 }, data);
 const fixture = () => { const d = JSON.parse(fs.readFileSync(FIXTURE, 'utf8')); d.supply.roles = roles(); return d; };
-/* The fixture with one Deliveries finding at the Cake Shop Downtown, which is
-   five stops of Rosa's plan. */
 function withShopFinding(){
   const d = fixture();
   d.alerts.push({level: 'warn', site: '[DT] Cake Shop Downtown', siteKey: 'shop#3', group: 'outruns', text: 'Soda outsells its top-up',
@@ -110,9 +93,6 @@ test('Plans & contracts is second under Supply, and its count is its own flags',
   try {
     const nav = await page.$$eval('#localNav a[data-route]', as => as.map(a => [a.dataset.route, a.querySelector('small')?.textContent || '']));
     assert.equal(nav[1][0], 'supply/roles');
-    // Rosa: 10 stops over 8, a stop with no products; the plan with no
-    // manager, over its reach of 0; Yara with no plan; the contract with no
-    // agent; one product with no warehouse; Kofi with no contract: 8.
     assert.equal(nav[1][1], '8');
     assert.equal(await page.evaluate(() => srCount()), 8);
     assert.deepEqual(page.errors, []);
@@ -132,7 +112,6 @@ test('rows keep the game order, split by where a plan picks up; each says what h
     assert.match(rosa, /Stop with no products/);
     assert.match(await rowText(page, 'm:P2'), /vehicles reach 4/);
     assert.match(await rowText(page, 'm:P2'), /United Ocean Import export/);
-    // A plan whose manager is missing.
     assert.match(await rowText(page, 'm:P3'), new RegExp(en('sb.roles.flag.notAssigned')));
     assert.match(await rowText(page, 'm:P3'), /1 stop · vehicles reach 0/);
     assert.match(await rowText(page, 'i:E3'), /No plan/);
@@ -145,7 +124,6 @@ test('rows keep the game order, split by where a plan picks up; each says what h
     assert.match(none, /Purchasing Agent not assigned/);
     assert.doesNotMatch(none, /Day 337/, 'with no agent the game cancels the order: no delivery is coming');
     assert.match(await rowText(page, 'i:E5'), /No contract/);
-    // The importer's address is only a tip.
     assert.equal(await page.$eval('#secRoles tr[data-sr-row="a:C1"] td.site .nm', el => el.dataset.tip), '1 Pier');
     assert.doesNotMatch(mara, /1 Pier/);
   } finally { await page.close(); }
@@ -167,7 +145,6 @@ test('a plan opens to its stops, 8 then Show all; a stop to its targets in the g
     assert.equal(heads[1], 'Minimum stock amount', "a warehouse's plan sets minimum stock amounts");
     const items = await page.$$eval(`${det} tr[data-sr-of="m:P1:0"] tbody td:first-child`, tds => tds.map(t => t.textContent));
     assert.deepEqual(items, ['Soda', 'Bags', 'Cake'], 'the game order, not sorted by amount');
-    // A factory's plan delivers up to, its pier stop with that figure alone.
     await page.click('#secRoles tr[data-sr-row="m:P2"]');
     await page.click('#secRoles tr[data-sr-stop="m:P2:1"]');
     assert.deepEqual(await page.$$eval('#secRoles tr[data-sr-of="m:P2:1"] thead th', ths => ths.map(t => t.textContent)), ['Product', 'Deliver up to']);
@@ -177,7 +154,6 @@ test('a plan opens to its stops, 8 then Show all; a stop to its targets in the g
 
 test('a finding of another view shows on its stop and lands on its row there', async () => {
   const data = fixture();
-  // The fixture's paused sugar import at the hub is Imports' finding.
   const page = await board(data);
   try {
     const chip = '#secRoles tr[data-sr-row="a:C1"] td.st [data-sr-land*="imports"]';
@@ -202,7 +178,6 @@ test("Goods flow names who delivers the followed site; a line lands on that row,
     assert.equal(await page.$eval('#secRoles tr[data-sr-row="m:P2"]', el => el.classList.contains('sr-opened')), true);
     assert.equal(await page.$eval('#secRoles tr[data-sr-stop="m:P2:0"]', el => el.classList.contains('sr-lit')), true);
     assert.match(await page.$eval('#secRoles .sb-crumb', el => el.textContent), /from Goods flow/);
-    // The crumb puts the light out.
     await page.click('#secRoles [data-sb-crumb]');
     assert.equal(await page.locator('#secRoles .sr-lit').count(), 0);
   } finally { await page.close(); }
@@ -211,11 +186,9 @@ test("Goods flow names who delivers the followed site; a line lands on that row,
 test("a factory stop carries Production's findings; a row with findings of two views links each", async () => {
   const page = await board(fixture());
   try {
-    // The fixture's flour at the Bakery Factory is a Factory inputs finding (Production's).
     assert.match(await rowText(page, 'm:P3'), /1 in Production/);
     await page.click('#secRoles tr[data-sr-row="m:P3"]');
     assert.match(await page.$eval('#secRoles tr[data-sr-stop="m:P3:0"]', el => el.innerText), new RegExp(en('nav.kind.feed.label')));
-    // Mara's contract: the paused sugar (Imports') and the factory's flour (Production's).
     const chips = await page.$$eval('#secRoles tr[data-sr-row="a:C1"] td.st [data-sr-land]', as => as.map(a => [a.textContent, JSON.parse(a.dataset.srLand)[0]]));
     assert.deepEqual(chips, [['1 in Imports', 'imports'], ['1 in Production', 'production']]);
   } finally { await page.close(); }
@@ -226,7 +199,6 @@ test('a finding at a site that is several stops of one plan, or several lines of
   try {
     assert.match(await rowText(page, 'm:P1'), /1 in Deliveries/);
     assert.doesNotMatch(await rowText(page, 'm:P1'), /[2-9] in Deliveries/);
-    // Mara's contract lists the hub's sugar twice; its paused import is one finding.
     const chips = await page.$$eval('#secRoles tr[data-sr-row="a:C1"] td.st [data-sr-land]', as => as.map(a => a.textContent));
     assert.deepEqual(chips, ['1 in Imports', '1 in Production']);
   } finally { await page.close(); }
@@ -247,7 +219,6 @@ test('a stop past 12 targets takes two columns in the game order, a Status colum
     const heads = await page.$$eval(`${cols} table.sr-tt`, ts => ts.map(t => [...t.querySelectorAll('thead th')].map(h => h.textContent).pop()));
     assert.deepEqual(heads, ['Status', 'Status']);
     assert.match(await page.$eval(`${cols} table.sr-tt tbody tr`, el => el.innerText), new RegExp(en('nav.kind.outruns.label')));
-    // Both columns sit inside the opened stop, none spilling past it.
     const [box, ...tables] = await page.$$eval(`${cols}, ${cols} table.sr-tt`, els => els.map(e => e.getBoundingClientRect().right));
     tables.forEach(r => assert.ok(r <= box + 1, `a column ends inside: ${r} <= ${box}`));
   } finally { await page.close(); }
@@ -263,16 +234,13 @@ test('a company with one plan sees it opened, until the reader closes it', async
     await page.click('#secRoles tr[data-sr-row="m:P2"]');
     await page.evaluate(() => drawRolesView());
     assert.equal(await page.$eval('#secRoles tr[data-sr-row="m:P2"]', el => el.classList.contains('sr-opened')), false, 'a redraw keeps it closed');
-    // So does a reload: the history entry keeps what the reader opened and closed.
     await page.reload();
     await seed(page, d);
     await page.evaluate(() => openRoute('supply/roles', {historyMode: 'pop'}));
     assert.equal(await page.$eval('#secRoles tr[data-sr-row="m:P2"]', el => el.classList.contains('sr-opened')), false, 'a reload keeps it closed');
-    // Another company's board forgets it.
     await page.evaluate(() => { sbForget(); drawRolesView(); });
     assert.equal(await page.$eval('#secRoles tr[data-sr-row="m:P2"]', el => el.classList.contains('sr-opened')), true);
   } finally { await page.close(); }
-  // Two plans: none opens by itself.
   const two = await board(fixture());
   try {
     assert.equal(await two.locator('#secRoles tr.sr-row.sr-opened').count(), 0);
@@ -288,7 +256,6 @@ test('a one-time contract buys once; Goods flow is offered only for a site it dr
     assert.deepEqual(await page.$$eval(`${det} thead th`, ths => ths.map(t => t.textContent)).then(h => h[2]), '# to buy');
     assert.match(await page.$eval(`${det} tbody tr`, el => el.innerText), /12 once/);
     assert.doesNotMatch(await page.$eval(`${det} tbody tr`, el => el.innerText), /a week/);
-    // 4 Pier is no node of the picture: no way to follow it. The hub is.
     assert.equal(await page.locator(`${det} [data-sb-toflow]`).count(), 0);
     await page.click('#secRoles tr[data-sr-row="m:P2"]');
     assert.equal(await page.locator('#secRoles tr[data-sr-stop="m:P2:1"] [data-sb-toflow]').count(), 0, 'an export pier is no node');
@@ -299,7 +266,6 @@ test('a one-time contract buys once; Goods flow is offered only for a site it dr
 test('a reload of a landing on a stop past the first 8 shows the whole list, the stop opened and lit', async () => {
   const page = await board(fixture());
   try {
-    // Land through the way in, then reload: the history entry gives it back.
     await page.evaluate(() => srLand('m:P1', 9, 'from Goods flow'));
     assert.deepEqual(await page.evaluate(() => history.state.nxSb.lit), {row: 'm:P1', stop: 9});
     await page.reload();
@@ -322,28 +288,21 @@ test('what the reader closed after a landing stays closed through a reload; the 
   const state = sel => page.$eval(sel, el => ['sr-hide', 'sr-lit', 'sr-dopen', 'sr-opened'].filter(c => el.classList.contains(c)));
   try {
     await page.evaluate(() => srLand('m:P1', 2, 'from Goods flow'));
-    // The landed stop closed by hand: still lit, no longer open.
     await page.click('#secRoles tr[data-sr-stop="m:P1:2"]');
     await reload();
     assert.deepEqual(await state('#secRoles tr[data-sr-stop="m:P1:2"]'), ['sr-lit']);
     assert.deepEqual(await state('#secRoles tr[data-sr-of="m:P1:2"]'), ['sr-hide']);
-    // Another stop opened by hand stays open.
     await page.click('#secRoles tr[data-sr-stop="m:P1:4"]');
     await reload();
     assert.deepEqual(await state('#secRoles tr[data-sr-stop="m:P1:4"]'), ['sr-dopen']);
-    // The landed row closed by hand stays closed.
     await page.click('#secRoles tr[data-sr-row="m:P1"]');
     await reload();
     assert.deepEqual(await state('#secRoles tr[data-sr-of="m:P1"]'), ['sr-hide']);
-    // An entry from before the opened rows were kept still opens its landing.
     await page.evaluate(() => { srOpen.clear(); srAll.clear(); sbRestore({who: D.meta.character || '', arrive: {view: 'roles', key: null, slug: null, crumb: 'x'}, lit: {row: 'm:P2', stop: 1}}); drawRolesView(); });
     assert.deepEqual(await state('#secRoles tr[data-sr-stop="m:P2:1"]'), ['sr-lit', 'sr-dopen']);
   } finally { await page.close(); }
 });
 
-/* A whole board: tests/test_supply_roles.py's synthetic company, extracted
-   by Python, for the ways in that sit on full pages (a site's page, the
-   heads of Imports and Deliveries). */
 function extracted(){
   const r = spawnSync(process.env.PYTHON || 'python', ['-c', [
     'import json, sys, tempfile, pathlib',
@@ -376,14 +335,12 @@ test("a shop's page names the plans that fill it; a link lands on its stop, lit,
   try {
     await page.evaluate(key => openSite(key), GIFTS);
     const head = '#sp-shelves .sechead .aside';
-    // HART. Gifts is the first stop of Wendy West's warehouse plan.
     assert.match(await page.$eval(head, el => el.textContent), /Wendy West's plan · 02:00 ›/);
     await page.click(`${head} [data-sr-go]`);
     assert.equal(await page.evaluate(() => route), 'supply/roles');
     assert.equal(await page.$eval('#secRoles tr[data-sr-stop="m:z-warehouse-plan:0"]', el => el.classList.contains('sr-lit')), true);
     assert.equal(await page.$eval('#secRoles tr[data-sr-of="m:z-warehouse-plan:0"]', el => el.classList.contains('sr-hide')), false, 'the stop is opened');
     assert.match(await page.$eval('#secRoles .sb-crumb', el => el.textContent), new RegExp(en('sb.crumb.fromSite')));
-    // The plan with no pick-up site sits under No plan; no raw site key reaches the screen.
     assert.match(await page.$eval('#secRoles tr[data-sr-row="m:m-null-plan"]', el => el.innerText), /Nell Null/);
     assert.doesNotMatch(await page.$eval('#secRoles', el => el.innerText), /ba:street_/);
     assert.deepEqual(page.errors, []);
@@ -407,7 +364,6 @@ test("a factory's page names the plan that picks up from it, landing on that row
 test("Imports' and Deliveries' heads link the contract and the plan stop that bring a depot its goods", async () => {
   const page = await wholeBoard(extracted());
   try {
-    // The hub's head on Imports: each importer is a link to its contract.
     await page.evaluate(() => { sbMode.imports = 'all'; openRoute('supply/imports'); });
     const hub = await page.evaluate(key => D.businesses.findIndex(b => b.key === key), HUB);
     const contract = `#secImports details[data-sb-obj="imports|${HUB}"] summary [data-sr-go]`;
@@ -418,7 +374,6 @@ test("Imports' and Deliveries' heads link the contract and the plan stop that br
     assert.equal(await page.evaluate(() => route), 'supply/roles');
     assert.equal(await page.$eval(`#secRoles tr[data-sr-row="${row}"]`, el => el.classList.contains('sr-lit')), true);
     assert.match(await page.$eval('#secRoles .sb-crumb', el => el.textContent), new RegExp(en('sb.crumb.fromImports')));
-    // The second warehouse's head on Deliveries: the hub sends to it, stop 2 of Wendy's plan.
     await page.evaluate(() => { sbMode.deliveries = 'all'; openRoute('supply/deliveries'); });
     const stop = `#secDeliveries details[data-sb-obj="deliveries|${SECOND}"] summary [data-sr-go]`;
     assert.equal(await page.locator(stop).count(), 1, `the sender is a link (hub ${hub})`);

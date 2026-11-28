@@ -1,5 +1,3 @@
-// Run only inside the installed game's SDK Unity project. Synthetic work and
-// snapshot bytes only; no player save, gameplay writes or approval persistence.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -53,7 +51,7 @@ public static class BclQueueTests
     {
         if (SessionState.GetBool(Requested, false)) EditorApplication.playModeStateChanged += OnMode;
         else if (SessionState.GetString(PreviousScenes, "").Length > 0)
-            EditorApplication.delayCall += Finish; // also recover a prior scene-restoration exception
+            EditorApplication.delayCall += Finish;
     }
     public static void Run()
     {
@@ -74,8 +72,6 @@ public static class BclQueueTests
         {
             try
             {
-                // Empty SDK scene; never invoke serialize, gameplay writes or
-                // pairing/persistence. All queue payloads and HTTP bytes are synthetic.
                 dispatcher = MainThreadDispatcher.Install();
                 HostAllowlistPredicate();
                 DispatcherLimits();
@@ -204,8 +200,6 @@ public static class BclQueueTests
 
     private static void WriteWithdrawal()
     {
-        // Exercise the production CAS JobBox without a city. The synthetic write
-        // delegate must never reach gameplay; Gate returns cannot_write instead.
         var saves = new SaveService();
         var approvals = (ApprovalService)FormatterServices.GetUninitializedObject(typeof(ApprovalService));
         var owner = new WriteService(saves, approvals);
@@ -234,7 +228,7 @@ public static class BclQueueTests
         request.Method = method;
         request.Proxy = null;
         request.KeepAlive = false;
-        request.Timeout = 5000; // application contract assertions, not a CLI execution deadline
+        request.Timeout = 5000;
         if (origin != null) request.Headers["Origin"] = origin;
         if (method == "POST") request.ContentLength = 0;
         HttpWebResponse response;

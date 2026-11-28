@@ -12,7 +12,6 @@ const Store = require('../template/open-store-model.js');
 const Factory = require('../template/open-factory-model.js');
 const Economy = require('../template/mod-economy-model.js');
 
-// The authored adapter constants, not a second copy of EE's prices in tests.
 const rules = JSON.parse(execFileSync(selectPython(), ['-c',
   'import json; from tests.test_ee_adapter import fixture; import ba_mods as m, ba_dashboard as d; print(json.dumps(m.ee_inputs(fixture({}), {}, d._rent_estimate)))'],
   {cwd:path.join(__dirname,'..'),encoding:'utf8'}));
@@ -53,7 +52,7 @@ test('retail and office costs reduce profit before tax; opening investment inclu
     close(inv.self-before.self,inv.occupancyCosts.startup);close(inv.firm-before.firm,inv.occupancyCosts.startup);
     if(office){
       assert.equal(model.occupancyCosts.internet,120);
-      assert.equal(model.occupancyCosts.cloud,184); // Math.Round to even, unlike quote rounding.
+      assert.equal(model.occupancyCosts.cloud,184);
       assert.ok(inv.occupancyCosts.startup>=2000+485);
       assert.equal(model.occupancyCosts.software,model.occupancyCosts.seats*18);
     }
@@ -77,7 +76,7 @@ test('HQ software seats follow the five planned roles, independent of building c
     {cwd:path.join(__dirname,'..'),encoding:'utf8',maxBuffer:64*1024*1024}));
   const type='ba:businesstype_headquarters', f=payload.openStore;
   assert.equal(f.types[type].staffSkills.length,5);
-  delete f.game.office; // HQ has no customer-office staffing forecast to consume.
+  delete f.game.office;
   const core=Store.create({facts:f,occupancy:rules}), native=Store.create({facts:f});
   const site=payload.premises.buildings.find(b=>b.key==='ba:street_broadwaystreet#1');
   let first;

@@ -1,17 +1,3 @@
-"""Tests for the per-business guides (tools/build_wiki_data.py::build_guides).
-
-The fixture is the synthetic install of tests.test_wiki_build, extended here
-with a second, service-shaped business and a business type the guides exclude.
-Nothing reads the installed game or a private save. What this suite is for: a
-guide is built from its own business's pages and the pages those name, its
-secondary offerings are full cards with recipes, a service carries the fee
-page's own requirement wording, a source that is gone is represented rather
-than dropped, no guide carries another business's layouts or fixtures, and a
-rebuild writes the same bytes.
-
-    python -m unittest tests.test_wiki_guides
-"""
-
 from __future__ import annotations
 
 import json
@@ -26,7 +12,7 @@ sys.path.insert(
 
 import build_wiki_data as build
 import wiki_data
-from tests.test_wiki_build import (  # noqa: E402  (the shared synthetic install)
+from tests.test_wiki_build import (  # noqa: E402
     BUILDINGS,
     HELP_STRUCTURE,
     LOCALE,
@@ -35,7 +21,6 @@ from tests.test_wiki_build import (  # noqa: E402  (the shared synthetic install
 
 
 def structure_entries():
-    """The shared menu, parsed: the fixture string carries a trailing comma."""
     return json.loads(re.sub(r",\s*([\]}])", r"\1", HELP_STRUCTURE))
 
 SALON_HELP = """**Hair Salon** businesses operate out of office buildings.
@@ -204,7 +189,6 @@ SHAMPOO_RECIPE_HELP = """**Luxury Shampoo Recipe** can be manufactured in a [Fac
 * 30 [Luxury Shampoo](products-luxuryshampoo)
 """
 
-# The salon's pages, as the help menu lists them.
 SALON_PAGES = {
     "ba:businesstype_salon": "Hair Salon",
     "help_ba:businesstype_salon_content": SALON_HELP,
@@ -282,8 +266,6 @@ EXTRA_STRUCTURE = [
 
 
 class GuideCase(FixtureCase):
-    """The shared fixture plus a service business and an excluded one."""
-
     def setUp(self):
         super().setUp()
         self.write_locale(dict(LOCALE, **dict(SALON_PAGES, **{
@@ -295,14 +277,12 @@ class GuideCase(FixtureCase):
         self.write("StreamingAssets/helpstructure.json", json.dumps(structure))
 
     def guides(self):
-        """Every guide with its shared tables put back, as readers see them."""
         return wiki_data.expand_guides(self.build())["guides"]
 
     def guide(self, short):
         return self.guides()["businesstypes-" + short]
 
     def gap_label(self, kind):
-        """A gap's authored heading, from the wording the builder reads."""
         return build.wording()["guideGaps"][kind]["what"]
 
 
@@ -463,8 +443,8 @@ class SecondaryRangeTests(GuideCase):
     def test_a_shared_ingredient_importer_is_listed_in_the_guide_s_own_suppliers(self):
         salon = self.guide("salon")
         self.assertIn("ba:street_pier#9", salon["SUPPLIERS"])
-        self.assertIn("ba:street_fourthavenue#16", salon["SUPPLIERS"])  # the machine vendor
-        self.assertIn("ba:street_fifthavenue#16", salon["SUPPLIERS"])  # recruitment
+        self.assertIn("ba:street_fourthavenue#16", salon["SUPPLIERS"])
+        self.assertIn("ba:street_fifthavenue#16", salon["SUPPLIERS"])
 
     def test_a_product_without_a_help_page_is_represented_not_dropped(self):
         giftshop = self.guide("giftshop")
@@ -506,8 +486,6 @@ class ServiceFeeTests(GuideCase):
         self.assertFalse(giftshop["PRODUCTS"]["cheapgift"]["automatic"])
 
     def test_a_fee_is_classified_from_its_wording_not_its_link_prefix(self):
-        # the haircut fee names no "fee collected" opening line, only the
-        # section that says what collecting it needs
         self.assertEqual(self.guide("salon")["PRODUCTS"]["haircuttingfee"]["kind"], "fee")
         self.assertEqual(self.guide("giftshop")["PRODUCTS"]["cheapgift"]["kind"], "product")
 
@@ -520,8 +498,6 @@ class RecruiterTests(GuideCase):
 
     def test_several_agencies_become_a_list_split_by_skill(self):
         business = self.guide("salon")["BUSINESS"]
-        # each skill's own page names its agency; both appear, and the reader
-        # can still tell which skill sent them where
         self.assertEqual(business["hiring"],
                          ["ba:street_fifthavenue#16", "ba:street_pier#4"])
         self.assertEqual(business["hiringBySkill"],
@@ -586,7 +562,6 @@ class SourceDeletionTests(GuideCase):
         self.assertIsNone(recipe["workstationKey"])
         self.assertEqual(recipe["inputs"], [])
         self.assertEqual(recipe["out"], {"item": "Hair Care Product", "per": None})
-        # the menu still lists the page; only its content is gone
         self.assertEqual(recipe["pageId"], "recipes-haircareproductrecipe")
         gaps = {gap["what"]: gap.get("items", []) for gap in salon["GAPS"]}
         self.assertIn(self.gap_label("recipePages"), gaps)
@@ -606,8 +581,6 @@ class SourceDeletionTests(GuideCase):
         self.assertIn(self.gap_label("recipeRates"), {gap["what"] for gap in salon["GAPS"]})
 
     def test_a_recipe_without_a_rate_leaves_its_station_unknown(self):
-        # the catalogue skips a recipe that states no rate, so this guide can
-        # no longer say where it runs; the gap says so instead of guessing
         self.write_locale(dict(LOCALE, **dict(SALON_PAGES, **{
             "help_recipes_haircareproductrecipe_content":
                 HAIRCARE_RECIPE_HELP.replace(
@@ -620,11 +593,9 @@ class SourceDeletionTests(GuideCase):
 class FixtureTests(GuideCase):
     def test_a_group_requirement_expands_to_its_members(self):
         salon = self.guide("salon")
-        # the requirement keeps the group's own wording and link...
         self.assertEqual(salon["BUSINESS"]["requirements"]["furnitureSlugs"],
                          ["salonpointofsale", "salonworkstation", "salontoilets"])
         self.assertIn("Salon Point of Sale", salon["BUSINESS"]["requirements"]["furniture"])
-        # ...and the fixtures are the pieces the group's page lists
         self.assertIn("cashregister", salon["FIXTURES"])
         self.assertIn("cardterminal", salon["FIXTURES"])
         self.assertEqual(
@@ -641,18 +612,14 @@ class FixtureTests(GuideCase):
             "ba:itemname_salonchairmodern": "Salon Chair (Modern)",
         })))
         salon = self.guide("salon")
-        # the alternatives stay "or" in the raw wording...
         self.assertEqual(salon["PRODUCTS"]["haircuttingfee"]["requirementsRaw"],
                          ["* [Salon Chair](furniture-salonchair) or "
                           "[Salon Chair (Modern)](furniture-salonchairmodern)"])
-        # ...and both pieces are fixtures a reader can price up
         self.assertEqual(salon["PRODUCTS"]["haircuttingfee"]["fixtures"],
                          ["salonchair", "salonchairmodern"])
         self.assertIn("salonchairmodern", salon["FIXTURES"])
 
     def test_the_group_page_itself_is_not_a_fixture(self):
-        # a group names no purchase location, no capacity and no station: the
-        # pieces it lists are the equipment, and the group stays a requirement
         salon = self.guide("salon")
         for group in ("salonpointofsale", "salonstoolgroup", "salontoilets"):
             self.assertNotIn(group, salon["FIXTURES"])
@@ -662,13 +629,10 @@ class FixtureTests(GuideCase):
         self.assertEqual(members["cashregister"]["groups"], ["salonpointofsale"])
         self.assertEqual(members["salonstool"]["groups"], ["salonstoolgroup"])
         self.assertEqual(members["salontoilet"]["groups"], ["salontoilets"])
-        # a piece named directly is nobody's member
         self.assertEqual(members["salonchair"].get("groups"), [])
         self.assertEqual(members["salonworkstation"].get("groups"), [])
 
     def test_a_fixture_s_own_requirement_sentence_pulls_its_pieces_in(self):
-        # "It requires a Stool and a Mirror": the stool is a group page, so
-        # both stools arrive with their vendors, and the mirror arrives alone
         salon = self.guide("salon")
         workstation = salon["FIXTURES"]["salonworkstation"]
         self.assertIn("It requires a [Stool](furniture-salonstoolgroup) and a "
@@ -685,8 +649,6 @@ class FixtureTests(GuideCase):
         self.assertIn("ba:street_fourthavenue#16", salon["FIXTURES"]["salonmirror"]["vendors"])
 
     def test_a_piece_that_sells_nothing_does_not_expand(self):
-        # Rounded Shelf is a piece with its own purchase locations and
-        # capacity: the gift shop guide keeps it a fixture, not a group
         giftshop = self.guide("giftshop")
         self.assertIn("roundedshelf", giftshop["FIXTURES"])
         self.assertNotIn("stackofshoppingbaskets", giftshop["FIXTURES"]["roundedshelf"]["sells"])
@@ -751,8 +713,6 @@ class IsolationTests(GuideCase):
             self.assertIsNone(fixture["observed"])
 
     def test_a_guide_carries_only_the_suppliers_it_names(self):
-        # Give a salon-only component its own supplier. Shared suppliers may
-        # legitimately be identical across guides; this source must not leak.
         self.write_locale(dict(LOCALE, **dict(SALON_PAGES, **{
             "help_ba:itemname_salonmirror_content": SALON_MIRROR_HELP.replace(
                 "[Square Appliances](address:16 4a)",
@@ -769,7 +729,6 @@ class IsolationTests(GuideCase):
     def test_what_the_guides_share_is_written_once(self):
         payload = json.loads(build.serialise(self.build()))
         guides = payload["guides"]
-        # each guide names its suppliers by key; the rows sit once, at the top
         for key, guide in guides.items():
             self.assertIsInstance(guide["SUPPLIERS"], list, key)
             self.assertEqual(guide["SUPPLIERS"], sorted(guide["SUPPLIERS"]), key)
@@ -777,12 +736,10 @@ class IsolationTests(GuideCase):
             self.assertNotIn("CATEGORIES", guide)
         self.assertEqual(sorted(payload["SUPPLIERS"]),
                          sorted({k for guide in guides.values() for k in guide["SUPPLIERS"]}))
-        # the Gift Shop's own layouts keep its SOURCES; the rest share one block
         self.assertIn("SOURCES", guides["businesstypes-giftshop"])
         self.assertNotIn("SOURCES", guides["businesstypes-salon"])
         shared = payload["provenance"]["guideSources"]
         self.assertNotIn("BusinessLayouts/", json.dumps(shared))
-        # put back, each guide reads as it did, and putting back twice is a no-op
         expanded = wiki_data.expand_guides(json.loads(json.dumps(payload)))
         salon = expanded["guides"]["businesstypes-salon"]
         self.assertEqual(salon["SOURCES"], shared)
@@ -821,7 +778,6 @@ class IsolationTests(GuideCase):
 
 class CopyTests(GuideCase):
     def test_copy_is_shared_between_guides(self):
-        # written once, for every guide (share_guide_tables())
         payload = self.build()
         copy = payload["COPY"]
         self.assertEqual(copy["primaryTitle"], "Primary range")
@@ -841,7 +797,6 @@ class CopyTests(GuideCase):
         copy = payload["COPY"]
         self.assertEqual(copy["chooseProduct"], "")
         self.assertEqual(copy["secondaryTitle"], "Also sells")
-        # guides.* rows are dropped authored copy, reported beside the UI keys
         reported = {row["key"] for row in payload["provenance"]["issues"]["copy"]
                     if not row["key"].startswith("guides.")}
         self.assertEqual(reported, {"chooseProduct"})
@@ -885,7 +840,6 @@ class CopyTests(GuideCase):
         salon = payload["guides"]["businesstypes-salon"]
         self.assertIsNone(salon["BUSINESS"]["lede"])
         self.assertEqual(salon["BUSINESS"]["notes"], [])
-        # the drop is reported, not silent
         dropped = [row for row in payload["provenance"]["issues"].get("copy", [])
                    if row["key"].startswith("guides.salon.")]
         self.assertEqual([row["key"] for row in dropped], ["guides.salon.lede"])
@@ -905,7 +859,6 @@ class DeterminismTests(GuideCase):
 
     def test_the_payload_survives_its_own_validator(self):
         payload = json.loads(build.serialise(self.build()))
-        # No assertion: the test passes when validate_public() does not raise.
         build.validate_public(payload)
 
 

@@ -1,7 +1,3 @@
-// Expansion › Open a store, step 5: the checklist until opening -- lease, staff,
-// uniforms, deliveries, marketing -- and the game-link buttons on its rows.
-// Setup and helpers are tests/_open_store.cjs; the plan steps before it are
-// tests/open_store.test.cjs.
 const {test} = require('node:test');
 const H = require('./_open_store.cjs');
 const {assert, en, enRe, textRe, LIQ, SITE, board, planned, MKPLAN, running, LINK, rows, until, opened, linked, routed, wanted, FULL, HIRES, SHORT6, hiring, realHiring, spy} = H;
@@ -29,7 +25,6 @@ test('headquarters checks lease, workstations and staff without customer tasks o
 test('a redraw of every page (a language switch) keeps Plan a factory\'s Ingredients off Open a store', async t => {
   const page = await board(t);
   await planned(page);
-  /* A type with a product a factory line can make, so Plan a factory shows Ingredients. */
   const made = await page.evaluate(() => { indexPlan(); return planTypes().find(k => D.plan.catalogue[k].products.some(p => RECIPE_BY[p])) || null; });
   assert.ok(made, 'the fixture plans something to make');
   await page.evaluate(k => { planType = k; planCounts = {}; openRoute('expansion/factory'); renderCalm(false); }, made);
@@ -65,7 +60,6 @@ test('an unbuilt store opens its checklist with every task pending and links to 
   });
   assert.ok(states.length >= 1);
   for (const s of states) assert.deepEqual(s.slice(1), ['todo', 'todo', 'todo', 'todo', 'todo'], s[0]);
-  /* Into Plan a factory's step 1, on the store's type and a new factory (#172). */
   await page.locator('#osBody [data-of-goto="new"]').first().click();
   await page.waitForFunction(() => route === 'expansion/factory');
   assert.deepEqual(await page.evaluate(() => [planType, planTarget, ofStep]), [LIQ, 'new', 'what']);
@@ -86,7 +80,6 @@ test('a half-done store shows missing work and completes when the save catches u
   assert.equal(r[4].state, 'part');
   assert.equal(r[6].state, 'part');
   assert.match(r[6].sub, textRe('gr.os.ck.log.part', {}, {}));
-  // A later save completes the same store; no second browser boot is needed.
   await page.evaluate(({site, built, campaigns}) => {
     Object.assign(D.businesses.find(b => b.key === site), {staff: 3, stationShifts: 5,
       campaigns, uniformGaps: [], missingAmenities: [],
@@ -103,22 +96,18 @@ test('staff never ticks without opening hours or verified cover', async t => {
   const page = await board(t);
   await until(page);
   await opened(page, {staff: 4, stationShifts: 5}, FULL);
-  /* a shop the game opens no hour: the model has no plan for it */
   await hiring(page, {planned: true, variant: null, site: {noHours: true}, weeks: []});
   let r = await rows(page);
   assert.equal(r[2].state, 'todo');
   assert.match(r[2].sub, textRe('gr.os.ck.staff.nohours', {}, {}));
-  /* a shop that has never traded, on a demand plan with no hire weeks */
   await page.evaluate(() => { const b = D.businesses.find(x => x.key === osPlan().key); b.revenue = 0; b.customers = 0; b.hasTraded = false; });
   await hiring(page, {planned: true, variant: 'demand', weeks: []});
   r = await rows(page);
   assert.equal(r[2].state, 'todo');
   assert.match(r[2].sub, textRe('gr.os.ck.staff.unsized', {}, {}));
-  /* nobody hired and nothing to hire */
   await page.evaluate(() => { D.businesses.find(x => x.key === osPlan().key).staff = 0; });
   await hiring(page, {...HIRES, weeks: []});
   assert.equal((await rows(page))[2].state, 'todo');
-  /* the same shop once it trades and is covered */
   await page.evaluate(() => { const b = D.businesses.find(x => x.key === osPlan().key); b.staff = 4; b.revenue = 900; b.customers = 60; b.hasTraded = true; });
   await hiring(page, {planned: true, variant: 'demand', weeks: []});
   assert.equal((await rows(page))[2].state, 'done');
@@ -135,7 +124,6 @@ test('staff needs hours on the schedule and nobody left without them, and "has t
   await page.evaluate(() => { D.businesses.find(x => x.key === osPlan().key).stationShifts = 6; });
   await hiring(page, {...HIRES, weeks: []});
   assert.equal((await rows(page))[2].state, 'done');
-  /* people assigned to the shop with no hours in the plan mode it uses: its own text, not "no hours scheduled yet" */
   const gap = {hours: 12, roles: [{skill: 'ba:skill_cleaning', idle: 1}]};
   await hiring(page, {...HIRES, weeks: [], site: {kind: 'shop', unstaffed: {demand: gap}}});
   r = (await rows(page))[2];
@@ -144,14 +132,12 @@ test('staff needs hours on the schedule and nobody left without them, and "has t
   assert.doesNotMatch(r.sub, textRe('gr.os.ck.staff.idle', {}, {}));
   await hiring(page, {...HIRES, weeks: [], site: {kind: 'shop', unstaffed: {demand: {hours: 3, roles: [{skill: 'ba:skill_cleaning', idle: 2}, {skill: 'ba:skill_securityguard', idle: 1}]}}}});
   assert.match((await rows(page))[2].sub, textRe('gr.os.ck.staff.nohours2', {n: 3}, {}));
-  /* a gap in the plan mode the site does not use blocks nothing: the shop is on the demand plan, the gap is the full one */
   await hiring(page, {...HIRES, weeks: [], site: {kind: 'shop', unstaffed: {full: gap}}});
   assert.equal((await rows(page))[2].state, 'done');
   await hiring(page, {...HIRES, weeks: [], site: {kind: 'office', unstaffed: {office: gap}}});
   assert.match((await rows(page))[2].sub, textRe('gr.os.ck.staff.nohours2', {n: 1}, {}));
   await hiring(page, {...HIRES, weeks: [], site: {kind: 'office', unstaffed: {demand: gap}}});
   assert.equal((await rows(page))[2].state, 'done');
-  /* a night-time shop whose last statement is empty has still traded */
   await page.evaluate(() => { const b = D.businesses.find(x => x.key === osPlan().key); Object.assign(b, {revenue: 0, customers: 0, hasTraded: true}); });
   await hiring(page, {planned: true, variant: 'demand', weeks: []});
   assert.equal((await rows(page))[2].state, 'done');
@@ -170,7 +156,6 @@ test('through the real hiring model: no hours stays a to-do, and hires are count
   const staff = (await rows(page))[2];
   assert.equal(staff.state, 'todo');
   assert.match(staff.act, enRe('sp.gw.staff'));
-  /* The button is the site panel's Staff this site: the same count of people it hires here. */
   assert.equal(await page.evaluate(k => hrSitePeople(k), SITE), weeks);
 });
 
@@ -229,40 +214,33 @@ test('a week too short for a hire is hours left open, not a place: no "1 more", 
   const page = await board(t);
   await until(page);
   await opened(page, {staff: 2, stationShifts: 3}, FULL);
-  /* main's six-hour remainder (tests/staff_hire.test.cjs): Customer Service, 6 h on one day, band "short" */
   await hiring(page, {planned: true, variant: 'open', weeks: [['ba:skill_customerservice', null, SHORT6]]});
   let r = (await rows(page))[2];
   assert.equal(r.state, 'todo');
   assert.match(r.sub, new RegExp(textRe('gr.os.ck.staff.count', {n: 2}).source + ' \u00b7 ' + textRe('co.hire.role.toofew', {h: 6}).source));
   assert.doesNotMatch(r.sub, new RegExp([textRe('gr.os.ck.staff.need', {}).source, textRe('gr.os.ck.staff.nocand', {}).source].join('|')));
   assert.doesNotMatch(r.act, textRe('gr.os.ck.staff.headhunter', {}, {}));
-  /* beside a real place, the short hours are said apart and not counted */
   await hiring(page, {planned: true, variant: 'open', weeks: [['ba:skill_cleaning', 'hire'], ['ba:skill_customerservice', null, SHORT6]]});
   r = (await rows(page))[2];
   assert.match(r.sub, new RegExp(textRe('gr.os.ck.staff.need', {have: 2, total: 3, need: 1, roles: '1 Cleaning'}).source + '[^\u00b7]*\u00b7 ' + textRe('co.hire.role.toofew', {h: 6}).source));
   assert.doesNotMatch(r.sub, textRe('gr.os.ck.staff.nocand', {}, {}));
-  /* a planned reassign onto the short week is not the hours worked: pending, with Staff this site */
   await linked(page);
   await hiring(page, {planned: true, variant: 'open', weeks: [['ba:skill_customerservice', 'move', SHORT6]]});
   r = (await rows(page))[2];
   assert.equal(r.state, 'todo');
   assert.doesNotMatch(r.sub, textRe('co.hire.role.toofew', {}, {}));
   assert.equal((await page.locator('#osBody [data-os-write="hire"]').innerText()).trim(), en('sp.gw.staff'));
-  /* without the link, the step that clears it is the move, not the schedule */
   await linked(page, null);
   r = (await rows(page))[2];
   assert.match(r.act, textRe('gr.os.ck.staff.ingame.move', {moves: '1 Customer Service'}, {}));
   assert.doesNotMatch(r.act, textRe('gr.os.ck.staff.ingame.week', {}, {}));
-  /* beside a regular hire, the step names both the hire and the short week's move */
   await hiring(page, {planned: true, variant: 'open', weeks: [['ba:skill_cleaning', 'hire'], ['ba:skill_customerservice', 'move', SHORT6]]});
   r = (await rows(page))[2];
   assert.match(r.act, textRe('gr.os.ck.staff.ingame.mixed', {roles: '1 Cleaning', moves: '1 Customer Service'}, {}));
   assert.match(r.sub, textRe('gr.os.ck.staff.need', {need: 1, roles: '1 Cleaning'}, {}));
   assert.doesNotMatch(r.sub, /Customer Service/);
-  /* a padded week with no hours is no short week */
   await hiring(page, {planned: true, variant: 'open', weeks: [['ba:skill_customerservice', null, {band: 'short', hours: 0, days: 0, slots: []}]]});
   assert.equal((await rows(page))[2].state, 'done');
-  /* a later save where the week is worked: the plan has no short week left */
   await hiring(page, {planned: true, variant: 'open', weeks: []});
   assert.equal((await rows(page))[2].state, 'done');
 });
@@ -278,7 +256,6 @@ test('every pending path names the short week\'s planned hire or move in the gam
     {name: 'nobody hired, bench', biz: {staff: 0, stationShifts: 0}, weeks: [], bench: 2, text: textRe('gr.os.ck.staff.benchonly', {n: 2}, {anchor: 'full'}), schedule: false},
     {name: 'need > 0, bench', biz: {staff: 1, stationShifts: 2}, weeks: [['ba:skill_cleaning', 'hire']], bench: 1, text: new RegExp('^' + textRe('gr.os.ck.staff.need', {have: 1, total: 3}).source + '.* \u00b7 ' + textRe('gr.os.ck.staff.bench', {n: 1}).source), p: '33%', schedule: false},
     {name: 'covered, bench', biz: {staff: 2, stationShifts: 3}, weeks: [], bench: 1, text: new RegExp('^' + textRe('gr.os.ck.staff.count', {n: 2}).source + ' \u00b7 ' + textRe('gr.os.ck.staff.bench', {n: 1}).source + '$'), schedule: false},
-    /* the schedule step is for the people the plan uses: a spare alone gets none */
     {name: 'no hours, only a spare', biz: {staff: 1, stationShifts: 0, staffIdle: ['sp1']}, weeks: [], text: textRe('gr.os.ck.staff.count', {n: 1}, {anchor: 'full'}), schedule: false},
     {name: 'no hours, one used and a spare', biz: {staff: 2, stationShifts: 0, staffIdle: ['sp1']}, weeks: [], text: textRe('gr.os.ck.staff.idle', {}, {}), schedule: true},
     {name: 'no hours scheduled', biz: {staff: 2, stationShifts: 0, staffIdle: []}, weeks: [], text: textRe('gr.os.ck.staff.idle', {}, {}), schedule: true},
@@ -351,13 +328,11 @@ test('scheduling only: staff without hours get Staff this site linked, and the B
   assert.equal((await page.locator('#osBody [data-os-write="hire"]').innerText()).trim(), en('sp.gw.staff'));
   await page.locator('#osBody [data-os-write="hire"]').click();
   assert.deepEqual(await page.evaluate(() => window.__calls), [{scope: 'site', site: SITE}]);
-  /* the plan's own people with no hours in the week: the same */
   await page.evaluate(() => { D.businesses.find(x => x.key === osPlan().key).stationShifts = 4; });
   await hiring(page, {...HIRES, weeks: [], work: 1, site: {kind: 'shop', unstaffed: {demand: {hours: 12, roles: [{skill: 'ba:skill_cleaning', idle: 1}]}}}});
   r = (await rows(page))[2];
   assert.match(r.sub, textRe('gr.os.ck.staff.nohours2', {n: 1}, {}));
   assert.equal(await page.locator('#osBody [data-os-write="hire"]').count(), 1);
-  /* nothing for the action to do: no button */
   await hiring(page, {...HIRES, weeks: [], work: 0, site: {kind: 'shop', unstaffed: {demand: {hours: 12, roles: [{skill: 'ba:skill_cleaning', idle: 1}]}}}});
   assert.equal(await page.locator('#osBody [data-os-write="hire"]').count(), 0);
 });
@@ -387,7 +362,6 @@ test('an open place beside a hire: the hire is the step, and the headhunter hint
   r = (await rows(page))[2];
   assert.match(r.act, enRe('sp.gw.staff'));
   assert.match(r.act, textRe('gr.os.ck.staff.headhunter', {roles: '1 Cleaning'}, {}));
-  /* with no link, both steps: the hire and the headhunter for the open place only */
   await hiring(page, {planned: true, variant: 'open', weeks: [['ba:skill_cleaning', null], ['ba:skill_customerservice', 'hire'], ['ba:skill_customerservice', 'hire']]});
   await linked(page, null);
   r = (await rows(page))[2];
@@ -412,7 +386,6 @@ test('the real staff gate offers Staff this site for a bench move with no hires'
   await until(page);
   await opened(page, {staff: 0, stationShifts: 0}, FULL);
   await realHiring(page, {demand: true, candidates: false});
-  // The plan counts on one unassigned person, with nobody to hire.
   await page.evaluate(site => {
     D.hiring.bench = ['BENCH1'];
     D.hiring.people.BENCH1 = {name: 'Bo Bench', skills: [{skill: 'ba:skill_cleaning', level: 55}],
@@ -533,12 +506,10 @@ test('a shop needs a route for every product it sells, from a stock target or a 
   await opened(page, {staff: 1, stationShifts: 1}, FULL);
   const all = await wanted(page);
   assert.ok(all.length >= 2, 'the type sells several products');
-  /* a shop whose products are only "covered" in the supply facts has no route */
   await page.evaluate(() => { D.supply.facts[D.businesses.length - 1] = {'ba:itemname_beer': {st: 'covered'}, 'ba:itemname_whisky': {st: 'covered'}}; drawOpenStore(); });
   let r = (await rows(page))[6];
   assert.equal(r.state, 'todo');
   assert.match(r.act, enRe('gr.os.ck.log.go'));
-  /* a product the shop stocks but has not sold yet counts as much as one it sells: the pairs are not tied to sales rows */
   await routed(page, [all[0]]);
   r = (await rows(page))[6];
   assert.equal(r.state, 'part');
@@ -587,7 +558,6 @@ test('a rented address with nothing opened there yet leaves the lease a to-do', 
   assert.equal(r[0].state, 'todo');
   assert.match(r[0].sub, textRe('gr.os.ck.lease.vacant', {}, {anchor: 'start'}));
   assert.match(await page.locator('#osBody .os-prog').innerText(), textRe('gr.os.ck.count', {n: 0, of: 7}, {}));
-  /* once a business of the planned type stands there, the lease ticks */
   await page.evaluate(() => { D.businesses.find(x => x.key === osPlan().key).status = 'retail'; drawOpenStore(); });
   assert.equal((await rows(page))[0].state, 'done');
 });
@@ -650,10 +620,8 @@ test('a running campaign, from the save\'s enabled set, leaves the marketing row
   const r = await rows(page);
   assert.equal(r[5].state, 'done');
   assert.equal(r[5].act, '');
-  /* money spent last week is no proof: with no campaign enabled the row is a to-do */
   await page.evaluate(() => { const b = D.businesses.find(x => x.key === osPlan().key); b.campaigns[0].enabled = false; b.marketing = 350; b.marketingIndex = 20; drawOpenStore(); });
   assert.equal((await rows(page))[5].state, 'todo');
-  /* promotion already full without a campaign: nothing to start */
   await page.evaluate(() => { const b = D.businesses.find(x => x.key === osPlan().key); b.marketingPlan = {...b.marketingPlan, on: [], costPlan: 0, promotionPlan: 100}; drawOpenStore(); });
   const done = (await rows(page))[5];
   assert.equal(done.state, 'done');
@@ -670,7 +638,6 @@ test('a mix of no campaigns says none would raise promotion; a missing switch is
   assert.match(r.sub, enRe('gr.os.ck.mk.useless'));
   assert.doesNotMatch(r.act, textRe('gr.os.ck.mk.ingame', {}, {}));
   assert.equal(await page.locator('#osBody [data-os-write="marketing"]').count(), 0);
-  /* a switch BizMan lacks: the site panel's set-up, through gwMarketing's setup mode */
   await page.evaluate(() => { const b = D.businesses.find(x => x.key === osPlan().key); b.marketingPlan = {...b.marketingPlan, needsSetup: true}; window.__mk = [];
     window.gwMarketing = (keys, mode) => window.__mk.push([keys, mode]); drawOpenStore(); });
   r = (await rows(page))[5];
@@ -679,11 +646,9 @@ test('a mix of no campaigns says none would raise promotion; a missing switch is
   await page.locator('#osBody [data-os-write="marketing"]').click();
   assert.deepEqual(await page.evaluate(() => window.__mk), [[[SITE], 'setup']]);
   assert.deepEqual(await page.evaluate(() => [osPlan().mode, paybackMode()]), before, 'the set-up is not the install-mode toggle');
-  /* without the write the set-up is optional, promotion unchanged: done */
   await linked(page, {...LINK, writes: ['hire', 'uniforms']});
   assert.equal((await rows(page))[5].state, 'done');
   await linked(page);
-  /* an agency not visited yet may sell a better mix */
   await page.evaluate(() => { D.marketingAgencies = [{key: 'ba:street_secondavenue#5', name: 'CityAds', address: '5 Second Avenue', contact: false, types: ['SmallInternet'], hours: []}];
     const b = D.businesses.find(x => x.key === osPlan().key); b.marketingPlan = {...b.marketingPlan, needsSetup: false, visit: ['ba:street_secondavenue#5']}; drawOpenStore(); });
   r = (await rows(page))[5];
@@ -691,14 +656,12 @@ test('a mix of no campaigns says none would raise promotion; a missing switch is
   assert.match(r.act, textRe('sp.mk.better2', {agencies: 'CityAds (5 Second Avenue)'}, {}));
   assert.doesNotMatch(r.sub, textRe('gr.os.ck.mk.useless', {}, {}));
   assert.match(r.sub, textRe('gr.os.ck.mk.none', {}, {}));
-  /* a switch to set up and an agency to visit: the button, and the visit hint after it */
   await page.evaluate(() => { const b = D.businesses.find(x => x.key === osPlan().key); b.marketingPlan = {...b.marketingPlan, needsSetup: true}; drawOpenStore(); });
   r = (await rows(page))[5];
   assert.match(r.sub, textRe('gr.os.ck.mk.none', {}, {}));
   assert.doesNotMatch(r.sub, textRe('gr.os.ck.mk.useless', {}, {}));
   assert.equal(await page.locator('#osBody [data-os-write="marketing"]').count(), 1);
   assert.match(r.act, textRe('sp.mk.better2', {agencies: 'CityAds (5 Second Avenue)'}, {}));
-  /* linked, but a mod without the marketing write: the set-up is optional, the better mix still needs the visit */
   await linked(page, {...LINK, writes: ['hire', 'uniforms']});
   r = (await rows(page))[5];
   assert.equal(r.state, 'todo');

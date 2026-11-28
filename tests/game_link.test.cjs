@@ -2,11 +2,6 @@ const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const {en, enRe} = require('./_i18n.cjs');
 
-// web/app.js run whole (tests/_shell.cjs): the game-link section, the two
-// functions that drive it (update()'s first branch hands it the refresh,
-// checkFolder() hands it the watch), the page's attempt (one read at a time,
-// per source, and a build in it ends it itself) and the folder loader it
-// falls back to, all reached through BigCopilotShell.scope.
 const {loadShell, element} = require('./_shell.cjs');
 const words = (v) => (typeof v === 'function' ? v() : v);
 
@@ -24,13 +19,6 @@ const reply = (status, body, headers = {}) => ({
   arrayBuffer: async () => new ArrayBuffer(8),
 });
 
-// The section runs against a loopback that never sleeps: timers are stubs,
-// the clock moves only when the swapped-in linkWait advances it, and every
-// answer comes from the routes a test hands over. `context` is app.js's
-// scope (tests/_shell.cjs): its own names read and set its bindings, setting
-// a function stands in for it, and any other name is a global of the VM.
-// `canHandle` false is a browser without the File System Access API, which
-// app.js tells once, as it loads; `h.onBoard` false is the landing.
 function harness({routes = {}, canHandle = true} = {}) {
   const clock = {now: Date.parse('2026-09-22T15:00:00Z')};
   class Clock extends Date {}
@@ -65,24 +53,18 @@ function harness({routes = {}, canHandle = true} = {}) {
       return 'status' in give ? give : reply(200, give);
     },
   }});
-  // Only the app's answer at load was wanted: a test that opens the picker
-  // hands over a window that has one.
   delete context.showDirectoryPicker;
   const h = {context, seen, els, routes, remembered, waits, run, onBoard: true};
   context.document.body.classList.contains = (name) => name === 'has-board' && h.onBoard;
-  // the app's state the section starts from
   run('company = "Costy Co"; sourceGen = 1; lastGood = {};');
-  context.watchTimer = 1;  // watching the game; null is the player's pause
+  context.watchTimer = 1;
   Object.assign(context.strip, {tone: 'ok', head: '', meta: ''});
   context.savePicker.hidden = false;
   context.handles.get = async () => null;
   context.handles.set = () => {};
   context.stored.get = (key) => remembered[key] || '';
   context.stored.set = (key, value) => { remembered[key] = value; return true; };
-  // and the stand-ins for what the section hands on
   Object.assign(context, {
-    // app.js hands state() and note() its words as text or as a function
-    // that writes them; the stand-ins write them out, as the real ones do.
     state(tone, head, meta) { seen.states.push([tone, words(head), words(meta)]); context.strip.tone = tone; },
     note(...given) {
       const args = given.map((a, i) => (i === 1 || i === 2 ? words(a) : a));
@@ -93,7 +75,6 @@ function harness({routes = {}, canHandle = true} = {}) {
     closeSavePicker() {}, place() {}, armWatch() {}, stopWatch() {}, syncWatchBtn() {}, linkMoved() {},
     pickedOnce() {},
     idleState() { seen.states.push(['idle']); context.strip.tone = 'ready'; },
-    // A build ends the attempt whether the board takes the bytes or not.
     async buildFrom(file, dir, gen) {
       seen.builds.push(file);
       if (!context.startAttempt(gen)) return;
@@ -108,8 +89,6 @@ function harness({routes = {}, canHandle = true} = {}) {
     chooseFrom: () => ({}),
   });
   run('linkWait = (ms) => { __waits.push(ms); __advance(ms); return Promise.resolve(); };');
-  // linkFetch only ever reaches an address on this computer; the tests that
-  // call it directly talk to the default one.
   run('linkUrl = "http://127.0.0.1:8322";');
   return h;
 }
@@ -146,8 +125,6 @@ test('a link that answers nothing reads as the game not running', async () => {
   assert.equal(h.seen.calls.length, 3, 'every spelling was tried before giving up');
 });
 
-// Chrome's loopback permission, as navigator.permissions reports it: one
-// state per name, and a name the browser does not know throws.
 const permissions = (states) => ({
   permissions: {query: async ({name}) => {
     if (!(name in states)) throw new TypeError(`unknown permission ${name}`);
@@ -260,8 +237,6 @@ test('a new stamp is read with the old ETag and built under the live name', asyn
   assert.equal(file.name, 'abc-live.hsg');
   assert.equal(file.lastModified, Date.parse('2026-09-22T14:33:20Z'), 'the file time is refreshedAt');
   assert.equal(file.linkStamp, 's9');
-  // The stamp is the board's only once buildFrom() has had the board take the
-  // bytes (the stub here takes nothing): a failed build leaves the old one.
   assert.equal(h.run('lastLinkStamp'), 's1');
   const save = h.seen.calls.find(([url]) => url.endsWith('/save'));
   assert.equal(save[1].headers['If-None-Match'], '"s1"', 'the stamp on screen is the ETag asked against');
@@ -283,7 +258,6 @@ test('a busy game is waited out, then read once', async () => {
 test('a game that never serializes says so after thirty seconds', async () => {
   const h = harness({routes: {health: {...HEALTH, stamp: '', busy: false}}});
   await h.run('loadFromLink("Reading the game")');
-  // Thirty seconds of the clock, however often it looks.
   assert.deepEqual(h.waits, Array(120).fill(250));
   assert.equal(h.seen.states.at(-1)[1], en("app.link.nosave"));
   assert.equal(h.seen.builds.length, 0);
@@ -309,7 +283,6 @@ test('a throttled refresh waits out retryAfter, capped, then polls', async () =>
   const h = harness({
     routes: {
       refresh: () => { asked += 1; return reply(429, {error: 'throttled', retryAfter: 70}); },
-      // Nothing newer than the board until the second ask, then the refresh in flight lands.
       health: () => ({...HEALTH, stamp: asked < 2 ? 's1' : 's2'}),
       save: reply(200, null, {'X-Game-Link-Stamp': 's2'}),
     },
@@ -389,7 +362,6 @@ test('linking again after a folder reads the game even on the same stamp', async
   const h = harness({
     routes: {health: HEALTH, save: reply(200, null, {'X-Game-Link-Stamp': HEALTH.stamp})},
   });
-  // A board built from this stamp, then a folder took over, then the link again.
   h.run(`linkUrl = "http://127.0.0.1:8322"; lastLinkStamp = ${JSON.stringify(HEALTH.stamp)}`);
   h.run('dropLink()');
   assert.equal(h.run('lastLinkStamp'), '', 'dropping the link forgets the stamp');
@@ -433,9 +405,6 @@ test('a throttle followed by a refusal reports the refusal', async () => {
   assert.equal(h.seen.builds.length, 0);
 });
 
-// The stub buildFrom() takes nothing; this one has the board take the bytes,
-// and say so, as the real one does once the board has drawn them, taking
-// `ms` of the clock.
 function taking(h, ms = 0) {
   h.context.__builds = h.seen.builds;
   h.run(`buildFrom = async (file, dir, gen) => { __builds.push(file); __advance(${ms}); finishAttempt(gen);
@@ -474,8 +443,6 @@ test('Update inside the quiet window builds the newer bytes the mod holds, then 
   const h = harness({
     routes: {
       refresh: () => (++asked === 1 ? reply(429, {error: 'throttled', retryAfter: 6}) : reply(202, {accepted: true, stamp: 's2'})),
-      // The mod refreshed moments ago (s2, newer than the board's s1); the
-      // refresh asked for after the window lands as s3.
       health: () => ({...HEALTH, stamp: asked < 2 ? 's2' : 's3'}),
       save: () => saveFor(asked < 2 ? 's2' : 's3'),
     },
@@ -493,8 +460,6 @@ test('Update inside the quiet window builds the newer bytes the mod holds, then 
   assert.ok(!h.seen.states.some((st) => st[1] === en("app.link.already")), 'nothing was serializing');
   assert.equal(h.run('lastLinkStamp'), 's3');
   assert.equal(h.seen.states.at(-1)[0], 'ok');
-  // The throttle's read and s2's; the poll and s3's; one look, after Update's
-  // own build only: the build inside the window is followed by the ask.
   assert.equal(healthCalls(h), 5);
   assert.equal(h.run('attempt'), null, 'no attempt left held');
 });
@@ -523,7 +488,6 @@ test('a throttle while the game is serializing says so, and builds nothing early
   const h = harness({
     routes: {
       refresh: () => { asked += 1; return reply(429, {error: 'throttled', retryAfter: 4}); },
-      // In flight: the stamp on /health is already newer, but busy.
       health: () => ({...HEALTH, stamp: asked < 2 ? 's2' : 's3', busy: asked < 2}),
       save: saveFor('s3'),
     },
@@ -544,8 +508,6 @@ test('a throttle whose health cannot be judged is not called serializing', async
     const h = harness({
       routes: {
         refresh: () => (++asked === 1 ? reply(429, {error: 'throttled', retryAfter: 4}) : reply(202, {accepted: true, stamp: 's1'})),
-        // The read right after the throttle is not health (or does not
-        // answer at all); the poll after the second ask finds s2.
         health: () => {
           reads += 1;
           if (reads === 1 && !unread) throw new TypeError('Failed to fetch');
@@ -572,7 +534,6 @@ test('a build from the link looks once more, and an unchanged stamp ends it', as
   await h.run('checkFolder()');
   await h.run('lookRun');
   assert.equal(h.seen.builds.length, 1);
-  // The watcher's check, the read's own health, and one look after the build.
   assert.equal(healthCalls(h), 3);
   assert.equal(h.waits.length, 0, 'the look waits for nothing');
   assert.equal(h.run('attempt'), null);
@@ -582,7 +543,6 @@ test('a refresh that landed during the first build is read at once', async () =>
   let builds = 0;
   const h = harness({
     routes: {
-      // The attach refresh: s1 was served on linking, s2 lands while s1 builds.
       health: () => ({...HEALTH, stamp: builds === 0 ? 's1' : 's2'}),
       save: () => saveFor(builds === 0 ? 's1' : 's2'),
     },
@@ -598,7 +558,6 @@ test('a refresh that landed during the first build is read at once', async () =>
 });
 
 test("a look's own build does not look again: the watcher takes it from there", async () => {
-  // The game refreshes through every build, as at top speed on a slow machine.
   let n = 0;
   const stamp = () => `s${n + 2}`;
   const h = harness({routes: {health: () => ({...HEALTH, stamp: stamp()}), save: () => saveFor(stamp())}});
@@ -609,7 +568,6 @@ test("a look's own build does not look again: the watcher takes it from there", 
   await h.run('checkFolder()');
   await h.run('lookRun');
   assert.deepEqual(h.seen.builds.map((f) => f.linkStamp), ['s2', 's3'], 'the build, and the one its look found; no third');
-  // The check and its read; the look and its read; nothing after.
   assert.equal(healthCalls(h), 4);
   assert.equal(h.run('attempt'), null);
 });
@@ -629,8 +587,6 @@ test('a pause while the look is reading /health ends the look before it builds',
   let reads = 0;
   const h = harness({
     routes: {
-      // The check and the read find s2; the look's own read finds s3, and the
-      // player pauses watching while that answer is on the way.
       health: () => {
         reads += 1;
         if (reads === 3) h.run('watchTimer = null');
@@ -649,7 +605,6 @@ test('a pause while the look is reading /health ends the look before it builds',
 });
 
 test('a build that did not take never loops on the same stamp', async () => {
-  // The stub buildFrom() leaves the board's stamp as it was, as a failed build does.
   const h = harness({routes: {health: {...HEALTH, stamp: 's2'}, save: saveFor('s2')}});
   h.run('linkUrl = "http://127.0.0.1:8322"; lastLinkStamp = "s1"');
   await h.run('checkFolder()');
@@ -664,8 +619,6 @@ test("a write's follow reports on its own build, not on the look after it", asyn
   const told = [];
   const h = harness({
     routes: {
-      // The write's refresh is s2; the game moves on to s3 while it builds,
-      // and the save the look asks for is not served.
       health: () => ({...HEALTH, stamp: builds === 0 ? 's2' : 's3'}),
       save: () => (builds === 0 ? saveFor('s2') : reply(503, {error: 'no_save_yet'})),
     },
@@ -727,7 +680,6 @@ test('any answer from the mod ends the gone note, a refusal included', async () 
 
 test('a /health that is not 200 is waited out, never read as a version mismatch', async () => {
   let asked = 0;
-  // A 503, then a 204 that a browser would call ok: neither is a health answer.
   const h = harness({
     routes: {
       health: () => (asked++ === 0 ? reply(503, {error: 'too_many_requests'})
@@ -802,7 +754,6 @@ test('an incompatible mod answering an Update is refused inside the poll, not af
 });
 
 test('a health object with no version is the port, not "version undefined"', async () => {
-  // (not `status`: the harness reads that key as an HTTP status)
   for (const body of [{hello: 'world'}, {schemaVersion: null}]) {
     const h = harness({routes: {health: body}});
     h.run('linkUrl = "http://127.0.0.1:8322"');
@@ -835,16 +786,12 @@ test('the takeover count does not leak into a relink, and a disconnect does not 
   h.run('linkUrl = "http://127.0.0.1:8322"; lastLinkStamp = "s1"; strip.tone = "ok"');
   for (let i = 0; i < 9; i++) await h.run('checkFolder()');
   assert.equal(h.run('linkNotReady'), 9);
-  // A relink to another port starts from nothing: the port stays not ready
-  // through the relink, so only linkToGame's own reset can bring the count
-  // to zero (readHealth resets it on a health answer, and there is none).
   h.context.location.hash = '#link=http://127.0.0.1:8323';
   await h.run('linkToGame()');
   assert.equal(h.run('linkNotReady'), 0, 'linkToGame itself reset the count');
   h.run('strip.tone = "ok"');
   await h.run('checkFolder()');
   assert.equal(h.seen.notes.filter((n) => n[0] === 'warn').length, 0, 'one check on the new port says nothing');
-  // Ten more say it once; a disconnect and a return say it again.
   for (let i = 0; i < 10; i++) await h.run('checkFolder()');
   let warns = h.seen.notes.filter((n) => enRe("app.link.port.gone").test(n[1]));
   assert.equal(warns.length, 1);
@@ -913,13 +860,11 @@ test('a note the player earned another way does not silence the watcher, and the
   await h.run('checkFolder()');
   assert.match(h.context.noted.text, enRe("app.link.port.gone"), 'still up, not withdrawn while the condition holds');
   assert.equal(h.seen.notes.filter((n) => enRe("app.link.port.gone").test(n[1])).length, 1, 'and not said twice');
-  // The player follows the advice; Update's refusal replaces the note.
   await h.run('update()');
   assert.match(h.context.noted.text, enRe("app.link.refresh.refused"));
   h.run('strip.tone = "ok"');
   await h.run('checkFolder()');
   assert.match(h.context.noted.text, enRe("app.link.port.gone"), 'said again once the other note is gone');
-  // A version-2 mod on the port replaces the wording.
   body = {...HEALTH, schemaVersion: 99, stamp: 's1'};
   await h.run('checkFolder()');
   assert.match(h.context.noted.text, enRe("app.link.port.version", {v:99, need:5}));
@@ -929,8 +874,6 @@ test('#link= only moves the port on this machine', () => {
   const h = harness();
   h.context.location.hash = '#link=http://127.0.0.1:8323';
   assert.equal(h.run('linkBase()'), 'http://127.0.0.1:8323');
-  // GL-1 in #110: the mod listens on 127.0.0.1 and turns away any other Host,
-  // so the other names for this machine are spelt the way it answers.
   for (const other of ['#link=http://localhost:8325/', '#link=http://LOCALHOST:8325', '#link=http://[::1]:8325']) {
     h.context.location.hash = other;
     assert.equal(h.run('linkBase()'), 'http://127.0.0.1:8325', other);
@@ -942,9 +885,6 @@ test('#link= only moves the port on this machine', () => {
   }
 });
 
-// WB-1 in #109: the save's bytes are read under linkFetch's own timer, and a
-// game that quits or stalls mid-download ends the read like a closed game,
-// not as an unhandled rejection that leaves "Reading the game" on screen.
 test('a game that quits mid-download reads as unreachable, with nothing built', async () => {
   const cut = {...reply(200, null, {'X-Game-Link-Stamp': 's9'}),
     arrayBuffer: async () => { throw new TypeError('network error'); }};
@@ -977,10 +917,6 @@ test("the save's timer runs until its bytes are in, and is longer than a health 
   assert.equal(h.seen.builds[0].parts[0].byteLength, 8, 'the bytes read are the ones built');
 });
 
-// GL-4 in #110: the tab outlives the mod it was read from. linkHealth moves
-// only with new bytes, so the watcher's health is what says the mod now
-// speaks another version: no write goes to it, and the dialog says why.
-// Values made inside the harness's context, compared as plain data.
 const plain = (v) => JSON.parse(JSON.stringify(v));
 
 test('a mod that now speaks another version takes no writes until it speaks this one again', async () => {
@@ -1014,8 +950,6 @@ test('a mod that now speaks another version takes no writes until it speaks this
   assert.equal(h.run('bindSource().holds()'), true);
 });
 
-// Mod 0.4.0 lists what its kinds can do beyond their first contract (the hire
-// call's reschedule-only weeks and its undo): the board reads it off link().
 test('the features a mod lists reach the board as strings; an older mod, or another version, lists none', async () => {
   const h = harness({routes: {health: () => HEALTH}});
   h.run(`linkUrl = "http://127.0.0.1:8322"; linkSchema = 1; linkHealth = ${JSON.stringify({...HEALTH, writes: ['hire'], features: ['hire.reschedule', 'hire.undo', 7]})}`);
@@ -1026,11 +960,6 @@ test('the features a mod lists reach the board as strings; an older mod, or anot
   assert.deepEqual(plain(h.run('linkFeatures()')), []);
 });
 
-// Uniforms and marketing (mod 0.4.0) find their buildings by address alone:
-// they name the save the board was read from, so the mod answers `changed`
-// when the game has another one loaded. The other kinds carry their own ids.
-// The board judges an agency open by the game's hour, so the clock moves on
-// every /health, new bytes or not; the strip keeps the bytes' own time.
 test('the game clock moves with every health read, and the board hears when the hour turns', async () => {
   const h = harness({routes: {health: HEALTH}});
   h.run(`linkHealth = ${JSON.stringify(HEALTH)}; lastLinkStamp = "s1"`);
@@ -1044,14 +973,11 @@ test('the game clock moves with every health read, and the board hears when the 
   await h.run('readHealth()');
   assert.deepEqual(plain(h.run('linkTime()')), {day: 34, hour: 17, minute: 45});
   assert.deepEqual(ticks, [17]);
-  // Another game's health moves nothing: the board is not of it.
   h.routes.health = {...HEALTH, character: 'other', hour: 20};
   await h.run('readHealth()');
   assert.equal(h.run('linkTime().hour'), 17);
   assert.deepEqual(ticks, [17]);
   assert.equal(h.run('linkHealth.hour'), 14, 'the bytes keep their own time for the strip');
-  // Newer bytes waiting: the clock moves, but the board is not drawn again
-  // before the build that follows draws it.
   h.routes.health = {...HEALTH, hour: 18, stamp: 's2'};
   await h.run('readHealth()');
   assert.equal(h.run('linkTime().hour'), 18);
@@ -1107,7 +1033,7 @@ test('schema 2 transfers raw save bytes and hash-bound facts separately; stale f
     const response = {...reply(200, null), arrayBuffer: async () => new TextEncoder().encode(JSON.stringify(current)).buffer};
     const h = harness({routes: {health, save, facts: response}});
     h.context.btoa = () => { throw new Error('A live load must not encode Base64'); };
-    withFallback(h); // Invalid facts keep their diagnostic even with a local fallback.
+    withFallback(h);
     await h.run('loadFromLink("Reading the game")');
     assert.equal(h.seen.builds.length, invalid ? 0 : 1, invalid || 'matching pair');
     if (!invalid) {
@@ -1119,8 +1045,6 @@ test('schema 2 transfers raw save bytes and hash-bound facts separately; stale f
   }
 });
 
-// Exercise the actual folder loader after a link failure, including its scan,
-// saved selection, failure states and handoff to the board's build.
 function withFallback(h, permission = 'granted') {
   const local = {name: 'local.hsg', lastModified: 10};
   const handle = {name: 'Big Ambitions', queryPermission: async () => permission,
@@ -1132,14 +1056,8 @@ function withFallback(h, permission = 'granted') {
     return [{file: local, dir: 'character'}];
   };
   h.context.chooseFrom = entries => entries[0] || {};
-  // The stand-in build below never sets lastFile, so app.js's own onScreen()
-  // finds no board of this save on screen, and the local save is built.
   h.context.sayStoreTrouble = () => false;
   h.context.armWatch = () => { h.seen.folderWatch = true; };
-  // The strip as the real buildFrom() leaves it after a board took the bytes:
-  // the note cleared, busy while reading, then storage trouble said again
-  // and the ok tone, which is what the fallback's own note is judged on. The
-  // build holds the attempt while it runs and ends it itself.
   h.context.buildFrom = async (file, dir, gen) => {
     h.seen.builds.push(file);
     if (!h.context.startAttempt(gen)) return;
@@ -1278,12 +1196,10 @@ test('a mod with no save or an incompatible connection falls back after its norm
   }
 });
 
-// The note the fallback leaves, as the strip writes it: text, then sub.
 const lastNote = (h) => h.seen.notes.at(-1);
 const used = en('app.link.fallback.used', {folder: 'Big Ambitions'});
 const reconnect = en('app.link.fallback.reconnect');
 const mismatch = (h) => en('app.link.mismatch.why', {v: 99, need: h.run('LINK_SCHEMA')});
-// A blocked browser's fallback names its own next step: Update now reads the folder.
 const blocked = `${en('app.link.blocked')} ${en('app.link.blocked.fallback')}`;
 
 test('plain unavailability falls back with the generic reconnect hint', async () => {
@@ -1303,7 +1219,6 @@ test('a fallback keeps the diagnosis the player can act on', async (t) => {
   for (const [name, [health, sub]] of Object.entries(cases)) {
     await t.test(name, async () => {
       const h = harness({routes: {health}});
-      // The browser's own answer: this site may not reach the loopback.
       if (name === 'denied loopback') h.context.navigator = {permissions: {query: async () => ({state: 'denied'})}};
       const {local} = withFallback(h);
       await h.run('loadFromLink("Opening", sourceGen)');
@@ -1410,7 +1325,6 @@ for (const stage of ['health', 'storage', 'permission']) {
       if (stage === 'permission') handle.queryPermission = () => pending;
       const checking = h.run('checkLink()');
       await new Promise(resolve => setImmediate(resolve));
-      // Exercise the real foreground entry point and real attempt bookkeeping.
       let finishRefresh;
       h.run('linkFetch = () => __refresh');
       h.context.__refresh = new Promise(resolve => { finishRefresh = resolve; });
@@ -1569,8 +1483,6 @@ test('a link failure while a build of the link holds the attempt leaves the buil
   assert.equal(h.context.sourceGen, 1);
 });
 
-// #359: a read that settles while a build of the same source runs (the game
-// gone mid-build) leaves the attempt to the build, which ends it.
 test('an attempt with a build in it outlives its reader and ends with the build', () => {
   const h = harness();
   assert.equal(h.run('startAttempt(1)'), true);
@@ -1583,9 +1495,6 @@ test('an attempt with a build in it outlives its reader and ends with the build'
   assert.equal(h.run('startAttempt(0)'), false, 'an older source takes nothing');
 });
 
-// The loopback permission, remembered for the polls and asked afresh for
-// everything else. Each query hands back its own status, whose onchange the
-// page sets, so a test can say the site settings changed.
 function onPublicPage(h, states) {
   const log = {queries: 0, statuses: []};
   h.context.navigator = {permissions: {query: async ({name}) => {
@@ -1605,7 +1514,7 @@ test('a grant is asked for once across the polls, and again after a failed fetch
   const log = onPublicPage(h, {'loopback-network': 'granted'});
   for (let i = 0; i < 4; i++) await h.run('linkFetch("/health")');
   assert.equal(log.queries, 2, 'both names asked once, for the first poll only');
-  delete h.routes.health;  // nothing answers now
+  delete h.routes.health;
   await h.run('linkFetch("/health").then(() => null, (e) => e)');
   assert.equal(log.queries, 4, 'the failure asks the browser again');
 });
@@ -1645,7 +1554,6 @@ test('a write asks the browser afresh: withdrawn is unreachable and unsent, rese
     const states = {'loopback-network': 'granted'};
     onPublicPage(h, states);
     await h.run('linkFetch("/health")');
-    // No change event: a browser that sends none still has the write ask.
     states['loopback-network'] = now;
     const delays = [];
     h.context.setTimeout = (fn, ms) => { delays.push(ms); return 0; };
@@ -1698,11 +1606,9 @@ test('a write the player allowed at the prompt, then blocked, may have reached t
     const sent = [];
     h.context.fetch = async (url) => {
       if (String(url).endsWith(path)) {
-        // Allow on the prompt: the request goes out and the game has it.
         log.statuses.forEach((s) => { s.state = 'granted'; });
         changed(log);
         sent.push(String(url));
-        // Then Block in the site settings, before the answer is in.
         states['loopback-network'] = 'denied';
         log.statuses.forEach((s) => { s.state = 'denied'; });
         changed(log);
@@ -1750,11 +1656,11 @@ test('a change during the ask leaves nothing remembered', async () => {
   const h = harness({routes: {health: HEALTH}});
   const states = {'loopback-network': 'granted'};
   const log = onPublicPage(h, states);
-  await h.run('linkFetch("/health")');  // listens to the first status
+  await h.run('linkFetch("/health")');
   const query = h.context.navigator.permissions.query;
   h.context.navigator.permissions.query = async (q) => {
     const status = await query(q);
-    changed(log);  // the site settings change while the answer is read
+    changed(log);
     return status;
   };
   await h.run('loopbackPermission(true)');
@@ -1780,14 +1686,10 @@ test('clearing the link, or replacing it with a file, tells the board the runnin
     assert.equal(h.run('linkRunning'), null, how);
     assert.equal(h.run('reportContext().runningBuild()'), null, how);
     if (how === 'file') assert.equal(h.run('reportContext().source'), 'file', how);
-    // The board is told after the value is gone, so a repaint cannot keep 3690.
     assert.deepEqual(told, [null], how);
   }
 });
 
-// A /health that was already in flight when the source changed must not
-// publish. The address is not the source: the same port, chosen again, is a
-// new one, and a file or a folder is not a link.
 for (const spec of [
   {name: 'a file', kind: 'file'},
   {name: 'a folder', kind: 'folder'},
@@ -1824,8 +1726,6 @@ for (const spec of [
       assert.equal(current.runningBuild, 3690);
       assert.equal(h.run('reportContext().runningBuild()'), 3690);
       assert.equal(h.run('reportContext().source'), 'link');
-      // Leaving the previous link tells the board its game is gone, then the
-      // new link publishes. The late reply does not put 3682 in either place.
       assert.deepEqual(published, [null, 3690]);
     } else {
       if (spec.kind === 'file') h.run('lastFile = {name: "Co.hsg"}');
@@ -1837,9 +1737,6 @@ for (const spec of [
   });
 }
 
-// The watcher and Update share one source, so the generation does not tell
-// their /health replies apart. An older reply must not replace the running
-// build a later read already published. Update does not wait for the watcher.
 for (const [label, staleRunning] of [
   ['an older zero', 0],
   ['an omitted field', undefined],

@@ -1,10 +1,3 @@
-// The page under its own web/_headers, the way Cloudflare serves it: the real
-// Pyodide worker reads a synthetic save (tests/es3_fixture.py) until the board
-// renders, the Map and Wiki pages load their data, and the game link reads
-// tools/game_link_mock.py on loopback. Not one Content-Security-Policy
-// violation is allowed, on the page or in its console. tests/test_headers.py
-// checks the policy's text. Install Playwright and its Chromium browser to run;
-// NODE_PATH may point at an existing Playwright installation.
 const {test, before, after} = require('node:test');
 const assert = require('node:assert/strict');
 const {en} = require('./_i18n.cjs');
@@ -22,8 +15,6 @@ const TYPES = {'.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/jav
   '.json': 'application/json', '.svg': 'image/svg+xml', '.wasm': 'application/wasm', '.zip': 'application/zip',
   '.woff2': 'font/woff2', '.py': 'text/plain'};
 
-// web/_headers as Cloudflare reads it: a path pattern (a trailing * matches any
-// rest) followed by indented "Name: value" lines. Every matching rule applies.
 function headerRules() {
   const rules = [];
   for (const line of fs.readFileSync(path.join(web, '_headers'), 'utf8').split(/\r?\n/)) {
@@ -49,9 +40,6 @@ before(async () => {
   const {optimizeWeb} = await import('../tools/optimize_web.mjs');
   const rawHtml = fs.readFileSync(path.join(web, 'index.html'), 'utf8');
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'csp-'));
-  // A real emitted deployment asset set, isolated from the raw assembly used
-  // by other Node suites. Serve the actual external JS/CSS, not an inline-only
-  // optimizePage shortcut. Python/worker files remain the pinned assembly.
   const hosted = path.join(dir, 'hosted');
   fs.mkdirSync(path.join(hosted, 'web'), {recursive: true});
   fs.copyFileSync(path.join(web, 'index.html'), path.join(hosted, 'web/index.html'));
@@ -108,7 +96,6 @@ async function watched(t) {
   await context.addInitScript(() => addEventListener('securitypolicyviolation',
     (e) => window.__csp(`${e.effectiveDirective} ${e.blockedURI} ${e.sourceFile}:${e.lineNumber}`)));
   const page = await context.newPage();
-  // Chromium also reports a refusal in the console, the worker's included.
   page.on('console', (m) => { if (/Content Security Policy|Refused to/i.test(m.text())) found.console.push(m.text()); });
   page.on('pageerror', (e) => found.errors.push(e.message));
   return {page, found};
@@ -121,11 +108,8 @@ for (const [mode, route] of [['raw','/raw'], ['optimized','/']]) test(`${mode} b
   assert.equal(res.headers()['x-frame-options'], undefined, 'frame-ancestors alone decides who may frame the page');
   await page.locator('#savePick').setInputFiles(save);
   await until(page, found, () => document.body.classList.contains('has-board'));
-  // The Map: its locations fetched and its background decoded from a blob,
-  // which exists only once both are in and the city is drawn.
   await page.locator('nav [data-id="map"]').first().click();
   await until(page, found, () => /^blob:/.test(document.querySelector('.map-detail-background')?.getAttribute('href') || ''));
-  // The Wiki: its catalogue fetched, the shelf drawn, then one article read.
   await page.locator('nav [data-id="wiki"]').first().click();
   await until(page, found, () => !!document.querySelector('#wikiRoot .wk-cat'));
   await page.locator('#wikiRoot .wk-cat').first().click();
@@ -133,8 +117,6 @@ for (const [mode, route] of [['raw','/raw'], ['optimized','/']]) test(`${mode} b
   await page.locator('#wikiRoot .wk-hit').first().click();
   await until(page, found, () => !!document.querySelector('#wikiRoot .wk-read'));
   assert.deepEqual(found, {violations: [], console: [], errors: []});
-  // The listener hears a refusal: a fetch to another host is one.
-  // The CSP refuses it before any request leaves the browser.
   await page.evaluate(() => fetch('https://example.com/').catch(() => {}));
   await expectViolation(found, 'connect-src');
 });
@@ -148,9 +130,6 @@ test('the game link reads the mod on loopback under the CSP', async (t) => {
   assert.deepEqual(found, {violations: [], console: [], errors: []});
 });
 
-// Waits for the page to reach `ready`, but a refusal ends the wait at once: a
-// blocked worker import or wasm compile would otherwise only show as a board
-// that never appears.
 async function until(page, found, ready, arg) {
   const clean = () => !found.violations.length && !found.console.length && !found.errors.length;
   for (let waited = 0; clean() && !(await page.evaluate(ready, arg)); waited += 250) {

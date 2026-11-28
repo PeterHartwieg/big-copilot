@@ -1,7 +1,3 @@
-// Expansion › Open a store, step 6: after opening -- what the plan keeps, the
-// payback against the plan, plans as history -- and the investment carried
-// through renting and opening. Setup and helpers are tests/_open_store.cjs;
-// the plan steps before it are tests/open_store.test.cjs.
 const {test} = require('node:test');
 const H = require('./_open_store.cjs');
 const {assert, en, enRe, textRe, path, ROOT, LIQ, MID, SITE, board, strip, money, planned, opened, linked, FULL, OPENED, traded, openedPlan, tiles, pvsa, pvRow, goOpen} = H;
@@ -88,16 +84,13 @@ test('once the planned store stands at the address the plan keeps what it said a
   assert.equal(await page.locator('#osCtl [data-os-step="open"]').isDisabled(), true);
   await opened(page, {opened: OPENED}, FULL);
   assert.equal(await page.evaluate(() => osPlan().opened), OPENED, 'the store the plan attached to');
-  // A rival that lowers the price the plan was made at no longer moves it.
   await page.evaluate(() => { Object.values(osFacts().market).forEach(m => { if(m.p) m.p *= 0.5; }); osBest = new Map(); drawOpenStore(); });
   assert.equal(await page.evaluate(() => JSON.stringify(osPlan().snap)), snap, 'frozen once the store opened');
   assert.equal(await page.locator('#osCtl [data-os-step="open"]').isDisabled(), false);
   assert.equal(await page.locator('#osCtl [data-os-step="open"]').getAttribute('data-tip'), null);
-  // Until opening hands over to the payback.
   await page.locator('#osCtl [data-os-step="opening"]').click();
   await page.locator('#osBody .os-links [data-os-step="open"]').click();
   await page.waitForFunction(() => osStep === 'open');
-  // Step 6's strip says what and where only; the tiles carry the numbers.
   assert.deepEqual((await strip(page)).map(c => c.split(' ')[0]), [en('gr.os.strip.open'), en('gr.os.strip.whereLab')].map(s => s.toUpperCase().split(' ')[0]));
   const kept = await page.evaluate(() => { const p = JSON.parse(localStorage.getItem(osStore())).plans[0]; return {snap: osSnapClean(p.snap), opened: p.opened}; });
   assert.deepEqual(kept, {snap: JSON.parse(snap), opened: OPENED});
@@ -106,8 +99,6 @@ test('once the planned store stands at the address the plan keeps what it said a
 test("premises rented and set up before the plan picked them keep their figures; a new pick drops the last place's", async t => {
   const page = await board(t);
   await planned(page);
-  /* One of your own shops turned into a liquor store that has never sold: a
-     lease signed and the place set up before the plan picked it. */
   const moved = await page.evaluate(site => {
     const p = osPlan();
     const b = premises().buildings.find(x => x.key !== site && x.type === 'retail' && x.status === 'mine' && osOutfit(p, x));
@@ -123,15 +114,11 @@ test("premises rented and set up before the plan picked them keep their figures;
   assert.equal(moved.after, moved.want, "and they are this place's, not the last one's");
   assert.equal(moved.opened, 46, 'the plan follows the store that stands there');
   assert.equal(moved.step, 'investment');
-  // Back to the empty shop: nothing of the unsold store is kept.
   const back = await page.evaluate(site => { const p = osPlan(); osPick(site);
     return {opened: p.opened, snap: JSON.stringify(p.snap), want: JSON.stringify(osSnapOf(p, osBuilding(site)))}; }, SITE);
   assert.equal(back.opened, null);
   assert.equal(back.snap, back.want);
-  // A plan whose store has sold is its record: another pick is a new plan of
-  // the type there, and the record stays where it was.
   const kept = await page.evaluate(({key, site}) => { const p = osPlan(); osPick(key);
-    // It sold, then closed: the plan remembers the sale with no store or payback row left.
     Object.assign(D.businesses.find(x => x.key === key), {hasTraded: true, revenue: 500}); drawOpenStore();
     D.businesses = D.businesses.filter(x => x.key !== key); delete (D.payback.sites || {})[key];
     const before = JSON.stringify([p.key, p.snap, p.opened]), n = osPlans.length;
@@ -140,7 +127,6 @@ test("premises rented and set up before the plan picked them keep their figures;
   }, {key: moved.key, site: SITE});
   assert.equal(kept.after, kept.before);
   assert.deepEqual([kept.added, kept.now, kept.fresh, kept.type], [1, SITE, true, true]);
-  // One that closed before it ever sold has no record: it starts over at the new place.
   const restart = await page.evaluate(({key, site, store}) => { D.businesses.push(store); osPick(key); const p = osPlan();
     const attached = p.opened;
     D.businesses = D.businesses.filter(x => x.key !== key);
@@ -158,11 +144,9 @@ test('plans kept before the sold mark: one whose store opened is a record, one t
     localStorage.setItem(osStore(), JSON.stringify({plans: [plan('old', 20), plan('new', null)]}));
     osPlansFor = null; osLoad();
     const sold = osPlans.map(p => [p.id, p.sold]);
-    // The opened one: another place is a new plan, the record stays as it was.
     osCur = 'old'; osPick(site);
     const old = osPlans.find(p => p.id === 'old');
     const first = {current: osPlan().id !== 'old', key: old.key, opened: old.opened};
-    // The one that never opened moves to the new place.
     osCur = 'new'; osPick(site);
     return {sold, first, moved: [osPlan().id, osPlan().key]};
   }, {site: SITE, liq: LIQ});
@@ -185,14 +169,11 @@ test('just opened with no sales: invested, nothing earned, no day to go yet', as
   const r = await pvsa(page);
   assert.deepEqual(r.map(x => x[0].split(' ')[0]), ['gr.os.roi.furn', 'gr.os.inv.fee', 'gr.os.inv.deposit', 'gr.os.inv.total', 'gr.os.roi.day', 'gr.os.roi.be'].map(k => en(k).split(' ')[0]));
   assert.equal(r[4][2], '–', 'no recent profit before a sale');
-  // The plan's profit and days are single figures, the range on hover.
   assert.match(r[4][1], /^\$[\d,]+$/);
   assert.match(await page.locator('#osBody .os-pvsa .os-rng').first().getAttribute('data-tip'), /^\$[\d,]+–\$[\d,]+$/);
-  // The links: the site's page, the Payback column and the checklist, in one row.
   const links = await page.locator('#osBody .os-links > *').allInnerTexts();
   assert.equal(links.length, 3);
   assert.match(links[2], textRe('gr.os.roi.until', {of: 7}, {anchor: 'full'}));
-  // Pins the wording: the retired checklist sentence must not come back.
   assert.equal(await page.locator('#osBody p', {hasText: 'on the checklist until opening'}).count(), 0);
 });
 
@@ -209,13 +190,10 @@ test('trading and paying back: profit so far, the share paid back, days to go ag
   assert.match(k[2], new RegExp(enRe('gr.os.roi.paid').source + ' ' + Math.floor(profit / inv * 100) + '%', 'i'));
   assert.match(k[3], new RegExp([textRe('gr.os.strip.beLab', {}).source, '25', textRe('gr.os.roi.togo', {n: 25}).source, textRe('gr.os.roi.about', {n: 71}).source].join(" "), 'i'));
   assert.equal(await page.locator('#osBody .os-roi .os-meter').getAttribute('style'), `--w:${(profit / inv * 100).toFixed(1)}%`);
-  // The chart: the running total, a bar a day, the investment, the plan's line and the way on,
-  // its points in days after opening as the axis says (the calendar day is the tile's).
   const chart = page.locator('#osBody svg.os-chart');
   assert.equal(await chart.locator('.os-dbar').count(), 17);
   assert.equal(await chart.locator('polyline.plan').count(), 1);
   assert.equal(await chart.locator('line.fc').count(), 1);
-  // Day 46 is 16 days after opening; 25 days to go lands 41 days after it, as the tile's day 71.
   assert.match(await chart.textContent(), textRe('gr.os.roi.chart.today', {after: en('gr.os.roi.chart.after', {n: 16})}, {}));
   assert.match(await chart.textContent(), textRe('gr.os.roi.chart.after', {n: 41}, {}));
   assert.doesNotMatch(await chart.textContent(), textRe('gr.os.be.day', {n: 71}, {}));
@@ -224,10 +202,8 @@ test('trading and paying back: profit so far, the share paid back, days to go ag
   const row = await pvRow(page, en('gr.os.roi.day'));
   assert.equal(money(row[1]), mid);
   assert.equal(row[2], '$' + Math.round(rate).toLocaleString('en-US'));
-  // The first five days with sales against the plan's ramped first days.
   const first = daily.slice(0, 5).reduce((a, b) => a + b, 0);
   assert.deepEqual((await pvRow(page, en('gr.os.roi.ramp', {n: 5}))).slice(1, 3), ['$' + ramp.toLocaleString('en-US'), '$' + first.toLocaleString('en-US')]);
-  // Days to break even, counted as the plan counts them: the first day with sales is day 1.
   assert.match((await pvRow(page, en('gr.os.roi.be')))[2], textRe('gr.os.roi.aboutDays', {n: 41}, {anchor: 'full'}));
 });
 
@@ -260,7 +236,6 @@ test('paid back: the day it broke even, the plan beside it, and the way to the s
   assert.equal(await page.locator('#osBody .os-links').count(), 0, 'the done strip carries the links');
   assert.match((await pvRow(page, en('gr.os.roi.be')))[2], textRe('gr.os.roi.days', {n: 9}, {anchor: 'full'}));
   assert.equal(await page.evaluate(() => osPlan().paid), true);
-  // Listed as open and paid back.
   await page.locator('#osCtl select[data-os-plan]').selectOption('');
   assert.match(await page.locator('#osBody .os-plan').innerText(), new RegExp('Liquor Store\\s*' + enRe('gr.os.plans.open').source + '[\\s\\S]*' + enRe('gr.os.stage.paid').source, 'i'));
   assert.match(await page.locator('#osCtl select[data-os-plan] option').nth(1).textContent(), enRe('gr.os.plan.nameOpen', {type: 'Liquor Store', address: '9 Broadway Street'}));
@@ -278,7 +253,6 @@ test('the figures follow the install mode Results and the site page use; the pla
   const page = await board(t);
   await openedPlan(page);
   const snap = await page.evaluate(() => osPlan().snap);
-  // Paid back on self-installation, days to go on the firm's price.
   await page.evaluate(({site, snap}) => { D.payback.sites[site] = {costCentre: false, cost: {furniture: snap.inv.furniture, materials: 0, fee: snap.inv.fee, deposit: snap.inv.deposit,
     firm: snap.inv.firm, self: snap.inv.furniture + snap.inv.deposit}, exact: true, opened: 30, since: 30, profit: snap.inv.firm / 2, rate: 1000,
     days: [[30, snap.inv.firm / 2, 10]], before: 0, firm: {state: 'togo', days: 300}, self: {state: 'reached', day: 30, after: 0}}; }, {site: SITE, snap});
@@ -292,7 +266,6 @@ test('the figures follow the install mode Results and the site page use; the pla
   assert.match(head[2], textRe('gr.os.roi.col.nowMode', {mode: en('gr.os.inv.self')}, {flags: 'i'}));
   assert.match(await page.locator('#osBody').innerText(), textRe('gr.os.roi.modes', {plan: en('gr.os.inv.firm'), now: en('gr.os.inv.self')}, {}));
   assert.equal((await pvRow(page, en('gr.os.inv.total')))[3], '', 'no difference across two modes');
-  // The site's page says the same.
   await page.locator('#osBody .os-done [data-os-site]').click();
   await page.waitForFunction(site => siteOpen && siteKey === site, SITE);
   await page.locator('.sp-pay').first().waitFor();
@@ -310,11 +283,9 @@ test('past the record\'s reach: profit is the record\'s, the share unknown, unle
   assert.match(k[2], new RegExp([textRe('gr.os.roi.paid', {}).source, '\u2013', textRe('gr.os.roi.paid.unknown', {}).source].join(" "), 'i'));
   assert.equal(await page.locator('#osBody svg.os-chart').count(), 0);
   assert.match(await page.locator('#osBody').innerText(), textRe('gr.os.roi.old', {}, {}));
-  // Seen from its opening once, but the days between are lost.
   await page.evaluate(site => { D.payback.sites[site].rolled = true; drawOpenStore(); }, SITE);
   assert.match(await page.locator('#osBody').innerText(), textRe('gr.os.roi.rolled', {}, {}));
   assert.doesNotMatch(await page.locator('#osBody').innerText(), textRe('gr.os.roi.old', {}, {}));
-  // A remembered break even: 100%, and the paid-back strip.
   await page.evaluate(site => { const r = D.payback.sites[site]; r.firm = r.self = {state: 'reached', day: 40, after: 10, kept: true}; drawOpenStore(); }, SITE);
   k = await tiles(page);
   assert.match(k[2], new RegExp([textRe('gr.os.roi.paid', {}).source, '100%'].join(" "), 'i'));
@@ -327,21 +298,17 @@ test('a store that closed, or another in its place, leaves the plan as history a
   await traded(page, {daily: Array(16).fill(1000), state: 'togo', extra: {days: 50}});
   await goOpen(page);
   const snap = await page.evaluate(() => JSON.stringify(osPlan().snap));
-  // Closed: nothing at the address.
   await page.evaluate(site => { D.businesses.find(b => b.key === site).status = 'vacant'; drawOpenStore(); }, SITE);
   assert.match(await page.locator('#osBody .os-state').innerText(), new RegExp([textRe('gr.os.roi.closed', {}).source, textRe('gr.os.roi.closedText', {type: 'liquor store', day: 30}).source].join("\\s*"), 'i'));
   assert.match(await page.locator('#osBody').innerText(), textRe('gr.os.roi.closedNow', {address: '9 Broadway Street'}, {}));
   assert.equal(await page.locator('#osBody .os-roi').count(), 0);
   assert.equal(await page.evaluate(() => JSON.stringify(osPlan().snap)), snap, 'the plan\'s figures are never taken again');
-  // Another type in its place.
   await page.evaluate(site => { Object.assign(D.businesses.find(b => b.key === site), {status: 'retail', typeSlug: 'ba:businesstype_giftshop', type: 'Gift Shop', opened: 44}); drawOpenStore(); }, SITE);
   assert.match(await page.locator('#osBody').innerText(), textRe('gr.os.roi.replaced', {address: '9 Broadway Street', type: 'Gift Shop', day: 44}, {}));
   assert.equal(await page.evaluate(() => JSON.stringify(osPlan().snap)), snap);
-  // The same type again, opened later: a new business, not this plan's.
   await page.evaluate(site => { Object.assign(D.businesses.find(b => b.key === site), {typeSlug: 'ba:businesstype_liquorstore', type: 'Liquor Store', opened: 45}); drawOpenStore(); }, SITE);
   assert.match(await page.locator('#osBody').innerText(), textRe('gr.os.roi.replaced', {type: 'Liquor Store', day: 45}, {}));
   assert.equal(await page.locator('#osBody .os-roi').count(), 0);
-  // Listed as closed.
   await page.locator('#osCtl select[data-os-plan]').selectOption('');
   assert.match(await page.locator('#osBody .os-plan').innerText(), enRe('gr.os.stage.closed'));
   assert.match(await page.locator('#osCtl select[data-os-plan] option').nth(1).textContent(), textRe('gr.os.plan.nameClosed', {}, {anchor: 'full'}));
@@ -363,13 +330,11 @@ test('opened plans are history: twelve of them leave room for new plans, across 
   await page.waitForFunction(() => typeof hasData === 'function' && hasData());
   await page.evaluate(() => openRoute('expansion/open'));
   assert.equal(await page.evaluate(() => osPlans.length), 24, 'a reload keeps twelve of each');
-  // A thirteenth unfinished plan pushes out the oldest unfinished one, never history.
   await page.locator('#osBody .os-type[data-os-new="ba:businesstype_giftshop"]').click();
   const ids = await page.evaluate(() => osPlans.map(p => p.id));
   assert.equal(ids.length, 24);
   assert.equal(ids.filter(id => /^h/.test(id)).length, 12);
   assert.ok(!ids.includes('u11'));
-  // History past its own limit drops the oldest paid-back plan first.
   const capped = await page.evaluate(() => osCapPlans(Array.from({length: 26}, (_, i) => ({id: `x${i}`, opened: 1, paid: i === 3 || i === 20}))).map(p => p.id));
   assert.equal(capped.length, 24);
   assert.ok(!capped.includes('x20') && !capped.includes('x3'));
@@ -389,7 +354,6 @@ test('not paying back, with the planned loan beside what the bank is owed in all
   let loan = await page.locator('#osBody .os-roiloan').innerText();
   assert.match(loan, new RegExp([textRe('gr.os.roi.loan.plan', {}).source, '\\$20,000', textRe('gr.os.roi.loan.plan.sub', {r: '$83', i: '$28', n: 241}).source].join("[\\s\\S]*"), 'i'));
   assert.match(loan, new RegExp([textRe('gr.os.roi.loan.owed', {bank: 'Vantander Bank'}).source, '\u2013', textRe('gr.os.roi.loan.nothing', {}).source].join("\\s*"), 'i'));
-  // Two loans at the bank: their total, said as the bank's, not this store's.
   await page.evaluate(key => { D.loans.push({bank: 'Vantander', key, total: 20000, remaining: 4000, repaid: 80, dailyPayment: 83, dailyInterest: 28},
     {bank: 'Vantander', key, total: 20000, remaining: 15000, repaid: 25, dailyPayment: 83, dailyInterest: 28}); drawOpenStore(); }, bankKey);
   loan = await page.locator('#osBody .os-roiloan').innerText();
@@ -402,12 +366,10 @@ test('a save from before the opening leaves the plan unopened, not closed; a clo
   await openedPlan(page);
   await traded(page, {daily: Array(16).fill(1000), state: 'togo', extra: {days: 50}});
   assert.equal(await page.evaluate(() => osPlan().opened), OPENED);
-  // An older save: day 25, the store not there yet.
   await page.evaluate(site => { D.meta.day = 25; D.businesses = D.businesses.filter(b => b.key !== site); drawOpenStore(); }, SITE);
   assert.equal(await page.evaluate(() => osClosed(osPlan())), false);
   assert.equal(await page.locator('#osCtl [data-os-step="open"]').isDisabled(), true);
   assert.equal(await page.evaluate(() => osPlan().opened), OPENED, 'nothing rewritten');
-  // Back to a later save where a new liquor store replaced it: Until opening says so and has no writes.
   await page.evaluate(({site, opened}) => { D.meta.day = 47; D.businesses.push(Object.assign({}, D.businesses[0], {key: site, status: 'retail', typeSlug: 'ba:businesstype_liquorstore',
     type: 'Liquor Store', opened: opened + 10, staff: 0, stationShifts: 0, campaigns: []})); drawOpenStore(); }, {site: SITE, opened: OPENED});
   await linked(page);
@@ -434,7 +396,6 @@ test('a store that opened since the last visit is history before the cap counts,
   await page.reload();
   await page.waitForFunction(() => typeof hasData === 'function' && hasData());
   await page.evaluate(() => { osPlansFor = null; osLoad(); });
-  // The openings the save showed are kept in storage by the load itself.
   const stored = await page.evaluate(() => JSON.parse(localStorage.getItem(osStore())).plans);
   assert.ok(stored.filter(p => /^o/.test(p.id)).every(p => Number.isFinite(p.opened)), JSON.stringify(stored.map(p => [p.id, p.opened])));
   await page.evaluate(() => osStart('ba:businesstype_giftshop', 'ba:neighborhood_midtown'));
@@ -467,12 +428,9 @@ test('a cost centre\'s row is no payback; a plan kept before its figures were co
   const deposit = await pvRow(page, en('gr.os.inv.deposit'));
   assert.equal(deposit[1], deposit[2], 'legacy plans compare the full deposit too');
   assert.equal(deposit[3], '–');
-  // A store that has a vehicle of its own since: a row of its own, no plan figure.
   await page.evaluate(site => { const c = D.payback.sites[site].cost; c.vehicles = 98000; c.firm += 98000; drawOpenStore(); }, SITE);
   const vehicles = await pvRow(page, en('gr.os.roi.vehicles'));
   assert.ok(vehicles, 'a Vehicles row');
-  // Its difference is against the plan's none, so the rows' differences
-  // still add up to the total's.
   assert.deepEqual(vehicles.slice(-3), ['–', '$98,000', await page.evaluate(() => osSigned(98000))]);
   await page.evaluate(site => { D.payback.sites[site] = {costCentre: true, cost: {firm: 1, self: 1}, exact: true, opened: 30, profit: -5}; drawOpenStore(); }, SITE);
   assert.match(await page.locator('#osBody').innerText(), textRe('gr.os.roi.norow', {address: '9 Broadway Street'}, {}));
@@ -493,7 +451,6 @@ test('a real _payback() row from a payload snapshot draws in step 6', async t =>
 });
 
 
-// Adapter checks live in the real browser; calculation-only tests import the model.
 test('a repeated store question resumes its plan and a full list preserves selected buildings', async t => {
   const page = await board(t);
   const result = await page.evaluate(([type, hood]) => {
@@ -563,7 +520,7 @@ test('an estimate reuses its calculation API for repeated simulated days', async
       const plan = osPlan(), building = osBuilding(plan.key);
       const warm = osEstimate(plan, building), reused = osEstimate({...plan}, {...building});
       const warmCreates = creates;
-      D.openStore = {...D.openStore}; // a replacement payload must rebuild its model and estimate
+      D.openStore = {...D.openStore};
       const estimate = osEstimate(plan, building), before = creates;
       const values = Array.from({length: 20000}, (_, k) => estimate.day(k));
       return {warmCreates, reused: warm === reused, replaced: warm !== estimate,

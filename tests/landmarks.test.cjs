@@ -1,10 +1,3 @@
-// The page's landmarks and its one h1 (issue #355): the board's page column is
-// its <main>, the sidebar and the footer stay outside it, and an h1 a screen
-// reader finds names the place on screen as the lit tabs do. The board is the
-// CLI page rendered from the synthetic day-47 payload snapshot
-// (tests/fixtures/payload_snapshot/, never a real save); the landing's markup
-// is read from the built web page. Install Playwright and its Chromium browser
-// to run; NODE_PATH may point at an existing installation.
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const {en} = require('./_i18n.cjs');
@@ -41,7 +34,6 @@ test('one h1, inside main, names the place on screen and follows the route', asy
   const page = await board(t, '#overview');
   assert.deepEqual(await h1s(page), [en('nav.area.overview')]);
   assert.equal(await page.locator('main h1#pageTitle').count(), 1);
-  // Out of sight: the lit tabs already show it, and the layout does not move.
   const box = await page.locator('#pageTitle').boundingBox();
   assert.ok(box.width <= 1 && box.height <= 1, JSON.stringify(box));
   await page.evaluate(() => { location.hash = '#supply/imports'; });

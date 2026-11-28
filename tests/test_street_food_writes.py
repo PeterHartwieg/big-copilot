@@ -1,4 +1,3 @@
-"""Reviewed route writes using synthetic ES3 snapshots, never a player save."""
 import copy
 import tempfile
 import unittest
@@ -60,7 +59,6 @@ class StreetFoodWrites(unittest.TestCase):
         status,answer=self.link.write('streetFoodRoute',{**self.body,'stops':stops,'dryRun':True})
         self.assertEqual((status,answer['reason']),(409,'travel_gap'))
         stops=[{'x':0,'z':0,'open':1300,'close':1620}]
-        # Tuesday starts at 10:00, so this late Monday is legal; reversed times are not.
         self.assertEqual(self.link.write('streetFoodRoute',{**self.body,'stops':stops,'dryRun':True})[0],200)
         stops[0]['close']=1200
         self.assertEqual(self.link.write('streetFoodRoute',{**self.body,'stops':stops,'dryRun':True})[0],409)

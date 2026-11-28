@@ -1,31 +1,3 @@
-"""A board's payload and a German name table, both out of the real Python.
-
-tests/game_names.test.cjs lays the table over the payload with the page's own
-localiseNames() and checks what reaches the board. A hand-written payload would
-only prove that the seam handles the fields someone remembered to write, so the
-payload is extract() over tests/es3_fixture.py's synthetic company, with the
-English game text the page ships, and the table is name_table() over a
-synthetic German text built from that English.
-
-The German is not the game's: every name reads "<English> (DE)", except
-
-- a few words a German player would search for, which share no word with the
-  English ("Geschenkeladen" for Gift Shop), so a search can tell the two apart;
-
-- the two keys the English calls "Bag of Lettuce", which the German tells apart
-  (as the game's own German does), so a name without its key cannot be swapped;
-- a neighbourhood with one long word for its name, for the heat grid's header;
-- one item the German words exactly as English, which name_table() leaves out,
-  so it has to read as English.
-
-The payload's findings are joined by a few more from the same builders
-(more_findings()), so the page has game-name tokens inside sentences to
-resolve: a role inside an hour-grid limit, a neighbourhood inside a hype line,
-items inside run-dry lines and the summary that names the worst of them.
-`english` is the payload as the page reads it in English, through plain().
-
-Synthetic saves only. `python -m tests.game_names_fixture` prints the JSON.
-"""
 import json
 import os
 import sys
@@ -42,8 +14,6 @@ LONG_HOOD = "ba:neighborhood_garmentdistrict"
 LONG_HOOD_NAME = "Bekleidungsgewerbeviertel"
 SAME_IN_GERMAN = "ba:itemname_cleaningstation"
 LETTUCE = {"ba:itemname_lettuce": "Beutel mit Salat", "ba:itemname_rawlettuce": "Beutel Salat"}
-# The game's own German for three items whose names hold the marks a finding
-# is cut at: a variant in lowercase brackets, and commas inside the brackets.
 MARKED = {"ba:itemname_cheapflower": "Blume (günstig)", "ba:itemname_expensiveflower": "Blume (teuer)",
           "ba:itemname_classiccheapfemaleclothing": "Kleidung (klassisch, günstig, Damen)"}
 WORDS = {"ba:businesstype_giftshop": "Geschenkeladen", "ba:businesstype_warehouse": "Lagerhaus",
@@ -51,13 +21,11 @@ WORDS = {"ba:businesstype_giftshop": "Geschenkeladen", "ba:businesstype_warehous
 
 
 def english() -> dict:
-    """The English game text the page ships."""
     with open(os.path.join(ROOT, "web", "py", "gametext.json"), encoding="utf-8") as fh:
         return json.load(fh)
 
 
 def german(text: dict) -> dict:
-    """A synthetic German game text: the rules in the module docstring."""
     out = {k: f"{v} (DE)" for k, v in text.items() if k.startswith(ba_dashboard.NAME_PREFIXES)}
     out.update(LETTUCE)
     out.update(WORDS)
@@ -68,11 +36,6 @@ def german(text: dict) -> dict:
 
 
 def more_findings(payload: dict, text: dict) -> None:
-    """Findings the synthetic company is too quiet to raise, from the builders
-    that raise them in extract(): a cinema's hour grid (a role's name inside
-    the limit and the fix), a hype wave (a neighbourhood's), and three items
-    running dry at one depot (an item's, and a summary line naming the worst).
-    They join the payload's own findings, and the page is handed all of it."""
     gift = payload["businesses"][0]
     cinema = cinema_fixture.rows()
     grid = dict(cinema["grid"], key=gift["key"], name=gift["name"])
@@ -96,7 +59,6 @@ def more_findings(payload: dict, text: dict) -> None:
 
 
 def resolved(value):
-    """The payload as the page reads it in English: every token its English."""
     if isinstance(value, dict):
         return {k: resolved(v) for k, v in value.items()}
     if isinstance(value, list):
@@ -105,10 +67,6 @@ def resolved(value):
 
 
 def cut_findings(text: dict) -> list:
-    """Findings whose headline the page cuts, naming the MARKED items, from the
-    builders extract() runs: a top-up that one busy day outruns
-    (_shelf_notes), for each item, and a top-up target set far too high for
-    one of them (_idle_notes), whose sentence leads with the item's name."""
     slugs = list(MARKED)
     shop = {"key": "ba:street_secondavenue#10", "name": "HART. Gifts", "lines": [
         {"slug": slug, "item": text[slug], "units": 400, "rate": 300} for slug in slugs]}
@@ -124,9 +82,6 @@ def cut_findings(text: dict) -> list:
 
 
 def stalled(text: dict) -> dict:
-    """A factory whose beer line stands still for want of both its inputs,
-    from _factories(): the line's `missing`, and each input's `waitingOn` (the
-    other input), each with its keys beside it."""
     from tests.test_recipe_identity import BEER, RID, SaveStub
     water, sugar, depot = "ba:itemname_water", "ba:itemname_sugar", "depot#1"
     factory = ba_dashboard.site_key(("factory", 0))

@@ -1,10 +1,3 @@
-"""Filter ordinary unittest discovery by module, preserving its import names/path.
-
-At the end it prints one "shard-weight python <module> <seconds>" line per
-module: the wall time of its own suite, its class and module set-up included
-(the last teardown of a module runs as the next module starts).
-tools/shard_weights.mjs reads them back from CI logs.
-"""
 import contextlib
 import json
 from pathlib import Path
@@ -14,8 +7,6 @@ import unittest
 
 
 class TimedSuite(unittest.TestSuite):
-    """One module's tests; adds the wall time of running them to `seconds`."""
-
     def __init__(self, module, tests, seconds):
         super().__init__(tests)
         self.module, self.seconds = module, seconds
@@ -29,7 +20,6 @@ class TimedSuite(unittest.TestSuite):
 
 
 def by_module(tests, seconds):
-    """Consecutive tests of one module as one TimedSuite, in discovery order."""
     groups = []
     for test in tests:
         module = test.__class__.__module__
@@ -48,8 +38,6 @@ def cases(suite):
 
 
 def main():
-    # A script starts with tools/ on sys.path, whereas python -m unittest starts
-    # with the working directory. Match the latter before discovery adds tests/.
     sys.path[0] = str(Path.cwd())
     with contextlib.redirect_stdout(sys.stderr):
         loader = unittest.TestLoader()

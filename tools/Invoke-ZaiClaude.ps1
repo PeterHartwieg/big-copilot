@@ -104,9 +104,6 @@ if ($LogPath) {
     [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($LogPath)) | Out-Null
 }
 
-# Excluding the saved settings sources also excludes CLAUDE.md, so the project's
-# own instructions are appended explicitly. A missing default is not an error;
-# a missing explicit choice is.
 $explicitInstructions = $PSCmdlet.MyInvocation.BoundParameters.ContainsKey('InstructionsFile')
 if ($NoInstructions -and $explicitInstructions) {
     throw 'Pass either -InstructionsFile or -NoInstructions, not both.'
@@ -134,8 +131,6 @@ if (!$NoInstructions) {
     }
 }
 
-# Built and encoded before the credential is fetched, so a prompt this shell cannot
-# pass refuses the run without touching 1Password. Nothing here needs the credential.
 $claudeArguments = @(
     '-p', $Prompt, '--model', $Model,
     '--permission-mode', 'acceptEdits', '--no-chrome',
@@ -157,7 +152,6 @@ foreach ($directory in $AddDirectory) {
 }
 $claudeArguments = @($claudeArguments | ForEach-Object { ConvertTo-NativeArgument $_ })
 
-# Fixed official endpoint: an arbitrary URL must never receive this credential.
 $providerEnvironment = @{
     ANTHROPIC_BASE_URL = 'https://api.z.ai/api/anthropic'
     ANTHROPIC_MODEL = $Model

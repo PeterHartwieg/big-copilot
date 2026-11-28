@@ -1,14 +1,7 @@
-// Announces new changelog entries (web/changelog.json, as deployed) to the BigCopilot
-// Discord channel through a webhook, from the minute cron at :07, :22, :37 and :52.
-// State is D1 (migrations/0004_discord_announcements.sql) and fails closed: an entry is
-// written as pending before its send and cleared only once Discord confirms a message
-// id, so an ambiguous delivery stops the announcer until a person resolves it
-// (docs/community-features.md, "Discord announcements"), never posts twice.
-
 const WEBHOOK_RE = /^https:\/\/discord\.com\/api\/webhooks\/[0-9]+\/[A-Za-z0-9_-]+$/;
 const CHANGELOG_URL = "https://bigcopilot.com/changelog.json";
 const MAX_SENDS = 5;
-const LEASE_MS = 20 * 60 * 1000; // longer than the 15-minute scheduled wall limit
+const LEASE_MS = 20 * 60 * 1000;
 const COLOR = 0x43c07a;
 
 export function announcerDue(controller) {
@@ -16,8 +9,6 @@ export function announcerDue(controller) {
     new Date(controller.scheduledTime).getUTCMinutes() % 15 === 7;
 }
 
-// Only application constants reach console output; never the webhook, a response
-// body or an exception.
 function report(outcome) {
   console.error({
     event: "discord_announcer",
@@ -45,8 +36,6 @@ export async function announceChangelog(env) {
   }
   if (!outcome) return;
   report(outcome);
-  // A held lease or a pending entry is a wait, not a failure. The failure carries
-  // no cause: the caught error may hold the webhook.
   if (outcome !== "pending" && outcome !== "leased") throw new Error("discord announcer failed");
 }
 
@@ -64,7 +53,6 @@ async function announce(db, assets, webhook) {
     if (state.pending_key !== null) throw new Stop("pending");
     const at = Math.floor(now / 1000);
     if (state.baselined_at === null) {
-      // First run: everything already released counts as seen, and nothing is sent.
       await db.batch([
         ...entries.map((entry) => db.prepare("INSERT OR IGNORE INTO discord_announced(key, announced_at) VALUES (?1, ?2)").bind(entry.key, at)),
         db.prepare("UPDATE discord_announcer_state SET baselined_at = ?1 WHERE id = 1").bind(at),
@@ -96,14 +84,11 @@ async function announce(db, assets, webhook) {
       }
     }
   } finally {
-    // A release that fails only delays the next tick until the lease runs out.
     await db.prepare("UPDATE discord_announcer_state SET lease_until = 0 WHERE id = 1 AND lease_until = ?1")
       .bind(lease).run().catch(() => {});
   }
 }
 
-// The deployed changelog, newest first, each entry with its identity key. Any
-// invalid entry or repeated identity stops the whole tick.
 async function changelog(assets) {
   let data;
   try {
@@ -133,7 +118,6 @@ async function sha256(text) {
   return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-// Cut by characters, not UTF-16 units, so a cut never splits an emoji.
 function cut(text, limit) {
   const chars = [...text];
   return chars.length > limit ? chars.slice(0, limit).join("") : text;
@@ -153,7 +137,6 @@ function message(entry) {
   };
 }
 
-// Discord's message id. Anything else leaves the entry pending.
 async function post(webhook, payload) {
   let id;
   try {

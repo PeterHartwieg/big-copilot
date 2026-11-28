@@ -1,4 +1,3 @@
-"""Mod-aware recommendation boundaries; all inputs are synthetic."""
 import unittest
 
 from ba_dashboard import _mod_office_fallback_issue, _tax_period, _wage_basis, _finance_facts, _service_wages, site_key

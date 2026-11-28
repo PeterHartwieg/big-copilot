@@ -1,19 +1,3 @@
-"""Parse, extract and render every save on this machine, then check a few numbers.
-
-    python check_saves.py                     # every .hsg under the default save root
-    python check_saves.py "path\\to\\folder"    # a different root to walk
-    python check_saves.py -v                  # print a traceback for each failure
-
-A save that parses can still yield plausible wrong figures, so the newest save is
-also put through a handful of spot-checks against the raw save fields. Nothing is
-written: the history path is None, so market_history.json is left alone.
-
-Saves older than MIN_BUILD are listed as skipped rather than tried: they lack
-fields the board relies on, so a failure there says nothing about the tool.
-
-Exit code is 1 if a save at or above MIN_BUILD failed, or a spot-check failed.
-"""
-
 from __future__ import annotations
 
 import os
@@ -33,7 +17,6 @@ EMPTY_TYPE = "ba:businesstype_empty"
 
 
 def find_saves(root: str) -> list[str]:
-    """Every .hsg under root, character folders included, newest last."""
     found = []
     for folder, _dirs, files in os.walk(root):
         for name in files:
@@ -44,20 +27,11 @@ def find_saves(root: str) -> list[str]:
 
 
 def character_of(path: str, root: str) -> str:
-    """The character folder a save sits in, relative to the root being walked."""
     rel = os.path.relpath(os.path.dirname(path), root)
     return "." if rel == "." else rel.split(os.sep)[0]
 
 
-# ------------------------------------------------------------------ spot-checks
 def residential_addresses(save) -> set:
-    """Apartments, billed as residences rather than businesses.
-
-    Recomputed here rather than imported, so the check is a second opinion on
-    extract() and not a restatement of it. Mirrors _residential_addresses in
-    ba_dashboard.py: the addresses named in the last five days of residential
-    statements.
-    """
     summaries = sorted(
         save.items(save.root["financialSummaries"]), key=lambda s: s["dayNumber"]
     )
@@ -71,14 +45,6 @@ def residential_addresses(save) -> set:
 
 
 def count_trading(save) -> tuple[int, int]:
-    """(extract's rule, the businessTypeName rule) for rented, trading premises.
-
-    extract() keeps every BuildingRegistration with RentedByPlayer, drops the
-    residential ones, and calls a site vacant when it has no BusinessName --
-    businessTypeName never enters into it. The second figure applies the
-    business-type rule instead, so a divergence between the two is visible
-    rather than hidden behind whichever one the check happened to pick.
-    """
     residential = residential_addresses(save)
     rented = [
         b
@@ -96,7 +62,6 @@ def count_trading(save) -> tuple[int, int]:
 
 
 def spot_check(save, data) -> bool:
-    """A few invariants that catch wrong numbers, not just crashes."""
     results = []
 
     day, raw_day = data["meta"]["day"], save.root["Day"]
@@ -125,7 +90,6 @@ def spot_check(save, data) -> bool:
     return all(ok for _, ok, _, _ in results)
 
 
-# ------------------------------------------------------------------------- main
 def main() -> int:
     args = [a for a in sys.argv[1:] if a not in ("-v", "--traceback")]
     verbose = len(args) != len(sys.argv) - 1
@@ -168,23 +132,17 @@ def main() -> int:
             t0 = time.perf_counter()
             save = load_save(path)
             parse = time.perf_counter() - t0
-            # Day and build come from the save itself, so they are reported
-            # even when the extraction below is the part that fails.
             day = save.root.get("Day", "?")
             raw_build = save.root.get("buildNumberAtLastSave")
             build = raw_build or "-"
 
             if isinstance(raw_build, int) and raw_build < MIN_BUILD:
-                # Too old to carry the fields the board reads, so extraction is
-                # not even attempted: a failure here would say nothing.
                 skipped += 1
                 result = f"skipped (build < {MIN_BUILD})"
                 if path == newest:
                     newest_skipped = True
             else:
                 t1 = time.perf_counter()
-                # None as the history path: History skips both the read and the
-                # write, so market_history.json is neither loaded nor touched.
                 data = safe_extract(save, names, None)
                 t2 = time.perf_counter()
                 render(data)
@@ -193,7 +151,7 @@ def main() -> int:
                 result = "OK"
                 if path == newest:
                     newest_pair = (save, data)
-        except Exception as exc:  # a bad save must not stop the sweep
+        except Exception as exc:
             failures += 1
             result = f"{type(exc).__name__}: {exc}"
             if verbose:
@@ -209,14 +167,11 @@ def main() -> int:
     if newest_pair:
         checks_ok = spot_check(*newest_pair)
     elif newest_skipped:
-        # Nothing was claimed about this save, so nothing about it can be wrong.
         print("\nthe newest save is too old for the board, so no spot-checks ran")
     else:
         print("\nthe newest save failed to load, so no spot-checks ran")
         checks_ok = False
 
-    # Failures cluster by game build far more than by anything else, so the
-    # tally says at a glance whether a save is simply too old for the tool.
     print("\nBy game build:")
     for build in sorted(by_build, key=lambda b: (b == "-", b)):
         ok, old, bad = by_build[build]

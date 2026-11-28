@@ -1,59 +1,32 @@
-"""A synthetic company with data behind it, as an ES3 save, for extract() end to end.
-
-tests/es3_fixture.py's link_company() is a skeleton: every data source is
-empty, so extract() runs without reaching the producers that need history. The
-company here trades. An import hub brings in water for a brewery, which tops up
-a liquor store with beer; a gift shop is supplied by a wholesale contract. Two
-weeks of order history (with hour reports) and three weeks of financial
-summaries sit behind them, with staff on schedules, a loan, a rented home, a
-bought building, a rival in Midtown, a hype wave and a supplier event, market
-demand in four neighbourhoods and a small game text with a recipe, a
-workstation and the station pages.
-
-Everything is computed from `day`, so the same company can be saved on two
-days a week apart (day N, then N + 7) against one history file, the way a
-player's board sees it. `data_company(day)` is the tree, `write_data_save(path,
-day)` the .hsg, and `data_names()` the game text to extract it with. The
-addresses are real ones from ba_buildings.json, so each site has a
-neighbourhood. Never a real save: tests use synthetic fixtures only.
-
-    python tests/save_fixtures.py out.hsg [day]
-"""
 from __future__ import annotations
 
 import os
 import struct
 import sys
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # the repo root, for a script run
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from tests.es3_fixture import address, encode  # noqa: E402
 
-DAY = 40  # a Friday: day 1 is a Monday
+DAY = 40
 CHARACTER = "PAYLOADco"
 
-HUB = ("ba:street_eighthavenue", 4)       # a warehouse in Industry City
-BREWERY = ("ba:street_eighthavenue", 8)   # a warehouse in Industry City, run as a factory
-LIQUOR = ("ba:street_eighthstreet", 5)    # retail size C, Midtown
-GIFTS = ("ba:street_broadwaystreet", 19)  # retail size C, Lower Manhattan
-HOME = ("ba:street_broadwaystreet", 13)   # residential, Midtown
-RIVAL = ("ba:street_broadwaystreet", 9)   # retail, Midtown, a rival's gift shop
+HUB = ("ba:street_eighthavenue", 4)
+BREWERY = ("ba:street_eighthavenue", 8)
+LIQUOR = ("ba:street_eighthstreet", 5)
+GIFTS = ("ba:street_broadwaystreet", 19)
+HOME = ("ba:street_broadwaystreet", 13)
+RIVAL = ("ba:street_broadwaystreet", 9)
 FOR_SALE = ("ba:street_broadwaystreet", 11)
 BANK = ("ba:street_broadwaystreet", 1)
-PIER = ("ba:street_pier", 1)  # the importer
+PIER = ("ba:street_pier", 1)
 
-# Real estate: buildings bought outright, each with a story (tests/test_real_estate.py).
-# The liquor store's own building is one too, repriced to 1.2 x market rent five
-# days ago and emptying.
-OWN_UNDER = ("ba:street_fifthavenue", 59)    # retail C, Lower Manhattan: under market, filling
-OWN_FULL = ("ba:street_fifthavenue", 23)     # retail C, Murray Hill: at market and full (move-out risk)
-OWN_PENDING = ("ba:street_tenthavenue", 1)   # retail A, Industry City: over market, best price pending
-VILLA = ("ba:street_oceancrestroad", 3)      # a Hamptons villa: no rent income
+OWN_UNDER = ("ba:street_fifthavenue", 59)
+OWN_FULL = ("ba:street_fifthavenue", 23)
+OWN_PENDING = ("ba:street_tenthavenue", 1)
+VILLA = ("ba:street_oceancrestroad", 3)
 VILLA_FOR_SALE = ("ba:street_easthamptonsway", 3)
-SHOP_FOR_SALE = ("ba:street_fifthavenue", 4)  # retail C, Garment District
-REPRICED = DAY - 5  # the day the liquor store's building went to 1.2 x market rent
-# currentTaxPeriodDeductibleExpenses: running costs a day, booked at each
-# midnight of the period (DAY - 1 + 1 of them by DAY, the period starting on
-# day 1), and rows booked once: a boat, a vehicle, a wholesale bill, a deposit.
+SHOP_FOR_SALE = ("ba:street_fifthavenue", 4)
+REPRICED = DAY - 5
 RECURRING = {"econoview_row_salaries": 350.0, "tax_rent": 30.0, "tax_import": 12.5,
              "ba:transaction_healthinsurance_label": 4.0}
 ONCE = {"boattypename_LuxuryYacht": 8000.0, "tax_vehicle": 4000.0, "Metro Wholesale": 240.0,
@@ -62,22 +35,18 @@ ONCE = {"boattypename_LuxuryYacht": 8000.0, "tax_vehicle": 4000.0, "Metro Wholes
 BEER, WATER = "ba:itemname_beer", "ba:itemname_water"
 GIFT, UMBRELLA, BAG = "ba:itemname_cheapgift", "ba:itemname_umbrella", "ba:itemname_paperbag"
 SODA = "ba:itemname_sodacan"
-BEER_RECIPE = "LScSWfyqVU+2BYQazKeF6g=="  # RECIPE_ITEMS' id for beer
+BEER_RECIPE = "LScSWfyqVU+2BYQazKeF6g=="
 MIDTOWN, LOWER = "ba:neighborhood_midtown", "ba:neighborhood_lowermanhattan"
 INDUSTRY, HELLS = "ba:neighborhood_industrycity", "ba:neighborhood_hellskitchen"
 SERVICE, CLEANING, FACTORY_WORKER = "ba:skill_customerservice", "ba:skill_cleaning", "ba:skill_factoryworker"
-OPENED = 3  # the day every site opened
+OPENED = 3
 RIVAL_ID = "RIVALoneRIVALoneRIVALo=="
 PRESET = "PRESETdataAAAAAAAAAAAA=="
 
-# The shape of a week, indexed by day % 7: 0 Sunday, 1 Monday (day 1 is a Monday).
 WEEK = (1.3, 0.8, 0.9, 0.9, 1.0, 1.2, 1.4)
 
 
 def data_names() -> dict:
-    """The game text extract() reads the company with: names, and the help
-    pages the recipe, workstation, station, building capacity and type catalogues come
-    from. Written in the game's own format; the figures are the fixture's."""
     station = ("**{name}** is a special *employee station* that requires employees with"
                " [{skill}](skill-{slug}) skill.\n\n**Customer Capacity:** {cap}")
     return {
@@ -137,23 +106,17 @@ def _shift(start, end, employee, station, kind=1) -> dict:
 
 
 def _week(opening, shifts) -> list:
-    """Seven schedule days (7 stands for Sunday), each open `opening` with `shifts`."""
     return [{"day": d, "isOpen": True,
              "openingHourSlots": [{"startingHour": opening[0], "endingHour": opening[1]}],
              "workShifts": list(shifts)} for d in range(1, 8)]
 
 
 def _lift(day: int) -> float:
-    """The weekday's shape, and the hype wave's lift on beer in Midtown."""
     return WEEK[day % 7] * (1.2 if WAVE[0] <= day < WAVE[1] else 1.0)
 
 
 def _sales(day: int, base: dict, customers: int, hours: range, hyped: bool = False,
            rush: dict | None = None) -> dict:
-    """One day of a shop's order history: `base` units a day of each item at
-    its price, shaped by the weekday (and the wave), with the door count
-    spread over `hours`. `rush` fixes the count of some hours ({hour: n}); the
-    rest of the day is spread over the others."""
     f = _lift(day) if hyped else WEEK[day % 7]
     seen = round(customers * f)
     rush = rush or {}
@@ -172,14 +135,11 @@ def _sales(day: int, base: dict, customers: int, hours: range, hyped: bool = Fal
 
 
 LIQUOR_SALES = {BEER: (250, 6.0)}
-# The evening rush at the liquor store: more than its one register serves (20 an hour).
 LIQUOR_RUSH = {17: 24, 18: 24}
 GIFT_SALES = {GIFT: (80, 12.0), UMBRELLA: (20, 15.0)}
-# Each site's daily rent, within 2% of the rent formula's estimate for its building
-# (_rent_estimate), so premises.rent.check reads a small deviation.
 RENT = {LIQUOR: 225.0, GIFTS: 100.0, HUB: 460.0, BREWERY: 445.0}
-LOAN_PAYMENT = 300.0  # the loan's daily payment, booked in each day's summary
-WAVE = (DAY - 5, DAY + 10)  # the days the hype wave on beer runs: over both saves
+LOAN_PAYMENT = 300.0
+WAVE = (DAY - 5, DAY + 10)
 
 
 def _statement(addr, sales, cogs, wages, rent, profit=None, resources=None) -> dict:
@@ -188,7 +148,6 @@ def _statement(addr, sales, cogs, wages, rent, profit=None, resources=None) -> d
             "SalaryExpenses": float(wages), "RentExpenses": float(rent),
             "MarketingExpenses": 0.0, "Theft": 0.0, "LicensingFees": 0.0,
             "TotalProfit": float(profit),
-            # The goods cost line by line, which the planner prices materials from.
             "Resources": [{"ItemName": slug, "Amount": float(amount)}
                           for slug, amount in (resources or {}).items()]}
 
@@ -197,13 +156,9 @@ def _summary(d: int) -> dict:
     f = WEEK[d % 7]
     beer = round(250 * _lift(d)) * 6.0
     gifts = round(80 * f) * 12.0 + round(20 * f) * 15.0
-    # A site's statement books its costs as positive figures.
     statements = [
         _statement(LIQUOR, beer, beer * 0.2, 456, RENT[LIQUOR]),
         _statement(GIFTS, gifts, gifts * 0.5, 180, RENT[GIFTS]),
-        # The game books no goods cost at an importing depot: the water is
-        # paid for where it is used, 400 a day at $0.50, restocked by the next
-        # morning's round.
         _statement(HUB, 0, 0, 0, RENT[HUB]),
         _statement(BREWERY, 0, 260, 192, RENT[BREWERY], resources={WATER: 200}),
     ]
@@ -214,7 +169,6 @@ def _summary(d: int) -> dict:
         "residentialStatements": [{"Address": address(*HOME)}],
         "realEstateStatements": _estate_statements(d),
         "totalBusinessProfit": business,
-        # The company's own costs: negative, but for the homes (see _daily_series).
         "totalLoanExpenses": -LOAN_PAYMENT, "totalHealthInsuranceExpenses": -30.0,
         "totalResidentialExpenses": 45.0, "parkingFees": -5.0,
         "totalProfit": business - LOAN_PAYMENT - 30.0 - 45.0 - 5.0,
@@ -222,9 +176,8 @@ def _summary(d: int) -> dict:
 
 
 def _log(d: int) -> tuple[list, list]:
-    """A day of the hub's and the brewery's delivery logs (the measured draw)."""
     hub, brewery = [], []
-    if d % 7 == 1:  # the import lands on Mondays
+    if d % 7 == 1:
         hub.append({"dayOfDelivery": d, "deliveryItems": [{"itemName": WATER, "amountDelivered": 3000}]})
     hub.append({"dayOfDelivery": d, "deliveryItems": [{"itemName": WATER, "amountDelivered": -400}]})
     brewery.append({"dayOfDelivery": d, "deliveryItems": [{"itemName": WATER, "amountDelivered": 400}]})
@@ -237,20 +190,12 @@ def _f32(x: float) -> float:
 
 
 def _market_rent(type_mult: float, hood_mult: float, traffic: int) -> float:
-    """The game's market rent per m2 a day for a non-residential building
-    (rules.md; Building.GetMarketPricePerSqm and GetBuildingDailyMarketRentPerSqm
-    as the game's Mono runtime works them out: single-precision fields and
-    constants, double arithmetic, single where the IL stores or returns).
-    Written out again here, not imported, so the tests check the board's
-    formula against a second copy."""
     price = _f32(_f32(20554.0) * _f32(type_mult))
     price = _f32(price * _f32(hood_mult))
     price = _f32(price * (_f32(1.3) - (100 - traffic) / 100.0))
     return _f32(price * _f32(0.00056))
 
 
-# Each owned building: (address, total m2, market rent, bought on, price paid),
-# and how its price and occupancy run day by day (_estate_day()).
 LIQUOR_RENT = _market_rent(1.0, 2.2, 10)
 ESTATE = {
     LIQUOR: (5337, LIQUOR_RENT, 20, 250000.0),
@@ -261,21 +206,19 @@ ESTATE = {
 
 
 def _estate_day(addr, d: int) -> tuple[float, float]:
-    """(price per m2, occupancy %) an owned building holds on day `d`."""
     rent = ESTATE[addr][1]
-    if addr == LIQUOR:  # just under market, steady, until repriced at 1.2x; then emptying
+    if addr == LIQUOR:
         if d < REPRICED:
             return round(rent - 0.005, 2), 80.0
         return round(rent * 1.2, 2), 80.0 - 2 * (d - REPRICED)
-    if addr == OWN_UNDER:  # a few cents under market and filling a point a day
+    if addr == OWN_UNDER:
         return 4.0, min(100.0, 40.0 + (d - (DAY - 21)))
-    if addr == OWN_FULL:  # never repriced: the market rent it was bought at, full
+    if addr == OWN_FULL:
         return rent, 100.0
-    return round(rent * 1.2, 2), 50.0  # OWN_PENDING
+    return round(rent * 1.2, 2), 50.0
 
 
 def _estate_statements(d: int, multiplier: float = 1.0) -> list:
-    """A day's realEstateStatements: what each owned building paid (no villa)."""
     out = []
     for addr, (sqm, _rent, bought, _paid) in ESTATE.items():
         if d >= bought:
@@ -285,7 +228,6 @@ def _estate_statements(d: int, multiplier: float = 1.0) -> list:
 
 
 def _estate(day: int) -> list:
-    """The save's realEstate on `day`: the state after the last midnight."""
     out = []
     for addr, (sqm, rent, bought, paid) in ESTATE.items():
         price, occ = _estate_day(addr, day - 1)
@@ -300,11 +242,8 @@ def _estate(day: int) -> list:
 
 
 def data_company(day: int = DAY, per_year: int = 60) -> dict:
-    """The company's save tree on `day` (a Friday by default). See the module doc."""
-    # Financial summaries: the game keeps the ones numbered day - daysPerYear - 1 on
-    # (FinancialSummaryHelper.CleanupOldSummaries), so a whole tax period.
     past = range(max(OPENED + 1, day - per_year - 1), day)
-    orders = range(max(OPENED, day - 14), day)          # a fortnight of order history
+    orders = range(max(OPENED, day - 14), day)
     hub_log, brewery_log = [], []
     for d in range(max(OPENED + 1, day - 20), day):
         h, b = _log(d)
@@ -314,7 +253,7 @@ def data_company(day: int = DAY, per_year: int = 60) -> dict:
     liquor = {
         "StreetName": LIQUOR[0], "StreetNumber": LIQUOR[1], "RentedByPlayer": True,
         "BusinessName": "HART. Spirits", "businessTypeName": "ba:businesstype_liquorstore",
-        "creationDay": OPENED, "RentPerDay": RENT[LIQUOR], "customerCapacity": 30,  # size C
+        "creationDay": OPENED, "RentPerDay": RENT[LIQUOR], "customerCapacity": 30,
         "securityLevelPercentage": 40.0,
         "satisfaction": {"overall": 82.0, "customerService": 90.0, "pricing": 75.0,
                          "cleanliness": 88.0, "facility": 70.0},
@@ -338,7 +277,7 @@ def data_company(day: int = DAY, per_year: int = 60) -> dict:
     gifts = {
         "StreetName": GIFTS[0], "StreetNumber": GIFTS[1], "RentedByPlayer": True,
         "BusinessName": "HART. Gifts", "businessTypeName": "ba:businesstype_giftshop",
-        "creationDay": OPENED, "RentPerDay": RENT[GIFTS], "customerCapacity": 30,  # size C
+        "creationDay": OPENED, "RentPerDay": RENT[GIFTS], "customerCapacity": 30,
         "securityLevelPercentage": 0.0,
         "satisfaction": {"overall": 64.0, "customerService": 70.0, "pricing": 60.0,
                          "cleanliness": 40.0, "facility": 55.0},
@@ -363,8 +302,6 @@ def data_company(day: int = DAY, per_year: int = 60) -> dict:
         "itemInstances": [_shelf("PALLEThub", {WATER: 1500})],
         "scheduleDays": [], "orderHistory": [], "retailPrices": [],
         "deliveryTransactions": hub_log,
-        # Its parking: a Freight Truck T1 in one slot (a VehicleInstances id),
-        # the other free.
         "vehicleSlots": [{"vehicleInstanceId": "TRUCKhub", "employeeDriverId": None},
                          {"vehicleInstanceId": None, "employeeDriverId": None}],
     }
@@ -415,7 +352,7 @@ def data_company(day: int = DAY, per_year: int = 60) -> dict:
             {"neighborhood": hood, "demand": v, "providers": p, "hasPlayerMonopoly": mono}
             for hood, (v, p, mono) in values.items()]}
 
-    drift = (day - DAY) // 7  # each later week moves the market a little
+    drift = (day - DAY) // 7
     market = [
         demand(BEER, {MIDTOWN: (80 + 6 * drift, 2, False), LOWER: (55, 3, False),
                       INDUSTRY: (30, 1, False), HELLS: (62 - 8 * drift, 0, False),
@@ -438,7 +375,6 @@ def data_company(day: int = DAY, per_year: int = 60) -> dict:
                           "rivalsDifficultyMultiplier": 1.0, "taxPercentage": 5.0,
                           "baseCustomerPromotionMultiplier": 0.55},
         "BuildingRegistrations": [liquor, gifts, hub, brewery, home, rival],
-        # The hub's truck, and the player's own car, which no business holds.
         "VehicleInstances": [{"id": "TRUCKhub", "vehicleTypeName": "ba:vehicletype_freighttruckt1"},
                              {"id": "CARplayer", "vehicleTypeName": "ba:vehicletype_vordtiaravic"}],
         "EmployeeInstances": employees,
@@ -470,16 +406,12 @@ def data_company(day: int = DAY, per_year: int = 60) -> dict:
                         "amountOrderedThisWeek": 0}]},
         ],
         "marketEvents": [
-            # A hype wave on beer in Midtown, five days old on DAY, still on a week later.
             {"type": 2, "itemName": BEER, "neighbourhood": MIDTOWN, "startDay": WAVE[0],
              "durationInDays": WAVE[1] - WAVE[0], "stopped": False},
-            # An umbrella shortage in Lower Manhattan, running on both days.
             {"type": 3, "itemName": UMBRELLA, "neighbourhood": LOWER, "startDay": DAY - 1,
              "durationInDays": 14, "stopped": False},
-            # A backorder on water at the importer's pier: a place named by address.
             {"type": 5, "itemName": WATER, "address": address(*PIER), "startDay": DAY - 1,
              "durationInDays": 14, "stopped": False},
-            # The rival's opening announcement, which names the company.
             {"type": 0, "rivalName": "Corner Holdings", "businessName": "Corner Gifts",
              "address": address(*RIVAL), "startDay": 12, "durationInDays": 1},
         ],
@@ -491,8 +423,6 @@ def data_company(day: int = DAY, per_year: int = 60) -> dict:
         "buildingsForSale": [{"address": address(*FOR_SALE), "buildingPrice": 410000.0},
                              {"address": address(*SHOP_FOR_SALE), "buildingPrice": 6500.0},
                              {"address": address(*VILLA_FOR_SALE), "buildingPrice": 90000000.0}],
-        # This tax period's deductions, under the keys real saves use: running
-        # costs (RECURRING, a day each midnight), and rows booked once (ONCE).
         "currentTaxPeriodDeductibleExpenses": [
             *({"key": k, "amount": -per_day * day} for k, per_day in RECURRING.items()),
             *({"key": k, "amount": -amount} for k, amount in ONCE.items()),
@@ -504,16 +434,12 @@ def data_company(day: int = DAY, per_year: int = 60) -> dict:
                                       for d in range(7, day, 7)],
         "playerNumberOfBusinessesHistory": [{"m_Item1": d, "m_Item2": 4} for d in range(7, day, 7)],
     }
-    # Build 3672 dropped NetWorth from the save. DAY is saved on build 3671 and
-    # still carries it; a later day is saved after the upgrade to 3682 and does
-    # not, so the second run reads the carried-forward figure.
     if day <= DAY:
         root["NetWorth"] = 480000.0
     return root
 
 
 def write_data_save(path: str, day: int = DAY) -> None:
-    """data_company(day) as a gzipped ES3 .hsg at `path`."""
     with open(path, "wb") as fh:
         fh.write(encode(data_company(day)))
 

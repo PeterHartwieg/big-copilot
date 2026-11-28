@@ -10,9 +10,6 @@ const browser = suiteBrowser();
 let html;
 before(() => { html = boardHtml(); });
 
-/* A page in a context of its own (tests/_page.cjs), its script errors
-   asserted empty when the test ends, serving the board (or the landing) and
-   app.js from http://performance.test/ and an empty body for anything else. */
 async function fixture(t, landing = false, reducedMotion = 'no-preference', width = 1600) {
   const {page, context} = await openPage(t, await browser(), {viewport:{width, height:1000}, reducedMotion});
   await context.addInitScript(() => {
@@ -34,29 +31,22 @@ async function fixture(t, landing = false, reducedMotion = 'no-preference', widt
 }
 
 async function idleFrames(page) {
-  // Wait for the entrance or easing to finish: every live ball at full size
-  // where it rests (the entrance's last frame), and then no frame requested
-  // through half a second. A loop that never goes to sleep never gets there,
-  // and the wait fails instead of the count.
   await page.evaluate(() => { window.idleMark = null; });
   await page.waitForFunction(() => {
     const now = performance.now();
     const orbs = [...document.querySelectorAll('#lgOrb.live, .sd .orb.live')];
-    const entered = orbs.length > 0 && orbs.every(o => /scale\(1(\.0+)?\)$/.test(o.style.transform));  // the browser writes "scale(1)"
+    const entered = orbs.length > 0 && orbs.every(o => /scale\(1(\.0+)?\)$/.test(o.style.transform));
     if (!entered || !window.idleMark || window.idleMark.calls !== animationCalls) {
       window.idleMark = {calls: animationCalls, at: now};
       return false;
     }
     return now - window.idleMark.at >= 500;
   }, null, {polling: 50});
-  // Then observe a fixed interval at rest: a loop that wakes itself again
-  // (in bursts, or on a timer) still counts here.
   const before = await page.evaluate(() => animationCalls);
   await page.waitForTimeout(300);
   return (await page.evaluate(() => animationCalls)) - before;
 }
 
-// Waits until the ball's transform differs from `was`.
 const moved = (page, selector, was) => page.waitForFunction(({selector, was}) =>
   document.querySelector(selector).style.transform !== was, {selector, was}, {polling: 20});
 
@@ -107,8 +97,6 @@ test('dashboard motion wakes for new balls and scrolling, and pauses while hidde
 test('folder timer and visibility wake cannot overlap an unfinished scan', async () => {
   let release, scans = 0;
   const gate = new Promise(resolve => { release = resolve; });
-  // web/app.js run whole (tests/_shell.cjs): checkFolder() through
-  // BigCopilotShell.scope, with a folder that scans when the test says.
   const {scope: context} = loadShell();
   Object.assign(context, {
     dirHandle:{async queryPermission(){return 'granted';}},

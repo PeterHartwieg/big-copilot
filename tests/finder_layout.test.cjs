@@ -1,6 +1,3 @@
-/* Find a location from a Growth › Demand cell and back, and the Layout filter
-   with the card's floor plan. Setup and the synthetic premises payload are
-   tests/_finder.cjs. */
 const {test} = require('node:test');
 const H = require('./_finder.cjs');
 const {assert, en, enRe, HK, MT, CLOTHES, COFFEE, LAW, CINEMA_AT, HK_HOOD, fixture, openMap, chip, turnOn, pick, rowKeys, scrolledFinderToGrowthCell, PLANNED, tags, layoutToggle, layoutOption, openLayouts, layoutOptions, pickLayout, plan} = H;
@@ -11,8 +8,6 @@ test('a Growth cell opens its popover, whose Find a location opens the finder on
     await page.evaluate(() => { showPage('growth'); drawMarket(); wireHeat(); });
     const clothes = page.locator(`#market .cell[data-slug="${CLOTHES}"][data-hood="${HK_HOOD}"]`);
     await clothes.click();
-    // The popover names the cell and its facts; with no store rules in the
-    // payload it offers the finder alone. Esc closes it, back on the cell.
     const pop = page.locator('#demCellPop');
     assert.equal(await pop.isVisible(), true);
     assert.match(await pop.innerText(), new RegExp("Clothing Store \u00b7 Hell's Kitchen[\\s\\S]*" + [enRe('gr.pop.demand').source, enRe('gr.pop.rivals').source, enRe('map.show.available').source].join('[\\s\\S]*'), 'i'));
@@ -25,21 +20,17 @@ test('a Growth cell opens its popover, whose Find a location opens the finder on
     await clothes.click();
     await pop.locator('[data-dem-go="find"]').click();
     await page.locator('#cityMapPage .place.fr').first().waitFor();
-    // The cell is on a hidden page now, so the keyboard lands on the first result.
     await page.waitForFunction(() => document.activeElement?.matches('#cityMapPage .place.fr'));
     assert.equal(await page.locator('#cityMapPage .fchip.cat.on').textContent(), en('map.kind.retail'));
     assert.equal(await page.locator('#cityMapPage [data-f="type"]').inputValue(), CLOTHES);
-    assert.deepEqual(await rowKeys(page), [HK[0]]);   // Midtown is switched off
-    // An office row asks for office buildings instead, and the keyboard does
-    // what the mouse does.
+    assert.deepEqual(await rowKeys(page), [HK[0]]);
     await page.evaluate(() => showPage('growth'));
     await page.locator(`#market .cell[data-slug="${LAW}"]`).first().focus();
     await page.keyboard.press('Enter');
-    await page.keyboard.press('Enter');   // the popover's Find a location, which has the focus
+    await page.keyboard.press('Enter');
     await page.locator('#cityMapPage .place.fr').first().waitFor();
     assert.equal(await page.locator('#cityMapPage .fchip.cat.on').textContent(), en('map.kind.office'));
     assert.deepEqual(await rowKeys(page), [HK[4]]);
-    // Nothing is drawn under the grid any more.
     assert.equal(await page.locator('#cellDetail').count(), 0);
     assert.deepEqual(errors, []);
   } finally { await page.close(); }
@@ -55,7 +46,6 @@ test('a finder the player left while it loaded never reaches for the focus', asy
   const {page, errors} = await fixture();
   try{
     await page.evaluate(() => { showPage('growth'); drawMarket(); wireHeat(); });
-    // A hidden page cannot take the focus anyway, so the spy counts the tries.
     await page.evaluate(async () => {
       window.focusTries = 0;
       const focus = HTMLElement.prototype.focus;
@@ -63,7 +53,6 @@ test('a finder the player left while it loaded never reaches for the focus', asy
         if(this.closest('#cityMapPage')) window.focusTries++;
         return focus.apply(this, args);
       };
-      // Leave for Today before the map has loaded, then let it finish.
       document.querySelector('#market .cell[role=button]').click();
       document.querySelector('#demCellPop [data-dem-go="find"]').click();
       showPage('today');
@@ -79,7 +68,6 @@ test('a cell with no reading is no button and opens nothing', async () => {
   const {page, errors} = await fixture();
   try{
     await page.evaluate(() => { showPage('growth'); drawMarket(); wireHeat(); });
-    // The Law Firm has no reading in Midtown.
     const none = page.locator('#market .cell.none');
     assert.equal(await none.count(), 1);
     assert.equal(await none.getAttribute('role'), null);
@@ -99,12 +87,10 @@ test("the finder's demand figure leads back to that type's Growth row", async ()
     const back = page.locator('#cityMapPage .site .mf-grow');
     assert.equal((await back.locator('b').textContent()).trim(), '77');
     assert.match(await back.getAttribute('data-tip'), enRe('map.demand.tip', {type: 'Clothing Store'}, {}));
-    // From the product views too: the link switches the grid back to By type.
     await page.evaluate(() => showPage('growth'));
     await page.locator('#marketTools a[data-id="mine"]').click();
     assert.equal(await page.locator('#marketTools a.on').textContent(), en('gr.view.mine'));
     await page.evaluate(() => showPage('map'));
-    // A live refresh repaints the card and the link keeps the focus.
     await back.focus();
     await page.evaluate(() => refreshCityMaps());
     assert.equal(await page.evaluate(() => document.activeElement?.classList.contains('mf-grow')), true);
@@ -117,8 +103,7 @@ test("the finder's demand figure leads back to that type's Growth row", async ()
     const r = await row.getAttribute('data-r');
     const ringed = await page.$$eval(`#market .cell[data-r="${r}"]`, cs => cs.every(c => c.classList.contains('mk-arrive')));
     assert.equal(ringed, true);
-    assert.equal(await page.locator('#market .mk-arrive').count(), 3);   // the label and its two cells
-    // The keyboard lands on the row's first cell that opens the finder.
+    assert.equal(await page.locator('#market .mk-arrive').count(), 3);
     assert.equal(await page.evaluate(() => document.activeElement?.matches('#market .cell[role=button][data-r="0"][data-c="0"]')), true);
     assert.deepEqual(errors, []);
   } finally { await page.close(); }
@@ -128,16 +113,13 @@ test('a row the demand figure leads back to clears whatever stays at the top of 
   const {page, errors} = await fixture();
   try{
     await page.setViewportSize({width: 1440, height: 500});
-    await page.evaluate(() => { document.body.style.paddingBottom = '3000px'; });   // room to scroll the row up
+    await page.evaluate(() => { document.body.style.paddingBottom = '3000px'; });
     await openMap(page); await turnOn(page);
     await page.locator('#cityMapPage .fchip.cat[data-cat="office"]').click();
     await pick(page, HK[4]);
     await page.locator('#cityMapPage .site .mf-grow').click();
-    // The Law Firm is the second row, so the page has to scroll to it.
     const row = page.locator(`#market .r[data-slug="${LAW}"]`);
     assert.equal(await row.getAttribute('data-r'), '1');
-    // settleScroll keeps the row in place for a few frames: wait for the page
-    // to have scrolled and then held still for three frames in a row.
     await page.evaluate(() => { window.pageRest = null; });
     await page.waitForFunction(sel => {
       const now = `${scrollY} ${Math.round(document.querySelector(sel).getBoundingClientRect().top)}`, mark = window.pageRest;
@@ -148,7 +130,6 @@ test('a row the demand figure leads back to clears whatever stays at the top of 
       nxTopLine()], `#market .r[data-slug="${LAW}"]`);
     assert.ok(top >= mast, `row top ${top} is under the top line (${mast})`);
     assert.ok(await page.evaluate(() => scrollY) > 0, 'the page scrolled');
-    // The focus follows, to the office row's cell that opens the finder.
     assert.equal(await page.evaluate(() => document.activeElement?.matches('#market .cell[role=button][data-r="1"]')), true);
     assert.deepEqual(errors, []);
   } finally { await page.close(); }
@@ -158,15 +139,12 @@ test('the Layout filter offers the kind\'s layout keys and lists by them', async
   const {page, errors} = await fixture(null, {premises: PLANNED});
   try{
     await openMap(page); await turnOn(page);
-    // The list reads [HK0 C1, MT0 D2, MT1 with no layout]: a row with no layout has no tag.
     assert.deepEqual(await rowKeys(page), [HK[0], MT[0], MT[1]]);
     assert.deepEqual(await tags(page), ['C1', 'D2', '']);
-    // Every retail layout the city's buildings have, none lit: no filter.
     assert.deepEqual(await layoutOptions(page), ['C1', 'C2', 'D2']);
     await pickLayout(page, 'C1');
     assert.deepEqual(await rowKeys(page), [HK[0]]);
     assert.deepEqual(await layoutOptions(page), ['C1*', 'C2', 'D2']);
-    // Several at once, and with the other filters.
     await pickLayout(page, 'D2');
     assert.deepEqual(await rowKeys(page), [HK[0], MT[0]]);
     await page.locator(`#cityMapPage .fchip.hd[data-h="${HK_HOOD}"]`).click();
@@ -174,21 +152,17 @@ test('the Layout filter offers the kind\'s layout keys and lists by them', async
     await page.locator(`#cityMapPage .fchip.hd[data-h="${HK_HOOD}"]`).click();
     await pickLayout(page, 'C1'); await pickLayout(page, 'D2');
     assert.deepEqual(await rowKeys(page), [HK[0], MT[0], MT[1]]);
-    // A layout belongs to its kind: another kind starts with none lit. Here
-    // the offices have one layout only, which is nothing to choose between.
     await pickLayout(page, 'C1');
     await page.locator('#cityMapPage .fchip.cat[data-cat="office"]').click();
     assert.equal(await page.locator('#cityMapPage .frow.flayout').isVisible(), false);
     assert.deepEqual(await rowKeys(page), [HK[4]]);
     await page.locator('#cityMapPage .fchip.cat[data-cat="retail"]').click();
     assert.deepEqual(await layoutOptions(page), ['C1', 'C2', 'D2']);
-    // Theatre layouts can now be filtered just like shop layouts (issue #244).
     await page.locator('#cityMapPage .fchip.cat[data-cat="theater"]').click();
     assert.deepEqual(await layoutOptions(page), ['R1', 'R3']);
     assert.deepEqual(await tags(page), ['R1', 'R3']);
     await pickLayout(page, 'R1');
     assert.deepEqual(await rowKeys(page), [HK[5]]);
-    // The map has no dock and no plan switch: the stage is the map's.
     assert.equal(await page.locator('#cityMapPage .lp-dock, #cityMapPage .lp-seg, #cityMapPage .lp-tile').count(), 0);
     assert.deepEqual(errors, []);
   } finally { await page.close(); }
@@ -199,9 +173,7 @@ test('the Layout filter is kept, saved with a search and cleared by a preset', a
   try{
     await openMap(page); await turnOn(page);
     await pickLayout(page, 'C1');
-    // Kept with the other filters for the character.
     assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem('ba_finder_v1:finder-a')).layouts), ['C1']);
-    // A saved search carries it and brings it back.
     await page.evaluate(() => cityMapPage.saveSearch('Corner shops'));
     assert.match(await page.evaluate(() => cityMapPage.savedTip(finderSaved()[0])), enRe('map.saved.tip.layout', {codes: 'C1'}, {}));
     await pickLayout(page, 'C1');
@@ -209,7 +181,6 @@ test('the Layout filter is kept, saved with a search and cleared by a preset', a
     await page.evaluate(() => cityMapPage.applySaved('Corner shops'));
     await page.waitForFunction(() => document.querySelectorAll('#cityMapPage .place.fr').length === 1);
     assert.deepEqual(await layoutOptions(page), ['C1*', 'C2', 'D2']);
-    // A preset (Today's card, a Growth cell) is a fresh question.
     await page.evaluate(() => openFinder({cat: 'retail'}));
     await page.waitForFunction(() => document.querySelectorAll('#cityMapPage .place.fr').length === 3);
     assert.deepEqual(await layoutOptions(page), ['C1', 'C2', 'D2']);
@@ -221,7 +192,6 @@ test('a picked building shows its floor plan in its card; one with none shows no
   const {page, errors} = await fixture(null, {premises: PLANNED});
   try{
     await openMap(page);
-    // Finder off: any building with a layout.
     await page.evaluate(key => cityMapPage.select(key), HK[0]);
     await page.locator(`${plan} .lp-svg`).waitFor();
     assert.match(await page.locator(`${plan} .lp-planhead`).textContent(), new RegExp('^' + enRe('map.row.layout').source + 'C1' + enRe('map.plan.doors', {n: 1}).source + enRe('map.plan.metres', {n: /\d+/}).source + '$'));
@@ -230,7 +200,6 @@ test('a picked building shows its floor plan in its card; one with none shows no
     assert.ok(svg.x >= card.x && svg.x + svg.width <= card.x + card.width, 'the plan keeps inside the card');
     assert.ok(svg.height <= 161, `the plan is at most 160 px tall: ${svg.height}`);
     assert.ok(card.y >= stage.y && card.y + card.height <= stage.y + stage.height + 1, 'the card stays on the stage');
-    // Finder on, a row with no layout: no plan block at all.
     await turnOn(page);
     await pick(page, MT[1]);
     await page.waitForFunction(() => document.querySelector('#cityMapPage .site .lp-plan').hidden);
@@ -264,7 +233,6 @@ test('on a phone the card\'s plan fits the card and the card fits the map', asyn
     await openMap(page); await turnOn(page);
     await pick(page, HK[0]);
     await page.locator(`${plan} .lp-svg`).waitFor();
-    // The card has come to rest: the same box for three frames in a row.
     await page.evaluate(() => { window.cardRest = null; });
     await page.waitForFunction(() => {
       const r = document.querySelector('#cityMapPage .site').getBoundingClientRect(), mark = window.cardRest;
@@ -291,18 +259,14 @@ test('Layout dropdown choices keep the focus, and all or none selected is no fil
     assert.equal(await page.evaluate(() => document.activeElement?.dataset.flay), 'C1');
     assert.equal(await page.locator(layoutOption('C1')).getAttribute('aria-pressed'), 'true');
     assert.deepEqual(await rowKeys(page), [HK[0]]);
-    // All three lit stay lit, the one just clicked with them, and list every
-    // building, the one with no layout included.
     await pickLayout(page, 'C2');
     await pickLayout(page, 'D2');
     assert.deepEqual(await layoutOptions(page), ['C1*', 'C2*', 'D2*']);
     assert.deepEqual(await rowKeys(page), [HK[0], MT[0], MT[1]]);
-    // Unlighting one filters again, to the two still lit.
     await pickLayout(page, 'C2');
     assert.deepEqual(await rowKeys(page), [HK[0], MT[0]]);
     await pickLayout(page, 'C1');
     assert.deepEqual(await rowKeys(page), [MT[0]]);
-    // Clearing the last lit chip leaves none lit and the full list.
     await pickLayout(page, 'D2');
     assert.deepEqual(await layoutOptions(page), ['C1', 'C2', 'D2']);
     assert.deepEqual(await rowKeys(page), [HK[0], MT[0], MT[1]]);
@@ -317,7 +281,6 @@ test('a search saved before the Layout filter still matches and clears it', asyn
     await page.evaluate(() => finderKeepSaved([{name: 'Old', filters: {cat: 'retail', type: '', show: 'rent', hoods: null,
       minM2: 0, maxM2: 0, minCap: 0, maxCap: 0, minTraffic: 0, sort: 'score', sortPicked: false}}]));
     await page.evaluate(() => cityMapPage.update());
-    // Nothing chosen: the old search is the one on screen.
     assert.equal(await page.locator('#cityMapPage .fsaved-list .fchip.on').textContent(), 'Old');
     await pickLayout(page, 'C1');
     assert.equal(await page.locator('#cityMapPage .fsaved-list .fchip.on').count(), 0);
@@ -352,7 +315,6 @@ test('on a short phone the card scrolls inside the map and its close button stay
     const stage = await page.locator('#cityMapPage [data-stage]').boundingBox();
     let card = await page.locator('#cityMapPage .site').boundingBox();
     assert.ok(card.y >= stage.y && card.y + card.height <= stage.y + stage.height + 1, `card ${JSON.stringify(card)} stage ${JSON.stringify(stage)}`);
-    // Scrolled down to the plan, the close button is still on the card and on top.
     await page.evaluate(() => { const c = document.querySelector('#cityMapPage .site'); c.scrollTop = c.scrollHeight; });
     await page.waitForTimeout(100);
     card = await page.locator('#cityMapPage .site').boundingBox();
@@ -368,8 +330,6 @@ test('on a short phone the card scrolls inside the map and its close button stay
 test('a card whose plan shrinks to fit the stage does not scroll', async () => {
   const {page, errors} = await fixture(null, {premises: PLANNED});
   try{
-    // A phone tall enough that the card fits once the plan gives up some of
-    // its 160 px, but not all of it: find that height from the card itself.
     await page.setViewportSize({width: 390, height: 900});
     await openMap(page); await turnOn(page);
     await pick(page, HK[0]);
@@ -393,8 +353,6 @@ test('a search saved with a layout matches a save whose kind has only that one',
   const {page, errors} = await fixture(null, {premises: PLANNED});
   try{
     await openMap(page); await turnOn(page);
-    // Saved where offices had several layouts; here they have J1 only, which
-    // is no filter, so the search is the one on screen and names no layout.
     await page.evaluate(() => finderKeepSaved([{name: 'Offices', filters: {cat: 'office', type: '', show: 'rent', hoods: null,
       layouts: ['J1'], minM2: 0, maxM2: 0, minCap: 0, maxCap: 0, minTraffic: 0, sort: 'score', sortPicked: false}}]));
     await page.locator('#cityMapPage .fchip.cat[data-cat="office"]').click();
@@ -412,7 +370,6 @@ test('a live refresh leaves the Type list alone unless its types changed', async
   try{
     await openMap(page); await turnOn(page);
     await page.locator('#cityMapPage [data-f="type"]').selectOption(COFFEE);
-    // Replacing the options would close the list under an open pointer.
     const same = await page.evaluate(() => {
       const first = document.querySelector('#cityMapPage [data-f="type"] option');
       D = {...D}; refreshCityMaps();
@@ -434,7 +391,6 @@ test('layout search includes occupied layouts and filters rentals, takeovers and
     const search = page.locator('#mapLayoutPop input');
     await search.fill(' c2 ');
     assert.deepEqual(await page.$$eval('#mapLayoutPop [data-flay]:not([hidden])', els => els.map(el => el.dataset.flay)), ['C2']);
-    // Searching the menu leaves the results alone until a layout is selected.
     assert.deepEqual(await rowKeys(page), [HK[0], MT[0], MT[1]]);
     await search.press('ArrowDown'); await page.keyboard.press('Enter');
     assert.deepEqual(await rowKeys(page), []);
@@ -449,7 +405,6 @@ test('layout search includes occupied layouts and filters rentals, takeovers and
     await openLayouts(page);
     await search.fill('nonexistent');
     assert.equal(await page.locator('#mapLayoutPop .flayout-empty').innerText(), en('map.layouts.empty'));
-    // Clear is always reachable, including after a search with no matches.
     await page.locator('#mapLayoutPop [data-layout-clear]').click();
     assert.deepEqual(await rowKeys(page), [HK[0], MT[2]]);
     assert.equal(await page.locator(layoutToggle).textContent(), en('map.layouts.any'));
@@ -499,7 +454,6 @@ test('the layout dropdown stays inside narrow screens and above the fullscreen m
     await page.waitForFunction(() => !!document.fullscreenElement);
     await openLayouts(page);
     assert.equal(await page.locator('#mapLayoutPop').evaluate(el => el.matches(':popover-open')), true);
-    // A real click must reach the menu above the fullscreen element.
     await pickLayout(page, 'D2');
     assert.deepEqual(await rowKeys(page), [HK[0], MT[0]]);
     await page.keyboard.press('Escape');
@@ -557,7 +511,6 @@ test('Tab leaves the layout dropdown at its toggle and the next finder control',
     await page.keyboard.press('Tab');
     assert.equal(await page.locator('#cityMapPage [data-f="save"]').evaluate(el => el === document.activeElement), true);
     assert.equal(await page.locator('#mapLayoutPop').isVisible(), false);
-    // An empty search ends at Any layout, with the same forward exit.
     await openLayouts(page);
     await page.locator('#mapLayoutPop input').fill('no match');
     await page.keyboard.press('Tab'); await page.keyboard.press('Tab');

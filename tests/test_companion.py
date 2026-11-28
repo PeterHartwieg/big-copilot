@@ -1,4 +1,3 @@
-"""The two public providers share limits and binding, not economic semantics."""
 import copy
 import hashlib
 import json

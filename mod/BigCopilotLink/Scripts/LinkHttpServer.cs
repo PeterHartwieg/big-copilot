@@ -9,30 +9,13 @@ using System.Threading.Tasks;
 
 namespace BigCopilotLink
 {
-    /// <summary>
-    /// Loopback-only HTTP listener: one accept thread, bounded work handled on a pool
-    /// thread, serving the contract in docs/game-link-api.md. Handlers touch nothing
-    /// but the volatile fields of HealthState and the immutable Snapshot — never
-    /// Unity, never the game. What has to reach the game, POST /refresh and the
-    /// writes (WriteService), goes through MainThreadDispatcher and waits with a
-    /// timeout.
-    /// </summary>
     public sealed class LinkHttpServer
     {
-        /// <summary>
-        /// How long /refresh waits for the main thread before answering "accepted"
-        /// anyway. Clients abort a call after five seconds; this stays well inside.
-        /// </summary>
         private const int MainThreadWaitMs = 3000;
 
         private const string ExposeHeaders =
             "ETag, X-Game-Link-Stamp, X-Game-Link-Day, X-Game-Link-Character, Retry-After";
 
-        /// <summary>
-        /// The board itself, and any local page: the watcher and a build_web.py
-        /// preview both speak from loopback. Nothing else, ever — the bytes are the
-        /// player's whole company.
-        /// </summary>
         private static readonly Regex LoopbackOrigin = new Regex(
             @"^http://(?:127\.0\.0\.1|localhost)(?::[0-9]{1,5})?$",
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
@@ -55,11 +38,8 @@ namespace BigCopilotLink
         public const int ReadRequestCapacity = 4;
         private const int ReadWorkers = 2;
         private ListenerSession _session;
-        // Pending old-generation pool callbacks still count after stop/restart.
         private static int OutstandingWorkRequests;
 
-        // Every listener generation owns its counters, socket and cancellation.
-        // Old handlers cannot spend or release a restarted listener's permits.
         private sealed class ListenerSession
         {
             public HttpListener Listener;
@@ -88,7 +68,6 @@ namespace BigCopilotLink
             get { return "http://127.0.0.1:" + _port.ToString(CultureInfo.InvariantCulture) + "/"; }
         }
 
-        /// <summary>Throws when the port is taken; the caller logs and stays idle.</summary>
         public void Start()
         {
             if (_session != null && _session.Running) return;
@@ -99,8 +78,6 @@ namespace BigCopilotLink
             _session = session;
             try
             {
-                // Dedicated readers keep health/save off the pool threads waiting
-                // for writes, pairing or refresh work on the Unity main thread.
                 for (var i = 0; i < ReadWorkers; i++)
                 {
                     session.Readers[i] = new Thread(() => ReadLoop(session)) { Name = "BigCopilotLink.Read", IsBackground = true };
@@ -123,8 +100,6 @@ namespace BigCopilotLink
             try { session.Listener.Stop(); session.Listener.Close(); }
             catch (Exception) { }
             if (session.Acceptor != null && session.Acceptor.IsAlive) session.Acceptor.Join(1000);
-            // Do not wait for handlers on the main thread: a running write must
-            // finish with its real result, and pending work was cancelled above.
         }
 
         private static bool Admit(ref int count, int capacity)
@@ -144,14 +119,10 @@ namespace BigCopilotLink
                 HttpListenerContext context;
                 try { context = session.Listener.GetContext(); }
                 catch (Exception) { break; }
-                // Defence in depth for Host values the runtime lets through:
-                // check before OPTIONS, admission, a busy answer, or any route.
                 if (RefuseForeignHost(context)) continue;
                 string method;
                 try { method = context.Request.HttpMethod; }
                 catch (Exception) { TryAbort(context); continue; }
-                // Preflight never waits behind admitted work: the browser must be
-                // able to read the eventual 503 and Retry-After on its POST.
                 if (method == "OPTIONS")
                 {
                     try { WritePreflight(context, ApplyCors(context.Request, context.Response)); }
@@ -228,8 +199,6 @@ namespace BigCopilotLink
 
         private void Handle(HttpListenerContext context, CancellationToken cancellation)
         {
-            // Defence in depth before OPTIONS and the origin allowlist, including
-            // requests with no Origin. Windows/Mono rejects foreign names earlier.
             if (RefuseForeignHost(context)) return;
 
             var request = context.Request;
@@ -237,8 +206,6 @@ namespace BigCopilotLink
             var path = url == null ? "" : url.AbsolutePath.TrimEnd('/');
             var method = request.HttpMethod;
 
-            // Every response carries the CORS headers, refusals included, so the
-            // browser can read the refusal instead of reporting a network error.
             var corsAllowed = ApplyCors(request, context.Response);
 
             if (method == "OPTIONS")
@@ -247,10 +214,6 @@ namespace BigCopilotLink
                 return;
             }
 
-            // An Origin off the allowlist is turned away before any work (0.3.1). A
-            // body-less POST is a CORS "simple" request, so without this any page could
-            // make the game serialize, or be handed the bytes it cannot read. A request
-            // with no Origin (curl, the CLI watcher) is served when its Host was allowed.
             if (!corsAllowed && !string.IsNullOrEmpty(request.Headers["Origin"]))
             {
                 if (method == "HEAD") WriteNoBody(context, 403);
@@ -260,8 +223,6 @@ namespace BigCopilotLink
 
             if (method == "HEAD")
             {
-                // A HEAD answer carries no body, or a kept-alive client reads the
-                // leftover bytes as its next status line. 405 on the known paths.
                 var known = path == "" || path == "/health" || path == "/save" || path == "/facts" || path == "/refresh" ||
                             path == "/pair/request" || path == "/pair/status" || WriteKind(path) != null;
                 WriteNoBody(context, known ? 405 : 404);
@@ -321,7 +282,6 @@ namespace BigCopilotLink
             }
         }
 
-        /// <summary>"uniforms", "imports", "schedule", "hire", "marketing" or "undo" for a write path, else null.</summary>
         private static string WriteKind(string path)
         {
             switch (path)
@@ -339,20 +299,11 @@ namespace BigCopilotLink
             }
         }
 
-        // ---- CORS ----------------------------------------------------------------
-
-        /// <summary>
-        /// Returns true when the request came from an allowed origin. A request with
-        /// no Origin (curl, the CLI watcher) is served as is and gets no headers; an
-        /// origin off the list gets none either, which is what the browser blocks on.
-        /// </summary>
         private static bool ApplyCors(HttpListenerRequest request, HttpListenerResponse response)
         {
             var origin = request.Headers["Origin"];
             if (string.IsNullOrEmpty(origin) || !IsAllowedOrigin(origin)) return false;
 
-            // AddHeader rather than the Headers indexer: it is the method
-            // HttpListenerResponse documents, and it replaces rather than appends.
             response.AddHeader("Access-Control-Allow-Origin", origin);
             response.AddHeader("Vary", "Origin");
             response.AddHeader("Access-Control-Expose-Headers", ExposeHeaders);
@@ -368,14 +319,6 @@ namespace BigCopilotLink
             return LoopbackOrigin.IsMatch(origin);
         }
 
-        /// <summary>
-        /// True when <paramref name="host"/> matches the allowlist, port required:
-        /// <c>127.0.0.1:&lt;port&gt;</c> or <c>localhost:&lt;port&gt;</c>, any case,
-        /// after trimming. The same rule as the watcher's BoardHandler. This is
-        /// defence in depth: Windows/Mono HttpListener rejects a foreign host name
-        /// with its own 400 before the mod. It also rejects localhost despite this
-        /// allowlist entry; use 127.0.0.1 with the current listener prefix.
-        /// </summary>
         internal static bool IsAllowedHost(string host, int port)
         {
             if (string.IsNullOrEmpty(host)) return false;
@@ -385,13 +328,6 @@ namespace BigCopilotLink
                 || string.Equals(value, "localhost" + suffix, StringComparison.OrdinalIgnoreCase);
         }
 
-        /// <summary>
-        /// 403 <c>{"error":"host_not_allowed"}</c> (a HEAD has no body) for a wrong
-        /// port or any other disallowed Host that reaches the mod, for example on
-        /// another runtime. Windows/Mono rejects foreign names with its own 400
-        /// before this check. Returns true when the response has been sent or the
-        /// context was aborted. No CORS headers accompany this refusal.
-        /// </summary>
         private bool RefuseForeignHost(HttpListenerContext context)
         {
             string host;
@@ -425,20 +361,15 @@ namespace BigCopilotLink
             if (corsAllowed)
             {
                 response.AddHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
-                // Authorization carries the approval token; Content-Type: application/json
-                // is what makes a write preflight at all.
                 response.AddHeader("Access-Control-Allow-Headers", "Authorization, Content-Type, If-None-Match");
                 response.AddHeader("Access-Control-Max-Age", "600");
 
-                // Chrome's private-network gate: answer it only when it was asked.
                 var asked = context.Request.Headers["Access-Control-Request-Private-Network"];
                 if (string.Equals(asked, "true", StringComparison.OrdinalIgnoreCase))
                     response.AddHeader("Access-Control-Allow-Private-Network", "true");
             }
             WriteNoBody(context, 204);
         }
-
-        // ---- endpoints -----------------------------------------------------------
 
         private string HealthJson(bool paired)
         {
@@ -449,8 +380,6 @@ namespace BigCopilotLink
             w.Prop("modVersion", LinkMod.Version);
             w.Prop("source", "game");
             w.Prop("build", _health.Build);
-            // The running executable only. 0 until GameVersion answers. Mods
-            // before 0.8.2 omit the key; a client must not read "build" as this.
             w.Prop("runningBuild", _health.RunningBuild);
             w.Prop("character", _health.Character);
             w.Prop("company", _health.Company);
@@ -467,14 +396,10 @@ namespace BigCopilotLink
             if (snap.RefreshedAtUtcIso == null) w.PropNull("refreshedAt");
             else w.Prop("refreshedAt", snap.RefreshedAtUtcIso);
 
-            // Additive in 0.2.0: which writes this mod takes, and whether this request
-            // carried a token the player approved for its origin (a poll without one
-            // always reads false).
             w.BeginArray("writes");
             foreach (var kind in WriteService.Kinds) w.Value(kind);
             if (StreetFoodSnapshot.RouteMethod() != null) w.Value("streetFoodRoute");
             w.EndArray();
-            // Additive in 0.4.0: what a kind can do beyond its first contract.
             w.BeginArray("features");
             foreach (var feature in WriteService.Features) w.Value(feature);
             w.Value("building-facts.v1");
@@ -487,8 +412,6 @@ namespace BigCopilotLink
 
         private void HandleSave(HttpListenerContext context)
         {
-            // One reference, taken once: the bytes, the stamp and the day on it
-            // are the same refresh whatever the main thread publishes meanwhile.
             var snap = _saves.Current;
             var stamp = snap.Stamp;
             var bytes = snap.Bytes;
@@ -537,12 +460,6 @@ namespace BigCopilotLink
                 }
                 else
                 {
-                    // The main thread has not taken it yet: mid-load, or a long frame.
-                    // The request stays queued and runs when the thread is free; the
-                    // throttle folds it into a refresh still in flight or started
-                    // within the request's window. Clients abort a call after five
-                    // seconds, so the answer has to come now: accepted, and the
-                    // stamp to watch /health for.
                     result = RefreshResult.Started();
                 }
             }
@@ -550,7 +467,6 @@ namespace BigCopilotLink
             {
                 if (e.GetBaseException() is DispatcherBusyException)
                 { WriteJson(context, 503, "{\"error\":\"busy\"}"); return; }
-                // A faulted task: no city/listener is available.
                 LinkMod.LogError("refresh request failed on the main thread: " + e);
                 WriteJson(context, 503, "{\"error\":\"main_thread_unavailable\"}");
                 return;
@@ -586,8 +502,6 @@ namespace BigCopilotLink
             WriteJson(context, 202, accepted.ToString());
         }
 
-        // ---- writing -------------------------------------------------------------
-
         private static void WriteJson(HttpListenerContext context, int status, string json)
         {
             var bytes = Encoding.UTF8.GetBytes(json);
@@ -595,9 +509,7 @@ namespace BigCopilotLink
             response.StatusCode = status;
             response.ContentType = "application/json";
             response.ContentEncoding = Encoding.UTF8;
-            // Admission and dispatcher/write/approval refusals share the same hint.
             if (status == 503 && json == "{\"error\":\"busy\"}") response.AddHeader("Retry-After", "1");
-            // A cached /health would hide a moved stamp from both clients.
             response.AddHeader("Cache-Control", "no-store");
             response.ContentLength64 = bytes.Length;
             response.OutputStream.Write(bytes, 0, bytes.Length);

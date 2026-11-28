@@ -8,7 +8,6 @@ using SpecialServices.Bank;
 
 namespace BigCopilotLink
 {
-    /// <summary>Live registered native inputs, before any RLO settlement adjustment. No catalogue or registration cache writes.</summary>
     internal static class NativeEconomyFacts
     {
         internal static void Write(JsonWriter w, GameInstance game)
@@ -68,11 +67,7 @@ namespace BigCopilotLink
             Dictionary<string, object> quote = null;
             try
             {
-                // Avoid BuildingOwnedByPlayer / BuildingCached / Address getters: they
-                // populate live caches. The native lease UI uses these same facts.
                 var daily = owned ? 0 : building.GetBuildingDailyMarketRent();
-                // CalculateDeposit's build-3682 body. Float multiplication and CeilToInt
-                // are intentional, matching the game's quote instead of an estimated ratio.
                 var deposit = owned ? 0 : UnityEngine.Mathf.CeilToInt((float)daily * type.daysToCalculateDeposit);
                 if (daily < 0 || deposit < 0) throw new InvalidOperationException("Invalid lease quote");
                 quote = new Dictionary<string, object> { { "rentCents", (long)daily * 100 }, { "depositCents", (long)deposit * 100 },

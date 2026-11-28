@@ -1,10 +1,3 @@
-// Expansion › Plan a factory (issue #172): the five steps -- What, Where,
-// Investment, Until production, Running -- for a factory the player runs and
-// for a new one, over the planner that is step 1. The board is the CLI page
-// rendered from the synthetic day-47 payload snapshot (tests/fixtures/
-// payload_snapshot/, never a real save): a liquor store, a gift shop, a depot
-// and a brewery making Beer. Install Playwright and its Chromium browser to
-// run; NODE_PATH may point at an existing installation.
 const {test, before, after} = require('node:test');
 const assert = require('node:assert/strict');
 const {spawnSync} = require('node:child_process');
@@ -39,7 +32,6 @@ async function board(t, hash = '#expansion/factory') {
   await ctx.route('https://of.test/**', route => route.fulfill({contentType: 'text/html; charset=utf-8', body: html}));
   await page.goto('https://of.test/' + hash, {waitUntil: 'load'});
   await page.waitForFunction(() => typeof route === 'string' && typeof hasData === 'function' && hasData());
-  /* The save rents every warehouse there is: one stands in as free to rent. */
   await page.evaluate(() => { const w = premises().buildings.find(b => b.type === 'warehouse' && b.status !== 'mine');
     if(w) w.status = 'vacant'; else premises().buildings.push({key: 'ba:street_twentysecondstreet#4', address: '4 22nd Street',
       hood: 'ba:neighborhood_industrycity', type: 'warehouse', size: 'I', layout: 'I3', m2: 1292, traffic: 40, cap: null, rent: 388, deposit: 36320,
@@ -64,7 +56,6 @@ test('the view opens on the factory the player runs, five steps, Where ticked as
   assert.equal(await page.locator('#secIngredients .why:not(.ing-whynew)').isVisible(), true);
   assert.equal(await page.locator('#planBody tr.line').count() > 0, true, 'the planner is step 1');
   assert.match((await strip(page))[3], /Running costs added/i);
-  /* The For picker: New factory, then the brewery. */
   assert.deepEqual(await page.$$eval('#planFor [data-of-for]', bs => bs.map(b => b.dataset.ofFor)), ['new', BREWERY]);
 });
 
@@ -109,7 +100,6 @@ test('a new factory: the start table, then Where ranks warehouse buildings by re
 
 test('a new factory lists what its machines eat, and its contract row carries a week of each (#442)', async t => {
   const page = await board(t);
-  /* Beer brewed from three inputs, so the contract row has more than two to name. */
   await page.evaluate(b => {
     D.plan.recipes.find(r => r.slug === b).ingredients.push({slug: 'ba:itemname_hops', item: 'Hops', per: 0.5}, {slug: 'ba:itemname_malt', item: 'Malt', per: 0.25});
     Object.assign(D.plan.items, {'ba:itemname_hops': 'Hops', 'ba:itemname_malt': 'Malt'});
@@ -128,7 +118,6 @@ test('a new factory lists what its machines eat, and its contract row carries a 
   const after = await ing();
   assert.deepEqual(after.rows, after.raw, 'the amounts follow the machines');
   assert.notDeepEqual(after.rows, before.rows);
-  /* No contract brings any input yet: the row names each with its week. */
   const r = await page.evaluate(() => {
     Object.values(D.plan.sources || {}).forEach(s => { s.active = false; });
     const goods = ofUntilRows(ofPlan()).find(g => g[1].some(c => c.icon === 'crate'))[1];
@@ -139,10 +128,8 @@ test('a new factory lists what its machines eat, and its contract row carries a 
   assert.ok(r.want.length >= 3, 'a plan with three inputs or more');
   for(const w of r.want.slice(0, 2)) assert.ok(r.sub.includes(w), `${w} in ${r.sub}`);
   for(const w of r.want) assert.ok(r.act.includes(w), `the in-game step lists ${w} in full`);
-  /* Each amount reads as the table's week does. */
   const rows = await page.evaluate(() => Object.fromEntries([...document.querySelectorAll('#ingBody tr')].map(tr => [tr.dataset.name, tr.querySelector('.wk').textContent])));
   for(const [name, wk] of Object.entries(rows)) assert.ok(r.act.includes(`${name} ×${wk} / week`), `${name} as in the table`);
-  /* The factory the player runs keeps names only on its new-ingredients row. */
   await page.locator(`#planFor [data-of-for="${BREWERY}"]`).click();
   assert.equal(await page.locator('#ingTable th.ord').first().isVisible(), true, 'the order columns come back');
   assert.equal(await page.locator('#secIngredients .why:not(.ing-whynew)').isVisible(), true);
@@ -198,7 +185,6 @@ test('a new factory\'s investment is one-off and upfront; the running costs stay
   assert.ok(r.run.rent >= r.b.rent * 7, 'rent is a running cost');
   assert.equal(money((await strip(page))[2]), Math.round(r.inv.self), 'self-installation by default');
   assert.match((await strip(page))[3], /not in the investment/);
-  /* The financing panel: borrow, cash upfront, repaid a day, interest; no days to earn it back. */
   await page.locator('[data-of-fin-on]').check();
   const cells = await page.$$eval('#ofFinFacts > div .os-lab', ls => ls.map(l => l.textContent));
   assert.deepEqual(cells, [enText('gr.of.fin.borrow'), enText('gr.os.fin.upfront'), enText('gr.of.fin.daily'), enText('gr.os.fin.interest')]);
@@ -210,7 +196,6 @@ test('prices: an import less the agent\'s discount, an export at the export pric
   const wholesale = r.p.w * r.p.i * r.g.prices;
   assert.ok(Math.abs(r.imp - wholesale * (1 - 0.25 * r.g.agent / 100)) < 1e-9);
   assert.ok(Math.abs(r.exp - wholesale * r.g.export) < 1e-9);
-  /* Wages at skill 100: base × (1 + 1.05^100 / 100) × the salary multiplier. */
   const w = await page.evaluate(() => ofHourly('factoryworker'));
   assert.ok(Math.abs(w - 12 * (1 + Math.pow(1.05, 100) / 100) * (await page.evaluate(() => D.openFactory.game.wages))) < 1e-9);
 });
@@ -233,7 +218,6 @@ test('the old ways in still work: a type set and drawPlan() draws the planner', 
   await page.evaluate(k => { planType = k; planCounts = {}; showPage('growth'); showSub('growth', 'plan'); drawPlan(); }, 'ba:businesstype_giftshop');
   assert.ok(await page.locator('#planBody tr').count() > 0);
   assert.ok(await page.locator('#planPicker').count() === 1);
-  /* openPlan() with a type and New factory, as the store checklist's button does. */
   await page.evaluate(k => openPlan({type: k, target: 'new'}), LIQ);
   assert.equal(await page.evaluate(() => route), 'expansion/factory');
   assert.deepEqual(await page.evaluate(() => [planType, planTarget, ofStep]), [LIQ, 'new', 'what']);
@@ -261,12 +245,9 @@ test('Running charts what left the factory each day against the plan line', asyn
   assert.equal(await chart.locator('rect.os-dbar').count(), 3, 'a bar a day');
   assert.equal(await chart.locator('rect.ff-pier').count(), 2, 'the piers part where the sales history holds it');
   assert.equal(await chart.locator('line.inv').count(), 1, 'the plan line');
-  /* Too few days: said, not drawn. */
   await page.evaluate(([k, b]) => { D.openFactory.sites[k].days = {first: 42, out: {[b]: [1200]}, sold: {}}; drawPlan(); }, [BREWERY, BEER]);
   assert.equal(await page.locator('#ofBody svg.ff-chart').count(), 0);
 });
-
-/* --- review round 1 (#172) ------------------------------------------------- */
 
 test('each product goes at its own measured rate a shop; one never sold at the type\'s average', async t => {
   const page = await board(t);
@@ -283,7 +264,6 @@ test('each product goes at its own measured rate a shop; one never sold at the t
 test('a factory running other types\' lines is judged on this plan\'s lines alone', async t => {
   const page = await board(t);
   const r = await page.evaluate(([k, b]) => {
-    /* The brewery also runs five machines of a gift product, ships it, and it waits on plastic. */
     const site = D.supply.factories.sites[0];
     site.lines.push({...site.lines[0], slug: 'ba:itemname_cheapgift', item: 'Gift (Cheap)', machines: 5, atRoster: 99999, missing: ['Plastic']});
     D.openFactory.sites[k].days = {first: 40, out: {[b]: [1200, 1200], 'ba:itemname_cheapgift': [50000, 50000]}, sold: {}};
@@ -301,8 +281,6 @@ test('a factory running other types\' lines is judged on this plan\'s lines alon
 test('the order ahead for one factory leaves every other factory\'s consumption ordered', async t => {
   const page = await board(t);
   const r = await page.evaluate(() => {
-    /* A second factory makes the same beer and eats the same water; the
-       company orders enough for both. */
     const f = D.supply.factories, two = JSON.parse(JSON.stringify(f.sites[0]));
     two.s = 0; f.sites.push(two);
     const water = 2 * f.sites[0].lines[0].machines * RECIPE_BY['ba:itemname_beer'].ingredients[0].per * 24 * 7;
@@ -341,7 +319,6 @@ test('a line the shops want with no machine on it is a shortage row too', async 
 test('an owned factory\'s pallet shelves are sized over every line it keeps, less those standing', async t => {
   const page = await board(t);
   const r = await page.evaluate(([k, b]) => {
-    /* The brewery also keeps four machines of another product, boxed small. */
     RECIPE_BY['ba:itemname_x'] = {slug: 'ba:itemname_x', item: 'X', out: 100, workstation: 'bottledgoods', ingredients: [{slug: 'ba:itemname_water', item: 'Water', per: 100}]};
     D.openFactory.products['ba:itemname_x'] = {w: 1, i: 1, bx: 100, mo: 1000};
     const site = D.supply.factories.sites[0];
@@ -362,8 +339,6 @@ test('the Overview task and Production\'s button open Plan a factory on a new fa
   assert.equal(await page.evaluate(() => planTarget), 'new');
   assert.equal(await page.locator('#planFor [data-of-for="new"].on').count(), 1);
 });
-
-/* --- review round 2 (#172) ------------------------------------------------- */
 
 test('an imports button opens the weekly imports for its site and leaves the depot choice alone', async t => {
   const page = await board(t);
@@ -387,16 +362,13 @@ test('the depot a new factory\'s plan costed stays the plan\'s through its setup
   const page = await board(t);
   await page.locator('#planFor [data-of-for="new"]').click();
   const r = await page.evaluate(() => {
-    /* No depot yet: the company's warehouse stands empty. */
     const wh = D.businesses.find(b => b.typeSlug === 'ba:businesstype_warehouse');
     wh.status = 'vacant';
     const free = premises().buildings.filter(b => b.type === 'warehouse' && b.status === 'vacant');
-    /* A second warehouse to rent, for the depot beside the factory. */
     premises().buildings.push({...free[0], key: 'ba:street_twentyfourthstreet#6', address: '6 24th Street', rent: 300, deposit: 28000});
     ofGo('where'); ofPick(free[0].key);
     const plan = ofPlan(), inv = ofInvestment(plan);
     const before = {depotKey: plan.depotKey, cost: inv.depot && inv.depot.total};
-    /* The player rents the warehouse the plan picked, sets it up, parks a driven van. */
     wh.status = 'overhead'; wh.key = plan.depotKey; wh.opened = (D.meta || {}).day;
     D.openFactory.sites[plan.depotKey] = {kind: 'depot', shelves: 8, imports: [], vehicles: [['ba:vehicletype_deliverytruck', true]]};
     const after = ofInvestment(plan);
@@ -412,9 +384,6 @@ test('the depot a new factory\'s plan costed stays the plan\'s through its setup
   assert.ok(['done', 'todo'].includes(r.route), 'its deliveries have their own condition');
 });
 
-/* --- review round 3 (#172) ------------------------------------------------- */
-
-/* A company with no depot, a new factory planned with one beside it. */
 async function depotPlan(page){
   await page.locator('#planFor [data-of-for="new"]').click();
   return page.evaluate(() => {
@@ -451,15 +420,12 @@ test('deliveries to the shops tick only from the depot, and only for what a shop
     const plan = ofPlan(), wh = D.businesses.find(x => x.typeSlug === 'ba:businesstype_warehouse');
     wh.status = 'overhead'; wh.key = plan.depotKey; wh.opened = D.meta.day;
     const row = () => ofUntilRows(plan).flatMap(g => g[1]).find(x => /Deliveries to the shops/.test(x.title)).state;
-    /* The shop's own wholesale contract brings beer: no delivery from the depot. */
     D.supply.routed = [[0, b]];
     const shop = D.businesses.find(x => x.typeSlug === 'ba:businesstype_liquorstore');
     const wholesale = row();
-    /* A second liquor store that sells no beer cannot hold the row back. */
     D.businesses.push({...shop, key: 'ba:street_ninthstreet#1', address: '1 Ninth Street', lines: []});
     D.supply.graph.links.push({from: plan.depotKey, to: shop.key, slugs: [b], cadence: 'daily'});
     const depot = row();
-    /* A third one holding a little beer and no route at all (no node in the goods graph) does. */
     D.businesses.push({...shop, key: 'ba:street_ninthstreet#2', address: '2 Ninth Street', lines: [{slug: b, units: 50}]});
     return {wholesale, depot, unrouted: row()};
   }, BEER);
@@ -472,22 +438,18 @@ test('the depot is picked again when the factory moves onto it, or a rival takes
   const page = await board(t);
   const first = await depotPlan(page);
   const r = await page.evaluate(({factory, depot}) => {
-    /* Back to Where: the factory goes into the building costed as the depot. */
     ofPick(depot);
     const moved = ofInvestment(ofPlan());
     const after = {factory: ofPlan().key, depot: moved.depot && moved.depot.b.key};
-    /* A rival rents the remembered depot before the player does; a third warehouse is free. */
     premises().buildings.push({...premises().buildings.find(b => b.key === depot), key: 'ba:street_twentyfifthstreet#8', address: '8 25th Street', status: 'vacant', rent: 500});
     premises().buildings.find(b => b.key === ofPlan().depotKey).status = 'rival';
-    drawPlan(); // reconcile the changed premises before showing the refreshed plan
+    drawPlan();
     const taken = ofInvestment(ofPlan());
     return {after, rival: taken.depot && taken.depot.b.key, depotKey: ofPlan().depotKey};
   }, first);
   assert.notEqual(r.after.depot, r.after.factory, 'never the factory\'s own building');
   assert.ok(r.rival && r.rival !== r.after.depot, 'a building a rival rents is picked again');
   assert.equal(r.depotKey, r.rival);
-  /* Rented but not set up yet (the business still vacant, premises "mine"):
-     picking the factory again keeps it. */
   const kept = await page.evaluate(() => {
     const key = ofPlan().depotKey;
     premises().buildings.find(b => b.key === key).status = 'mine';
@@ -506,8 +468,6 @@ test('a factory that never exported shows 0 to the piers on the days its sales c
   }, [BREWERY, BEER]);
   assert.equal(cell, '0');
 });
-
-/* --- QA on real saves (#172) ----------------------------------------------- */
 
 test('Running\'s output table scrolls inside its card', async t => {
   const page = await board(t);
@@ -561,7 +521,6 @@ test('Supply › Production opens Plan a factory on each factory it lists', asyn
 
 test('a factory with nothing to change still links to its plan from Production\'s compact row', async t => {
   const page = await board(t, '#supply/production');
-  /* The compact row (sbFlat) carries the link sbFactoryPart() hands it. */
   const r = await page.evaluate(k => {
     const s = D.businesses.findIndex(b => b.key === k);
     return {flat: sbFlat(s, 'gear', 'all fine', '', '<a class="sb-plan" data-of-goto="x">x</a>'), src: String(sbFactoryPart)};
@@ -570,8 +529,6 @@ test('a factory with nothing to change still links to its plan from Production\'
   assert.match(r.src, /return sbFlat\([\s\S]*?, "", planLink\);/, 'the compact factory row is given the plan link');
 });
 
-/* A second synthetic recipe crosses the shop-type boundary and shares an input.
-   It is not offered by any type's Add product picker. */
 const CUSTOM_PRODUCT = 'ba:itemname_cheapgift';
 async function customBoard(t, viewport){
   const page = await board(t);
@@ -733,7 +690,6 @@ test('editing only an existing factory’s machine count saves its custom setup'
   assert.equal(await page.locator('#ingBody tr').count(), 0, 'the empty range leaves no stale ingredient rows');
 });
 
-/* Calculation reads never select/persist a depot; planner transitions do. */
 test('investment calculations and redraws leave a settled plan and its storage untouched', async t => {
   const page = await board(t);
   await depotPlan(page);
@@ -775,10 +731,9 @@ for(const empty of [false, true]) test(`a refreshed depot choice is persisted an
     let writes = 0;
     Storage.prototype.setItem = function(key, value){ if(key === ofStore()) writes++; return set.call(this, key, value); };
     try{
-      drawPlan(); // updated save/premises are reconciled after the lines are ready
+      drawPlan();
       const saved = JSON.parse(localStorage.getItem(ofStore()));
       const persisted = saved.plans.find(p => p.id === plan.id).depotKey;
-      // Restore through the same path as reopening this character's saved plans.
       ofPlansFor = null;
       drawPlan();
       return {before, afterRead, predicted, persisted, restored: ofPlan().depotKey, writes};
@@ -795,7 +750,7 @@ for(const empty of [true, false]) test(`switching to an ${empty ? 'empty' : 'unc
   const page = await board(t);
   const result = await page.evaluate(empty => {
     const site = planTarget;
-    D.openFactory.sites[site].shelves = 1000; // no extra storage needed
+    D.openFactory.sites[site].shelves = 1000;
     const now = ofNow(site), slug = Object.keys(now)[0];
     const source = ofEnsure();
     source.type = planType = 'custom';

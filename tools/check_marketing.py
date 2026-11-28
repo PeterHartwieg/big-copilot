@@ -28,7 +28,6 @@ from ba_save import load_save  # noqa: E402
 
 
 def check(save):
-    """Yield (label, got, stored) for every comparable site in one loaded save."""
     for b in save.items(save.root.get("BuildingRegistrations")):
         if not b.get("RentedByPlayer"):
             continue
@@ -59,7 +58,6 @@ def main(argv=None):
         except Exception:  # noqa: BLE001 - an unreadable save is check_saves.py's business
             unreadable += 1
             continue
-        # A comparison error is a formula bug, not an unreadable save: let it raise.
         for label, got, stored in check(save):
             checked += 1
             if got != stored:

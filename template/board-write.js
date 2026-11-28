@@ -1,12 +1,4 @@
-/* --- writing to the game (docs/game-link-api.md, "Writes") -------------- */
-/* In linked mode the board can change the game, and SOURCE.write() is the only
-   way there: web/app.js owns the game's approval of this browser, retries a busy game and reads
-   the game again after an apply. Every write goes through gwConfirm(): a dry
-   run as the dialog opens, the game's verdict row by row, Apply, then Undo.
-   Outside linked mode SOURCE.link is missing or answers null, and nothing here
-   draws. */
 const gwLink = () => (typeof SOURCE.link === "function" && SOURCE.link()) || null;
-/* A mod too old for a kind of write, said on its button. */
 function gwUpdateMod(kind){
   if(kind === "uniforms") return tt("nav.dlg.mod.uniforms", "Update the Big Copilot Link mod to set uniforms from here");
   if(kind === "imports") return tt("nav.dlg.mod.imports", "Update the Big Copilot Link mod to change imports from here");
@@ -18,7 +10,6 @@ function gwUpdateMod(kind){
   if(kind === "streetFoodRoute") return tt("nav.dlg.mod.streetFoodRoute", "Update the Big Copilot Link mod, with Street Food running, to set routes from here");
   return tt("nav.dlg.mod.other", "Update the Big Copilot Link mod to {kind} from here", {kind});
 }
-/* How long an apply's Undo lasts, by the kind of write (no full stop). */
 function gwUndoStays(kind){
   if(kind === "uniforms") return tt("nav.dlg.stays.uniforms", "Undo stays until your next uniform change");
   if(kind === "imports") return tt("nav.dlg.stays.imports", "Undo stays until your next imports change");
@@ -29,27 +20,8 @@ function gwUndoStays(kind){
   if(kind === "wholesale") return tt("sb.wholesale.undoStays", "Undo stays until your next wholesale order, on this game day");
   return tt("nav.dlg.stays.other", "Undo stays until your next {kind} change", {kind});
 }
-const gwUndoable = {};  // kind -> {spec, text, sub, character, at}: its last apply, until undone or replaced
-let gwOpen = null;      // the dialog on screen
-/* What a write dialog keeps between its paints, one record per dialog, read
-   through gwState(dlg) (or gwOpenState() for the one on screen):
-     gone(replaced)  takes the dialog down (gwDialog())
-     cancel          stops this page waiting on the game's question (gwApprovalView())
-     tick            the approval clock's interval (gwAsking(), gwPaint())
-     want            where a keyboard's focus goes on the next paint (gwFocusKey())
-     soft            the answer on screen is being asked again in place (gwConfirm())
-     idle            {at, now, ask}: a "nothing to change" answer, asked again
-                     once the game's hour moves on (gwIdleAgain())
-     board           the board an apply or undo answered on; its "read again"
-                     line turns done on a newer one (gwReadBack())
-     replan          back to the write after an undo (gwConfirm(), gwUndo())
-     gate            the undo's gate, weighed on every board built (gwGate())
-     built           a board was built since the undo answered
-     odCurrent       false, and closes the dialog, once the company it was
-                     opened for is gone (odDialog())
-     odWait          plans again once a missing section arrives (odDialog())
-     odBoard         a new board suspends an unfinished review, except while
-                     approval is pending (odBoard()) */
+const gwUndoable = {};
+let gwOpen = null;
 const gwStates = new WeakMap();
 function gwState(dlg){
   let st = gwStates.get(dlg);
@@ -58,8 +30,6 @@ function gwState(dlg){
   return st;
 }
 const gwOpenState = () => gwOpen ? gwState(gwOpen) : null;
-/* The open dialog's undo gate, if it has one: `built` marks a board built
-   since the undo, `weigh` repaints the gate. */
 function gwGate(built, weigh){
   const st = gwOpenState();
   if(!st || !st.gate) return;
@@ -67,7 +37,6 @@ function gwGate(built, weigh){
   if(weigh) st.gate();
 }
 
-/* The dialogs' icons: strokes on a 24 grid, as the design draws them. */
 const GW_P = {
   shirt: PATHS.shirt,
   crate: PATHS.crate,
@@ -104,14 +73,9 @@ const GW_P = {
 };
 const gwSvg = (name, cls) => `<svg${cls ? ` class="${cls}"` : ""} viewBox="0 0 24 24" aria-hidden="true">${GW_P[name] || ""}</svg>`;
 const gwI = name => `<span class="gw-i">${gwSvg(name)}</span>`;
-/* A line with its icon: tone is warn, neg, info or ok. */
 const gwCall = (tone, name, html) => `<div class="gw-call ${tone === "warn" || tone === "neg" ? `gw-${tone}` : tone}">${gwI(name)}<div>${html}</div></div>`;
-/* The same, as a note that goes up to the dialog's fixed strip (gwLift()). */
 const gwLiftCall = (tone, name, html) => gwCall(tone, name, html).replace('class="gw-call ', 'class="gw-call gw-lift ');
-/* The wire: the board's dot, a line, the game. ask | ok | no | wait | busy | moved. */
 const gwWire = state => `<span class="gw-w ${state}" aria-hidden="true"><span class="a"></span><span class="ln"></span><i class="p"></i><i class="p"></i><i class="p"></i><span class="g">${gwSvg("game")}</span></span>`;
-/* The game's clock as the dialogs show it, "Sun 14:02": now, by the link's
-   last health, or as this board was read. Day 1 is a Monday. */
 function gwClock(day, hour, minute){
   const d = Number(day), h = Number(hour), m = Math.floor(Number(minute) || 0);
   if(!Number.isFinite(d) || !Number.isFinite(h)) return "";
@@ -119,24 +83,14 @@ function gwClock(day, hour, minute){
 }
 const gwNow = () => { const l = gwLink() || {}; return gwClock(l.day, l.hour, l.minute); };
 const gwBoardRead = () => { const m = (D && D.meta) || {}; return gwClock(m.day, m.hour, m.minute); };
-/* Whose game a dry run judged: the same company again, or a dry run afresh. */
 const gwWhose = () => { const l = gwLink() || {}; return `${l.character || ""}|${l.company || ""}`; };
 
-/* A write button. None outside linked mode; with the link on but a mod that
-   cannot take this kind, disabled with the reason, never hidden, and so with
-   `blocked`, a reason of the board's own. `data` is the attribute markup the
-   click handler reads. It wears the wire: "this changes your game" shows
-   before anything opens. `o`: {count, name (the full words), alt, icon (for
-   a board reason)}. */
 function gwButton(kind, label, data, blocked, o = {}){
   const link = gwLink();
   if(!link) return "";
   const old = !(link.writes || []).includes(kind);
   const why = old ? gwUpdateMod(kind) : blocked || "";
   const name = o.name || label;
-  /* A browser the game has not approved yet is asked on the game's screen.
-     A reason the caller shows beside the button (o.shown) is not said again
-     on hover. */
   const tip = why ? (o.shown && !old ? "" : why)
     : link.approved === false ? tt("nav.dlg.firstuse", "The game asks you once, on its screen, when you first use this") : "";
   return `<button type="button" class="gw-btn${o.alt ? " alt" : ""}${why ? " off" : ""}" data-gw="${kind}" ${data}${
@@ -145,12 +99,9 @@ function gwButton(kind, label, data, blocked, o = {}){
     o.count ? `<span class="n" aria-hidden="true">${o.count}</span>` : ""}</button>`;
 }
 
-/* Uniforms: the shops with a role to dress and a locker to dress it from. */
 const gwUniformSites = () => (D.businesses || []).filter(b => (b.uniformGapSkills || []).length && !b.missingUniformLocker);
-/* A finding the uniforms write answers, and what "Set for all" dresses: every
-   shop such a finding names that the player has not silenced. */
 const gwDressable = x => { const s = x.group === "uniform" && alertSite(x); return !!s && gwUniformSites().includes(s); };
-let gwUniformAllId = null;  // the finding row that carries "Set for all"; drawAlerts() picks it
+let gwUniformAllId = null;
 function gwUniformAll(){
   const finds = [...alertLines(), ...(alertMinor().rows || [])]
     .filter(x => gwDressable(x) && !silencedIds.has(x.id));
@@ -162,7 +113,6 @@ function gwUniformButtons(b, all){
   return one + (one && sites.length > 1 ? gwButton("uniforms", tt("sp.gw.uni.all", "Set for all {n} shops", {n: sites.length}),
     `data-gw-all data-gw-sites="${attr(JSON.stringify(sites.map(s => s.key)))}"`, "", {alt: true}) : "");
 }
-/* A finding silenced since the list was drawn leaves "Set for all" at once. */
 function gwRelabelAll(){
   const sites = gwUniformAll();
   document.querySelectorAll("[data-gw-all]").forEach(btn => {
@@ -173,15 +123,11 @@ function gwRelabelAll(){
     btn.dataset.gwSites = JSON.stringify(sites.map(s => s.key));
   });
 }
-/* The wire address is the site key taken apart: "<street>#<number>". */
 const gwAddress = key => ({street: key.slice(0, key.lastIndexOf("#")), number: Number(key.slice(key.lastIndexOf("#") + 1))});
 const gwKeyOf = address => address ? `${address.street}#${address.number}` : "";
 const gwSiteOf = address => address && (D.businesses || []).find(b => b.key === gwKeyOf(address)) || null;
 const gwSiteName = row => { const b = gwSiteOf(row.address); return spEsc(b ? shortName(b) : row.business || tt("nav.dlg.ashop", "A shop")); };
-/* Where a dialog is: the shop's pill, its name and its neighbourhood. */
 const gwWhere = b => b ? `${hoodHtml(b)}<span>${spEsc(baseName(b))}${b.neighbourhood ? ` · ${spEsc(hoodName(b.neighbourhood))}` : ""}</span>` : "";
-/* The game's name for a skill, from wherever the payload carries one: the
-   uniform gaps, then the roles of the hour grid and the staffing plan. */
 function gwSkillName(skill){
   const named = (D.skillNames || {})[skill];
   if(named) return spEsc(named);
@@ -195,9 +141,6 @@ function gwSkillName(skill){
   return spEsc(slug.charAt(0).toUpperCase() + slug.slice(1));
 }
 
-/* One uniform role as a card: dashed shirt, none now and the preset after;
-   a grey shirt with a lock, one already set and kept. Done, the dialog's
-   is-done ticks the cards that were dressed. */
 function gwRole(name, state, preset){
   if(state === "kept" || state === "off"){
     const said = state === "kept" ? tt("sp.gw.role.kept", "has one · kept") : tt("sp.gw.role.off", "not offered here");
@@ -212,7 +155,6 @@ function gwRole(name, state, preset){
     gwSvg("shirt")}<span class="gw-badge gw-tk">${gwSvg("tick")}</span></span><div><b>${name}</b><small><span class="gw-was">${tt("sp.gw.role.none", "none")} ${
     gwSvg("right")}</span><span class="gw-now">${gwSvg("tick")}</span><em>${preset}</em></small></div></div>`;
 }
-/* The game's uniforms as pills: one is the usual case, and says so. */
 function gwPresets(answer, on){
   const ps = (answer.presets || []).filter(p => p && p.id !== undefined);
   if(!ps.length) return "";
@@ -223,14 +165,11 @@ function gwPresets(answer, on){
       gwSvg("shirt")}</span>${spEsc(p.name)}</button>`).join("")}</span></div>`;
 }
 
-/* Uniforms at one shop, or at every shop the alert names. The game sets all
-   of them or none, so a shop it refuses can be left out: the dialog asks the
-   game again without it. */
 function gwUniforms(keys){
   const sites = keys.map(k => (D.businesses || []).find(b => b.key === k)).filter(Boolean);
   if(!sites.length) return;
   const many = sites.length > 1;
-  const out = new Set();  // shops left out
+  const out = new Set();
   let presetId = null;
   const kept = () => sites.filter(b => !out.has(b.key));
   const presetOf = answer => spEsc((answer.rows || []).find(r => r.presetName)?.presetName || tt("sp.gw.uni.default", "Default"));
@@ -239,7 +178,6 @@ function gwUniforms(keys){
     const known = GW_REFUSE.uniforms[r.error] || GW_REFUSE.any[r.error];
     return known || {rule: tt("sp.gw.uni.refused", "The game refused this ({code})", {code: spEsc(r.error)}), fix: ""};
   };
-  /* A row a shop, a small shirt a role: outlined gets the uniform, grey keeps its own. */
   const shopRow = (r, phase) => {
     const b = gwSiteOf(r.address), key = gwKeyOf(r.address);
     const name = gwSiteName(r), preset = spEsc(r.presetName || tt("sp.gw.uni.default", "Default"));
@@ -258,9 +196,6 @@ function gwUniforms(keys){
       gwSvg("skip")}${tt("sp.gw.uni.leave", "Leave it out")}</button>` : ""}</div>` : ""}</div>`;
   };
   const outRow = b => `<div class="gw-shop out"><div class="nm">${hoodHtml(b)}<span>${spEsc(shortName(b))}</span></div><span class="gw-minis"></span><span class="c">${tt("sp.gw.uni.out", "out")}</span></div>`;
-  /* The records this write made (docs/architecture.md, "Progress: marked,
-     applied, confirmed"): Applied from its answer, Confirmed by a later board;
-     its undo takes them back. */
   let written = [];
   gwConfirm({
     kind: "uniforms", icon: "shirt", againLabel: tt("sp.gw.uni.again", "Set again"),
@@ -270,8 +205,6 @@ function gwUniforms(keys){
     where: () => !many ? gwWhere(sites[0])
       : out.size ? `<span>${tt("sp.gw.uni.leftout", "{names} left out", {names: [...out].map(k => spEsc(shortName(sites.find(b => b.key === k)))).join(", ")})}</span>`
       : `<span>${tt("sp.gw.uni.every", "Every shop the alert names")}</span>`,
-    /* skills null: every skill the shop's Uniforms window offers, not only the
-       roles on shift now, so the warning cannot come back with the roster. */
     body: () => ({sites: kept().map(b => ({address: gwAddress(b.key), skills: null, presetId}))}),
     verdict: answer => {
       const bad = (answer.rows || []).filter(r => r.error).length, n = toSet(answer);
@@ -280,7 +213,6 @@ function gwUniforms(keys){
       return n ? `<b>${tt("sp.gw.uni.dress", {one: "The game will dress {n} role", other: "The game will dress {n} roles"}, {n})}</b>`
         : `<b>${tt("sp.gw.uni.dressed", "Every role already has a uniform")}</b>`;
     },
-    /* The refused shops say why in their own row. */
     inline: many,
     draw: (answer, phase) => {
       const rows = answer.rows || [];
@@ -290,7 +222,6 @@ function gwUniforms(keys){
         const r = rows[0] || {};
         const cards = [...(r.set || []).map(s => gwRole(gwSkillName(s), phase === "undone" ? "back" : "to", preset)),
           ...(r.skipped || []).map(s => gwRole(gwSkillName(s.skill), s.reason === "already_set" ? "kept" : "off", preset))];
-        // A kept role is said where there is one; the cards show the rest.
         const kept = (r.skipped || []).some(s => s.reason === "already_set");
         const lead = phase === "ready" && kept ? `<p class="gw-lead">${tt("sp.gw.uni.keptlead", "One already set stays as it is.")}</p>` : "";
         return lead + pick + (cards.length ? `<div data-readzone><div class="gw-roles">${cards.join("")}</div><div class="gw-read sp-readout">&nbsp;</div></div>` : "");
@@ -308,7 +239,6 @@ function gwUniforms(keys){
       dlg.querySelectorAll("[data-gw-preset]").forEach(b => { b.onclick = () => {
         if(b.getAttribute("aria-pressed") === "true" || b.classList.contains("gw-busy")) return;
         presetId = b.dataset.gwPreset;
-        /* Said at once on the pill; the rest waits for the game's answer. */
         dlg.querySelectorAll("[data-gw-preset]").forEach(x => x.setAttribute("aria-pressed", x === b ? "true" : "false"));
         replan(b);
       }; });
@@ -339,12 +269,6 @@ function gwUniforms(keys){
   });
 }
 
-/* Marketing: the cheapest campaign mix (docs/dashboard-reference.md, Promotion). Each
-   shop's and office's marketingPlan comes from Python: `on`, the mix to run,
-   and `was`, what runs now, both as the game's enum names. A write sends both,
-   and also adds whatever BizMan needs to show every switch (`needsSetup`).
-   Peter's rule: a switch the site already has flips at any time; only a new
-   one needs its agency to be a phone contact and open (`agencies`). */
 function gwMkName(type){
   switch(type){
     case "SmallInternet": return tt("sp.mk.type.smallinternet", "Small internet");
@@ -358,30 +282,17 @@ function gwMkName(type){
 }
 const gwMkMix = types => types.length ? types.map(gwMkName).join(" + ") : tt("sp.mk.none", "no campaigns");
 const gwMkSame = p => !!p.on && p.on.length === p.was.length && p.on.every(t => p.was.includes(t));
-/* A plan's promotion line, as _alerts() splits them: "raise", a plan that
-   raises promotion (or costs more to), else "save", one that only saves. */
 const gwMkLine = p => p.promotionPlan > p.promotionNow || p.costPlan > p.costNow ? "raise" : "save";
-/* The line a promotion finding is, by its sentence's key; null for a
-   "Visit … once" line, which has no mix to set. */
 const gwMkLineOf = a => {
   const key = ovKey(a);
   return /^f\.promotion\.(reach|gain)\./.test(key) ? "raise" : /^f\.promotion\.save\./.test(key) ? "save" : null;
 };
-/* The sites a marketing write is for: `mix`, every one whose plan differs
-   from what runs (of one promotion line, when `line` names it), less the
-   ones not trading yet (b.notTrading), which the promotion finding leaves to
-   their own; `setup`, every one missing a switch in BizMan, a new site above
-   all. A site with no plan (no switch, no agency a phone contact) is in
-   neither. */
 const gwMkWants = (mode, line = null) => (D.businesses || []).filter(b => {
   const p = b.marketingPlan;
   if(!p || !p.on) return false;
   if(mode === "setup") return !!p.needsSetup;
   return !gwMkSame(p) && b.notTrading === undefined && (!line || gwMkLine(p) === line);
 });
-/* Of those, the ones the game takes now: a plan that only flips switches the
-   site has, always; one that needs new switches, when every agency adding
-   them can now; a set-up, while at least one agency it adds from can. */
 const gwMkReady = b => {
   const p = b.marketingPlan;
   if(!gwMkSame(p)) return !gwMkBlocked(p.agencies || []).length;
@@ -390,9 +301,6 @@ const gwMkReady = b => {
 };
 const gwMkSites = (mode, line = null) => gwMkWants(mode, line).filter(gwMkReady);
 const gwMkCan = () => { const l = gwLink(); return !!l && (l.writes || []).includes("marketing"); };
-/* The agencies (payload marketingAgencies), and whether one is open: the
-   game's own rule (open_at() in Python) at the game's clock now, as the link
-   last read it, else as the board was read. */
 const gwMkAgency = key => (D.marketingAgencies || []).find(a => a.key === key) || null;
 function gwMkClock(){
   const l = gwLink(), m = (D && D.meta) || {};
@@ -408,8 +316,6 @@ function gwMkNext(a, c){
   }
   return null;
 }
-/* The agencies among `keys` that cannot add a switch now: unknown to the
-   board, not a phone contact, or shut at the game's clock. */
 function gwMkBlocked(keys){
   const c = gwMkClock();
   return [...new Set(keys)].filter(k => {
@@ -417,8 +323,6 @@ function gwMkBlocked(keys){
     return !a || !a.contact || (!!c && !gwMkOpenAt(a, c.day, c.hour));
   });
 }
-/* Why they cannot, in one short line: "Visit CityAds once", "CityAds opens
-   Tuesday at 8:00", "Agencies open at 8:00". */
 function gwMkWhy(keys){
   const blocked = gwMkBlocked(keys).map(gwMkAgency);
   if(!blocked.length) return "";
@@ -438,14 +342,8 @@ function gwMkWhy(keys){
     return one ? tt("sp.mk.why.opens.day", "{agency} opens {d:day} at {h}:00", o) : tt("sp.mk.why.open.day", "Agencies open {d:day} at {h}:00", o);
   }).join(" · ");
 }
-/* "Visit CityAds (5 Second Avenue) once": the agencies a site's plan waits on. */
 const gwMkVisit = keys => todayList(keys.map(gwMkAgency).filter(Boolean).map(a =>
   tt("sp.mk.agency", "{agency} ({address})", {agency: spEsc(a.name), address: spEsc(a.address || "")})));
-/* The Promotion block's last line: the plan, and its Set button with, when it
-   waits, why. Where the board cannot write it, what to switch in BizMan. */
-/* What to switch in BizMan for a site's cheapest mix, where the board cannot
-   write it. BizMan shows a switch only for a type the site already has an
-   entry for; any other is booked at a marketing agency. */
 function gwMkHand(b){
   const p = b.marketingPlan;
   if(!p || !p.on) return "";
@@ -463,19 +361,14 @@ function spMkLine(b){
   const p = b.marketingPlan;
   if(p?.unavailable) return `<div class="spmk"><p>${tt("sp.mk.unavailable", "Campaign planning is unavailable because the model does not match this save. Refresh from the game or check for a dashboard update.")}</p></div>`;
   if(!p) return "";
-  /* No agency is a phone contact yet: the plan waits on a first visit. */
   if(!p.on) return p.visit.length ? `<div class="spmk"><p>${tt("sp.mk.novisit2", "Visit {agencies} once to book campaigns.", {agencies: gwMkVisit(p.visit)})}</p></div>` : "";
   const same = gwMkSame(p);
   const mix = `<b>${gwMkMix(p.on)}</b>`;
   const line = same ? tt("sp.mk.running", "Cheapest mix, running: {mix} · {cost:$}/day", {mix, cost: p.costPlan})
     : tt("sp.mk.line", "Cheapest mix: {mix} · {cost:$}/day · {p}%", {mix, cost: p.costPlan, p: p.promotionPlan});
-  /* A better mix needs an agency not in the phone's contacts yet. */
   const better = p.visit.length ? tt("sp.mk.better2", "Visit {agencies} once for a better mix.", {agencies: gwMkVisit(p.visit)}) : "";
   const can = gwMkCan();
   const hand = same || can ? "" : gwMkHand(b);
-  /* Switches the site has flip at any time. The button waits only while a
-     new switch the plan needs has no agency to add it now, and a set-up
-     only while none of its agencies can; the line beside it says why. */
   const from = [...new Set(p.setupAgencies || [])];
   const why = !can ? "" : !same ? gwMkWhy(p.agencies || [])
     : from.length && gwMkBlocked(from).length === from.length ? gwMkWhy(from) : "";
@@ -489,9 +382,6 @@ function spMkLine(b){
   return `<div class="spmk"><p>${line}</p>${notes}${btn ? `<div class="gw-acts gw-panel">${btn}${
     why ? `<span class="spmk-why" aria-hidden="true">${why}</span>` : ""}</div>` : ""}</div>`;
 }
-/* Every site at once: the cheapest mix wherever it differs, or the set-up
-   wherever a switch is missing. It counts only the sites the game takes now;
-   with none, it waits and says why. */
 function gwMkAll(mode, alt, line = null){
   const wants = gwMkWants(mode, line);
   if(!wants.length) return "";
@@ -502,9 +392,6 @@ function gwMkAll(mode, alt, line = null){
     : gwMkWhy(wants.flatMap(b => gwMkSame(b.marketingPlan) ? b.marketingPlan.setupAgencies || [] : b.marketingPlan.agencies || []));
   return gwButton("marketing", label, `data-gw-mk-all data-gw-mode="${mode}"${line ? ` data-gw-mk-line="${line}"` : ""}`, why, {alt, icon: "clock"});
 }
-/* The game's clock moved (web/app.js reads it with every /health): where an
-   agency opened or shut since the page was drawn, the pages on screen are
-   drawn again, so the marketing buttons follow the game's hour. */
 let gwMkSig = "";
 function gwMkOpenSig(){
   const c = gwMkClock();
@@ -519,16 +406,12 @@ function gwMkTick(){
   renderCalm(true);
 }
 
-/* Campaigns at one site, or at many. The game sets all of them or none, so a
-   site it refuses can be left out, as with uniforms. */
 function gwMarketing(keys, mode){
-  const out = new Set();  // sites left out
+  const out = new Set();
   const many = keys.length > 1;
   const setup = mode === "setup";
   const site = k => (D.businesses || []).find(b => b.key === k && b.marketingPlan && !b.marketingPlan.unavailable);
   const kept = () => keys.filter(k => !out.has(k)).map(site).filter(Boolean);
-  /* The plans the game last judged, so the drawing stays with its answer
-     while the board reads the game again after an apply. */
   let judged = new Map();
   const plan = r => judged.get(gwKeyOf(r.address));
   const moved = answer => (answer.rows || []).filter(r => !r.error && plan(r) && !gwMkSame(plan(r)));
@@ -559,7 +442,6 @@ function gwMarketing(keys, mode){
       return {type: t, agency: spEsc((a || {}).name || ""), opens: at ? gwMkOpensOf({opens: at}) : null, at, why: at ? "open" : ""};
     });
   };
-  /* A row's short clause for them: "3 switches later, Tuesday 8:00". */
   const later = r => {
     const by = new Map();
     waitList(r).forEach(w => {
@@ -580,8 +462,6 @@ function gwMarketing(keys, mode){
   const okRows = answer => (answer.rows || []).filter(r => !r.error && plan(r));
   const addedN = answer => okRows(answer).reduce((n, r) => n + added(r).length, 0);
   const laterN = answer => okRows(answer).reduce((n, r) => n + waitList(r).length, 0);
-  /* A dry run that would switch nothing and add nothing: one line, and no
-     Apply (gwConfirm's `idle`). When it can change, if the answer says. */
   const idle = answer => {
     if(!okRows(answer).length || moved(answer).length || addedN(answer)) return "";
     const waits = okRows(answer).flatMap(waitList);
@@ -610,19 +490,15 @@ function gwMarketing(keys, mode){
     const b = gwSiteOf(r.address), p = plan(r), key = gwKeyOf(r.address);
     if(!p) return "";
     const back = phase === "undone", same = gwMkSame(p), got = added(r);
-    /* A site on its plan says only what it adds; the rest is the cost column. */
     const main = !same ? `${gwMkMix(back ? p.on : p.was)} <em>→ ${gwMkMix(back ? p.was : p.on)}</em>`
       : !back && got.length ? tt("sp.gw.mk.plus", {one: "+{n} switch", other: "+{n} switches"}, {n: got.length}) : "";
     const change = [main, back ? "" : later(r)].filter(Boolean).join(" · ") || (back ? tt("sp.gw.mk.nochange", "no change")
       : r.error ? tt("sp.gw.mk.setupplan", "missing switches only") : tt("sp.gw.mk.nothing2", "nothing to add"));
     const cost = same ? tt("sp.gw.mk.perday", "{w:$}/day", {w: p.costNow})
       : tt("sp.gw.mk.costs", "{a:$} → {b:$}/day", {a: back ? p.costPlan : p.costNow, b: back ? p.costNow : p.costPlan});
-    /* The game's own reckoning, before and after an apply; said only where
-       it is not what the board planned. */
     const total = r.promotion && Number(r.promotion.total);
     const game = (phase === "ready" || phase === "done") && !r.error && !same && Number.isFinite(total) && total !== p.promotionPlan
       ? ` · ${tt("sp.gw.mk.game", "the game says {p}%", {p: total})}` : "";
-    /* The read-out adds what the row does not show: the promotion it moves. */
     const read = !same && p.promotionNow !== p.promotionPlan
       ? tt("sp.gw.mk.read", "Promotion {a}% → {b}%", {a: back ? p.promotionPlan : p.promotionNow, b: back ? p.promotionNow : p.promotionPlan}) : "";
     const say = r.error ? refusal(r) : null;
@@ -702,7 +578,6 @@ function gwMarketing(keys, mode){
     },
     applying: tt("sp.gw.mk.applying", "Setting campaigns in the game…"),
     undoHint: () => many && kept().length > 1 ? tt("sp.gw.mk.undohint", "Undo takes back all {n} sites at once.", {n: kept().length}) : null,
-    /* Set-up alone switches nothing on or off: there is nothing to undo. */
     changed: answer => moved(answer).length > 0,
     done: answer => {
       const n = moved(answer).length;
@@ -718,27 +593,17 @@ function gwMarketing(keys, mode){
   });
 }
 
-/* Rent (Real estate › My buildings): the best price at one building, or at
-   every building off its best price (`keys` null). Read from the realEstate
-   section, so the dialog waits for it; the game clamps a price to BizMan's
-   slider and holds it as pending for its seven-day wait, which the answer's
-   appliesOnDay names. Every building is set, or none: a refused one can be
-   left out, as with marketing. */
 function gwRent(keys){
-  /* The buildings are fixed as the dialog opens: the board read again after
-     the apply holds them pending, and no longer off their best price. */
   const re0 = reData();
   if(!re0) return;
   keys = keys || re0.owned.filter(o => o.flag).map(o => o.key);
   const many = keys.length > 1;
-  const out = new Set();  // buildings left out
+  const out = new Set();
   const pool = () => {
     const re = reData() || re0;
     return keys.map(k => re.owned.find(o => o.key === k)).filter(Boolean);
   };
   const kept = () => pool().filter(o => !out.has(o.key));
-  /* The rows the game last judged, so the drawing stays with its answer
-     while the board reads the game again after an apply. */
   let judged = new Map();
   const plan = r => judged.get(gwKeyOf(r.address));
   const setRows = answer => (answer.rows || []).filter(r => !r.error && r.set && plan(r));
@@ -749,13 +614,12 @@ function gwRent(keys){
   };
   const first = pool()[0];
   if(!first) return;
-  let applied = 0;  // the prices the last apply set, for the undo note
+  let applied = 0;
   const refusal = r => {
     const known = GW_REFUSE.rent[r.error] || GW_REFUSE.any[r.error];
     return (typeof known === "function" ? known(r) : known) || {rule: tt("sp.gw.uni.refused", "The game refused this ({code})", {code: spEsc(r.error)}), fix: ""};
   };
   const where = o => `${reHood(o.hood)}<span>${spEsc(o.address)}</span>`;
-  /* What the game will hold: its own after-price where it answered one. */
   const to = (r, p) => Number.isFinite(Number(r.pendingPricePerSqm)) && r.set ? Number(r.pendingPricePerSqm) : p.best;
   const read = p => p.fill ? tt("re.gw.read", {one: "Occupancy {occ}% now · fills in about {n} day", other: "Occupancy {occ}% now · fills in about {n} days"}, {occ: p.occ, n: p.fill})
     : tt("re.gw.read.full", "Full · keeps every tenant");
@@ -763,8 +627,6 @@ function gwRent(keys){
     const p = plan(r), key = gwKeyOf(r.address);
     if(!p) return "";
     const back = phase === "undone";
-    /* An undo's answer: from the price the write left (`before`) back to the
-       one it restored, each the price that holds (pending while its days run). */
     const holds = s => s && Number.isFinite(Number(s.pendingPricePerSqm)) && Number(s.daysUntilUpdatingPricePerSqm) > 0
       ? Number(s.pendingPricePerSqm) : s && Number.isFinite(Number(s.pricePerSqm)) ? Number(s.pricePerSqm) : null;
     const was = back ? holds(r.before) ?? to(r, p) : (p.pending ?? p.price);
@@ -796,7 +658,6 @@ function gwRent(keys){
       return {items: list.map(o => ({address: gwAddress(o.key), pricePerSqm: o.best,
         expect: {pricePerSqm: o.price, pendingPricePerSqm: o.pendingRaw ?? (o.pending ?? 0)}}))};
     },
-    /* Every price is pending at its best already: nothing to send. */
     idle: answer => (answer.rows || []).some(r => !r.error && r.set) ? "" : tt("re.gw.idle", "Nothing to change: every price is set already"),
     verdict: answer => {
       const rows = answer.rows || [], bad = rows.filter(r => r.error).length, n = setRows(answer).length;
@@ -826,7 +687,6 @@ function gwRent(keys){
         <div><span class="gw-lab">${tt("re.gw.full", "Once full, a day")}</span><span class="gw-big">${fmt(sum(p => p.full))}</span></div>
         <div><span class="gw-lab">${tt("re.gw.n", "Buildings")}</span><span class="gw-big dim">${set.length}${rows.length > set.length ? `<small>+${rows.length - set.length}</small>` : ""}</span></div></div>` : "";
       const note = phase === "ready" && set.length ? gwCall("info", "clock", tt("re.gw.wait", "Each price applies after the game's <b>7-day wait</b>, on day {d}. The buildings then fill over the weeks after; the gain is what they earn once full.", {d})) : "";
-      /* The largest gain first, as the view's button lists them. */
       const order = rows.slice().sort((a, b) => ((plan(b) || {}).gain || 0) - ((plan(a) || {}).gain || 0));
       return tally + note + `<div data-readzone><div class="gw-shops">${order.map(r => row(r, phase)).join("")}${
         [...out].map(k => pool().find(o => o.key === k)).filter(Boolean).map(outRow).join("")}</div><div class="gw-read sp-readout">&nbsp;</div></div>`;
@@ -865,17 +725,12 @@ function gwRent(keys){
   });
 }
 
-/* The agency a marketing refusal names: its own name, else the board's name
-   for its address, else a plain word. */
 function gwMkAgencyOf(r){
   const a = r && (r.agency || r.agencies && r.agencies[0]);
   if(a && a.name) return spEsc(a.name);
   const known = a && gwMkAgency(a.address ? gwKeyOf(a.address) : a.street ? gwKeyOf(a) : String(a));
   return known ? spEsc(known.name) : tt("nav.dlg.refuse.anagency", "The marketing agency");
 }
-/* When a closed agency opens, as the refusal says it ({day, hour}), else as
-   the board works it out: {h, d}, the hour and the weekday when it is not
-   today, else null. */
 function gwMkOpensOf(r){
   const a = r && (r.agency || r.agencies && r.agencies[0]) || {};
   let at = r && (r.opens || a.opens || r.reopens);
@@ -887,20 +742,13 @@ function gwMkOpensOf(r){
   return {h: Number(at.hour), d: other ? Number(at.day) % 7 : null};
 }
 
-/* The refusals the player can fix in the game while the same request stays
-   valid (a screen closed, a locker placed, a week's lock over). Try again is
-   offered only when every error the answer names is one of them; the rest
-   ask for another request, or a refreshed board. */
 const GW_FIXABLE = new Set(["screen_open", "no_locker", "no_preset", "no_business", "no_agent", "no_warehouse",
   "locked", "backorder", "not_assigned", "myemployees", "no_contact", "agency_closed", "supplier_closed", "no_storage"]);
 const gwFixable = answer => {
   const a = answer || {};
-  /* A hire's dry run names an app open in the game as `blocked`. */
   const codes = [a.siteError, a.blocked, ...(a.rows || []).flatMap(r => r ? [r.error, ...(r.products || []).map(p => p && p.error)] : [])].filter(Boolean);
   return codes.length > 0 && codes.every(c => GW_FIXABLE.has(c));
 };
-/* Why a row was refused, in plain words: the rule, then the fix. An entry may
-   be a function of the row, for a refusal that carries its own numbers. */
 const GW_REFUSE = {
   any: {
     not_found: {get rule(){ return tt("nav.dlg.refuse.notfound.rule", "No building at this address any more"); }, get fix(){ return tt("nav.dlg.refuse.notfound.fix", "Refresh the board: the shop may have closed or moved."); }},
@@ -924,7 +772,6 @@ const GW_REFUSE = {
     },
     no_warehouse: {get rule(){ return tt("nav.dlg.refuse.nowarehouse.rule", "A product on this contract has no warehouse to deliver to"); }, get fix(){ return tt("nav.dlg.refuse.nowarehouse.fix", "Pick a warehouse for it on the contract in BizMan."); }},
     backorder: {get rule(){ return tt("nav.dlg.refuse.backorder.rule", "The item is on backorder at the importer this week"); }, get fix(){ return tt("nav.dlg.refuse.backorder.fix", "Try again once the market event is over."); }},
-    /* The contract row repeats its product's error; the figure is on the product. */
     over_cap: r => {
       const p = (r.products || []).find(x => x && x.error === "over_cap") || r;
       const max = p.max === null || p.max === undefined ? NaN : Number(p.max);
@@ -958,7 +805,6 @@ const GW_REFUSE = {
     overlap_station: {get rule(){ return tt("nav.dlg.refuse.overlapstation.rule", "Two people would share one station"); }, get fix(){ return tt("nav.dlg.refuse.overlapstation.fix", "Refresh the board."); }},
   },
 };
-/* Rent (gwRent()): a building sold since, or a villa, which the game pays no rent. */
 GW_REFUSE.rent = {
   not_owned: {get rule(){ return tt("re.gw.refuse.notowned.rule", "You no longer own this building"); }, get fix(){ return tt("re.gw.refuse.notowned.fix", "Refresh the board."); }},
   villa: {get rule(){ return tt("re.gw.refuse.villa.rule", "A Hamptons villa: the game pays it no rent"); }, get fix(){ return tt("re.gw.refuse.villa.fix", "Leave it out."); }},
@@ -979,14 +825,11 @@ GW_REFUSE.wholesale = {
   backorder: {get rule(){ return tt("sb.wholesale.refuse.backorder.rule", "A product is on backorder at this wholesaler"); }, get fix(){ return tt("sb.wholesale.refuse.backorder.fix", "Try again after the market event ends."); }},
   shortage: {get rule(){ return tt("sb.wholesale.refuse.shortage.rule", "A shortage would reduce this order"); }, get fix(){ return tt("sb.wholesale.refuse.shortage.fix", "Order the available amount in BizMan or choose another wholesaler."); }},
 };
-/* A hire's rows name their scope: a candidate hired, an employee moved, a
-   site, or one shift of a site's week (the schedule's own codes). */
 GW_REFUSE.hire = Object.assign({}, GW_REFUSE.schedule, {
   not_found: r => r.scope === "hire" ? {rule: tt("sp.gw.hire.refuse.gone.rule", "No longer among the headhunters' candidates"), fix: tt("sp.gw.hire.refuse.refresh", "Refresh the board.")}
     : r.scope === "move" ? {rule: tt("sp.gw.hire.refuse.noone.rule", "Nobody by that id works for you any more"), fix: tt("sp.gw.hire.refuse.refresh", "Refresh the board.")} : GW_REFUSE.any.not_found,
   changed: r => r.scope === "hire" ? {rule: tt("sp.gw.hire.refuse.wage.rule", "The candidate's wage has changed since this board was read"), fix: tt("sp.gw.hire.refuse.wage.fix", "Refresh the board: the page picks again.")}
     : r.scope === "move" ? {rule: tt("sp.gw.hire.refuse.moved.rule", "Not where this board read them any more"), fix: tt("sp.gw.hire.refuse.refresh", "Refresh the board.")} : GW_REFUSE.any.changed,
-  /* Refreshing would plan the same hire again, so the fix is to leave it out. */
   no_skill: r => r.scope === "shift" ? GW_REFUSE.schedule.no_skill
     : {rule: tt("sp.gw.hire.refuse.skill.rule", "Has none of the skills this business takes"),
        fix: r.scope === "move" ? tt("sp.gw.hire.refuse.skill.move", "Untick the move.")
@@ -1000,31 +843,21 @@ GW_REFUSE.hire = Object.assign({}, GW_REFUSE.schedule, {
   headquarters: {get rule(){ return tt("sp.gw.hire.refuse.hq.rule", "A headquarters' hours are not written from here"); },
     get fix(){ return tt("sp.gw.hire.refuse.refresh", "Refresh the board."); }},
 });
-/* The lock window, Sunday 16:00 to Monday 09:00 an hour a cell: shut from
-   20:00 to 08:00, and now ringed when it falls inside. */
 function gwLockStrip(){
   const l = gwLink() || {};
   const d = ((Number(l.day) % 7) + 7) % 7, h = Number(l.hour);
   const at = d === 0 && h >= 16 ? h - 16 : d === 1 && h < 10 ? h + 8 : -1;
   const cells = [...Array(18).keys()].map(k => `<i class="${k >= 4 && k < 16 ? "x" : ""}${k === at ? " now" : ""}"></i>`).join("");
-  /* gwNow() is "Sun 14:02": its time, after the weekday and a space. */
   const time = gwNow().replace(/^\S+ /, "");
   const now = at >= 0 ? `<span class="n" style="grid-row:2;grid-column:${Math.min(at, 14) + 1}/span 4">${tt("nav.dlg.lock.now", "now {t}", {t: time})}</span>` : "";
   return `<div class="gw-lock" aria-hidden="true"><div class="cells">${cells}</div><div class="labs"><span style="grid-column:1/span 4">${navShortDay(6)} 16</span><span style="grid-column:5/span 3">20:00</span><span class="r" style="grid-column:15/span 4">${navShortDay(0)} 08:00</span>${now}</div></div>`;
 }
-/* A dry run the game refused because the board's figures are no longer the
-   game's. */
 const gwMovedOn = answer => !answer.ok && (answer.siteError === "changed"
   || (answer.rows || []).some(r => r && (r.error === "changed" || (r.products || []).some(p => p && p.error === "changed"))));
-/* The game's refusals, one card a rule: the rule, what it is about as
-   chips, and the fix on one line. */
 function gwRefusals(spec, answer){
-  /* A schedule answer names its business's own refusal apart from the rows;
-     a 409's rows already lead with it. */
   const site = answer.siteError && !(answer.rows || []).some(r => r && r.error === answer.siteError && r.d === undefined)
     ? [Object.assign({}, answer, {error: answer.siteError})] : [];
   const groups = new Map();
-  /* A write may fold rows that only follow from another row (spec.fold). */
   const rows = spec.fold ? spec.fold(answer.rows || []) : answer.rows || [];
   site.concat(rows).filter(r => r && r.error).forEach(r => {
     const known = (GW_REFUSE[spec.kind] || {})[r.error] || GW_REFUSE.any[r.error];
@@ -1050,27 +883,19 @@ const GW_CANNOT = {
     tt("nav.dlg.cannot.myemployees.fix", "Close the MyEmployees app on your phone in the game, then try again."), "phone"]; },
   get other(){ return [tt("nav.dlg.cannot.other.text", "The game takes no changes right now"), tt("nav.dlg.moment", "Try again in a moment."), "clock"]; },
 };
-/* What a failed write says, and what the dialog offers next: `wire` and
-   `say` for the verdict, `text` (and `sub`), or `box` [icon, tone] to set the
-   text beside an icon; `retry` with its label `again`, `refresh`, `wait` (s). */
 function gwProblem(res){
   const body = res.body || {};
   const ask = tt("nav.dlg.askagain", "Ask again");
   const cannot = reason => GW_CANNOT[reason] || GW_CANNOT.other;
-  /* A verdict is a few words in bold; a sentence in bold leads the text. */
   const say = words => `<b>${words}</b>`;
   const unchanged = tt("nav.dlg.unchanged", "Nothing was changed."), unsent = tt("nav.dlg.unsent", "Nothing was sent.");
   switch(res.error){
-    /* A hire's undo keeps only to the game day of its write: reading the game
-       again cannot help. */
     case "changed": if(((body.rows) || []).some(r => r && r.scope === "day")) return {wire: "moved",
       say: say(tt("nav.dlg.say.toolate", "Too late to undo")), box: ["clock", "dim"],
       text: tt("nav.dlg.undo.day", "Undo only works on the game day of the write. Nothing was changed.")};
       return {wire: "moved", say: say(tt("nav.dlg.say.moved", "The game moved on")),
       text: unchanged,
       drift: true, sub: tt("nav.dlg.moved.sub", "Something was hired, set or sold in the game meanwhile. Refresh, and the board plans again from what the game holds."), refresh: true};
-    /* A refusal the player fixes in the game (a BizMan screen closed, a
-       locker placed) can be tried again from here; see gwFixable(). */
     case "mod_owned":
     case "ownership_unknown": return {wire: "no", say: say(res.error === "mod_owned"
       ? tt("nav.dlg.modOwned", "A mod controls this change") : tt("nav.dlg.ownerUnknown", "Mod ownership could not be verified")),
@@ -1087,7 +912,6 @@ function gwProblem(res){
       text: tt("nav.dlg.nocity.text", "The game did not take the change: no city is loaded."), retry: true};
     case "nothing_to_undo": return {wire: "no", say: say(tt("nav.dlg.say.noundo", "Nothing to undo")), box: ["info", "dim"],
       text: tt("nav.dlg.noundo.text", "There is nothing left to undo: a later change replaced it, or the city was loaded again.")};
-    /* The game's approval of this browser, asked for on the first write. */
     case "cancelled": return {wire: "no", say: say(tt("nav.dlg.say.notapproved", "Not approved")), box: ["close", "no"],
       text: `${unsent} ${tt("nav.dlg.cancelled.text", "Its question may still be open there: asking again picks it up.")}`, retry: true, again: ask};
     case "denied": return {wire: "no", say: say(tt("nav.dlg.say.notallowed", "Not allowed")), box: ["close", "no"],
@@ -1115,7 +939,6 @@ function gwProblem(res){
     case "unreachable": return {wire: "no", say: say(tt("nav.dlg.say.noanswer", "No answer")), text: spEsc(res.message || tt("nav.dlg.unreachable.text", "The game did not answer.")), retry: true};
     case "uncertain": return {uncertain: true, text: tt("nav.dlg.uncertain.text", "The game did not answer, so this may or may not have been applied.")};
     case "not_linked": return {wire: "no", say: say(tt("nav.dlg.say.notlinked", "Not linked")), text: tt("nav.dlg.notlinked.text", "The board is no longer linked to the same game. Nothing was sent.")};
-    /* The mod answered in another schema version since this board was read. */
     case "mismatch": return {wire: "no", say: say(tt("nav.dlg.say.mismatch", "The mod does not match")),
       text: tt("nav.dlg.mismatch.text", "The Big Copilot Link mod now speaks version {v}; this page needs version {need}. Nothing was sent.",
         {v: spEsc(String(res.version)), need: spEsc(String(res.need))}),
@@ -1125,13 +948,10 @@ function gwProblem(res){
         : tt("nav.dlg.status.text", "The game answered {status}. Nothing was changed.", {status: res.status})};
   }
 }
-/* A sentence beside a round icon; tone no, wait or dim (plain is green). */
 const gwBox = (icon, tone, html) => `<div class="gw-ok${tone ? ` ${tone}` : ""}"><span class="ic">${gwSvg(icon)}</span><p>${html}</p></div>`;
 const gwReread = done => done
   ? `<div class="gw-reread done">${gwSvg("tick")}<span>${tt("nav.dlg.reread.done", "The board shows the game as it now stands")}</span></div>`
   : `<div class="gw-reread"><span>${tt("nav.dlg.reread.now", "Reading the game again")}</span><div class="gw-prog"><i></i></div></div>`;
-/* A picture of the game's screen, not a control. Allow is clicked in the
-   game window. The words inside the picture are the game's own. */
 function gwScene(){
   return `<div class="gw-scene" role="img" aria-labelledby="gwSceneCap" aria-describedby="gwSceneNote"><div class="gw-sbar"><i></i><i></i><i></i><span>BIG AMBITIONS</span><span class="gw-cap" id="gwSceneCap">${
     tt("nav.dlg.scene", "Illustration")}</span></div><div class="city">${
@@ -1139,15 +959,11 @@ function gwScene(){
     gwSvg("cursor", "gw-cursor")}</div>`;
 }
 
-/* The board could not read the game after a write: its follow read gave up
-   or its build failed. Cleared by the next board built. */
 let gwReadStuck = false;
 function gwFollowFailed(){
   gwReadStuck = true;
   gwGate(false, true);
 }
-/* Before a focused button is switched off: its place is remembered for the
-   next paint, and the dialog holds the focus meanwhile. */
 function gwKeepFocus(dlg, selector){
   const st = gwState(dlg);
   const a = document.activeElement;
@@ -1155,26 +971,19 @@ function gwKeepFocus(dlg, selector){
   st.want = gwFocusKey(a) || st.want;
   dlg.focus();
 }
-/* The dialog hangs off <body> in the top layer, so no section's paint
-   containment can clip it; one at a time. Its head names the write, its
-   verdict carries the wire, and its body and foot are the state's. */
 function gwDialog(icon, title, where){
-  /* The one before goes at once, not when its close event comes round. */
   if(gwOpen){ const was = gwOpen; was.close(); gwState(was).gone(true); }
   const dlg = document.createElement("dialog");
   const st = gwState(dlg);
   dlg.className = "gw-dlg";
-  dlg.tabIndex = -1;  // where focus goes when the control that held it is drawn away
+  dlg.tabIndex = -1;
   dlg.setAttribute("aria-labelledby", "gwTitle");
   dlg.innerHTML = `<div class="gw-grab" aria-hidden="true"></div><div class="gw-head"><span class="gw-kind" aria-hidden="true">${gwSvg(icon)}</span><div><h2 id="gwTitle"></h2><div class="gw-where"></div></div><button type="button" class="gw-x" data-gw-close data-od-close aria-label="${attr(tt("nav.dlg.close", "Close"))}">${gwSvg("close")}</button></div>
     <div class="gw-verdict"></div><div class="gw-fix" aria-live="polite"></div><div class="gw-body" aria-live="polite"></div><div class="gw-foot"></div>`;
   gwHead(dlg, title, where);
   dlg.querySelector("[data-gw-close]").onclick = () => dlg.close();
-  /* `replaced`: another dialog takes its place, so no Undo strip comes up
-     under it; the new one's own gwToast() decides. */
   st.gone = replaced => {
     if(!dlg.isConnected) return;
-    /* Closed while the game asks the player: this page stops waiting. */
     if(st.cancel) st.cancel();
     clearInterval(st.tick);
     dlg.remove(); if(gwOpen === dlg) gwOpen = null;
@@ -1191,20 +1000,11 @@ function gwHead(dlg, title, where){
   dlg.querySelector("h2").textContent = title;
   dlg.querySelector(".gw-where").innerHTML = where || "";
 }
-/* The control a keyboard was on, as a selector that finds it again once the
-   dialog is drawn afresh: a pill, a "Leave it out", the switch, a foot button. */
 function gwFocusKey(el){
   for(const [key, name] of [["gwPreset", "data-gw-preset"], ["gwLeave", "data-gw-leave"], ["gwOpen", "data-gw-open"], ["hrMode", "data-hr-mode"], ["gwB", "data-gw-b"]])
     if(el.dataset && key in el.dataset) return `[${name}="${CSS.escape(el.dataset[key])}"]`;
   return null;
 }
-/* The fixed strip under the verdict holds the most urgent note and what the
-   player must act on before the foot's first button; only the rows' detail
-   scrolls. The notes that open the body (what the game said, what was
-   undone, the approval asked in the game), and any note marked gw-lift or a
-   "read again" line wherever it sits, go up in their order. A refusal (its
-   card, with the lock-window strip) is urgent enough to stand alone there:
-   the other notes then open the scrolling body instead, in the same order. */
 const GW_LEAD = ".gw-said,.gw-sub,.gw-lead,.gw-drift,.gw-ok,.gw-no,.gw-reread,.gw-scene,.gw-call,.gw-lift";
 function gwLift(dlg, body){
   const kids = [...body.children];
@@ -1215,17 +1015,10 @@ function gwLift(dlg, body){
   });
   const cards = up.filter(el => el.matches(".gw-no"));
   const fixed = cards.length ? cards : up;
-  /* Nothing would be left to scroll: the notes stay where they are. */
   if(fixed.length === kids.length) return dlg.querySelector(".gw-fix").replaceChildren();
   if(cards.length) body.prepend(...up.filter(el => !el.matches(".gw-no")));
   dlg.querySelector(".gw-fix").replaceChildren(...fixed);
 }
-/* One state of the dialog. `v`: {phase, wire, say, meta, body, hint, warn,
-   buttons, keepTick}; a button is [label, onclick, {kind: go | ghost | undo,
-   icon, disabled, why, busy}], and "|" is the gap between the left and the
-   right. The phase is on the dialog as data-phase. A keyboard inside the
-   dialog keeps its place: the same control when it is drawn again, else the
-   primary button, else the dialog itself. */
 function gwPaint(dlg, v){
   const st = gwState(dlg);
   const was = document.activeElement;
@@ -1276,8 +1069,6 @@ function gwPaint(dlg, v){
   if(dlg.contains(document.activeElement) && document.activeElement !== dlg) return;
   (dlg.querySelector(".gw-foot .gw-b.go:not([disabled])") || dlg).focus();
 }
-/* The permission, asked in the game while the dialog waits: the states
-   web/app.js reports, drawn in the write's own dialog. */
 function gwAsking(dlg, state, info){
   const st = gwState(dlg);
   const cancel = [tt("nav.dlg.cancel", "Cancel"), () => info.cancel && info.cancel(), {kind: "ghost"}];
@@ -1295,8 +1086,6 @@ function gwAsking(dlg, state, info){
       tt("nav.dlg.waiting.text", "The game is asking you on its screen.")} <b>${tt("nav.dlg.waiting.do", "Switch to Big Ambitions and choose Allow.")}</b> ${
       tt("nav.dlg.waiting.once", "It asks once for this browser.")}</p>${note()}`,
     hint, buttons: [cancel]});
-  /* The game closes its question after about 60 seconds; halfway, the dialog
-     asks whether the game is where the player can see it. The clock keeps going. */
   const quiet = keepTick => gwPaint(dlg, {phase: "approval", wire: "wait", say: `<b>${tt("nav.dlg.say.still", "Still waiting")}</b>`, meta: clock(), keepTick,
     body: gwBox("clock", "wait", `<b>${tt("nav.dlg.quiet.lead", "No answer from the game yet.")}</b> ${
       tt("nav.dlg.quiet.text", "Is the game paused in a menu, or minimised?")} ${where()}`),
@@ -1311,9 +1100,6 @@ function gwAsking(dlg, state, info){
     if(meta) meta.textContent = clock();
   }, 1000);
 }
-/* The approval view SOURCE.write() reports to: the dialog shows each state,
-   and its Cancel (or closing it) stops this page waiting. `allowed` hears when
-   the game said yes. */
 function gwApprovalView(dlg, allowed){
   const st = gwState(dlg);
   return (state, info = {}) => {
@@ -1324,9 +1110,6 @@ function gwApprovalView(dlg, allowed){
     gwAsking(dlg, state, info);
   };
 }
-/* `retry` repeats what failed; `recheck` is what may follow a write that got
-   no answer, once the board has read the game again: the dry run afresh,
-   never the write itself. */
 function gwFailed(dlg, spec, res, retry, recheck){
   const p = gwProblem(spec.problem ? spec.problem(res) : res);
   const close = [tt("nav.dlg.close", "Close"), () => dlg.close(), {kind: "ghost", close: true}];
@@ -1348,10 +1131,8 @@ function gwFailed(dlg, spec, res, retry, recheck){
   const text = p.box ? gwBox(p.box[0], p.box[1], p.text) : `<p class="gw-said${p.wire === "no" ? " gw-neg" : ""}">${p.text}</p>`;
   const drift = p.drift ? `<div class="gw-drift"><div><span class="gw-lab">${tt("nav.dlg.drift.read", "Board read")}</span><b>${gwBoardRead() || "—"}</b></div><span class="ar" aria-hidden="true"></span><div class="now"><span class="gw-lab">${
     tt("nav.dlg.drift.now", "Game now")}</span><b>${gwNow() || "—"}</b></div></div>` : "";
-  /* A refusal is said once: as cards, or in the drawing where the kind says it there. */
   const body = (refused ? (spec.inline ? "" : gwRefusals(spec, res.body)) + (spec.draw ? spec.draw(res.body, "refused") : "")
     : `${text}${p.sub && !p.drift ? `<p class="gw-sub">${p.sub}</p>` : ""}${drift}${p.drift ? `<p class="gw-lead">${p.sub}</p>` : ""}`);
-  /* A wait the game named keeps the button off until it has run out. */
   const again = p.again || tt("nav.dlg.tryagain", "Try again");
   gwPaint(dlg, {phase: "failed", wire: p.wire, say: p.say, meta: gwNow(), body, hint: refused ? tt("nav.dlg.unchanged", "Nothing was changed.") : "",
     buttons: [close, "|",
@@ -1363,51 +1144,8 @@ function gwFailed(dlg, spec, res, retry, recheck){
   }, p.wait * 1000);
 }
 
-/* One write, confirmed. The spec is the kind's whole say:
-     kind, icon, title, where   the write, its icon, and where it is (both
-                               may be functions, asked at every paint)
-     body()                    the request without dryRun, built at each call
-     verdict(answer)           the game's answer in a few words, by the wire
-     draw(answer, phase)       the before → after, drawn: phase is ready,
-                               applying, done, undone or refused
-     meta(answer)              optional: the verdict's right-hand note (the
-                               game's clock otherwise)
-     object(row)               the name a refused row is about, as a chip
-     problem(res)              optional: name request paths in a failure
-     inline                    optional: refusals are drawn in draw(), not
-                               as cards above it
-     refusedHint(answer)       optional: the foot's note when the game refuses
-     bind(dlg, replan)         optional: wiring for any control in the drawing;
-                               replan(control) dry-runs again in place: the
-                               drawing stays, the wire asks, and the control
-                               that changed shows it is busy
-     applyLabel(answer), applying   the Apply button's words, and the verdict
-                               while it applies
-     done(answer)              one line after an apply, and after its undo;
-                               doneBody(answer) optional, the whole drawing
-     undoLabel(), undoHint()   optional: Undo's words and the foot's note
-                               beside it (null for the usual one)
-     changed(answer)           optional: false when an apply changed nothing,
-                               which leaves nothing to undo
-     nothing()                 optional: why there is nothing to write, which
-                               skips the dry run
-     more                      optional, {label, go}: a second way on
-                               beside Close once an apply went through
-     onDone(answer)            optional: heard once an apply went through
-     settle(answer)            optional: a promise the dialog waits on, still
-                               applying, before it says Done
-     onFailed(res)             optional: heard when an apply fails (not
-                               when the game approved afresh in an open
-                               dialog, which asks the game again)
-     onUndo()                  optional: heard once its undo went through
-     oneClick                  optional: apply the first successful check from this click
-     applyBody(answer, body)   optional: bind apply to the returned quote
-     scope                     optional: company/source captured at opening;
-                               a pending plan closes when that scope changes
-   The dialog dry-runs as it opens, offers Apply only when the game would take
-   every row, and after an apply offers Undo until the next write of the kind. */
 function gwConfirm(spec){
-  let oneClick = !!spec.oneClick;  // only this user gesture; retries and clock changes never auto-apply
+  let oneClick = !!spec.oneClick;
   const title = () => typeof spec.title === "function" ? spec.title() : spec.title;
   const where = () => typeof spec.where === "function" ? spec.where() : spec.where || "";
   const dlg = gwDialog(spec.icon, title(), where());
@@ -1423,33 +1161,24 @@ function gwConfirm(spec){
     return false;
   };
   st.odCurrent = current;
-  let applying = false;  // one apply per go: a second click must not send a second write
-  let judged = "";       // the body the answer on screen judged, as sent
-  let whose = "";        // and the game it judged it for
-  let last = null;       // that answer
-  let seq = 0;           // the newest dry run: an older one's late answer is dropped
-  let allowed = false;   // the game approved this browser for the dry run under way
+  let applying = false;
+  let judged = "";
+  let whose = "";
+  let last = null;
+  let seq = 0;
+  let allowed = false;
   const view = mine => {
     const show = gwApprovalView(dlg, () => { allowed = true; asking(); });
     return (state, info) => { if(mine === seq && current()) show(state, info); };
   };
-  /* A write is judged and sent only on a board that has every section it
-     reads (`spec.needs`, odNeed()): until then the dialog says it is being
-     worked out, Apply stays off, and the section's arrival plans it again
-     (odArrived()). */
   const waiting = () => {
     if(!current()) return true;
-    /* The old board can stay clickable after a source selection. Its
-       completed sections cannot plan a write for the new source. */
     const rereading = spec.scope && odBoardScope && !odSameScope(odBoardScope, odScope());
     const missing = (spec.needs || []).filter(n => rereading || !odNeed(n));
     const soft = dlg.dataset.phase === "ready" || (dlg.dataset.phase === "asking" && st.soft);
     st.odWait = missing.length ? () => plan({soft}) : null;
     if(!missing.length) return false;
     judged = "";
-    /* Keep a judged answer readable through refreshes, including another
-       refresh while it is being replanned in place. A section that failed
-       takes the full paint instead, which shows the error and Try again. */
     if(soft && !missing.some(odError)){
       quietly();
       dlg.querySelector(".gw-verdict").innerHTML = `${gwWire("ask")}<span><b>${odWords(missing[0])}</b></span>`;
@@ -1473,11 +1202,6 @@ function gwConfirm(spec){
       + `<div class="gw-skel" aria-hidden="true"><i></i><i></i>${allowed ? "" : "<i></i>"}</div>`,
     hint: allowed ? tt("nav.dlg.next.hint", "Next: the game's answer.") : tt("nav.dlg.wait.hint", "Apply waits for the game's answer."),
     buttons: [...left, [spec.applyLabel(null), null, {kind: "go", icon: "right", disabled: true, key: "apply"}]]});
-  /* How plan() runs: `asked`, the approval the game gave for an Apply just
-     now, so the dry run that follows it does not ask a second time; `soft`,
-     a control changed in a dialog that shows the game's answer, so the
-     drawing stays where it is while the wire asks, `from` being the control;
-     `undone`, the undo just made, said once above the fresh answer. */
   const plan = async (o = {}) => {
     if(!current()) return;
     const mine = ++seq, autoApply = oneClick;
@@ -1487,57 +1211,37 @@ function gwConfirm(spec){
     if(waiting()) return;
     const none = spec.nothing ? spec.nothing() : "";
     if(none) return nothing(none);
-    /* In place only over the game's answer on screen, or over one already
-       being asked about in place: a second change while the first is asked. */
     if(o.soft && (dlg.dataset.phase === "ready" || (dlg.dataset.phase === "asking" && st.soft))) quietly(o.from);
     else asking();
     const body = spec.body();
     const sent = JSON.stringify(body), game = gwWhose(), board = D;
-    /* A write with nothing for the game to do answers here (spec.local). */
     const here = spec.local ? spec.local(body, true) : null;
     const res = here ? {status: 200, error: null, body: here}
       : await SOURCE.write(spec.kind, body, {dryRun: true, approval: view(mine), asked: typeof o.asked === "string" ? o.asked : ""});
     if(!dlg.open || mine !== seq || !current()) return;
-    /* "Allowed." is said once: a Try again after this does not say it again. */
     if(res.error){ allowed = false; return gwFailed(dlg, spec, res, () => plan(), () => plan()); }
-    /* A dry run that outlived its board (approval may span a refresh)
-       cannot judge the new one: wait for its sections and check again
-       before offering Apply. The recheck is reviewed, never auto-applied:
-       a one-click write stops at Apply on purpose. */
     if(board !== D) return plan();
-    /* The answer on screen and the body it judged go together. */
     const answer = last = res.body || {};
     judged = sent;
     whose = game;
     if(spec.learn) spec.learn(answer);
-    /* A dry run that would change nothing is said in one line, and Apply
-       stays off: never an Apply that does nothing (`spec.idle`). */
     const idle = answer.ok && spec.idle ? spec.idle(answer) : "";
     const top = st.soft ? dlg.querySelector(".gw-body").scrollTop : null;
     gwPaint(dlg, {phase: "ready", wire: answer.ok ? "ok" : "no", say: idle ? `<b>${idle}</b>` : spec.verdict(answer), meta: spec.meta ? spec.meta(answer) : gwNow(),
       body: idle ? "" : (answer.ok || spec.inline ? "" : gwRefusals(spec, answer)) + spec.draw(answer, "ready"),
       hint: idle ? "" : answer.ok ? spec.hint || "" : spec.refusedHint ? spec.refusedHint(answer) : tt("nav.dlg.unchanged", "Nothing was changed."),
       warn: !answer.ok && !!spec.refusedHint,
-      /* Refused, nothing is left to cancel: the dialog closes. */
       buttons: [...(answer.ok ? left : [[tt("nav.dlg.close", "Close"), () => dlg.close(), {kind: "ghost", close: true}]]),
-        /* The game moved on since the board was read: the way on is to read it again. */
         ...(gwMovedOn(answer) ? [[tt("nav.dlg.refresh", "Refresh the board"), () => spec.refreshBoard(), {kind: "go", icon: "refresh"}]]
-          /* Refused: fixed in the game, the game is asked again from here. */
           : [...(idle || (!answer.ok && gwFixable(answer)) ? [[tt("nav.dlg.tryagain", "Try again"), () => plan(), {kind: "ghost", icon: "refresh", key: "retry"}]] : []),
              [spec.applyLabel(answer), apply, {kind: "go", icon: "right", disabled: !answer.ok || !!idle,
                why: idle ? "" : tt("nav.dlg.wouldrefuse", "The game would refuse this; see above"), key: "apply"}]])]});
     allowed = false;
-    /* An idle answer is asked again at the player's Try again, and by
-       itself once `spec.idleAt()` moves on (gwIdleAgain(), after every
-       render and every tick of the game's clock): an agency may have opened. */
     st.idle = idle ? {at: spec.idleAt ? spec.idleAt() : "", now: spec.idleAt || null, ask: () => plan({soft: true})} : null;
     if(spec.bind) spec.bind(dlg, from => plan({soft: true, from}));
     if(top !== null) dlg.querySelector(".gw-body").scrollTop = top;
     if(autoApply && answer.ok && !idle) apply();
   };
-  /* The game asked again from a dialog that shows its answer: the answer on
-     screen stays until the new one replaces it; the wire asks, Apply waits,
-     and the control that changed says it is busy. */
   const quietly = from => {
     gwKeepFocus(dlg, '.gw-foot [data-gw-b="apply"]');
     st.soft = true;
@@ -1551,14 +1255,9 @@ function gwConfirm(spec){
   };
   const apply = async () => {
     if(applying) return;
-    /* A board read again since the dry run may not have the sections yet. */
     if(waiting()) return;
-    /* The board may have been read again since the dry run. */
     const none = spec.nothing ? spec.nothing() : "";
     if(none) return nothing(none);
-    /* Apply sends only what the game has judged: a board read again since, a
-       changed control, or another company in the game asks the game again
-       first. */
     if(!judged || JSON.stringify(spec.body()) !== judged || gwWhose() !== whose) return plan({soft: true});
     applying = true;
     gwPaint(dlg, {phase: "applying", wire: "ask", say: `<b>${spec.applying}</b>`, body: spec.draw(last || {}, "applying"),
@@ -1567,32 +1266,24 @@ function gwConfirm(spec){
     const applyBody = spec.applyBody ? spec.applyBody(last, JSON.parse(judged)) : JSON.parse(judged);
     const res = local ? {status: 200, error: null, body: local} : await SOURCE.write(spec.kind, applyBody, {dryRun: false, approval: view(seq)});
     if(res.error){
-      /* No answer: whether the game holds it is unknown, and so is what an
-         undo would restore. */
       if(res.error === "uncertain") delete gwUndoable[spec.kind];
       applying = false;
-      /* Approved again mid-apply: the apply was not sent twice; the player
-         reviews the game's answer afresh first, on the same approval. */
       if(res.error === "reapproved" && dlg.open) return plan({asked: res.asked});
       if(spec.onFailed) spec.onFailed(res);
       allowed = false;
       return dlg.open ? gwFailed(dlg, spec, res, () => plan(), () => plan()) : gwToast();
     }
-    applying = false;  // done: after an undo the write can be applied again
+    applying = false;
     const answer = res.body || {};
-    /* An apply replaces its kind's undo, with nothing when it changed nothing. */
     const undoable = !spec.changed || spec.changed(answer);
     if(undoable) gwUndoable[spec.kind] = {spec, text: spec.done(answer), sub: stays(),
                                            whose: gwWhose(), at: Date.now(), sites: spec.sites ? spec.sites() : null};
     else delete gwUndoable[spec.kind];
     if(spec.onDone) spec.onDone(answer);
-    /* Work the kind does after the write (an older mod's chained weeks): the
-       dialog stays applying until it is over. */
     const settling = spec.settle ? spec.settle(answer) : null;
     if(settling) await Promise.resolve(settling).catch(e => { if(window.console) console.error(e); });
     if(!dlg.open) return gwToast();
     gwHead(dlg, title(), where());
-    /* The board reads the game again; the line under the drawing says when it has. */
     st.board = D;
     const hint = spec.undoHint ? spec.undoHint() : null;
     gwPaint(dlg, {phase: "done", wire: "ok", say: `<b>${tt("nav.dlg.say.done", "Done in the game")}</b>`, meta: gwNow(),
@@ -1602,18 +1293,10 @@ function gwConfirm(spec){
         ...(spec.more ? [[spec.more.label, spec.more.go, {kind: "ghost", key: "more"}]] : []),
         [tt("nav.dlg.close", "Close"), () => dlg.close(), {kind: "go", close: true}]]});
   };
-  /* After an undo in this dialog: the undo said, and the write offered
-     again once a board has been built since the undo answered, from the same
-     source and company as the undo (`undo` is {source, whose}); another
-     source or company closes it again. Weighed on every board built, never on
-     a timer. A board that has still not caught up with the undo is caught by
-     the game: the write's `expect` no longer matches, the dry run answers
-     `changed`, and the way on is a refresh. Should the board's read give up,
-     a refresh is offered, and the wait goes on. */
   st.replan = (undone, undo) => {
     const mine = ++seq;
-    st.built = false;  // set by the next board built
-    st.board = null;   // the apply's "read again" line is this gate's now
+    st.built = false;
+    st.board = null;
     gwHead(dlg, title(), where());
     let shown = "";
     const gate = force => {
@@ -1622,8 +1305,6 @@ function gwConfirm(spec){
       const same = !!l && l.source === undo.source && gwWhose() === undo.whose;
       const fresh = same && st.built;
       const stuck = same && !fresh && gwReadStuck;
-      /* Drawn again only when it says something new: a board built with
-         nothing to change keeps the click, the focus and the screen reader's peace. */
       const key = `${same}|${fresh}|${stuck}`;
       if(key === shown && force !== true) return;
       shown = key;
@@ -1641,25 +1322,17 @@ function gwConfirm(spec){
     st.gate = gate;
     gate(true);
   };
-  /* The board read again at the player's word: the dialog closes. */
   spec.refreshBoard = () => {
     if(typeof SOURCE.refresh !== "function") return dlg.close();
     dlg.close(); return SOURCE.refresh();
   };
-  /* A new board suspends an unfinished review unless approval is pending.
-     Completed writes keep their result and Undo. */
   st.odBoard = () => {
     if(applying || ["applying", "done", "undone"].includes(dlg.dataset.phase)) return;
-    /* Keep the game's pending question visible while staffing recalculates.
-       plan() rechecks the new board once this request has an answer. */
     if(dlg.dataset.phase === "approval"){ current(); return; }
     if((spec.needs || []).some(n => !odReady(n))) plan({soft: true});
   };
   plan();
 }
-/* Undo the kind's last write. In the write's own dialog the dialog goes back
-   to that write, asked afresh; from the strip, the dialog it opens says what
-   was undone and closes. */
 async function gwUndo(spec, dlg){
   if(!(dlg && dlg.open)){
     dlg = gwDialog(spec.icon, tt("nav.dlg.undo.title", "Undo: {title}", {title: typeof spec.title === "function" ? spec.title() : spec.title}),
@@ -1667,25 +1340,18 @@ async function gwUndo(spec, dlg){
   }
   const st = gwState(dlg);
   if(st.replan && dlg.dataset.phase){
-    /* In the write's own dialog the drawing stays while the game undoes it. */
     gwKeepFocus(dlg, ".gw-foot button");
     dlg.dataset.phase = "applying";
     dlg.querySelector(".gw-verdict").innerHTML = `${gwWire("ask")}<span><b>${tt("nav.dlg.say.undoing", "Undoing in the game…")}</b></span>`;
     dlg.querySelectorAll(".gw-foot button").forEach(b => { b.disabled = true; });
   } else gwPaint(dlg, {phase: "applying", wire: "ask", say: `<b>${tt("nav.dlg.say.undoing", "Undoing in the game…")}</b>`,
     buttons: ["|", [tt("nav.dlg.undoing", "Undoing"), null, {kind: "go", busy: true, disabled: true}]]});
-  /* The game and source the undo is sent to: its gate opens only on a board of the same. */
   const sentTo = {source: (gwLink() || {}).source, whose: gwWhose()};
-  gwReadStuck = false;  // an earlier write's failed read is not this undo's
+  gwReadStuck = false;
   const res = await SOURCE.write("undo", {kind: spec.kind}, {dryRun: false, approval: gwApprovalView(dlg, () => {})});
-  /* Gone for good once the game says so; kept for a retry when it only could
-     not take it now. */
   if(!res.error || ["changed", "nothing_to_undo", "uncertain"].includes(res.error)) delete gwUndoable[spec.kind];
   if(!dlg.open) return gwToast();
-  /* An undo that got no answer is never sent again on its own. */
   if(res.error){
-    /* A refresh after a failed undo reads the game and leaves the write as it
-       stands: the dialog is not asked about the write again. */
     const refreshBoard = () => { dlg.close(); if(typeof SOURCE.refresh === "function") SOURCE.refresh(); };
     return gwFailed(dlg, Object.assign({}, spec, {refreshBoard}), res, () => gwUndo(spec, dlg), null);
   }
@@ -1697,19 +1363,13 @@ async function gwUndo(spec, dlg){
     body: `<p class="gw-said ok">${spec.done(answer)}</p>${spec.draw ? spec.draw(answer, "undone") : ""}${gwReread(false)}`,
     buttons: ["|", [tt("nav.dlg.close", "Close"), () => dlg.close(), {kind: "go", close: true}]]});
 }
-/* Undo, once the dialog is closed: a strip at the foot of the window until
-   the next write of that kind, or until the board is another character's or
-   another company's. */
 function gwToast(){
   const link = gwLink();
   for(const kind of Object.keys(gwUndoable))
     if(!link || gwWhose() !== gwUndoable[kind].whose) delete gwUndoable[kind];
-  /* The newest apply's undo; an older kind's comes back once that one is gone. */
   const last = Object.values(gwUndoable).sort((a, b) => b.at - a.at)[0];
   let bar = $("gwToast");
   if(!last || gwOpen){ if(bar) bar.remove(); return; }
-  /* The same undo as the strip already shows: left alone, so a refresh does
-     not take the focus off its Undo button or announce it again. */
   if(bar && bar._gwLast === last) return;
   if(!bar){
     bar = document.createElement("div");
@@ -1723,57 +1383,34 @@ function gwToast(){
   bar.querySelector("[data-gw-undo]").onclick = () => gwUndo(spec);
   bar.querySelector("[data-gw-dismiss]").onclick = () => { delete gwUndoable[spec.kind]; gwToast(); };
 }
-/* A dialog that said nothing could change asks the game again once the
-   hour it asked at has passed, whether the hour came with a new board or
-   only with the game's clock. */
 function gwIdleAgain(){
   const dlg = gwOpen, st = gwOpenState(), idle = st && st.idle;
   if(!idle || !idle.now || dlg.dataset.phase !== "ready" || idle.now() === idle.at) return;
   st.idle = null;
   idle.ask();
 }
-/* After every render: an open dialog whose apply the board has now read
-   says so under its drawing. */
 function gwReadBack(){
   gwIdleAgain();
-  /* The pages on screen are drawn at the game's hour now. */
   if(hasData()) gwMkSig = gwMkOpenSig();
   const dlg = gwOpen, st = gwOpenState();
-  /* A dialog waiting on an undo's gate says only what the gate says. */
   if(st && st.gate) return st.gate();
   if(!st || !st.board || st.board === D) return;
   st.board = null;
   const line = dlg.querySelector(".gw-reread:not(.done)");
-  /* Read back: the line says so to a screen reader only; a read that failed stays loud. */
   if(line && !line.querySelector(".gw-prog.gw-warn")) line.outerHTML = gwReread(true).replace('class="gw-reread done"', 'class="gw-reread done nx-sr"');
 }
-/* --- imports: the Weekly imports table's Set to figures, written ---------- */
-/* supplyChecklistRows() leaves its rows here: per depot and material, the Set to
-   figure, the figure in game and the line's contracts in the order the game
-   delivers them. The order itself is the player's to set at the headquarters
-   in game; a write never sends one. */
 let gwImportRows = [];
-/* What the dry runs said of each contract's product, keyed "<contract id>|
-   <item>|<depot key>": the importer's cap, what was ordered of the item this
-   week and, after an over_cap, what the importer still allows. Cleared with
-   every new board. */
 const gwTerms = new Map();
 const gwDepotKey = r => (D.businesses[r.s] || {}).key;
 const gwImportsWritable = () => ((gwLink() || {}).writes || []).includes("imports");
 const gwLineKey = (c, slug, depotKey) => `${c.id}|${slug}|${depotKey}`;
 
-/* Sunday 20:00 to Monday 08:00, by the game's clock as the link last read it:
-   an amount set then is for the Monday after the week's count resets, so the
-   importer allows its whole cap. */
 function gwLockWindow(){
   const link = gwLink() || {};
   const day = Number(link.day), hour = Number(link.hour);
   if(!Number.isFinite(day) || !Number.isFinite(hour)) return false;
   return (day % 7 === 0 && hour >= 20) || (day % 7 === 1 && hour < 8);
 }
-/* What an importer still allows of an item for the delivery a write is for,
-   from what the last dry run said of any contract with it; with no cap named
-   yet, no bound (the dry run then names one, and the split is made again). */
 function gwAllowance(importer, slug){
   let least = Infinity;
   gwImportRows.filter(r => r.slug === slug).forEach(r => r.contracts.forEach(c => {
@@ -1786,35 +1423,7 @@ function gwAllowance(importer, slug){
   return least;
 }
 
-/* The whole write, one line per depot and material with a change: each
-   contract's new amount.
-
-   Smart Delivery puts the Set to level on every Smart Delivery contract of
-   the line, so a backup brings only what the ones before it could not; the
-   plain contracts on that line keep their amounts, which the level counts.
-
-   Plain amounts come from one walk over every plain contract's products in
-   the order the game delivers them: importer by importer (an importer's
-   place is its first contract in the plan), each importer's contracts in plan
-   order, each contract's products in its own order. A running count per
-   importer and item starts at what the importer still allows and takes off
-   every product it passes: a product on a line in this write gets what its
-   line still needs, as far as the count allows; any other its standing
-   amount. So every figure is final when it is set, and what the caps leave of
-   a line's week is its `uncovered`, said in the dialog. Smart Delivery
-   contracts ahead in that order depend on stock and are not counted, only
-   named. A stopped contract starts when one of its products on a line here
-   gets something; started, all its products count and each one here is
-   written, 0 included. A running contract whose every amount would come to 0
-   keeps its amounts, since the game runs no contract with nothing to order
-   and a write never stops one; and a product of a running contract that the
-   caps leave nothing while its line wants some keeps its own amount, however
-   its other products fare. A contract with no purchasing agent cannot
-   deliver and is left out. */
 function gwImportPlan(depotKey, only = null){
-  /* A figure kept from before bases were recorded is reviewed first, never
-     written as it stands (importSetting(), `review`). `only` is one line's
-     id, for the card's own preview. */
   const lines = gwImportRows
     .filter(r => Number.isFinite(r.value) && (r.changed || (r.paused && r.need > 0)) && D.businesses[r.s] && !r.review
       && (!depotKey || gwDepotKey(r) === depotKey) && (!only || r.impId === only))
@@ -1823,19 +1432,15 @@ function gwImportPlan(depotKey, only = null){
                 left: r.contracts.filter(c => c.agent === false && !!c.smart === !!r.smart)}));
   const lineOf = new Map(lines.filter(l => !l.r.smart).map(l => [l.r, l]));
   const smartLineOf = new Map(lines.filter(l => l.r.smart).map(l => [l.r, l]));
-  const amounts = new Map();  // "<id>|<item>|<depot key>" -> the amount written
+  const amounts = new Map();
   const started = new Set(), smartStarted = new Set();
 
-  /* Every product of every contract the payload places, in delivery order. */
   const walk = gwImportRows.flatMap(r => r.contracts.map(c => ({c, r, line: lineOf.get(r) || null})))
     .sort((a, b) => (a.c.group ?? a.c.order) - (b.c.group ?? b.c.order) || a.c.order - b.c.order
       || (a.c.product ?? 0) - (b.c.product ?? 0));
   const budgets = new Map(), smartSeen = new Map();
   const capKey = e => `${e.c.importer || e.c.id}|${e.r.slug}`;
   const budget = k => budgets.has(k) ? budgets.get(k) : gwAllowance(k.slice(0, k.lastIndexOf("|")), k.slice(k.lastIndexOf("|") + 1));
-  /* One contract's products against the counts as they stand: what each gets
-     when every one of them orders (`keep`: at its standing amount), and the
-     counts after. Nothing is committed. */
   const tryContract = (group, keep) => {
     const left = new Map(), need = new Map();
     const got = group.map(e => {
@@ -1846,8 +1451,6 @@ function gwImportPlan(depotKey, only = null){
         need.set(e.line, want - n); left.set(k, room - n);
         return n;
       }
-      /* A standing amount (or one a kept contract keeps) is sent as it is, but
-         the game delivers only what the importer still allows of it. */
       const n = Math.min(e.c.amount, room);
       if(e.line) need.set(e.line, Math.max(0, (need.has(e.line) ? need.get(e.line) : e.line.need) - n));
       left.set(k, room - n);
@@ -1868,12 +1471,8 @@ function gwImportPlan(depotKey, only = null){
     group.forEach(e => { e.depotKey = gwDepotKey(e.r); });
     const c = group[0].c;
     if(c.smart){
-      /* Named for the plain products after it with the same importer and item,
-         at the level it will hold: the one a Smart line here sets, which
-         also starts it. */
       if(c.agent === false) continue;
       const setHere = e => { const here = smartLineOf.get(e.r); return here && here.usable.includes(e.c) ? here : null; };
-      /* Started when a Smart line here gives any of its products a level. */
       if(!c.active && !group.some(e => setHere(e) && setHere(e).r.value > 0)) continue;
       if(!c.active) smartStarted.add(c.id);
       group.forEach(e => {
@@ -1899,10 +1498,6 @@ function gwImportPlan(depotKey, only = null){
       t = tryContract(group, true);
       group.filter(e => e.line).forEach(e => { if(!e.line.kept.includes(e.c)) e.line.kept.push(e.c); });
     } else {
-      /* A product the caps leave nothing while its line still wants some,
-         beside one the contract still writes: writing it 0 would stop what
-         it brings. It keeps its standing amount, which the cap passes nothing
-         of, and the line's week stays uncovered, said in the dialog. */
       group.forEach((e, n) => {
         if(!e.line || t.got[n] !== 0 || !(e.c.amount > 0) || !(t.need.get(e.line) > 0)) return;
         t.got[n] = e.c.amount;
@@ -1914,11 +1509,9 @@ function gwImportPlan(depotKey, only = null){
 
   lines.forEach(l => {
     const {r, depot} = l;
-    /* Why a week is left uncovered: the caps, no contract that runs, or none at all. */
     l.cause = l.usable.length ? "caps"
       : r.contracts.some(c => !!c.smart === !!r.smart) ? (r.smart ? "smartAgent" : "agent") : "none";
     if(r.smart){
-      /* A Smart contract this write starts is written on every line here, 0 included. */
       l.contracts = l.usable.map(c => ({c, amount: r.value}))
         .filter(({c, amount}) => c.active ? amount !== c.amount : smartStarted.has(c.id));
       return;
@@ -1930,20 +1523,13 @@ function gwImportPlan(depotKey, only = null){
   });
   return lines;
 }
-/* The lines a write would change: what the "Apply N changes" buttons count. */
 const gwImportLines = (depotKey, only = null) => gwImportPlan(depotKey, only).filter(l => l.contracts.length);
-/* What a plan leaves uncovered, said the same way in the dialog and when
-   there is nothing to write. */
 const GW_UNCOVERED = {
   get caps(){ return tt("sb.gw.unc.caps", "the importers' caps are reached"); },
   get agent(){ return tt("sb.gw.unc.agent", "no contract for it here has a purchasing agent"); },
   get smartAgent(){ return tt("sb.gw.unc.smartAgent", "no Smart Delivery contract here has a purchasing agent"); },
   get none(){ return tt("sb.gw.unc.none", "no contract here"); }};
-/* A line a write leaves short, or leaves as it is when the Set to box asks
-   otherwise: the row, the dialog and the empty dialog all say why, and the
-   same way. */
 const gwNeedsWord = l => !l.contracts.length && (l.uncovered > 0 || l.cause !== "caps" || l.kept.length > 0);
-/* Why, as sentences: `place` names the material and depot, for the dialog. */
 function gwLineWords(l, place){
   const item = spEsc(l.r.item), depot = spEsc(l.depot.name), why = GW_UNCOVERED[l.cause];
   const words = [];
@@ -1952,8 +1538,6 @@ function gwLineWords(l, place){
     : tt("sb.gw.unc.week", "{n:,} a week not covered: {why}.", {n: Math.round(l.uncovered), why}));
   else if(l.cause !== "caps") words.push(place ? tt("sb.gw.unc.line", "<b>{item} at {depot}</b>: {why}.", {item, depot, why})
     : `${sbCap(why)}.`);
-  /* Stopping it is the advice only where the others cover the week; short of
-     it, the cap is what leaves the kept contract nothing to bring. */
   l.kept.forEach(c => {
     const who = spEsc(c.importer || tt("sb.gw.aContract", "A contract")), reason = gwKeptWhy(l);
     words.push(place ? tt("sb.gw.kept.at", "<b>{who}</b> keeps its {n:,} a week of {item} at {depot}: {reason}.", {who, n: c.amount, item, depot, reason})
@@ -1961,11 +1545,8 @@ function gwLineWords(l, place){
   });
   return words;
 }
-/* Why a contract a write keeps is kept: the cap leaves it nothing, or a write
-   never stops one. */
 const gwKeptWhy = l => l.uncovered > 0 ? tt("sb.gw.kept.cap", "its importer's cap leaves it nothing this week")
   : tt("sb.gw.kept.never", "a write never stops a contract; stop it in BizMan");
-/* The request: one entry per contract, its products from every line it serves. */
 function gwImportBody(lines){
   const byId = new Map();
   lines.forEach(({r, depot, contracts}) => contracts.forEach(({c, amount}) => {
@@ -1983,8 +1564,6 @@ function gwLearnTerms(answer){
     const was = gwTerms.get(key) || {};
     const cap = Number.isFinite(p.cap) ? p.cap : null;
     const orderedThisWeek = Number.isFinite(p.orderedThisWeek) ? p.orderedThisWeek : 0;
-    /* A later answer names `max` only with an over_cap; the one before still
-       stands while the cap and the week's orders it came with do. */
     const same = was.cap === cap && was.orderedThisWeek === orderedThisWeek;
     gwTerms.set(key, {cap, orderedThisWeek,
                       max: Number.isFinite(p.max) ? p.max : same && Number.isFinite(was.max) ? was.max : null});
@@ -1995,21 +1574,16 @@ const gwContract = id => {
   return null;
 };
 const gwContractName = row => spEsc((gwContract(row.id) || {}).importer || row.importer || tt("sb.gw.aContract", "A contract"));
-/* What a refused contract is about, as its chip: the importer and the
-   materials the refusal names. */
 const gwContractChip = row => {
   const products = (row.products || []).filter(p => p && p.itemName);
   const named = products.filter(p => p.error).length ? products.filter(p => p.error) : products;
   const items = [...new Set(named.map(p => spEsc(itemName(p.itemName))))];
   return `${gwContractName(row)}${items.length ? ` · ${items.join(", ")}` : ""}`;
 };
-/* The game's answer for one contract's product on a line. */
 function gwProduct(answer, c, l){
   const row = (answer.rows || []).find(x => x.id === c.id);
   return row && (row.products || []).find(p => p && p.itemName === l.r.slug && gwKeyOf(p.warehouse) === l.depot.key) || null;
 }
-/* When orders for Monday close, by the game's clock: inside the window the
-   clock itself, else "Sun 20:00 · in 6 h", so the lock is rarely a surprise. */
 function gwOrdersClose(){
   const l = gwLink() || {};
   const d = Number(l.day), h = Number(l.hour), m = Number(l.minute) || 0;
@@ -2021,11 +1595,6 @@ function gwOrdersClose(){
   return tt("sb.gw.close", "orders close<br>Sun 20:00 · in {left}", {left});
 }
 const gwN = n => num(Math.round(Number(n) || 0));
-/* The write as the player reads it: a card a material, grouped by depot. The
-   bar is what the contracts hold now (grey) and what the write sets (green);
-   red hatching past the cap is what the importers' caps leave uncovered. The
-   contracts are pills in the game's delivery order, read-only, and every
-   sentence about a line sits on its card. */
 function gwImportView(lines, answer, phase){
   const rows = answer.rows || [];
   const done = phase === "done";
@@ -2034,7 +1603,6 @@ function gwImportView(lines, answer, phase){
   const totalOf = r => r.nextDeliveryTotal === null || r.nextDeliveryTotal === undefined ? NaN : Number(r.nextDeliveryTotal);
   const started = rows.filter(r => r.reactivated);
   const top = [];
-  /* Each start is weighed on its card; together they can still be more. */
   const totals = started.map(totalOf), sum = totals.reduce((n, v) => n + v, 0);
   if(!done && !dim && started.length > 1 && totals.every(Number.isFinite) && Number.isFinite(cash) && sum > cash)
     top.push(gwCall("neg", "alert", tt("sb.gw.together", {one: "<b>Together the {n} started contracts' next deliveries cost {sum:$}</b>, more than the {cash:$} you hold: the game stops a contract it cannot pay for at delivery.",
@@ -2066,7 +1634,6 @@ function gwImportView(lines, answer, phase){
       } else if(now > 0 && now !== after) bar += `<u style="left:${pc(now)};opacity:.7"><span>${tt("sb.gw.now", "now")}</span></u>`;
       bar = `<div class="gw-lvl" aria-hidden="true">${bar}</div>`;
     }
-    /* The contracts on the line, in the order the game delivers them. */
     const pills = (done ? [`<span class="gw-chip ok">${gwSvg("tick")}${tt("sb.gw.set", "set")}</span>`] : []).concat(r.contracts.map((c, i) => {
       const row = rows.find(x => x.id === c.id);
       if(done) return row && row.reactivated ? `<span class="gw-chip ok">${gwSvg("play")}${
@@ -2077,7 +1644,6 @@ function gwImportView(lines, answer, phase){
         spEsc(c.importer || tt("sb.imp.importer", "Importer"))}${terms ? `<small>${terms}</small>` : ""}${c.active ? "" : `<small>${tt("sb.gw.stopped", "stopped")}</small>`}${
         c.agent === false ? `<small>${tt("sb.gw.noAgent", "no agent")}</small>` : ""}</span>`;
     })).filter(Boolean);
-    /* Every sentence about the line, on its card. */
     const notes = [];
     if(!dim){
       if(l.uncovered > 0) notes.push(gwCall("neg", "cap", done
@@ -2086,8 +1652,6 @@ function gwImportView(lines, answer, phase){
       else if(l.cause !== "caps") notes.push(gwCall("warn", "alert", `<b>${sbCap(GW_UNCOVERED[l.cause])}</b>.`));
     }
     if(!done && !dim){
-      /* Stopping it is the advice only where the others cover the week; short
-         of it, the cap is what leaves the kept contract nothing to bring. */
       l.kept.forEach(c => notes.push(gwCall("warn", "pause", tt("sb.gw.kept", "<b>{who}</b> keeps its {n:,} a week: {reason}.",
         {who: spEsc(c.importer || tt("sb.gw.aContract", "A contract")), n: Math.round(Number(c.amount) || 0), reason: gwKeptWhy(l)}))));
       (l.smartAhead || []).forEach(e => {
@@ -2098,16 +1662,12 @@ function gwImportView(lines, answer, phase){
           {who: spEsc(e.c.importer || tt("sb.gw.anImporter", "An importer")), item: spEsc(e.r.item),
            depot: spEsc((D.businesses[e.r.s] || {}).name || tt("sb.imp.aDepot", "a depot")), n: Math.round(Number(e.level) || 0)})));
       });
-      /* A Smart Delivery write sets the level alone; the plain contracts on the
-         line keep their amounts, which the level already counts. */
       const plain = smart && l.contracts.length ? r.contracts.filter(c => !c.smart) : [];
       if(plain.length) notes.push(gwCall("info", "truck", tt("sb.gw.plain", {one: "The plain contract ({list}) is left as it is: the level counts what it brings.",
         other: "The plain contracts ({list}) are left as they are: the level counts what they bring."},
         {n: plain.length, list: sbList(plain.map(c => spEsc(c.importer || tt("sb.imp.importer", "Importer"))))})));
       l.left.forEach(c => notes.push(gwCall("warn", "alert", tt("sb.gw.leftOut", "<b>{who}</b> is left out: no purchasing agent runs it. Assign one at the headquarters to use it.",
         {who: spEsc(c.importer || tt("sb.gw.aContract", "A contract"))}))));
-      /* A stopped contract this write starts: its next delivery against the
-         cash, and what else starting it starts. */
       started.filter(row => !startSaid.has(row.id) && l.contracts.some(({c}) => c.id === row.id)).forEach(row => {
         startSaid.add(row.id);
         const total = totalOf(row), day = Number(row.nextDeliveryDay);
@@ -2129,7 +1689,6 @@ function gwImportView(lines, answer, phase){
                : tt("sb.imp.perWeek", "{n:,} a week", {n: Math.round(Number(c.amount) || 0)})})}</span>`).join("")}</div>` : ""}`));
       });
     }
-    /* The basis the figure was planned for, as the card and the copy say it. */
     const basis = (r.basis === "cap" || r.basis === "dem") && r.basis !== sizing
       ? `<p class="gw-basis">${r.edited ? tt("sb.gw.basis.own", "Your figure, planned for {basis}", {basis: `<b>${szNameLow(r.basis)}</b>`})
         : tt("sb.gw.basis", "Planned for {basis}", {basis: `<b>${szNameLow(r.basis)}</b>`})}</p>` : "";
@@ -2155,16 +1714,12 @@ function gwImports(depotKey, only = null){
   gwConfirm({
     kind: "imports", icon: "crate", againLabel: tt("sb.gw.applyAgain", "Apply again"),
     title: tt("sb.gw.imports.title", "Weekly imports"),
-    // One depot is named below, on its card; two or more are counted here.
-    /* Every write names its site: the depot, one depot's lines under its
-       name too, or how many depots. */
     where: () => {
       if(depot) return gwWhere(depot);
       const keys = [...new Set(lines().map(l => l.depot.key))];
       if(keys.length === 1) return gwWhere((D.businesses || []).find(b => b.key === keys[0]) || lines()[0].depot);
       return keys.length > 1 ? `<span>${tt("sb.gw.depots", {one: "{n} depot", other: "{n} depots"}, {n: keys.length})}</span>` : "";
     },
-    /* With nothing to write, why each line asking for a change gets none. */
     nothing: () => {
       if(lines().length) return "";
       const plan = gwImportPlan(depotKey, only), said = plan.filter(gwNeedsWord);
@@ -2174,7 +1729,6 @@ function gwImports(depotKey, only = null){
       return plan.length ? tt("sb.gw.nothing.change", "Nothing to write: no contract here would change.")
         : tt("sb.gw.nothing.left", "Nothing left to change: the game holds these figures.");
     },
-    /* The request, and the lines it was made from, drawn with the answer. */
     body: () => {
       shown = gwImportPlan(depotKey, only).filter(l => l.contracts.length || gwNeedsWord(l));
       sent = gwImportBody(shown.filter(l => l.contracts.length));
@@ -2189,21 +1743,15 @@ function gwImports(depotKey, only = null){
     },
     meta: () => gwOrdersClose(),
     draw: (answer, phase) => phase === "undone" ? "" : gwImportView(shown, answer, phase),
-    // Said only where the write holds more than one change (declutter G8).
     get hint(){ return changes() > 1 ? tt("sb.gw.hint", "Written all together, or not at all.") : ""; },
     object: gwContractChip,
-    /* A dry run that named a cap can change how plain amounts split: ask again
-       with the split it allows, a few times at most. */
     bind: (dlg, replan) => {
-      if(board !== D){ board = D; replans = 0; }  // a new board, new terms: counted afresh
+      if(board !== D){ board = D; replans = 0; }
       if(replans < 3 && JSON.stringify(gwImportBody(lines())) !== JSON.stringify(sent)){ replans++; replan(null); }
     },
     applyLabel: () => tt("sb.gw.apply", {one: "Apply {n} change", other: "Apply {n} changes"}, {n: changes()}),
     applying: tt("sb.gw.applying", "Changing the imports in the game…"),
     changed: answer => (answer.rows || []).some(r => r.reactivated || (r.products || []).some(p => p.before !== p.amount)),
-    /* Applied: each line written is Applied until a later read shows its
-       contracts holding what was written (docs/architecture.md, "Progress:
-       marked, applied, confirmed"). */
     onDone: answer => { pgImportsDone(shown, answer); written = pgImportIds(shown); },
     onUndo: () => { pgDrop(written); written = []; },
     done: answer => {
@@ -2219,15 +1767,10 @@ function gwImports(depotKey, only = null){
   });
 }
 
-/* --- the schedule: a roster's plan, written ----------------------------- */
 const GW_HQ = "ba:businesstype_headquarters";
-/* The plan a shop's roster shows: the demand plan, or full cover where the
-   player picked it. None at a headquarters, whose shifts the game ties to its
-   opening hours, and none where nothing was planned. */
 function gwRosterPlan(key){
   const b = (D.businesses || []).find(x => x.key === key);
   if(!b || b.typeSlug === GW_HQ) return null;
-  /* An office: its demand plan or default, keeping its opening hours. */
   if(b.status === "office"){
     const office = gwOfficeRow(key);
     return office && (spOfficeReplaces(office) || (office.shifts || []).length) ? spRowLess(office) : null;
@@ -2238,23 +1781,10 @@ function gwRosterPlan(key){
   const row = spShownRow(base);
   return row.demandBased || (row.shifts || []).length ? spRowLess(row) : null;
 }
-/* --- every week a write sends, checked per person ------------------------
-   The game takes whatever week the mod hands it, and the mod checks overlap,
-   not contracts: the office default's additive write once gave a lawyer 60
-   hours. So each week a write is about to send (a Staffing write, a hire,
-   Quick hire) is checked here, person by person, against the rules the
-   planner keeps -- 12 hours an entry and a day, one entry at a time -- and
-   their own schedule demands: the hours band (at most 50 without one), an
-   exact four or five days, free weekends, the hours they keep free, no
-   cleaning. What is still broken is named in the review before the confirm;
-   nothing here blocks a write. */
 const GW_BANDS = {"ba:jobdemand_fulltime": [30, 50], "ba:jobdemand_parttime": [10, 30]};
 const GW_DAYS = {"ba:jobdemand_fourdaysweek": 4, "ba:jobdemand_fivedaysweek": 5};
 const GW_CAP = 12, GW_MOST = 50;
-/* One person's entries ({d, f, t, st}) against those rules: [{k, ...}]. */
 function gwPersonBreaks(list, demands, clean){
-  /* No hours at all is no break: whoever a write leaves with none stays on
-     as spare, which is fine (Peter, 29 September 2026). */
   if(!list.length) return [];
   const out = [], dem = demands || [];
   const hours = gwHours(list);
@@ -2268,7 +1798,6 @@ function gwPersonBreaks(list, demands, clean){
     const day = list.filter(e => e.d === d).sort((a, b) => a.f - b.f);
     const long = day.find(e => e.t - e.f > GW_CAP);
     const total = gwHours(day);
-    /* One long entry is the long day too: said once. */
     if(long) out.push({k: "entry", d, n: long.t - long.f});
     else if(total > GW_CAP) out.push({k: "day", d, n: total});
     if(day.some((e, i) => i && e.f < day[i - 1].t)) out.push({k: "twice", d});
@@ -2281,10 +1810,6 @@ function gwPersonBreaks(list, demands, clean){
   });
   return out;
 }
-/* Whether one more entry `e` on a person's week `list` would break a rule:
-   past the top of their hours, a day more than their four or five, a long
-   entry or day, an overlap, or a demand the entry itself breaks. Only what
-   adding can break: a week short of hours is not one entry's doing. */
 function gwAddBreaks(list, e, demands, clean){
   const dem = demands || [];
   const band = dem.map(d => GW_BANDS[d]).find(Boolean), want = dem.map(d => GW_DAYS[d]).find(Boolean);
@@ -2295,25 +1820,16 @@ function gwAddBreaks(list, e, demands, clean){
     || day.some(x => x.f < e.t && e.f < x.t)
     || gwPersonBreaks([e], dem.filter(d => !GW_BANDS[d] && !GW_DAYS[d]), clean).some(b => b.k === "demand");
 }
-/* Who someone is to the check: a row's people carry their schedule demands;
-   a candidate or somebody moved in carries theirs on the hiring payload. */
 const gwWho = (id, row) => {
   const p = ((row || {}).people || []).find(x => x.id === id) || {};
   const h = ((D.hiring || {}).people || {})[id] || {};
   const c = (D.candidates || []).find(x => x.id === id) || {};
   return {name: p.name || h.name || c.name || null, demands: p.demands || h.demands || c.demands || []};
 };
-/* A row's cleaning stations, by the game's id. */
 const gwCleanOf = row => {
   const ids = new Set(((row || {}).stations || []).filter(s => s && s.skill === "ba:skill_cleaning").map(s => s.id));
   return st => ids.has(st);
 };
-/* The people a week (`days`, as a write sends it) leaves breaking something,
-   against the site's row: [{id, name, breaks}]. Somebody whose entries the
-   write leaves exactly as the game has them is not the write's to answer
-   for. Somebody with hours here now and none in the week is checked against
-   an empty week: a write that takes a full-timer's whole week away says so.
-   `away` are people the same write moves elsewhere, whose week is there. */
 function gwWeekCheck(row, days, away){
   const mine = new Map(), now = new Map();
   (days || []).forEach(({d, shifts}) => (shifts || []).forEach(s => {
@@ -2338,8 +1854,6 @@ function gwWeekCheck(row, days, away){
   });
   return out;
 }
-/* What the check found, one line a break, each its own sentence; `site`
-   names the site on a write that touches several. */
 function gwCheckLines(found){
   const line = (b, who) => b.k === "hours" ? tt("sp.gw.chk.hours", "<b>{who}</b>: {n} h a week, asks for {lo} to {hi}", {who, n: b.n, lo: b.lo, hi: b.hi})
     : b.k === "most" ? tt("sp.gw.chk.most", "<b>{who}</b>: {n} h a week, more than {hi}", {who, n: b.n, hi: b.hi})
@@ -2356,13 +1870,6 @@ function gwCheckLines(found){
   return found.length ? gwCall("warn", "alert", `${tt("sp.gw.chk.head", {one: "This week breaks a rule or a demand for {n} person:",
     other: "This week breaks a rule or a demand for {n} people:"}, {n: found.length})}<ul class="gw-chk">${lines}</ul>`) : "";
 }
-/* The hours of the day a week (`days`, as a write sends it) leaves fewer
-   people on than the game has now, per station kind and skill, and no more
-   than the plan wants there (an hour it wants fewer on is the plan's to cut).
-   Only while the plan waits on somebody: then their entries go out empty.
-   The full-cover plan is placed without holding anybody where they work now
-   unless the shop is open around the clock already (issue #446), so its
-   review says it. Returns how many weekday hours. */
 function gwFewerNow(row, days){
   const plan = (row || {}).shifts || [];
   const waits = new Set((((row || {}).addPeople || {}).assign || []).map(x => x.p));
@@ -2382,18 +1889,12 @@ function gwFewerNow(row, days){
   now.forEach((n, k) => { if((sent.get(k) || 0) < Math.min(n, planned.get(k) || 0)) hours.add(k.split("|").slice(1).join("|")); });
   return hours.size;
 }
-/* The week a write sends, from the plan's rows, their station and person
-   indices turned back into the game's ids. Only the people already working
-   here: a hire's entry has nobody on it and a bench member's somebody not
-   assigned here yet, and both stay empty until the player adds them. A
-   cover-only plan leaves the serving entries in the game where they are, so
-   they go back as they stand: the write replaces the week whole. */
 function gwRosterWeek(row){
   const bench = new Set([...(row.bench || []), ...((row.addPeople || {}).assign || [])].map(r => r.p));
   const days = new Map();
   let sent = 0, kept = 0, unreadable = 0, dropped = 0;
-  const added = [];  // an office's: the planned entries the write adds
-  const left = new Map();  // an office's: person index -> planned hours left out
+  const added = [];
+  const left = new Map();
   const put = s => {
     const st = (row.stations || [])[s.s], who = (row.people || [])[s.p];
     if(!st || !spHasId(st.id) || !who || !spHasId(who.id) || !(s.d >= 0 && s.d < 7)) return false;
@@ -2402,20 +1903,9 @@ function gwRosterWeek(row){
     return true;
   };
   if(row.office && !spOfficeReplaces(row)){
-    /* An office's write adds, like Quick hire: every entry at the office
-       stays as it stands, and the office default's entries for the office's
-       own people go in only where that computer and that person are free
-       then. Nobody's hours change, so nobody is taken off the office. */
-    /* Busy by the rows' own indices, so an entry this board cannot send (a
-       station or person with no id) still keeps its hours from an addition;
-       and any such entry stops the write (`unreadable`), since the week sent
-       replaces the office's and would drop it. */
     const busy = [];
     unreadable += Number(row.unrepresentable) || 0;
     const clash = s => busy.some(b => b.d === s.d && b.f < s.t && s.f < b.t && (b.p === s.p || b.s === s.s));
-    /* Each person's week at the office as the write leaves it: an entry
-       is added only where their week can take it (gwAddBreaks()), since
-       the entries already there are kept whatever they come to. */
     const weeks = new Map(), clean = gwCleanOf(row);
     const entry = s => ({d: s.d, f: s.f, t: s.t, st: ((row.stations || [])[s.s] || {}).id});
     const weekOf = p => { if(!weeks.has(p)) weeks.set(p, []); return weeks.get(p); };
@@ -2445,7 +1935,6 @@ function gwRosterWeek(row){
   return {days: [...days].sort((a, b) => a[0] - b[0]).map(([d, shifts]) => ({d, shifts})), sent, kept, unreadable, added, dropped,
     leftOut: [...left].map(([p, hours]) => ({p, hours}))};
 }
-/* An office row's computers: the stations of its one role, by index. */
 const gwOfficeComputers = row => new Set((row.roles || []).flatMap(r => r.stations || []));
 const gwOfficeRow = key => {
   const base = spOfficeBase(key);
@@ -2453,9 +1942,6 @@ const gwOfficeRow = key => {
   return row ? Object.assign({}, row, {full: false, office: true}) : null;
 };
 
-/* Staff this site: where the Staff page's plan hires or reassigns somebody
-   into the site, or reassigns its own spares out; whether or not the site
-   has a week of its own to write. `alone` wraps it as the block's only act. */
 function gwStaffButton(key, alone){
   if(!hrCanHire()) return "";
   if(!odNeed("hiring")) return alone ? odWaitHtml("hiring", true) : "";
@@ -2464,28 +1950,17 @@ function gwStaffButton(key, alone){
   const b = gwButton("hire", tt("sp.gw.staff", "Staff this site"), `data-hr-staff="${attr(key)}"`, "", people ? {count: people} : {});
   return alone ? `<div class="gw-acts gw-panel">${b}</div>` : b;
 }
-/* The site's own write, Staff this site and Staff all sites. How many people
-   the plan still waits on stays beside them until they are added, so a
-   partial write never reads as the whole week. */
 function gwRosterButtons(key){
   if(!gwLink()) return "";
-  /* Every write here is reviewed against the Staff page's plan (who can come
-     from other sites, who is hired): none is offered before the board has it. */
   if(!odNeed("hiring")) return odWaitHtml("hiring", true);
   const row = gwRosterPlan(key);
   if(!row) return gwStaffButton(key, true);
-  /* Staff this site: the one action, where the Staff page's plan hires or
-     reassigns somebody into this site (hrSitePeople()); it writes the week
-     with them on it, so the "add them first" note below it goes. */
   const staff = gwStaffButton(key);
   const one = gwButton("schedule", tt("sp.gw.sch.one", "Write this schedule to the game"), `data-gw-sites="${attr(JSON.stringify([key]))}"`,
     row.office && gwRosterWeek(row).unreadable ? tt("sp.gw.sch.office.unreadable", "An entry here can't be read; change it in the game first")
       : (row.demandBased && !(row.shifts || []).length) || gwRosterWeek(row).sent ? "" : row.office && !spOfficeReplaces(row) ? (gwRosterWeek(row).dropped ? tt("sp.gw.sch.office.full", "Nothing more fits: the rest of the office default is more than its staff's weeks can take")
         : tt("sp.gw.sch.office.written", "Every entry the office default can add is in the game"))
       : tt("sp.gw.sch.blocked", "Every entry in this plan waits on somebody who does not work here yet: add them first"), {icon: "hire", alt: !!staff});
-  /* Every planned site at once: Staff all sites, the one action (spares
-     moved first, one Undo), opening on Schedule only where nobody is hired or
-     moved. Offered where it reaches more than this site. */
   const many = hrCanHire() && hrAllSites() > 1
     ? gwButton("hire", tt("co.hire.title.all", "Staff all sites"), "data-hr-all", "", {alt: true}) : "";
   const add = row.addPeople || {};
@@ -2494,14 +1969,10 @@ function gwRosterButtons(key){
       {h: add.hoursUncovered || 0, n: add.people})}</span>` : ""}</div>` : "";
 }
 const gwInitials = name => String(name || "?").split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0]).join("").toUpperCase();
-/* The hours in a list of entries or slots ({f, t}), for every schedule on the board. */
 const gwHours = list => list.reduce((n, s) => n + s.t - s.f, 0);
-/* Three figures, now → after. */
 const gwTiles = items => `<div class="gw-tiles">${items.map(([label, a, b]) => `<div class="gw-tile"><span class="gw-lab">${label}</span><div class="v">${
   a === b || a === null ? b : `<span class="gw-sr">${tt("sp.gw.tile.from", "from")} </span><s>${a}</s>${gwSvg("right")}<span class="gw-sr"> ${tt("sp.gw.tile.to", "to")} </span>${b}`}</div></div>`).join("")}</div>`;
-/* Now, the arrow, after, in an import's card; a screen reader hears "from … to …". */
 const gwFromTo = (a, b) => `<span class="gw-sr">${tt("sp.gw.tile.from", "from")} </span><s>${a}</s>${gwSvg("right")}<span class="gw-sr"> ${tt("sp.gw.tile.to", "to")} </span>${b}`;
-/* The week a write sends, against the one the board read: a pair of bars a day. */
 function gwWeek(now, days){
   const per = HOUR_ROWS.map(d => {
     const a = now.filter(s => s.d === d), b = (days.find(x => x.d === d) || {shifts: []}).shifts;
@@ -2522,8 +1993,6 @@ function gwWeek(now, days){
   return `<div data-readzone><div class="gw-week">${cols}</div><div class="gw-keyrow"><div class="gw-read sp-readout">${tt("sp.gw.week.hover", "Hover a day")}</div><div class="gw-key" aria-hidden="true"><span><i></i>${
     tt("sp.gw.now", "now")}</span><span><i class="a"></i>${tt("sp.gw.after", "after")}</span></div></div></div>`;
 }
-/* The add-people box: who to assign and whom to hire, and the hours written
-   now against the hours that wait for them. */
 function gwAddBox(add, staffed, from = 0){
   const pills = (add.assign || []).map(p => `<span class="person bench"><i>${spEsc(gwInitials(p.name))}</i>${spEsc(p.name || "?")}<small>${tt("sp.gw.add.unassigned", "unassigned")}</small></span>`)
     .concat((add.hire || []).map(h => `<span class="person hire"><i>${gwSvg("plus")}</i>${h.people} × ${spEsc(h.role || "")}<small>${tt("sp.gw.add.tohire", "to hire")}</small></span>`));
@@ -2540,8 +2009,6 @@ function gwAddBox(add, staffed, from = 0){
       tt("sp.gw.add.wait", "{h} h wait for them", {h: empty})}</span></div>` : ""}</div>`;
 }
 
-/* One site's schedule. Every planned site at once is Staff all sites
-   (hrReview()), with the moves and one Undo (Peter, 29 September 2026). */
 function gwSchedule(key){
   const site = () => (D.businesses || []).find(x => x.key === key) || null;
   const b = site();
@@ -2549,9 +2016,7 @@ function gwSchedule(key){
   const name = spEsc(shortName(b));
   let openAll = true, last = null, schedWritten = [];
   gwConfirm({
-    /* The company it was opened on: another company's board closes it. */
     kind: "schedule", icon: "roster", needs: ["hiring"], scope: odScope(), againLabel: tt("sp.gw.sch.again", "Write again"),
-    /* The site its Undo is for: a later write of the site elsewhere drops it. */
     sites: () => [key],
     title: tt("sp.gw.sch.one", "Write this schedule to the game"),
     where: () => gwWhere(b),
@@ -2595,7 +2060,6 @@ function gwSchedule(key){
           one: "<b>{h} h a week stay empty</b> until you add {n} person. Write the schedule again then: the board keeps this note until it is full.",
           other: "<b>{h} h a week stay empty</b> until you add {n} people. Write the schedule again then: the board keeps this note until it is full."},
           {h: add.hoursUncovered || 0, n: add.people}))
-          /* Nobody to add, and somebody to come from another site: the hours wait on them. */
           : row.fromOthers ? gwLiftCall("warn", "hire", gwFromWait(add.hoursUncovered, row.fromOthers)) : "");
       const whole = tt("sp.gw.plan.whole", "replaces the whole week");
       const which = row.office && !spOfficeReplaces(row) ? `<span class="gw-plan">${gwSvg("roster")}${tt("sp.gw.plan.office", "Office default")}</span><span class="gw-only">${tt("sp.gw.plan.adds", "adds to the week")}</span>`
@@ -2611,7 +2075,6 @@ function gwSchedule(key){
       const kept = week.kept && !row.office ? gwCall("info", "info", tt("sp.gw.sch.kept", {
         one: "The {n} serving entry in the game stays as it stands: this plan covers cleaning and security only.",
         other: "The {n} serving entries in the game stay as they stand: this plan covers cleaning and security only."}, {n: week.kept})) : "";
-      /* Full cover opens the shop around the clock, unless the player opts out. */
       let toggle = "";
       if(row.full && !row.openNow && phase === "ready"){
         const open = new Set(((spRosterRow(key) || {}).open || []).flatMap(day => (day || []).flatMap(([a, z]) =>
@@ -2630,7 +2093,6 @@ function gwSchedule(key){
       };
       const left = (answer.leftWithout || []).map(p => `<span class="person"><i>${spEsc(gwInitials(p.name))}</i>${spEsc(p.name || tt("sp.gw.someone", "someone"))}${
         roleOf(p.employeeId) ? `<small>${roleOf(p.employeeId)}</small>` : ""}</span>`);
-      /* An office's write adds: the hours and the people it adds them for. */
       let adds = "";
       if(row.office && !spOfficeReplaces(row)){
         const had = new Set(now.map(s => `${s.d}|${s.f}|${s.t}|${((row.people || [])[s.p] || {}).id}|${((row.stations || [])[s.s] || {}).id}`));
@@ -2640,7 +2102,6 @@ function gwSchedule(key){
         adds = (added.length ? gwCall("info", "roster", tt("sp.gw.sch.adds", "<b>Adds {h} h for {who}</b>; nobody's current hours change.", {h: gwHours(added), who: who.join(", ")}))
           : week.dropped ? gwCall("info", "roster", tt("sp.gw.sch.office.full", "Nothing more fits: the rest of the office default is more than its staff's weeks can take"))
           : gwCall("info", "roster", tt("sp.gw.sch.office.written", "Every entry the office default can add is in the game")))
-          /* The office default's hours left out for someone, one line each. */
           + (week.leftOut || []).map(x => gwCall("warn", "alert", tt("sp.gw.sch.office.left",
             "<b>{name}</b>: {h} h of the office default left out, more than their week can take",
             {name: spEsc(((row.people || [])[x.p] || {}).name || tt("sp.gw.someone.cap", "Someone")), h: x.hours}))).join("");
@@ -2652,8 +2113,6 @@ function gwSchedule(key){
         + gwTiles([[labels[0], now.length, sentList.length], [labels[1], gwHours(now), gwHours(sentList)], [labels[2], nowPeople, afterPeople]])
         + gwWeek(now, week.days) + kept + short + toggle
         + (left.length ? `<div class="gw-box">${gwCall("", "exit", tt("sp.gw.left.head", "<b>No hours here after this</b>"))}<div class="gw-pills">${left.join("")}</div></div>` : "")
-        /* People elsewhere who fit come before any hire (spRowLess()): said
-           in the fixed strip with the add box. */
         + adds + hrFromCall(row, true) + (add.people ? gwAddBox(add, gwHours(sentList), row.fromOthers || 0) : "") + over.join("")
         + gwCheckLines(gwWeekCheck(row, week.days));
     },
@@ -2675,12 +2134,12 @@ function gwSchedule(key){
     onUndo: () => { pgDrop(schedWritten); schedWritten = []; },
     onDone: answer => { schedWritten = pgScheduleDone(key, last, answer); },
     doneBody: (answer, spec) => {
-      const shop = name;  // the board's name for it: the game's carries the [code] prefix
+      const shop = name;
       const said = `<p class="gw-said ok">${gwScheduleSaid(shop, answer)}</p>`;
       return said + spec.draw(answer, "done");
     },
     done: answer => {
-      const shop = name;  // the board's name for it: the game's carries the [code] prefix
+      const shop = name;
       if(answer.undo) return answer.openedHours
         ? tt("sp.gw.sch.undone.hours", "Undone: the schedule at {shop} is back as it was, opening hours too.", {shop})
         : tt("sp.gw.sch.undone", "Undone: the schedule at {shop} is back as it was.", {shop});
@@ -2693,16 +2152,13 @@ function gwSchedule(key){
   });
 }
 
-/* The hours that wait on people from other sites and on hires both. */
 const gwBothWait = (h, n, m) => tt("sp.gw.sch.bothwait", {
   one: "<b>{h} h a week stay empty</b> until {n} person comes from another site and you add {m} more: Staff this site does both.",
   other: "<b>{h} h a week stay empty</b> until {n} people come from other sites and you add {m} more: Staff this site does both."},
   {h: Number(h) || 0, n, m});
-/* The hours a schedule-only write leaves to the people from other sites. */
 const gwFromWait = (h, n) => tt("sp.gw.sch.fromwait", {
   one: "<b>{h} h a week stay empty</b> until {n} person comes from another site: Staff this site moves them.",
   other: "<b>{h} h a week stay empty</b> until {n} people come from other sites: Staff this site moves them."}, {h: Number(h) || 0, n});
-/* What one shop's write did, as the dialog and its toast say it. */
 const gwScheduleSaid = (shop, answer) => answer.openedHours
   ? tt("sp.gw.sch.said.open", {one: "{shop}: {n} entry set in place of {was}, open 0 to 24 every day.",
       other: "{shop}: {n} entries set in place of {was}, open 0 to 24 every day."}, {shop, n: Number(answer.added) || 0, was: Number(answer.removed) || 0})
@@ -2710,7 +2166,6 @@ const gwScheduleSaid = (shop, answer) => answer.openedHours
       {shop, n: Number(answer.added) || 0, was: Number(answer.removed) || 0});
 const bindWrites = once(() => {
   on("click", "[data-gw]", (btn, e) => {
-    /* Capture phase: a button inside a finding row must not open the row. */
     e.preventDefault(); e.stopPropagation();
     if(btn.getAttribute("aria-disabled") === "true") return;
     const kind = btn.dataset.gw;

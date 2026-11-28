@@ -1,16 +1,3 @@
-"""Synthetic .hsg bytes for tests: a dict tree written the way ba_save reads it.
-
-Only the shapes ba_save.load_save() needs to hand the tree back: every dict is
-an untyped struct, a list is a collection, and the scalars keep their Python
-types (int as int32, float as double). Dictionary entries are written as the
-reader returns them, {"$k": ..., "$v": ...}. A Shared is a class instance with a
-reference id and a Ref a back-reference to one, the way the game writes an
-object held in two places (an import product's warehouse Address). Never a real
-save: tests use synthetic fixtures only.
-
-    python tests/es3_fixture.py out.hsg [payload.json]
-        writes link_company() as a save, and the board's payload for it
-"""
 from __future__ import annotations
 
 import gzip
@@ -21,24 +8,14 @@ import sys
 
 
 class Shared:
-    """A class instance with a reference id: `fields`, written once, of `type_name`."""
-
     def __init__(self, ref_id: int, type_name: str, fields: dict):
         self.ref_id, self.type_name, self.fields = ref_id, type_name, fields
 
 
 class Ref:
-    """A back-reference to the Shared with this id, wherever in the file it is."""
-
     def __init__(self, ref_id: int):
         self.ref_id = ref_id
 
-
-# --- the tags the plain Python types never produce ---------------------------
-# Real saves also carry bytes, enums, 32-bit floats, packed primitive arrays and
-# instances that reuse a type slot defined earlier. These markers write them, so
-# a test can hand ba_save the same shapes; a tree without them encodes exactly
-# as before. Each one knows its value tag and the bytes after it.
 
 class _Marker:
     tag = 0
@@ -98,8 +75,6 @@ class Long(_Marker):
 
 
 class Decimal(_Marker):
-    """A signed integer coefficient and scale, as Odin writes a decimal: its
-    memory, the words flags, hi, lo, mid (not decimal.GetBits order)."""
     tag = 0x23
 
     def __init__(self, coefficient: int, scale: int = 0):
@@ -165,7 +140,6 @@ class ExternalReferenceByString(_Marker):
 
 
 class Byte(_Marker):
-    """0x11: one unsigned byte; ba_save reads it back as an int."""
     tag = 0x11
 
     def __init__(self, value: int):
@@ -176,7 +150,6 @@ class Byte(_Marker):
 
 
 class Enum(_Marker):
-    """0x1D: an enum, written as an int64; ba_save reads it back as an int."""
     tag = 0x1D
 
     def __init__(self, value: int):
@@ -187,7 +160,6 @@ class Enum(_Marker):
 
 
 class Float32(_Marker):
-    """0x1F: a single-precision float; ba_save reads it back as a float."""
     tag = 0x1F
 
     def __init__(self, value: float):
@@ -197,7 +169,6 @@ class Float32(_Marker):
         return struct.pack("<f", self.value)
 
 
-# Element formats of a packed array by .NET element type, as ba_save._PACKED reads them.
 PACKED_FORMATS = {
     "System.Boolean": ("?", 1),
     "System.Int32": ("i", 4),
@@ -208,20 +179,12 @@ PACKED_FORMATS = {
 
 
 def _header(slot: int, type_name: str | None, reuse: bool) -> bytes:
-    """An instance header: 2f defines `slot` as `type_name`, 30 reuses it."""
     if reuse:
         return b"\x30" + struct.pack("<i", slot)
     return b"\x2f" + struct.pack("<i", slot) + _string(type_name)
 
 
 class Instance(_Marker):
-    """An instance with an explicit type slot.
-
-    With `reuse` the header is 30 <slot>, a back-reference to a slot an earlier
-    Instance (or Packed) defined; ba_save then names it by that slot's type. A
-    `ref_id` makes it a class instance (0x01), otherwise it is a struct (0x03).
-    """
-
     def __init__(self, type_name: str | None, fields, slot: int, ref_id: int | None = None,
                  reuse: bool = False):
         self.type_name, self.fields, self.slot = type_name, fields, slot
@@ -234,13 +197,6 @@ class Instance(_Marker):
 
 
 class Packed(_Marker):
-    """A packed primitive array: 08 <count> <size> <raw>, in an instance of `type_name`.
-
-    The element type comes from `type_name` (System.Int32[], System.Single[],
-    ...). For a type ba_save does not decode, pass `raw` and `size`; it hands
-    back one bytes object per element.
-    """
-
     def __init__(self, type_name: str, values=(), slot: int = 0, ref_id: int | None = None,
                  reuse: bool = False, raw: bytes | None = None, size: int | None = None):
         self.type_name, self.values, self.slot = type_name, list(values), slot
@@ -261,8 +217,6 @@ class Packed(_Marker):
 
 
 class NullInstance(_Marker):
-    """An instance whose header byte says null (00 or 2d); ba_save reads None."""
-
     def __init__(self, head: int = 0x00, ref: bool = True):
         self.head = head
         self.tag = 0x01 if ref else 0x03
@@ -272,10 +226,6 @@ class NullInstance(_Marker):
 
 
 class Unnamed:
-    """A dict value written as unnamed entries (tag + 1, no key), the way a
-    Color32 holds its four bytes; ba_save collects them under "$vals". The key
-    it sits under is not written."""
-
     def __init__(self, *values):
         self.values = values
 
@@ -288,7 +238,6 @@ def _string(value: str | None) -> bytes:
 
 
 def _value(tag: int, value) -> bytes:
-    """The bytes after a value tag; `tag` is the named form (odd)."""
     if isinstance(value, _Marker):
         return value.encode()
     if tag == 0x17:
@@ -304,7 +253,6 @@ def _value(tag: int, value) -> bytes:
     if tag == 0x03:
         return b"\x2e" + _body(value)
     if tag == 0x01:
-        # A type slot of its own per instance: the reader only maps slots to names.
         slot = 1000 + value.ref_id
         return (b"\x2f" + struct.pack("<i", slot) + _string(value.type_name)
                 + struct.pack("<i", value.ref_id) + _body(value.fields))
@@ -356,17 +304,15 @@ def _body(value) -> bytes:
 
 
 def encode(root: dict) -> bytes:
-    """The gzipped Easy Save 3 stream of `root`."""
     return gzip.compress(b"\x02\x2e" + _body(root))
 
 
 def write_link_save(path: str) -> None:
-    """The company tests/game_link_write*.test.cjs and the mock's tests share."""
     with open(path, "wb") as fh:
         fh.write(encode(link_company()))
 
 
-DEPOT_REF = 7  # the reference id of the depot's shared Address
+DEPOT_REF = 7
 
 
 def address(street: str, number: int) -> dict:
@@ -374,10 +320,6 @@ def address(street: str, number: int) -> dict:
 
 
 def link_company() -> dict:
-    """Three shops: two with a locker and a role on shift without a uniform,
-    one with no locker; a depot; two import contracts on one item and a
-    stopped one, with an agent, on another; a schedule of two shifts at the
-    first shop; three candidates. Enough besides for extract() to run."""
     preset = "PRESETdefaultAAAAAAAAAA=="
 
     def shop(street, number, name, uniforms, locker=True):
@@ -414,8 +356,6 @@ def link_company() -> dict:
     cleans = {"name": "ba:skill_cleaning", "value": 40.0}
     return {
         "Day": 34, "Hour": 14, "Minute": 0, "Money": 10000.0, "SaveGameName": "Link Co",
-        # A company that has had employees: the game's once-only first-employee
-        # bonus is used (a hire's undo refuses a call that granted it).
         "usedHappinessModifiers": ["ba:happinessmodifier_first_employee"],
         "gameVariables": {"daysPerYear": 60},
         **{key: [] for key in ("financialSummaries", "Loans", "logisticsManagerPlans", "marketEvents",
@@ -430,8 +370,6 @@ def link_company() -> dict:
             {"id": "CCCCemployeeCCCCCCCCCCCC", "characterData": {"name": "Cy Moss", "skills": [served]},
              "assignedAddress": address("ba:street_broadway", 2)},
         ],
-        # The headhunters' candidates (invented people), in both of the game's
-        # layouts: characterData, and an older save's top-level name and skills.
         "CandidateEmployeeInstances": [
             {"id": "IIIIcandidateIIIIIIIIIII",
              "characterData": {"name": "Ida Nord", "ageInDays": 12410,
@@ -454,8 +392,6 @@ def link_company() -> dict:
             {"id": "CONTRACTone", "importAddress": address("ba:street_pier", 1),
              "employeeInstanceId": "AGENTaaaa", "nextDeliveryDay": 36, "isActive": True,
              "isRepeatingOrder": True, "isTarget": True,
-             # The warehouse as a real save stores it: a reference to an Address
-             # written elsewhere in the file (by CONTRACTthree's product below).
              "products": [{"itemName": "ba:itemname_paperbag", "amount": 3800,
                            "assignedWarehouse": Ref(DEPOT_REF)}]},
             {"id": "CONTRACTtwo", "importAddress": address("ba:street_pier", 2),
@@ -471,7 +407,6 @@ def link_company() -> dict:
 
 
 def link_payload(path: str) -> dict:
-    """The board's payload for the save at `path`, as the worker would build it."""
     sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
     import ba_dashboard
     from ba_save import Names, load_save

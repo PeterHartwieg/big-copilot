@@ -36,7 +36,6 @@ ABOUT = ("Donors in order of everything each has given, most first; ties by who 
 
 
 def ranking(rows) -> list[str | None]:
-    """The public list: one entry per donor, best first, a name or None."""
     donors: dict[str, dict] = {}
     for row in rows:
         email = (row.get("email") or "").strip().lower()

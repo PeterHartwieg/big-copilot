@@ -1,4 +1,3 @@
-"""A business's product lines come out in one order, whatever the hash seed."""
 import unittest
 
 from ba_dashboard import _business
@@ -14,7 +13,6 @@ SLUGS = [
 
 class LineOrderTests(unittest.TestCase):
     def lines(self, slugs=SLUGS):
-        # One shelf holding every item and no sales, so every line ties on cover (None).
         shelf = {"itemName": "ba:itemname_roundedshelf",
                  "cargoInstances": {"$items": [{"itemName": s, "amount": 10} for s in slugs]}}
         building = {
@@ -33,13 +31,10 @@ class LineOrderTests(unittest.TestCase):
         return _business(save, Names({}), building, addr, {}, [], {}, 8)["lines"]
 
     def test_lines_tied_on_cover_are_ordered_by_item(self):
-        # Set iteration follows the per-process hash seed, so without a tiebreak these
-        # rows reshuffled between runs and between page loads.
         lines = self.lines()
         self.assertTrue(all(line["cover"] is None for line in lines))
         self.assertEqual([line["slug"] for line in lines], sorted(SLUGS))
 
     def test_an_item_with_no_name_sorts_last_instead_of_failing(self):
-        # Real saves hold cargo with no itemName; sorting it beside strings must not raise.
         lines = self.lines(SLUGS + [None])
         self.assertEqual([line["slug"] for line in lines], sorted(SLUGS) + [None])

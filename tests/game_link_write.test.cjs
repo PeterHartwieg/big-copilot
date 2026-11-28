@@ -1,20 +1,9 @@
-// The page's side of the game link's writes (docs/game-link-api.md, "Writes"),
-// against the real mock: the built page and web/app.js, a synthetic company
-// from tests/es3_fixture.py served by tools/game_link_mock.py, and a stub in
-// place of the Pyodide worker that answers every build with that company's
-// payload (setup in tests/_game_link_write.cjs). This file holds the uniform
-// writes, the dialog and the undo gate; the game's approval and apply answers
-// are tests/game_link_write_approval.test.cjs, imports
-// tests/game_link_write_imports.test.cjs, and schedules, hires and rent
-// tests/game_link_write_schedule.test.cjs. Install Playwright and its Chromium
-// browser to run; NODE_PATH may point at an existing Playwright installation.
 const {test} = require('node:test');
 const H = require('./_game_link_write.cjs');
 const {assert, en, enRe, textRe, TOKEN, APPROVAL, ORIGIN, GIFTS, BARE, configure, applied, linked, button, passOn, holdSave, holdRefresh, dialog, pair, WAITING, ready, kept, until, setAgain, setAgainOn, watchNow, mockStamp, otherCompany, NOT_LINKED, undoneAndOpen} = H;
 
 test('outside linked mode nothing changes: no write button anywhere', async (t) => {
   const page = await linked(t, {link: false});
-  // A save read from a file: the board, and not linked.
   await page.evaluate(() => {
     const input = document.getElementById('folderPick');
     const file = new File(['x'], 'Link Co.hsg', {lastModified: Date.now()});
@@ -33,16 +22,12 @@ test('a dry run, the game\'s approval, an apply that rebuilds the board, and und
   assert.equal(await gifts.getAttribute('aria-disabled'), null, 'enabled: the mod takes uniforms');
   const asked = page.waitForRequest((req) => req.url() === `${H.mockUrl}/pair/request` && req.method() === 'POST');
   await gifts.click();
-  // No approval yet: the write asks the game first, and waits for the player there.
   const request = await asked;
-  // Not in the catalogue: linkClientName() writes this English itself.
   assert.match(JSON.parse(request.postData()).name, /^(Chrome|Edge|Firefox|Safari|Opera|A browser)( on \w+)?$/);
   await pair(page).getByText(WAITING).waitFor();
   await ready(page);
   assert.equal(typeof await kept(page), 'string');
   assert.equal(await page.evaluate(() => sessionStorage.length), 0, 'nothing in the tab\'s own storage');
-  // A card a role: the one to dress, none now and Default after; the one
-  // already dressed, kept.
   assert.match(await dialog(page).locator('.gw-where').innerText(), /HART\. Gifts/);
   const dress = dialog(page).locator('.gw-role.to');
   assert.equal(await dress.count(), 1);
@@ -56,26 +41,21 @@ test('a dry run, the game\'s approval, an apply that rebuilds the board, and und
   await dialog(page).getByText(en("sp.gw.uni.done.one", {preset:"Default", n:1, shop:"HART. Gifts"})).waitFor();
   const writes = await applied();
   assert.equal(writes.length, 1);
-  // skills null: every skill the shop's Uniforms window offers.
   assert.deepEqual(writes[0].body.sites, [{address: {street: 'ba:street_secondavenue', number: 10},
     skills: null, presetId: null}]);
   assert.equal(writes[0].body.dryRun, false);
-  // The stamp moved; the board reads the game again, the dialog stays.
   await page.waitForFunction((n) => window.builds > n, builds);
   assert.equal(await dialog(page).isVisible(), true);
   await dialog(page).locator('[data-gw-b="undo"]').click();
-  // Undone: said, and the write offered again once the board has read the game after it.
   await dialog(page).getByText(en("sp.gw.uni.undone", {"n":1})).waitFor();
   await dialog(page).locator('[data-gw-b="again"]').click();
   await ready(page);
   assert.equal(await dialog(page).locator('.gw-role.to').count(), 1, 'the role is to dress again');
   assert.deepEqual((await applied()).map((w) => w.kind), ['uniforms', 'undo']);
-  // And it can be applied again.
   await dialog(page).locator('[data-gw-b="apply"]').click();
   await dialog(page).getByText(en("sp.gw.uni.done.one", {preset:"Default", n:1, shop:"HART. Gifts"})).waitFor();
   assert.deepEqual((await applied()).map((w) => w.kind), ['uniforms', 'undo', 'uniforms']);
   await dialog(page).locator('.gw-foot').getByRole('button', {name: en("nav.dlg.close")}).click();
-  // The strip names the second write, and undoes it.
   const strip = page.locator('#gwToast');
   await strip.getByText(en("sp.gw.uni.done.one", {preset:"Default", n:1, shop:"HART. Gifts"})).waitFor();
   await strip.locator('[data-gw-undo]').click();
@@ -104,7 +84,7 @@ test('an approval survives a reload, and goes only to the linked mod on this com
   await button(page, GIFTS).click();
   await ready(page);
   await dialog(page).getByRole('button', {name: en("nav.dlg.cancel")}).click();
-  await page.reload();  // the page opens the remembered link by itself
+  await page.reload();
   await page.waitForFunction(current => document.body.classList.contains('has-board')
     && document.getElementById('srcStatus').textContent === current, en('app.state.current'));
   await button(page, GIFTS).click();
@@ -119,10 +99,9 @@ test('an approval kept for another mod address is not sent to this one', async (
   await configure({tokens: {[TOKEN]: ORIGIN}});
   const asked = page.waitForRequest((req) => req.url().endsWith('/pair/request'));
   await button(page, GIFTS).click();
-  await asked;  // asked afresh: the kept token was another mod's
+  await asked;
   await ready(page);
   assert.notEqual(await kept(page), TOKEN);
-  // The other mod's approval stays, under its own address.
   assert.equal(await page.evaluate((key) => JSON.parse(localStorage.getItem(key))['http://127.0.0.1:1'], APPROVAL), TOKEN);
 });
 test('set for all shops, and undo from the strip once the dialog is closed', async (t) => {
@@ -131,7 +110,6 @@ test('set for all shops, and undo from the strip once the dialog is closed', asy
   await all.click();
   assert.equal(await pair(page).count(), 0, 'the kept code is used, no prompt');
   await ready(page);
-  // A row a shop, a small shirt a role.
   assert.deepEqual(await dialog(page).locator('.gw-shop .nm > span:last-child').allInnerTexts(), ['HART. Gifts', 'HART. Corner']);
   assert.match(await dialog(page).locator('.gw-verdict').innerText(), enRe("sp.gw.uni.dress", {"n":2}));
   await dialog(page).locator('[data-gw-b="apply"]').click();
@@ -139,7 +117,6 @@ test('set for all shops, and undo from the strip once the dialog is closed', asy
   await dialog(page).locator('.gw-foot').getByRole('button', {name: en("nav.dlg.close")}).click();
   const strip = page.locator('#gwToast');
   await strip.getByText(en("sp.gw.uni.done.many", {"preset":"Default","n":2,"shops":2})).waitFor();
-  // A redraw keeps the same strip, so a keyboard user on Undo stays there (#107).
   assert.equal(await page.evaluate(() => {
     const undo = document.querySelector('#gwToast [data-gw-undo]');
     undo.focus();
@@ -159,7 +136,6 @@ test('uniforms at several shops: a refused shop is left out, and the rest are se
   });
   await page.evaluate((keys) => gwUniforms(keys), [GIFTS, BARE]);
   await ready(page);
-  // The refusal is said in the shop's own row, with the way out.
   const leave = dialog(page).locator('[data-gw-leave="' + BARE + '"]');
   await leave.waitFor();
   assert.match(await dialog(page).locator('.gw-shop.bad').textContent(), enRe("nav.dlg.refuse.nolocker.rule"));
@@ -182,7 +158,6 @@ test('a uniform picked from the pills asks the game again with it, and the keybo
     const res = await route.fetch();
     const body = await res.json();
     body.presets = [{id: 'P1', name: 'Default'}, {id: 'P2', name: 'Summer'}];
-    // The answer for the new pick takes a moment, long enough to look at the dialog meanwhile.
     if (JSON.parse(route.request().postData()).sites[0].presetId === 'P2') await new Promise((r) => setTimeout(r, 1500));
     await route.fulfill({response: res, json: body});
   });
@@ -192,7 +167,6 @@ test('a uniform picked from the pills asks the game again with it, and the keybo
     && JSON.parse(req.postData()).dryRun);
   await dialog(page).getByRole('button', {name: 'Summer'}).click();
   assert.equal(JSON.parse((await asked).postData()).sites[0].presetId, 'P2');
-  // Asked in place: the drawing stays, no skeleton, the wire asks, the pill is busy, Apply waits.
   assert.equal(await dialog(page).getAttribute('data-phase'), 'asking');
   assert.equal(await dialog(page).locator('.gw-skel').count(), 0);
   assert.equal(await dialog(page).locator('.gw-role').count(), 2);
@@ -239,10 +213,6 @@ test('the site panel offers the write for its one shop', async (t) => {
   assert.equal(await btn.getAttribute('data-gw-sites'), JSON.stringify([GIFTS]));
 });
 
-/* Where the Overview's uniform buttons sit: inside their own finding row,
-   clear of the row's text, its Details and its action, and never pushing the
-   page sideways, on a desktop and on a phone. Measured at rest and again with
-   the row's Details open, reached from the keyboard. */
 test('the uniform buttons sit inside their finding row, clear of its text, at 1440 and 390 px', async (t) => {
   for (const width of [1440, 390]) {
     const page = await linked(t, {approved: true, viewport: {width, height: 900}});
@@ -276,8 +246,6 @@ test('the uniform buttons sit inside their finding row, clear of its text, at 14
     assert.ok(rest.rows >= 2 && rest.buttons >= 3, `${width}px: ${JSON.stringify(rest)}`);
     assert.deepEqual(rest.bad, [], `${width}px at rest`);
     assert.equal(rest.sideways, false, `${width}px: the page scrolls sideways`);
-    // The uniform rows have nothing for Details to add: the buttons are the
-    // change and the sentence is the finding (declutter O6-O10), so no Details.
     assert.equal(await button(page, GIFTS).evaluate((b) => !!b.closest('.find').querySelector('.ov-det')), false,
       `${width}px: no empty Details`);
   }
@@ -326,8 +294,6 @@ test('undo gate: a board built from the undo\'s state before its answer is handl
   await dialog(page).locator('[data-gw-b="apply"]').click();
   await dialog(page).getByText(en("sp.gw.uni.done.one", {preset:"Default", n:1, shop:"HART. Gifts"})).waitFor();
   await until(async () => (await page.evaluate(() => LEDGER_SOURCE.link().stamp)) === await mockStamp(), 20000);
-  // The undo's answer is held; the game has refreshed already, and the
-  // watcher builds its bytes before the answer comes in.
   let release;
   const held = new Promise((resolve) => { release = resolve; });
   await page.route(`${H.mockUrl}/write/undo`, async (route) => {
@@ -343,7 +309,6 @@ test('undo gate: a board built from the undo\'s state before its answer is handl
   const built = await page.evaluate(() => window.builds);
   release();
   await dialog(page).getByText(en("sp.gw.uni.undone", {"n":1})).waitFor();
-  // The follow finds the board already current: no build, and the gate opens.
   await setAgainOn(page, 20000);
   assert.equal(await page.evaluate(() => window.builds), built, 'no second build of the same bytes');
 });
@@ -353,7 +318,6 @@ test('undo gate: a board built with nothing new to say leaves Set again, and the
   await undoneAndOpen(page);
   await setAgain(page).focus();
   await setAgain(page).evaluate((b) => { b.dataset.kept = 'yes'; });
-  // The game refreshes on its own: a new stamp, the same company, another board built.
   const health = async (route) => {
     const res = await route.fetch();
     const body = await res.json();
@@ -378,7 +342,6 @@ test('undo gate: a board built with nothing new to say leaves Set again, and the
 test('undo gate: open, then a board of another company closes it again', async (t) => {
   const page = await linked(t, {approved: true});
   await undoneAndOpen(page);
-  // The game loads another of the character's saves before the player clicks.
   await otherCompany(page);
   await watchNow(page);
   await dialog(page).getByText(NOT_LINKED).waitFor({timeout: 20000});
@@ -390,7 +353,6 @@ test('undo gate: open, then a board of another company closes it again', async (
 test('undo gate: open, then another source chosen closes it before any new board', async (t) => {
   const page = await linked(t, {approved: true});
   await undoneAndOpen(page);
-  // A save chosen by hand, whose build never comes back.
   await page.evaluate(() => {
     window.holdBuilds = true;
     const input = document.getElementById('folderPick');
@@ -407,7 +369,6 @@ test('undo gate: open, then another source chosen closes it before any new board
 test('a board that fails to take a build keeps the stamp behind it, and the next check reads those bytes again', async (t) => {
   const page = await linked(t, {approved: true});
   const before = await page.evaluate(() => LEDGER_SOURCE.link().stamp);
-  // The board throws while it takes the bytes the apply's follow read.
   await page.evaluate(() => {
     const real = renderAll;
     let once = true;
@@ -477,7 +438,6 @@ test('names from the game are shown as text, never as markup', async (t) => {
   });
   await button(page, GIFTS).click();
   await ready(page);
-  // The pills, the role card and its read-out line all say the name as text.
   assert.equal(await dialog(page).locator('.gw-preset', {hasText: hostile}).count(), 1);
   assert.equal(await dialog(page).locator('.gw-role.to em').textContent(), hostile);
   await dialog(page).locator('.gw-role.to').hover();

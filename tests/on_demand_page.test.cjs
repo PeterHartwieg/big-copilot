@@ -1,10 +1,3 @@
-// The built page with sections computed on demand (#238): the board arrives
-// with the core alone, Today asks only for shops, Staffing › Staff needs and
-// Supply › Production ask for theirs and say so while they are worked out,
-// and an answer for an older board is dropped. web/index.html and web/app.js
-// as they ship, with a stub in place of the Pyodide worker that answers a
-// build with the core of tests/save_fixtures.py's company and a section when
-// the test lets it go. Install Playwright and its Chromium browser to run.
 const {test, before, after} = require('node:test');
 const assert = require('node:assert/strict');
 const {en} = require('./_i18n.cjs');
@@ -25,7 +18,6 @@ const SECTION_NEEDS = {officeStaffing: ['staffing'], factoryStaffing: ['officeSt
 
 let browser, payload;
 before(async () => {
-  // The data company (a factory among its sites) with every section computed.
   const made = spawnSync(PYTHON, ['-c', `
 import json, os, sys, tempfile
 sys.path[:0] = ["tests", "."]
@@ -58,14 +50,11 @@ async function open(t, {hash = "", releaseShops = true, savedFactory = false, ke
       window.factorySavedText = JSON.stringify(saved);
       localStorage.setItem(window.factorySavedKey, window.factorySavedText);
     }
-    // The worker: a build answers the core (every section's keys left out)
-    // and keeps the generation; a section is held until the test lets it go.
     window.asked = [];
     window.held = [];
     window.Worker = class {
       postMessage(msg) {
         if (msg.kind === 'build') {
-          // window.holdBuilds: the build is left unanswered, as a slow one is.
           if (window.holdBuilds) return;
           const core = Object.assign({}, payload);
           Object.values(keys).flat().forEach(k => delete core[k]);
@@ -73,7 +62,6 @@ async function open(t, {hash = "", releaseShops = true, savedFactory = false, ke
           queueMicrotask(() => this.onmessage({data: {id: msg.id, gen: msg.id, kind: 'built', history: '{}', data: JSON.stringify(core)}}));
         } else if (msg.kind === 'section') {
           window.asked.push({name: msg.name, gen: msg.gen});
-          // The worker has moved on to a build whose board was dropped.
           if (window.movedOn) return queueMicrotask(() => this.onmessage({data: {id: msg.id, kind: 'section', stale: true}}));
           const release = () => {
             if (msg.gen !== window.lastGen) return this.onmessage({data: {id: msg.id, kind: 'section', stale: true}});
@@ -84,7 +72,6 @@ async function open(t, {hash = "", releaseShops = true, savedFactory = false, ke
             this.onmessage({data: {id: msg.id, kind: 'section', data: JSON.stringify({generation: msg.gen, sections})}});
           };
           release.section = msg.name;
-          // window.failSection(name): Python fails on the section instead.
           release.fail = () => this.onmessage({data: {kind: 'failed', id: msg.id, error: 'boom', trace: 'Traceback: boom', bytes: null}});
           window.held.push(release);
         }
@@ -121,7 +108,6 @@ async function open(t, {hash = "", releaseShops = true, savedFactory = false, ke
   }
   return page;
 }
-// A save chosen as one file: the board builds it.
 async function read(page, n) {
   await page.evaluate((n) => {
     const input = document.getElementById('folderPick');
@@ -134,7 +120,6 @@ async function read(page, n) {
 }
 const asked = (page) => page.evaluate(() => window.asked.map(a => a.name));
 
-// A live refresh from the same source, using the board's watch path drawers.
 async function nextBoard(page, other = false){
   await page.evaluate(other => {
     const old = D;
@@ -257,8 +242,6 @@ for(const detached of ['sheet', 'demand', 'select']){
     await page.waitForFunction(() => window.held.some(f => f.section === 'hiring'));
     await page.evaluate(() => window.release());
     await page.waitForFunction(() => odReady('hiring'));
-    // This fixture has no recruiting applicants. Add synthetic candidates
-    // for its existing roles so Change picks and both lists can be opened.
     await page.evaluate(() => {
       const skills = [...new Set(D.hiring.sites.flatMap(s => s.accepts || []))];
       D.candidates = skills.map((skill, i) => ({id: `regression-${i}`, name: `Candidate ${i}`, age: 30,
@@ -439,8 +422,6 @@ test('approval from a dry run superseded before its question opened cannot repai
     gwConfirm({kind: 'hire', icon: 'hire', title: 'Review', needs: ['hiring'], scope: odScope(),
       body: () => ({}), applyLabel: () => 'Apply', verdict: () => 'Ready', draw: () => '<p>Current plan</p>'});
   });
-  // No question is open yet. Refresh can supersede this request; its late
-  // callbacks must still be ignored. Already-visible approval is kept (#524).
   await page.locator('.gw-dlg[data-phase="asking"]').waitFor();
   await nextBoard(page);
   const waiting = await page.locator('.gw-dlg').innerHTML();
@@ -513,8 +494,6 @@ test('Pick more and Done site rows pass the guard while hiring reloads', async t
   assert.deepEqual(await page.evaluate(() => moreReviews), [{only: {'shop|role': 1}}]);
 });
 
-/* Schedules with hiring ready, a day tab not on, and a count of its handler's
-   runs: the press the tests below hold. */
 async function heldTab(t){
   const page = await open(t, {hash: '#staffing/schedules'});
   await page.evaluate(() => window.release());
@@ -531,18 +510,14 @@ async function heldTab(t){
 const isOn = (page, tab) => page.evaluate(sel => document.querySelector(sel).classList.contains('sp-on'), tab);
 
 test('a press held by the guard while hiring reloads says so, then goes through once it arrives (#435)', async t => {
-  // A linked board reads the game every half minute; the press on a retained
-  // Schedules control was swallowed without a sign, so buttons seemed dead.
   const {page, tab} = await heldTab(t);
   await nextBoard(page);
   assert.equal(await page.evaluate(() => odReady('hiring')), false);
-  // The retained page says it is being worked out again.
   assert.deepEqual(await page.evaluate(() => {
     const s = document.querySelector('#secSchedules');
     return [s.classList.contains('od-updating'), s.getAttribute('aria-busy')];
   }), [true, 'true']);
   await page.locator(tab).click();
-  // Held, not run on the board without its sections.
   assert.equal(await isOn(page, tab), false);
   assert.equal(await page.evaluate(() => [!!odHeldAct, tabRuns]).then(([h, n]) => h && n === 0), true);
   await page.evaluate(() => window.release());
@@ -560,22 +535,18 @@ test('a held press is dropped when it is too old, or when another company’s bo
     await page.waitForFunction(() => odReady('hiring'));
     await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
   };
-  // Too old.
   await nextBoard(page);
   await page.locator(tab).click();
   await page.evaluate(() => { odHeldAct.at -= OD_REPLAY_MS + 1; window.release(); });
   await settle();
   assert.equal(await isOn(page, tab), false, 'too old');
   assert.equal(await page.evaluate(() => odHeldAct), null);
-  // Another company's board arrives while the press is held: dropped at
-  // once, so coming back to the first company before hiring cannot revive it.
   await nextBoard(page);
   await page.locator(tab).click();
   assert.equal(await page.evaluate(() => !!odHeldAct), true);
   await nextBoard(page, true);
   assert.equal(await page.evaluate(() => odHeldAct), null, 'dropped as another company arrives');
   await page.evaluate(() => {
-    // Back to the first company, its sections still to come.
     const core = {...D[GN_SRC], meta: {...D.meta, character: D.meta.character.replace(/-other$/, '')}};
     Object.values(OD_SECTIONS).flatMap(s => s.keys).forEach(k => delete core[k]);
     window.lastGen++;
@@ -601,7 +572,6 @@ test('a held press does not survive a failed section and Try again, nor a later 
   await page.evaluate(() => window.release());
   await page.waitForFunction(() => odReady('hiring'));
   assert.equal(await page.evaluate(() => tabRuns), 0, 'Try again does not revive it');
-  // A later press that passes the guard supersedes a held one.
   await nextBoard(page);
   await page.locator(tab).click();
   assert.equal(await page.evaluate(() => !!odHeldAct), true);
@@ -610,8 +580,6 @@ test('a held press does not survive a failed section and Try again, nor a later 
 });
 
 test('a held press on the Schedules shop picker, whose host the painter marks, picks that shop once hiring arrives', async t => {
-  // Round 2: the painter's mark on #secSchedules leaked into the key, so the
-  // shop picker's press was dropped after all.
   const page = await open(t, {hash: '#staffing/schedules'});
   await page.evaluate(() => window.release());
   await page.waitForFunction(() => odReady('hiring'));
@@ -653,13 +621,11 @@ test('keys are not held, and the painter keeps a busy mark it did not set', asyn
   await page.locator(tab).focus();
   await page.keyboard.press('Enter');
   assert.equal(await page.evaluate(() => odHeldAct), null);
-  // A blocked key on another control supersedes a press held before it.
   await page.locator(tab).click();
   assert.equal(await page.evaluate(() => !!odHeldAct), true);
   await page.locator('#secSchedules .sp-daytabs a[data-day]:not(.sp-on)').last().focus();
   await page.keyboard.press('Enter');
   assert.equal(await page.evaluate(() => odHeldAct), null, 'a later key');
-  // A modifier alone on a guarded select chooses nothing: the press stays held.
   await page.locator(tab).click();
   assert.equal(await page.evaluate(() => {
     const sel = document.createElement('select');
@@ -696,7 +662,6 @@ test('the capture guard allows text selection, scrolling keys and plain navigati
       document.getElementById(id).dispatchEvent(event);
       return event.defaultPrevented;
     };
-    // Keep a permitted click from navigating after the capture guard has run.
     const nav = document.getElementById('guardNav');
     let navClick = false;
     nav.onclick = e => { navClick = !e.defaultPrevented; e.preventDefault(); };
@@ -763,7 +728,7 @@ for(const action of ['site', 'all', 'quick']){
       SOURCE.write = async () => { reviewWrites++; return {body: {ok: true}}; };
       window.holdBuilds = true;
     }, action);
-    await read(page, 2); // The real app's supersede() runs, but no board answers.
+    await read(page, 2);
     assert.equal(await page.evaluate(() => odSameScope(odBoardScope, odScope())), false);
     for(let click = 0; click < 2; click++){
       await page.evaluate(() => document.getElementById('supersededHire').click());
@@ -901,7 +866,6 @@ test('retained finder footprints cannot move stale card content, and Close dismi
   await page.evaluate(() => {
     const view = cityMapPage, path = [...view.paths].find(([key]) => key !== pickedBefore && !mapBusinesses().has(key))[1];
     const e = {button: 0, pointerId: 17, clientX: 100, clientY: 100, target: path, preventDefault(){}};
-    // Exercise the footprint's pointer handlers without native pointer capture.
     view.svg.setPointerCapture = () => {};
     view.svg.onpointerdown(e); view.svg.onpointerup({...e, type: 'pointerup'});
   });
@@ -1012,7 +976,6 @@ test('Today asks only for shop plans; Staff needs asks for hiring and draws it w
   assert.equal(await page.evaluate(() => window.release()), 1);
   await page.locator('#secStaff #hsOpen').waitFor();
   assert.equal(await page.locator('#secStaff .od-wait').count(), 0);
-  // Factory staffing came with it: Supply › Production asks for nothing more.
   await page.evaluate(() => { location.hash = '#supply/production'; });
   await page.locator('#sbStaff').waitFor();
   assert.equal(await page.locator('#sbStaff .od-wait').count(), 0);
@@ -1037,7 +1000,6 @@ test('an answer for the board before a new read is dropped, and the new board as
   const first = await page.evaluate(() => window.lastGen);
   await read(page, 2);
   await page.waitForFunction((first) => window.lastGen !== first, first);
-  // The new board on screen asks for its own; the old answer arrives stale.
   await page.waitForFunction(() => window.asked.filter(a => a.name === "hiring").length === 2);
   const gens = await page.evaluate(() => window.asked.filter(a => a.name === "hiring").map(a => a.gen));
   assert.equal(gens[0], first);
@@ -1049,8 +1011,6 @@ test('an answer for the board before a new read is dropped, and the new board as
 
 test('a section left loading for a build that is then cancelled says so', async (t) => {
   const page = await open(t);
-  // A newer read is under way: the worker answers the section stale, and
-  // the board waits for the new board to ask again.
   await page.evaluate(() => { window.holdBuilds = true; window.movedOn = true; });
   await page.evaluate(() => {
     const input = document.getElementById('folderPick');
@@ -1063,9 +1023,6 @@ test('a section left loading for a build that is then cancelled says so', async 
   await page.waitForFunction(() => window.asked.filter(a => a.name === "hiring").length === 1);
   await page.waitForTimeout(100);
   assert.equal(await page.locator('#secStaff .od-wait:not(.err)').count(), 1, 'loading: a new board is coming');
-  // Then another save is chosen: that read is cancelled (supersede()), and
-  // nothing says a board will come of the new one. The section says so, with
-  // Try again, until a board does.
   await page.evaluate(() => {
     const input = document.getElementById('folderPick');
     const file = new File(['x'], 'Other Co.hsg', {lastModified: Date.now() + 9});
@@ -1078,14 +1035,10 @@ test('a section left loading for a build that is then cancelled says so', async 
 
 test('a stale answer with no new board coming is an error with Try again, not a spinner', async (t) => {
   const page = await open(t);
-  // The worker holds a newer build the page dropped (a cancelled read): no
-  // build is waiting, so nothing will ask again.
   await page.evaluate(() => { window.movedOn = true; location.hash = '#staffing/needs'; });
   const failed = page.locator('#secStaff .od-wait.err');
   await failed.waitFor();
   assert.ok((await failed.textContent()).includes(en('app.reader.section.gone')));
-  // Try again asks once more. The real worker serves this board only after
-  // Update reads it again; the stub stands for that, to show Try again loads.
   await page.evaluate(() => { window.movedOn = false; });
   await failed.locator('[data-od-retry]').click();
   await page.locator('#secStaff .od-wait:not(.err)').waitFor();

@@ -15,17 +15,10 @@ const BASE = {schemaVersion:1, lang:'it', revision:'catalogue-1', entries:[
   {key:'aliases', en:'Sell {item} for {w:$}', text:'Vendi {item} per {w:$}', drafted:true, area:'Board', context:'Synthetic alias', sourceVersion:V1,
     validation:{allowed:['item:', 'item_name:', 'w:$'], required:[['item:', 'item_name:'], ['w:$']], maxLength:2000}},
 ]};
-// stamp stands in for web/version.json's build stamp; each test is its own
-// deployment, so overlays cached by an earlier test never answer a later one.
-// catTags[lang], when set, is the ETag ASSETS sends with that catalogue, and it
-// answers a matching If-None-Match with 304, as Workers Static Assets does.
-// assetHold[lang], when set, parks that catalogue's response until released, and
-// assetFull[lang] answers with the full body even to a matching If-None-Match.
 let assetHold = {}, assetFull = {};
 let cats, catTags = {}, mf, db, script, ipSeq = 1, stamp = null, stampSeq = 0, assetReads = {};
 const ip = () => `10.98.${Math.floor(++ipSeq / 250)}.${ipSeq % 250 + 1}`;
 const {migrate} = require('./_community.cjs');
-// wrangler.jsonc is the source of truth for the translation suggestion budget.
 function limiterFromConfig(name) {
   const config = fs.readFileSync(path.join(ROOT,'wrangler.jsonc'),'utf8');
   const m = new RegExp(`"name":\\s*"${name}",\\s*"namespace_id":\\s*"(\\d+)",\\s*"simple":\\s*\\{\\s*"limit":\\s*(\\d+),\\s*"period":\\s*(\\d+)`).exec(config);
@@ -244,9 +237,6 @@ test('moderation hides and atomically releases pins; restore-pin and unpin prese
 });
 
 test('a full entry has a bounded list, rejects excess candidates atomically and still accepts existing votes',async()=>{
-  // Consume each Miniflare response immediately. Holding unread streams until
-  // every request finishes lets Undici's original Response be garbage-collected
-  // and cancel its stream beneath Miniflare's wrapper during a busy suite.
   const statuses=await Promise.all(Array.from({length:36},async(_,i)=>{
     const text=`Versione ${i} {n}`,response=await suggest(text,ip());
     const payload=await response.json();
@@ -316,12 +306,10 @@ test('an unknown or malformed language is unknown_language on every route, with 
 test('a summary cursor over 240 characters is invalid_cursor',async()=>{
   await json(await suggest('Salve {n}',ip()));
   assert.deepEqual(await json(await fetchApi('/api/translations?lang=it&cursor='+'z'.repeat(241)),400),{error:'invalid_cursor'});
-  // 240 characters is still a cursor: the page starts after it.
   assert.deepEqual(Object.keys((await json(await fetchApi('/api/translations?lang=it&cursor='+'a'.repeat(240)))).entries),['greeting']);
 });
 
 test('reads and votes share the community budget: 429 after it, with Retry-After',async()=>{
-  // A small stand-in for COMMUNITY_LIMITER, so the budget runs out in a few requests.
   const limit=4,period=60,config=options();
   config.ratelimits={...config.ratelimits,COMMUNITY_LIMITER:{namespace_id:'1001',simple:{limit,period}}};
   const scoped=new Miniflare(convertV4MiniflareOptions(config));
@@ -329,7 +317,6 @@ test('reads and votes share the community budget: 429 after it, with Retry-After
     await scoped.ready; await migrate(await scoped.getD1Database('COMMUNITY_DB'));
     const windowOf=()=>Math.floor(Date.now()/(period*1000));
     let run=null;
-    // As in the suggestion budget test: a run across a window boundary proves nothing.
     for(let tries=1;!run;tries++) {
       const start=windowOf(),voter=ip(),at=route=>fetchApi(route,{voter,instance:scoped});
       const responses=[
@@ -359,9 +346,6 @@ test('text length is code points and JSON body allows a legitimate 2000-characte
 
 test('suggestions have their own budget: 429 after it, no candidate written, votes still accepted',async()=>{
   const {limit,period}=limiterFromConfig('TRANSLATION_SUGGEST_LIMITER').simple;
-  // Miniflare's simulated limiter counts in wall-clock-aligned windows, so a run
-  // that straddles a window boundary starts a fresh budget halfway and proves
-  // nothing: discard it and run again on a fresh connection.
   const windowOf=()=>Math.floor(Date.now()/(period*1000));
   let run=null;
   for(let tries=1;!run;tries++) {
@@ -381,7 +365,6 @@ test('suggestions have their own budget: 429 after it, no candidate written, vot
     else assert.ok(tries<3,'three runs in a row straddled a limiter window');
   }
   assert.deepEqual(run.statuses,[...Array(limit).fill(200),429]);
-  // The bundled text plus one row per accepted suggestion; the refused one wrote nothing.
   assert.equal(run.candidates,limit+1);
   assert.equal(run.voteStatus,200,'votes stay on the shared budget');
 });
@@ -422,8 +405,6 @@ test('D1 batch failure rolls back suggestion, automatic vote and winner changes 
 test('moderation between the candidate pre-check and mutation reports an unavailable version',async()=>{
   const data=await json(await suggest('Salve {n}'));
   const id=data.selectedId;
-  // The first statement of the mutation is after the API's candidate read.
-  // This trigger deterministically reproduces a moderator hiding in that gap.
   await db.prepare(`CREATE TRIGGER translation_test_hide BEFORE INSERT ON translation_entries
     BEGIN UPDATE translation_candidates SET hidden=1 WHERE id='${id}'; END`).run();
   try {
@@ -453,8 +434,6 @@ test('overlay is cached per language, revision and build stamp; a repeat costs n
   const body=await json(first);
   assert.equal(body.revision,revision); assert.deepEqual(body.translations.greeting,{text:'Salve {n}',sourceVersion:V1});
   assert.equal(catalogueReads('it'),reads+1,'a miss computes from the catalogue');
-  // A database change that bypasses the revision triggers is invisible to a
-  // cached revision, which proves the second answer came from the cache.
   await db.prepare("UPDATE translation_candidates SET text='Ciao ciao {n}' WHERE text='Salve {n}'").run();
   const again=await overlayOf();
   assert.equal(again.headers.get('etag'),`"v1-${revision}-${stamp}"`);
@@ -463,7 +442,7 @@ test('overlay is cached per language, revision and build stamp; a repeat costs n
   const unchanged=await overlayOf('it',{'If-None-Match':`W/"v1-${revision}-${stamp}", "other"`});
   assert.equal(unchanged.status,304); assert.equal(await unchanged.text(),'');
   assert.equal(unchanged.headers.get('etag'),`"v1-${revision}-${stamp}"`);
-  stamp=`${stamp}-next`; // a deployment
+  stamp=`${stamp}-next`;
   const deployed=await overlayOf('it',{'If-None-Match':`"v1-${revision}-${stamp.slice(0,-5)}"`});
   assert.equal(deployed.status,200,'a new build stamp never revalidates an old overlay');
   assert.deepEqual((await json(deployed)).translations.greeting,{text:'Ciao ciao {n}',sourceVersion:V1});
@@ -525,7 +504,6 @@ test('a Worker deploy that bumps OVERLAY_FORMAT never revalidates a browser copy
     bundle:true,write:false,format:'esm',platform:'browser',target:'es2022',plugins:[{name:'overlay-format',setup(build){
       build.onLoad({filter:/translations\.mjs$/},()=>({loader:'js',contents:source.replace("const OVERLAY_FORMAT = 'v1';","const OVERLAY_FORMAT = 'v2';")}));
     }}]})).outputFiles[0].text;
-  // Same build stamp, same (empty) revision: only the Worker code differs.
   const old=await overlayOf(); const tag=old.headers.get('etag'); await json(old);
   assert.equal(tag,`"v1-0-${stamp}"`);
   assert.equal((await overlayOf('it',{'If-None-Match':tag})).status,304);
@@ -539,8 +517,6 @@ test('a Worker deploy that bumps OVERLAY_FORMAT never revalidates a browser copy
   } finally {await scoped.dispose();}
 });
 
-// The summary before issue #322 ran these two statements, binding the source map
-// twice; the single statement that replaced them must answer every page the same.
 async function summaryBefore(lang, cursor='') {
   const crypto=require('node:crypto');
   const cat=new Map(cats[lang].entries.map(e=>[e.key,e]));
@@ -575,28 +551,24 @@ test('the one-statement summary answers every page exactly as the two statements
   }
   for(let i=0;i<130;i++) {
     const key=`phrase_${String(i).padStart(3,'0')}`, tokens=i%2?'':' {n}';
-    if(i%7===3) continue; // no community rows at all
+    if(i%7===3) continue;
     await json(await suggest(`Testo ${i}${tokens}`,ip(),key));
     if(i%3===0) await json(await suggest(`Altro ${i}${tokens}`,ip(),key));
     if(i%5===0) await json(await vote('bundled',ip(),key));
     if(i%11===0) await json(await vote('bundled',ip(),key));
-    // Every candidate hidden: the entry stays on the page with none.
     if(i%13===0) await db.prepare('UPDATE translation_candidates SET hidden=1 WHERE key=?1').bind(key).run();
   }
-  // A retired source version and another language never reach the Italian page.
   cats.it.entries.find(e=>e.key==='phrase_010').sourceVersion=V2;
   await json(await suggest('Hallo {n}',ip(),'greeting',V1,'de'));
   let cursor='', pages=0;
   do {
     const query=cursor?'&cursor='+encodeURIComponent(cursor):'';
     const actual=await json(await fetchApi('/api/translations?lang=it'+query));
-    // Stringified, so the order of entries and candidates must match too.
     assert.equal(JSON.stringify(actual),JSON.stringify(await summaryBefore('it',cursor)),`page after ${JSON.stringify(cursor)}`);
     cursor=actual.nextCursor; pages++;
   } while(cursor);
   assert.equal(pages,3);
   assert.ok(!(await json(await fetchApi('/api/translations?lang=it'))).entries.phrase_010,'the retired version is left out');
-  // The overlay's rows, in the order the query before #322 returned them.
   const sources=JSON.stringify(Object.fromEntries(cats.it.entries.map(e=>[e.key,e.sourceVersion])));
   const before=(await db.prepare(`SELECT c.key, c.source_version, c.text FROM translation_entries e
       JOIN translation_candidates c ON c.id = e.selected_id AND c.hidden = 0
@@ -613,21 +585,18 @@ test('a parsed catalogue is reused only while ASSETS reports the same ETag',asyn
   const user=ip();
   await json(await entry(user));
   const reads=catalogueReads('it');
-  // Changing the bytes behind an unchanged tag cannot happen in a deployment;
-  // here it proves the parse was reused, since the change stays invisible.
   cats.it.entries[0].text='Salve {n}';
   const cached=await json(await entry(user));
   assert.equal(cached.candidates.find(c=>c.id==='bundled').text,'Ciao {n}');
   assert.equal(catalogueReads('it'),reads+1,'the request still asks ASSETS, conditionally');
-  catTags.it='"catalogue-b"'; // a deployment replaced the catalogue
+  catTags.it='"catalogue-b"';
   const deployed=await json(await entry(user));
   assert.equal(deployed.candidates.find(c=>c.id==='bundled').text,'Salve {n}');
-  delete catTags.it; // no ETag: parsed every time, as before
+  delete catTags.it;
   cats.it.entries[0].text='Buongiorno {n}';
   assert.equal((await json(await entry(user))).candidates.find(c=>c.id==='bundled').text,'Buongiorno {n}');
   cats.it.entries[0].text='Ciao {n}';
   assert.equal((await json(await entry(user))).candidates.find(c=>c.id==='bundled').text,'Ciao {n}');
-  // A language the deployment no longer ships is unknown, not served from memory.
   catTags.it='"catalogue-c"'; await json(await entry(user));
   delete cats.it;
   await json(await entry(user),404);
@@ -639,7 +608,7 @@ const bundledOf = async (lang, voter=ip()) =>
 test('a cached parse is reused when ASSETS answers 200 with the same ETag',async()=>{
   catTags.it='"catalogue-a"';
   assert.equal(await bundledOf('it'),'Ciao {n}');
-  assetFull.it=true; // ignores If-None-Match, sends the body and the same tag
+  assetFull.it=true;
   cats.it.entries[0].text='Salve {n}';
   const reads=catalogueReads('it');
   assert.equal(await bundledOf('it'),'Ciao {n}','the same tag reuses the parse');
@@ -650,16 +619,15 @@ test('a revalidation that finishes after eviction still keeps at most two catalo
   cats.fr={...structuredClone(BASE),lang:'fr'};
   for(const lang of ['it','de','fr']) catTags[lang]=`"${lang}-a"`;
   assert.equal(await bundledOf('it'),'Ciao {n}');
-  assert.equal(await bundledOf('de'),'Ciao {n}'); // held: it, de
+  assert.equal(await bundledOf('de'),'Ciao {n}');
   let arrived, release;
   const reached=new Promise(resolve=>{arrived=resolve;});
   assetHold.it={arrived, release:new Promise(resolve=>{release=resolve;})};
-  const late=bundledOf('it'); // revalidates it, parked in ASSETS
+  const late=bundledOf('it');
   await reached;
-  assert.equal(await bundledOf('fr'),'Ciao {n}'); // held: de, fr (it evicted)
+  assert.equal(await bundledOf('fr'),'Ciao {n}');
   release(); delete assetHold.it;
-  assert.equal(await late,'Ciao {n}'); // the 304 re-inserts it, which must evict de
-  // Bytes changed behind unchanged tags reveal which parses are still held.
+  assert.equal(await late,'Ciao {n}');
   for(const lang of ['it','de','fr']) cats[lang].entries[0].text='Salve {n}';
   assert.equal(await bundledOf('de'),'Salve {n}','de was evicted, so it is parsed again');
 });

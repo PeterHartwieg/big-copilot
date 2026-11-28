@@ -1,4 +1,3 @@
-"""The game-link mock speaks docs/game-link-api.md: the clients' tests lean on it."""
 import copy
 import json
 import os
@@ -17,8 +16,6 @@ import ba_save  # noqa: E402
 from ba_dashboard import shift_print  # noqa: E402
 
 
-# Interpret only the frozen request schema's keywords, without a test dependency.
-# Every mock request emitted by this suite goes through this contract check.
 def _schema_matches(value, rule):
     if "oneOf" in rule and sum(_schema_matches(value, r) for r in rule["oneOf"]) != 1:
         return False
@@ -148,13 +145,11 @@ class MockContract(unittest.TestCase):
             self.assertIn(key, health)
         self.assertEqual(health["source"], "mock")
         self.assertEqual(health["schemaVersion"], 1)
-        # The mock has one executable, so the running build matches the one it was given.
         self.assertEqual(health["runningBuild"], 3680)
         self.assertEqual(health["build"], 3680)
         self.link.running_build = 3699
         self.assertEqual(json.loads(call(self.url + "/health")[2])["runningBuild"], 3699)
         self.assertEqual(json.loads(call(self.url + "/health")[2])["build"], 3680)
-        # False omits the field, as a mod before 0.8.2 does.
         self.link.running_build = False
         self.assertNotIn("runningBuild", json.loads(call(self.url + "/health")[2]))
         self.assertTrue(health["stamp"])
@@ -182,7 +177,7 @@ class MockContract(unittest.TestCase):
 
     def test_refresh_reads_the_file_again_and_throttles(self):
         before = json.loads(call(self.url + "/health")[2])["stamp"]
-        self.link.last_refresh = 0  # outside the window
+        self.link.last_refresh = 0
         with open(self.path, "ab") as fh:
             fh.write(b" more")
         status, _, body = call(self.url + "/refresh", "POST")
@@ -191,16 +186,12 @@ class MockContract(unittest.TestCase):
         health = json.loads(call(self.url + "/health")[2])
         self.assertNotEqual(health["stamp"], before)
         self.assertEqual(health["size"], os.path.getsize(self.path))
-        # The clock pinned to the refresh just run: no latency can let the window lift.
         self.link.clock = lambda: self.link.last_refresh
         status, _, body = call(self.url + "/refresh", "POST")
         self.assertEqual(status, 429)
         self.assertEqual(json.loads(body)["error"], "throttled")
 
     def test_a_request_has_a_three_second_window_of_its_own(self):
-        # As the mod from 0.4.0 on its worker path: a POST /refresh waits 3 s
-        # since the last refresh, not the automatic triggers' 15. The clock is
-        # pinned, so the request's own latency cannot move it across the edge.
         now = 1000.0
         self.link.clock = lambda: now
         self.link.last_refresh = now - 4
@@ -211,16 +202,14 @@ class MockContract(unittest.TestCase):
         now += 2
         status, _, body = call(self.url + "/refresh", "POST")
         self.assertEqual((status, json.loads(body)), (429, {"error": "throttled", "retryAfter": 1}))
-        now += 0.5  # 2.5 s in: still 1, rounded up
+        now += 0.5
         status, _, body = call(self.url + "/refresh", "POST")
         self.assertEqual((status, json.loads(body)), (429, {"error": "throttled", "retryAfter": 1}))
-        # In flight: throttled whatever the window says, and never below 1.
         now += 60
         self.link.busy = True
         status, _, body = call(self.url + "/refresh", "POST")
         self.assertEqual((status, json.loads(body)), (429, {"error": "throttled", "retryAfter": 1}))
         self.link.busy = False
-        # --throttle refuses every request, with the automatic triggers' window.
         self.link.throttle = True
         status, _, body = call(self.url + "/refresh", "POST")
         self.assertEqual((status, json.loads(body)), (429, {"error": "throttled", "retryAfter": 15}))
@@ -238,8 +227,6 @@ class MockContract(unittest.TestCase):
         self.assertEqual(call(self.url + "/refresh")[0], 405)
         for method, route in (("HEAD", "/health"), ("PUT", "/save"), ("POST", "/"), ("DELETE", "/refresh"), ("TRACE", "/health")):
             self.assertEqual(call(self.url + route, method)[0], 405, f"{method} {route}")
-        # A HEAD answer must leave nothing on the wire: the next request on the
-        # same kept-alive connection has to parse cleanly.
         import http.client
         host, port = self.url[len("http://"):].split(":")
         conn = http.client.HTTPConnection(host, int(port), timeout=5)
@@ -256,7 +243,6 @@ class MockContract(unittest.TestCase):
             conn.close()
 
     def test_cors_only_for_the_allowlist(self):
-        # In any case, as the mod's IsAllowedOrigin compares them (GL-8 in #110).
         for origin in ("https://bigcopilot.com", "http://127.0.0.1:8770", "http://localhost:8080",
                        "https://BigCopilot.com", "http://LocalHost:8080"):
             _, headers, _ = call(self.url + "/health", headers={"Origin": origin})
@@ -274,9 +260,8 @@ class MockContract(unittest.TestCase):
         self.assertIn("GET", headers.get("Access-Control-Allow-Methods", ""))
 
     def test_an_origin_off_the_list_is_refused_before_any_work(self):
-        # As the mod from 0.3.1: 403 on every method but OPTIONS, and nothing done.
         before = self.link.stamp
-        self.link.last_refresh = 0  # a refresh would run
+        self.link.last_refresh = 0
         evil = {"Origin": "https://evil.example"}
         for method, route in (("GET", "/health"), ("GET", "/save"), ("POST", "/refresh"),
                               ("POST", "/write/uniforms"), ("PUT", "/save"), ("GET", "/nothing")):
@@ -286,24 +271,17 @@ class MockContract(unittest.TestCase):
         self.assertEqual(self.link.stamp, before, "the refresh did not run")
         status, _, body = call(self.url + "/save", "HEAD", evil)
         self.assertEqual((status, body), (403, b""))
-        # A preflight still answers, without the headers the browser needs.
         status, headers, _ = call(self.url + "/refresh", "OPTIONS", dict(evil, **{"Access-Control-Request-Method": "POST"}))
         self.assertEqual(status, 204)
         self.assertNotIn("Access-Control-Allow-Methods", headers)
-        # No Origin (curl, the CLI watcher) and an allowed one are served as before.
         for headers in ({}, {"Origin": "https://bigcopilot.com"}, {"Origin": "http://localhost:9321"}):
             self.assertEqual(call(self.url + "/health", headers=headers)[0], 200, headers)
             self.assertEqual(call(self.url + "/save", headers=headers)[0], 200, headers)
 
     def test_mock_host_allowlist_refuses_disallowed_values_including_wrong_port(self):
-        """Exercise the mock's equivalent of LinkHttpServer.IsAllowedHost.
-
-        Windows/Mono HttpListener returns its own 400 for foreign names before
-        the mod; these mock responses do not model that runtime validation.
-        """
         port = self.server.server.server_address[1]
         before = self.link.stamp
-        self.link.last_refresh = 0  # a refresh would run
+        self.link.last_refresh = 0
         reads = ("/health", "/save", "/facts")
         writes = ("/refresh", "/write/uniforms", "/write/schedule", "/write/hire")
         foreign = ("attacker.example", f"attacker.example:{port}", f"127.0.0.1:{port + 1}",
@@ -330,12 +308,9 @@ class MockContract(unittest.TestCase):
             self.assertEqual((status, json.loads(body)), (403, {"error": "host_not_allowed"}), host)
             self.assertNotIn("Access-Control-Allow-Origin", headers, host)
             self.assertNotIn("Access-Control-Allow-Methods", headers, host)
-        # The site's origin still needs an allowed Host. A bad origin on an
-        # allowed Host is still the origin refusal, not this one.
         status, headers, body = call(self.url + "/save", headers={
             "Host": f"127.0.0.1:{port}", "Origin": "https://evil.example"})
         self.assertEqual((status, json.loads(body)), (403, {"error": "origin_not_allowed"}))
-        # The mock accepts localhost; Windows/Mono rejects it before the mod.
         for host in (f"127.0.0.1:{port}", f"localhost:{port}", f"LocalHost:{port}", f"  localhost:{port}"):
             status, headers, _ = call(self.url + "/health", headers={"Host": host, "Origin": "https://bigcopilot.com"})
             self.assertEqual(status, 200, host)
@@ -347,7 +322,6 @@ class MockContract(unittest.TestCase):
         self.assertEqual(status, 204, "an allowed Host still preflights")
         self.assertEqual(headers.get("Access-Control-Allow-Origin"), "https://bigcopilot.com")
         self.assertEqual(headers.get("Access-Control-Allow-Private-Network"), "true")
-        # No Origin, as curl and the CLI watcher; both names work in the mock.
         self.assertEqual(call(self.url + "/health", headers={"Host": f"127.0.0.1:{port}"})[0], 200)
         self.assertEqual(call(self.url + "/save", headers={"Host": f"localhost:{port}"})[0], 200)
         self.assertTrue(game_link_mock.allowed_host(f"127.0.0.1:{port}", port))
@@ -374,7 +348,7 @@ class MockContract(unittest.TestCase):
         self.assertNotEqual(self.link.stamp, before)
 
 
-TOKEN = "approvedTokenForTheTestsAAAAAAAAAAAAAAAAAA"  # issued to requests with no Origin
+TOKEN = "approvedTokenForTheTestsAAAAAAAAAAAAAAAAAA"
 GIFTS = {"street": "ba:street_secondavenue", "number": 10}
 CORNER = {"street": "ba:street_broadway", "number": 2}
 BARE = {"street": "ba:street_fifthavenue", "number": 4}
@@ -384,8 +358,6 @@ REGISTER, CLEAN = "REGISTERaaaaaaaaaaaaaa==ue", "CLEANcccccccccccccccccc==ue"
 
 
 class LinkedMock(unittest.TestCase):
-    """The mock serving the synthetic company in es3_fixture, this test's browser approved."""
-
     def setUp(self):
         self.dir = tempfile.TemporaryDirectory()
         self.path = os.path.join(self.dir.name, "link.hsg")
@@ -394,7 +366,7 @@ class LinkedMock(unittest.TestCase):
             self.path, character="abc", company="Mock Co", day=34, hour=14, cash=1.5,
             build=3680, schema=1, throttle=False, refuse=None,
         )
-        self.link.tokens[TOKEN] = ""  # this browser, approved before
+        self.link.tokens[TOKEN] = ""
         self.server = game_link_mock.MockServer(self.link, port=0).start(follow=False)
         self.url = self.server.url
 
@@ -403,7 +375,6 @@ class LinkedMock(unittest.TestCase):
         self.dir.cleanup()
 
     def complete_owner_weeks(self):
-        """These ownership fixtures explicitly observe missing weekdays as closed."""
         original = self.link._save
 
         def full_week_save():
@@ -431,8 +402,6 @@ class LinkedMock(unittest.TestCase):
 
 
 class MockWrites(LinkedMock):
-    """POST /write/*: checked against the synthetic company in es3_fixture."""
-
     def test_health_lists_the_writes_and_says_paired_only_with_a_token_for_its_origin(self):
         health = json.loads(call(self.url + "/health")[2])
         self.assertEqual(health["writes"], ["uniforms", "imports", "schedule", "hire", "marketing", "rent", "wholesale", "streetFoodRoute"])
@@ -442,7 +411,7 @@ class MockWrites(LinkedMock):
         health = json.loads(call(self.url + "/health", headers={"Authorization": f"Bearer {TOKEN}",
                                                                  "Origin": "https://bigcopilot.com"})[2])
         self.assertIs(health["paired"], False, "a token is its origin's alone")
-        self.link.writes = None  # a 0.1.0 mod sends neither key
+        self.link.writes = None
         health = json.loads(call(self.url + "/health")[2])
         self.assertNotIn("writes", health)
         self.assertNotIn("paired", health)
@@ -452,11 +421,9 @@ class MockWrites(LinkedMock):
             status, body = self.post("uniforms", {"sites": [{"address": GIFTS, "skills": []}]}, token, origin)
             self.assertEqual((status, body), (401, {"error": "not_paired"}))
         self.assertEqual(self.link.applied, [])
-        # The scheme in any case.
         status, _, _ = call(f"{self.url}/write/uniforms", "POST", {"Authorization": f"bEARER {TOKEN}"},
                             json.dumps({"dryRun": True, "sites": []}).encode())
         self.assertEqual(status, 200)
-        # The applies the tests read back never carry a token.
         self.assertNotIn(TOKEN, call(self.url + "/debug/writes")[2].decode())
 
     def pair(self, origin=None, name="Chrome on Windows"):
@@ -473,7 +440,6 @@ class MockWrites(LinkedMock):
         status, answer = self.pair("http://localhost:9321", "<b>Chrome</b> on Windows" + "x" * 60)
         self.assertEqual((status, answer["expiresIn"]), (202, 60))
         rid = answer["requestId"]
-        # The mod's CleanName: letters, digits, space and . , - ( ) / + only, at most 39.
         self.assertEqual(self.link.pair_requests[rid]["name"], ("bChrome/b on Windows" + "x" * 60)[:39])
         self.assertEqual(self.status(rid), (200, {"state": "pending"}))
         self.assertEqual(self.pair()[0], 429, "one request at a time")
@@ -482,7 +448,6 @@ class MockWrites(LinkedMock):
         self.assertEqual(answer["state"], "approved")
         token = answer["token"]
         self.assertEqual(self.status(rid), (200, {"state": "approved"}), "the token is handed out once")
-        # Good for its origin, and no other.
         self.assertEqual(self.post("uniforms", {"dryRun": True, "sites": []}, token, "http://localhost:9321")[0], 200)
         self.assertEqual(self.post("uniforms", {"dryRun": True, "sites": []}, token)[0], 401)
         self.assertEqual(self.status("nothing"), (404, {"error": "not_found"}))
@@ -528,14 +493,11 @@ class MockWrites(LinkedMock):
             self.status(answer["requestId"])
             status, refused = self.pair(page)
             waits.append((status, refused["retryAfter"]))
-            # The wait sat out; the strike is still remembered.
             count, at = self.link.strikes[page]
             self.link.strikes[page] = (count, at - 125)
         self.assertEqual(waits, [(429, 10), (429, 30), (429, 120), (429, 120)])
-        # Another origin is not held back by this one's denials.
         self.link.pair = "approve"
         self.assertEqual(self.pair()[0], 202)
-        # Ten minutes on, a denial counts as the first again.
         self.link.pair_requests.clear()
         self.link.pair = "deny"
         count, at = self.link.strikes[page]
@@ -545,15 +507,13 @@ class MockWrites(LinkedMock):
         self.assertEqual(self.pair(page), (429, {"error": "throttled", "retryAfter": 10}))
 
     def test_a_pending_request_holds_the_rest_off_for_the_time_it_has_left(self):
-        self.link.pair_delay = 1000  # the player never answers
+        self.link.pair_delay = 1000
         _, answer = self.pair("http://localhost:9321")
         rid = answer["requestId"]
         self.link.pair_requests[rid]["at"] -= 45
-        # Pending and cooldowns come before popup_open and no_ui, as in the mod.
         self.link.pair = "popup_open"
         self.assertEqual(self.pair("http://localhost:9321"), (429, {"error": "throttled", "retryAfter": 15}))
         self.link.pair = "approve"
-        # Unanswered for 60 s it expires, and counts as a strike.
         self.link.pair_requests[rid]["at"] -= 16
         self.assertEqual(self.status(rid), (200, {"state": "expired"}))
         self.assertEqual(self.pair("http://localhost:9321")[1]["retryAfter"], 10)
@@ -569,12 +529,10 @@ class MockWrites(LinkedMock):
             rid = json.loads(raw)["requestId"]
             self.assertEqual((status, self.link.pair_requests[rid]["name"]), (202, shown), (origin, name))
             token = self.status(rid)[1]["token"]
-            # Approved for the origin trimmed and lower-cased.
             self.assertEqual(self.link.tokens[token], (origin or "").lower())
         self.assertEqual(self.post("uniforms", {"dryRun": True, "sites": []}, token, "http://localhost:9321")[0], 200)
 
     def test_a_refusal_before_the_body_still_reads_it(self):
-        # A large unread body could reset the socket under the answer.
         for code, size, status in ((None, 200 * 1024, 401), (TOKEN, 256 * 1024 + 1, 413)):
             headers = {"Authorization": f"Bearer {code}"} if code else {}
             got, _, raw = call(self.url + "/write/uniforms", "POST", headers, b"x" * size)
@@ -588,9 +546,7 @@ class MockWrites(LinkedMock):
             status, answer = self.post("uniforms", body)
             self.assertEqual(status, 400, body)
             self.assertEqual(answer["error"], "bad_request")
-        # No site at all is a well-formed request that sets nothing, as the mod answers it.
         self.assertEqual(self.post("uniforms", {"dryRun": True, "sites": []})[1]["rows"], [])
-        # The same contract, product or order entry twice is refused whole.
         product = {"itemName": "ba:itemname_paperbag", "warehouse": DEPOT, "amount": 4200, "expect": 3800}
         for body in ({"contracts": [{"id": "CONTRACTone", "products": [product]},
                                     {"id": "CONTRACTone", "products": []}]},
@@ -630,12 +586,10 @@ class MockWrites(LinkedMock):
 
     def test_uniforms_expect_names_the_save_and_another_one_is_changed(self):
         site = {"address": GIFTS, "skills": ["ba:skill_customerservice"], "presetId": None}
-        # Left out, or naming the loaded save: as before.
         for expect in (None, {}, {"character": "abc"}, {"company": "Mock Co"}, {"character": "abc", "company": "Mock Co"}):
             body = {"dryRun": True, "sites": [site], **({"expect": expect} if expect is not None else {})}
             status, answer = self.post("uniforms", body)
             self.assertEqual((status, answer["ok"], answer["rows"][0]["set"]), (200, True, ["ba:skill_customerservice"]), expect)
-        # Another save of the same character, or another character: every row changed.
         for expect in ({"character": "abc", "company": "Other Co"}, {"character": "xyz"}):
             status, answer = self.post("uniforms", {"dryRun": True, "expect": expect, "sites": [
                 site, {"address": {"street": "ba:street_nowhere", "number": 1}, "skills": None}]})
@@ -670,7 +624,6 @@ class MockWrites(LinkedMock):
         self.assertNotEqual(self.stamp(), before)
         applied = json.loads(call(self.url + "/debug/writes")[2])["writes"]
         self.assertEqual([w["kind"] for w in applied], ["uniforms"])
-        # The mock keeps what it wrote: the same skill is now already set.
         _, again = self.post("uniforms", dict(body, dryRun=True))
         self.assertEqual(again["rows"][0]["skipped"], [{"skill": "ba:skill_customerservice", "reason": "already_set"}])
         status, undone = self.post("undo", {"kind": "uniforms", "dryRun": False})
@@ -691,13 +644,11 @@ class MockWrites(LinkedMock):
         self.assertTrue(answer["ok"])
         self.assertEqual((row["products"][0]["before"], row["products"][0]["amount"]), (3800, 4200))
         self.assertTrue(row["products"][0]["smart"])
-        # A stale expect is changed: a dry run says so per row, an apply is a 409.
         stale = dict(product, expect=3000)
         _, answer = self.post("imports", {"dryRun": True, "contracts": [{"id": "CONTRACTone", "products": [stale]}]})
         self.assertEqual((answer["ok"], answer["rows"][0]["error"]), (False, "changed"))
         status, answer = self.post("imports", {"contracts": [{"id": "CONTRACTone", "products": [stale]}]})
         self.assertEqual((status, answer["error"]), (409, "changed"))
-        # No purchasing agent on the paused contract.
         _, answer = self.post("imports", {"dryRun": True, "contracts": [
             {"id": "CONTRACTtwo", "activate": True, "products": []}]})
         self.assertEqual(answer["rows"][0]["error"], "no_agent")
@@ -713,7 +664,7 @@ class MockWrites(LinkedMock):
         self.assertTrue(answer["ok"])
 
     def test_imports_inside_the_lock_window_is_locked_with_the_reopen_time(self):
-        self.link.day, self.link.hour = 35, 21  # Sunday 21:00; the contract delivers on day 36
+        self.link.day, self.link.hour = 35, 21
         product = {"itemName": "ba:itemname_paperbag", "warehouse": DEPOT, "amount": 4200, "expect": 3800}
         _, answer = self.post("imports", {"dryRun": True, "contracts": [{"id": "CONTRACTone", "products": [product]}]})
         self.assertEqual(answer["rows"][0]["error"], "locked")
@@ -730,12 +681,10 @@ class MockWrites(LinkedMock):
         self.assertEqual(answer["before"], {"shifts": 2, "print": fixture_print})
         self.assertEqual(answer["after"]["shifts"], 1)
         self.assertEqual((answer["removed"], answer["added"]), (2, 1))
-        # A stale print is changed.
         _, answer = self.post("schedule", dict(body, expect="811c9dc5"))
         self.assertEqual((answer["ok"], answer["siteError"]), (False, "changed"))
         status, answer = self.post("schedule", dict(body, dryRun=False, expect="811c9dc5"))
         self.assertEqual((status, answer["error"]), (409, "changed"))
-        # Every rule of the grid, one shift each.
         bad = [{"f": 8, "t": 20, "employeeId": "nobody", "itemInstanceId": REGISTER},
                {"f": 8, "t": 20, "employeeId": BEN, "itemInstanceId": "not-here"},
                {"f": 6, "t": 20, "employeeId": BEN, "itemInstanceId": REGISTER},
@@ -850,7 +799,6 @@ class MockWrites(LinkedMock):
         self.assertTrue(answer["openedHours"])
         new_print = answer["after"]["print"]
         self.assertEqual(new_print, shift_print([(2, 8, 20, BEN, REGISTER, 1)]))
-        # The next write expects the print the last one left.
         _, answer = self.post("schedule", dict(body, dryRun=True, expect=new_print))
         self.assertTrue(answer["ok"])
         status, undone = self.post("undo", {"kind": "schedule"})
@@ -884,7 +832,6 @@ class MockWrites(LinkedMock):
     def test_uniforms_null_asks_for_every_offered_skill_and_a_list_filters(self):
         _, answer = self.post("uniforms", {"dryRun": True, "sites": [{"address": GIFTS, "skills": None}]})
         row = answer["rows"][0]
-        # The register and the cleaning station stand in for the Uniforms window.
         self.assertEqual(row["set"], ["ba:skill_customerservice"])
         self.assertEqual(row["skipped"], [{"skill": "ba:skill_cleaning", "reason": "already_set"}])
         _, answer = self.post("uniforms", {"dryRun": True, "sites": [
@@ -898,13 +845,12 @@ class MockWrites(LinkedMock):
         self.assertEqual(self.post("uniforms", body)[0], 200)
         self.assertIn("uniforms", self.link.undo)
         before = self.stamp()
-        status, answer = self.post("uniforms", body)  # everything is set now
+        status, answer = self.post("uniforms", body)
         self.assertEqual((status, answer["rows"][0]["set"], answer["stamp"]), (200, [], before))
         self.assertNotEqual(self.stamp(), before)
         self.assertEqual(self.post("undo", {"kind": "uniforms"}), (409, {"error": "nothing_to_undo"}))
 
     def test_imports_activation_needs_amounts_and_rows_say_what_moved(self):
-        # The paused contract gets an agent in memory only for this check.
         self.link.contracts["CONTRACTtwo"] = {"active": False, "repeating": False, "nextDeliveryDay": 29}
         contracts = {c["id"]: c for c in self.link._save().items(self.link._save().root["importPartnerships"])}
         contracts["CONTRACTtwo"]["employeeInstanceId"] = "AGENTbbbb"
@@ -917,7 +863,6 @@ class MockWrites(LinkedMock):
             "order": ["CONTRACTtwo", "CONTRACTone"]})
         self.assertTrue(answer["ok"], answer)
         self.assertEqual((answer["rows"][0]["reordered"], answer["rows"][0]["reactivated"]), (True, True))
-        # A product error is repeated on its contract row.
         _, answer = self.post("imports", {"dryRun": True, "contracts": [
             {"id": "CONTRACTone", "products": [{"itemName": "ba:itemname_paperbag", "warehouse": DEPOT,
                                                 "amount": -1, "expect": 3800}]}]})
@@ -950,17 +895,14 @@ class MockWrites(LinkedMock):
 
     def test_refused_undos_answer_as_the_mods_do(self):
         self.link.refuse_write = "refused"
-        # Uniforms: the mod's undo is only ever refused as changed.
         status, answer = self.post("undo", {"kind": "uniforms"})
         self.assertEqual((status, answer["error"], answer["rows"]), (409, "changed", [{"error": "changed"}]))
-        # Schedule: the site's own refusal, leading the rows.
         self.link.refuse_write = "refused:screen_open"
         status, answer = self.post("undo", {"kind": "schedule"})
         self.assertEqual((status, answer["error"], answer["siteError"], answer["rows"]),
                          (409, "refused", "screen_open", [{"error": "screen_open"}]))
-        # Imports: a locked row names when the window reopens; changed rows carry changed.
         self.link.refuse_write = "refused:locked"
-        self.link.day, self.link.hour = 35, 21  # Sunday 21:00: the mod reopens Monday, day 36
+        self.link.day, self.link.hour = 35, 21
         status, answer = self.post("undo", {"kind": "imports"})
         self.assertEqual((status, answer["rows"][0]["error"]), (409, "locked"))
         self.assertEqual(answer["rows"][0]["reopens"], {"day": 36, "hour": 8})
@@ -982,12 +924,12 @@ class MockWrites(LinkedMock):
                 "days": [{"d": 2, "shifts": [{"f": 8, "t": 20, "employeeId": BEN, "itemInstanceId": REGISTER}]}]}
         self.assertEqual(self.post("schedule", body)[0], 200)
         ana = self.link._save().items(self.link._save().root["EmployeeInstances"])[0]
-        ana["assignedAddress"] = {"streetName": "ba:street_broadway", "streetNumber": 2}  # moved since
+        ana["assignedAddress"] = {"streetName": "ba:street_broadway", "streetNumber": 2}
         self.assertEqual(self.post("undo", {"kind": "schedule"}), (409, {"error": "changed"}))
 
     def test_an_empty_uniform_is_no_uniform_and_undo_needs_the_preset_still_set(self):
         reg = self.link._save().items(self.link._save().root["BuildingRegistrations"])[0]
-        self.link._save().items(reg["uniformsBySkill"])[0]["$v"] = ""  # cleaning, set to nothing
+        self.link._save().items(reg["uniformsBySkill"])[0]["$v"] = ""
         _, answer = self.post("uniforms", {"dryRun": True, "sites": [{"address": GIFTS, "skills": None}]})
         self.assertEqual(answer["rows"][0]["set"], ["ba:skill_cleaning", "ba:skill_customerservice"])
         self.assertEqual(self.post("uniforms", {"sites": [{"address": GIFTS, "skills": None}]})[0], 200)
@@ -1004,11 +946,11 @@ class MockWrites(LinkedMock):
 
     def test_schedule_checks_not_found_then_changed_then_the_site(self):
         nowhere = {"street": "ba:street_nowhere", "number": 1}
-        for expect in ("9f86d081", "811c9dc5"):  # nothing to compare without the building
+        for expect in ("9f86d081", "811c9dc5"):
             _, answer = self.post("schedule", {"dryRun": True, "address": nowhere, "expect": expect, "days": []})
             self.assertEqual(answer["siteError"], "not_found")
         reg = self.link._save().items(self.link._save().root["BuildingRegistrations"])[2]
-        reg["RentedByPlayer"] = False  # the Bare shop, no shifts: print 811c9dc5
+        reg["RentedByPlayer"] = False
         _, answer = self.post("schedule", {"dryRun": True, "address": BARE, "expect": "9f86d081", "days": []})
         self.assertEqual(answer["siteError"], "changed")
         _, answer = self.post("schedule", {"dryRun": True, "address": BARE, "expect": "811c9dc5", "days": []})
@@ -1023,7 +965,6 @@ class MockWrites(LinkedMock):
         reg = self.link._save().items(self.link._save().root["BuildingRegistrations"])[0]
         reg["scheduleDays"]["$items"].append({"day": 3, "isOpen": False, "workShifts": []})
         _, answer = self.post("schedule", body)
-        # Gifts opens Sunday and Monday only; Wednesday is closed and not counted.
         self.assertEqual([(w["d"], w["hours"]) for w in answer["warnings"]], [(1, 20)])
         _, answer = self.post("schedule", dict(body, openAllHours=True))
         self.assertEqual([(w["d"], w["hours"]) for w in answer["warnings"]], [(1, 20), (3, 20)])
@@ -1031,7 +972,7 @@ class MockWrites(LinkedMock):
     def test_open_all_hours_opens_only_the_days_not_open_all_day(self):
         reg = self.link._save().items(self.link._save().root["BuildingRegistrations"])[0]
         days = self.link._save().items(reg["scheduleDays"])
-        for day in days:  # both of Gifts' days already open 0 to 24
+        for day in days:
             day["openingHourSlots"] = {"$items": [{"startingHour": 0, "endingHour": 24}]}
         fixture_print = shift_print([(0, 0, 12, ANA, CLEAN, 0), (1, 8, 20, ANA, REGISTER, 1)])
         body = {"address": GIFTS, "expect": fixture_print, "openAllHours": True,
@@ -1040,11 +981,9 @@ class MockWrites(LinkedMock):
         self.assertEqual((status, answer["openedHours"]), (200, False))
         status, undone = self.post("undo", {"kind": "schedule"})
         self.assertEqual((status, undone["openedHours"]), (200, False), "nothing opened, nothing restored")
-        # One day not open all day: that day alone is the write's, and the undo's.
-        # (An apply moves the stamp, and the mock reads the bytes afresh.)
         reg = self.link._save().items(self.link._save().root["BuildingRegistrations"])[0]
         self.link._save().items(reg["scheduleDays"])[0]["openingHourSlots"] = {
-            "$items": [{"startingHour": 0, "endingHour": 24}]}  # Sunday
+            "$items": [{"startingHour": 0, "endingHour": 24}]}
         status, answer = self.post("schedule", body)
         self.assertEqual((status, answer["openedHours"]), (200, True))
         self.assertEqual(self.link.undo["schedule"]["opened"], [1])
@@ -1053,14 +992,12 @@ class MockWrites(LinkedMock):
         self.assertEqual(self.link.opened[("ba:street_secondavenue", 10)], set())
 
     def test_a_contract_the_write_leaves_alone_is_not_refused_for_it(self):
-        # CONTRACTtwo has no agent; named with its own amount it is not touched.
         same = {"itemName": "ba:itemname_paperbag", "warehouse": DEPOT, "amount": 0, "expect": 0}
         _, answer = self.post("imports", {"dryRun": True, "contracts": [{"id": "CONTRACTtwo", "products": [same]}]})
         self.assertIsNone(answer["rows"][0]["error"])
         _, answer = self.post("imports", {"dryRun": True, "contracts": [
             {"id": "CONTRACTtwo", "products": [dict(same, amount=10)]}]})
         self.assertEqual(answer["rows"][0]["error"], "no_agent")
-        # An unchanged amount over the cap is not over_cap; a changed one is.
         self.link.terms["CONTRACTone"] = {"cap": 100}
         contracts = {c["id"]: c for c in self.link._save().items(self.link._save().root["importPartnerships"])}
         contracts["CONTRACTone"]["isTarget"] = False
@@ -1070,7 +1007,6 @@ class MockWrites(LinkedMock):
         _, answer = self.post("imports", {"dryRun": True, "contracts": [
             {"id": "CONTRACTone", "products": [dict(paper, amount=3900)]}]})
         self.assertEqual(answer["rows"][0]["error"], "over_cap")
-        # no_amounts reads the amounts asked for, even one refused over the cap.
         _, answer = self.post("imports", {"dryRun": True, "contracts": [
             {"id": "CONTRACTone", "products": [dict(paper, amount=0)]}]})
         self.assertEqual(answer["rows"][0]["error"], "no_amounts")
@@ -1093,7 +1029,6 @@ class MockWrites(LinkedMock):
         self.assertTrue(answer["ok"], answer)
         self.assertEqual((row["reactivated"], row["nextDeliveryTotal"], row["products"][0]["unitPrice"]),
                          (True, 1000.0, 2.5))
-        # A Smart Delivery amount is a stock level: never over the cap.
         self.link.terms["CONTRACTone"] = {"cap": 100}
         _, answer = self.post("imports", {"dryRun": True, "contracts": [{"id": "CONTRACTone", "products": [
             {"itemName": "ba:itemname_paperbag", "warehouse": DEPOT, "amount": 4200, "expect": 3800}]}]})
@@ -1105,14 +1040,13 @@ class MockWrites(LinkedMock):
         status, answer = self.post("imports", {"dryRun": True, "contracts": [],
                                                "order": ["CONTRACTtwo", "CONTRACTone"]})
         self.assertEqual(status, 200)
-        self.assertTrue(answer["ok"], answer)  # CONTRACTtwo has no agent, and may still move
+        self.assertTrue(answer["ok"], answer)
         two, one = answer["rows"]
         self.assertEqual((two["id"], two["importer"], two["active"], two["repeating"], two["nextDeliveryDay"]),
                          ("CONTRACTtwo", "2 ba:street_pier", False, False, 29))
         self.assertEqual((one["active"], one["nextDeliveryDay"], one["products"], one["reactivated"]),
                          (True, 36, [], False))
         self.assertEqual([r["reordered"] for r in answer["rows"]], [True, True])
-        # The same relative sequence moves nothing.
         _, answer = self.post("imports", {"dryRun": True, "contracts": [], "order": ["CONTRACTone", "CONTRACTtwo"]})
         self.assertEqual([r["reordered"] for r in answer["rows"]], [False, False])
 
@@ -1124,7 +1058,7 @@ class MockWrites(LinkedMock):
         body = {"dryRun": True, "contracts": [{"id": "CONTRACTthree", "activate": True, "products": [candle]}]}
         _, answer = self.post("imports", body)
         self.assertEqual((answer["rows"][0]["error"], answer["rows"][0]["products"][0]["max"]), ("over_cap", 100))
-        self.link.day, self.link.hour = 35, 21  # Sunday 21:00: the next delivery is after the reset
+        self.link.day, self.link.hour = 35, 21
         _, answer = self.post("imports", body)
         self.assertTrue(answer["ok"], answer)
 
@@ -1132,14 +1066,12 @@ class MockWrites(LinkedMock):
         zero = {"itemName": "ba:itemname_paperbag", "warehouse": DEPOT, "amount": 0, "expect": 3800}
         _, answer = self.post("imports", {"dryRun": True, "contracts": [{"id": "CONTRACTone", "products": [zero]}]})
         self.assertEqual(answer["rows"][0]["error"], "no_amounts")
-        # A stale expect on an agent-less contract is changed, not no_agent.
         stale = {"itemName": "ba:itemname_paperbag", "warehouse": DEPOT, "amount": 10, "expect": 99}
         _, answer = self.post("imports", {"dryRun": True, "contracts": [{"id": "CONTRACTtwo", "products": [stale]}]})
         self.assertEqual(answer["rows"][0]["error"], "changed")
 
     def test_a_bad_amount_touches_nothing_and_a_refused_dry_run_opens_nothing(self):
         bad = {"itemName": "ba:itemname_paperbag", "warehouse": DEPOT, "amount": -1, "expect": 0}
-        # CONTRACTtwo has no agent, but a refused amount does not touch it.
         _, answer = self.post("imports", {"dryRun": True, "contracts": [{"id": "CONTRACTtwo", "products": [bad]}]})
         self.assertEqual(answer["rows"][0]["error"], "bad_amount")
         fixture_print = shift_print([(0, 0, 12, ANA, CLEAN, 0), (1, 8, 20, ANA, REGISTER, 1)])
@@ -1149,8 +1081,6 @@ class MockWrites(LinkedMock):
         self.assertEqual((answer["ok"], answer["openedHours"]), (False, False))
 
     def test_a_warehouse_held_by_reference_is_found(self):
-        # A real save writes a product's warehouse as a reference to an Address
-        # stored elsewhere; the fixture's CONTRACTone does the same.
         contract = self.link._save().items(self.link._save().root["importPartnerships"])[0]
         product = self.link._save().items(contract["products"])[0]
         self.assertEqual(set(product["assignedWarehouse"]), {"$ref"})
@@ -1172,11 +1102,7 @@ def shift(who, post, f=8, t=20):
 
 
 class MockHire(LinkedMock):
-    """POST /write/hire: candidates hired, staff moved, weeks written, in one call."""
-
     def body(self, **over):
-        """Ida and Oskar hired into Gifts with a week each, Ben moved from Gifts
-        (where he has no hours) to Corner, and both weeks written."""
         body = {"dryRun": True,
                 "sites": [{"address": GIFTS, "expect": GIFTS_PRINT, "openAllHours": False,
                            "days": [{"d": 1, "shifts": [shift(ANA, REGISTER)]},
@@ -1215,7 +1141,6 @@ class MockHire(LinkedMock):
         status, answer = self.post("hire", self.body())
         self.assertEqual(status, 200)
         self.assertEqual((answer["ok"], answer["kind"], answer["dryRun"], answer["rows"]), (True, "hire", True, []))
-        # Oskar is an older save's candidate: name and skills at the top level.
         self.assertEqual(answer["hired"], [
             {"candidateId": IDA, "name": "Ida Nord", "business": "HART. Gifts", "wage": 26.5, "hoursLeft": 71},
             {"candidateId": OSKAR, "name": "Oskar Lind", "business": "HART. Gifts", "wage": 22.0, "hoursLeft": 5}])
@@ -1239,21 +1164,17 @@ class MockHire(LinkedMock):
         self.assertEqual((answer["ok"], answer["stamp"]), (True, before))
         self.assertNotEqual(self.stamp(), before)
         self.assertEqual([w["kind"] for w in json.loads(call(self.url + "/debug/writes")[2])["writes"]], ["hire"])
-        # Hired: gone from the candidate list, so hiring Ida again skips her.
         _, again = self.post("hire", self.body(sites=[self.body()["sites"][0] | {"expect": answer["sites"][0]["after"]["print"],
                                                                              "days": []}],
                                                 hires=self.body()["hires"][:1], moves=[]))
         self.assertEqual([(s["candidateId"], s["reason"]) for s in again["skipped"]], [(IDA, "gone")])
-        # Ben is at Corner now: moving him from Gifts again is changed.
         _, again = self.post("hire", {"dryRun": True, "hires": [], "moves": [{"employeeId": BEN, "from": GIFTS, "to": CORNER}],
                                       "sites": [{"address": CORNER, "expect": None, "days": None}]})
         self.assertEqual(again["rows"], [{"scope": "move", "id": BEN, "error": "changed"}])
-        # Ida works at Gifts: the schedule write takes her shift on the new print.
         new_print = answer["sites"][0]["after"]["print"]
         status, answer = self.post("schedule", {"dryRun": True, "address": GIFTS, "expect": new_print,
                                                 "days": [{"d": 5, "shifts": [shift(IDA, CLEAN)]}]})
         self.assertTrue(answer["ok"], answer)
-        # A mod before 0.4.0 (no hire.undo) never undoes a hire.
         self.link.configure({"features": []})
         self.assertEqual(self.post("undo", {"kind": "hire"}), (409, {"error": "no_undo"}))
         self.assertEqual(self.post("undo", {"kind": "hire", "dryRun": True}), (409, {"error": "no_undo"}))
@@ -1283,7 +1204,6 @@ class MockHire(LinkedMock):
         self.assertEqual(self.link.gone, set())
 
     def test_refusals_name_their_scope(self):
-        # Every hire and move rule, and a shift naming someone the call does not bring.
         body = self.body(
             hires=[{"candidateId": IDA, "address": GIFTS, "expect": {"wage": 25.0}},
                    {"candidateId": VERA, "address": DEPOT, "expect": {"wage": 30.0}}],
@@ -1316,7 +1236,7 @@ class MockHire(LinkedMock):
         _, answer = self.post("hire", self.body(hires=[], sites=[{"address": CORNER, "expect": None, "days": None}]))
         self.assertEqual(answer["rows"], [{"scope": "move", "id": BEN, "error": "in_training"}])
         del ben["trainingSession"]
-        ben["assignedAddress"] = None  # on the bench
+        ben["assignedAddress"] = None
         _, answer = self.post("hire", self.body(hires=[], sites=[{"address": CORNER, "expect": None, "days": None}],
                                                 moves=[{"employeeId": BEN, "from": None, "to": CORNER}]))
         self.assertTrue(answer["ok"], answer)
@@ -1329,7 +1249,6 @@ class MockHire(LinkedMock):
                                        "sites": [{"address": nowhere, "expect": None, "days": None}]})
         self.assertEqual(answer["rows"], [{"scope": "site", "address": nowhere, "error": "not_found"}])
         self.assertEqual(answer["sites"][0]["siteError"], "not_found")
-        # A stale print, and a week at a headquarters.
         _, answer = self.post("hire", self.body(sites=[dict(self.body()["sites"][0], expect="811c9dc5"),
                                                        self.body()["sites"][1]]))
         self.assertEqual(answer["rows"][0], {"scope": "site", "address": GIFTS, "error": "changed"})
@@ -1337,8 +1256,6 @@ class MockHire(LinkedMock):
         regs[0]["businessTypeName"] = HQ = "ba:businesstype_headquarters"
         _, answer = self.post("hire", self.body(hires=self.body()["hires"][:1]))
         self.assertEqual(answer["rows"][0], {"scope": "site", "address": GIFTS, "error": "headquarters"})
-        # Assign only at a headquarters is fine (Ida cleans, which a headquarters
-        # takes); an empty building is no business.
         _, answer = self.post("hire", self.body(moves=[], hires=self.body()["hires"][:1],
                                                 sites=[{"address": GIFTS, "expect": None, "days": None}]))
         self.assertTrue(answer["ok"], answer)
@@ -1353,7 +1270,6 @@ class MockHire(LinkedMock):
                                   "sites": [{"address": DEPOT, "expect": None, "days": None}]})
 
     def test_a_warehouse_takes_drivers_only(self):
-        # The business type's skills (ASSIGN_SKILLS), not the stations: the depot has none.
         self.assertEqual(self.vera_to_depot(False), (409, {"error": "refused", "rows": [
             {"scope": "hire", "id": VERA, "error": "no_skill"}]}))
         vera = self.link._candidates(self.link._save())[VERA]
@@ -1368,20 +1284,17 @@ class MockHire(LinkedMock):
     def test_a_schedule_screen_open_on_a_site_refuses_it(self):
         self.link.configure({"screenOpen": [CORNER]})
         self.assertEqual(self.link.screen_open, {("ba:street_broadway", 2)})
-        # A site with a week, in a dry run and an apply.
         _, answer = self.post("hire", self.body())
         self.assertFalse(answer["ok"])
         self.assertEqual(answer["rows"], [{"scope": "site", "address": CORNER, "error": "screen_open"}])
         self.assertEqual(answer["sites"][1]["siteError"], "screen_open")
         self.assertEqual(self.post("hire", self.body(dryRun=False)), (409, {"error": "refused", "rows": [
             {"scope": "site", "address": CORNER, "error": "screen_open"}]}))
-        # An assign-only site too.
         assign = self.body(hires=[], sites=[{"address": CORNER, "expect": None, "days": None}])
         _, answer = self.post("hire", assign)
         self.assertEqual(answer["rows"], [{"scope": "site", "address": CORNER, "error": "screen_open"}])
         self.assertEqual(self.post("hire", dict(assign, dryRun=False)), (409, {"error": "refused", "rows": [
             {"scope": "site", "address": CORNER, "error": "screen_open"}]}))
-        # The schedule write to the same site, after `changed`; other sites are free.
         status, answer = self.post("schedule", {"dryRun": True, "address": CORNER, "expect": CORNER_PRINT, "days": []})
         self.assertEqual((status, answer["ok"], answer["siteError"]), (200, False, "screen_open"))
         self.assertEqual(self.post("schedule", {"address": CORNER, "expect": CORNER_PRINT, "days": []}),
@@ -1396,19 +1309,16 @@ class MockHire(LinkedMock):
 
     def test_a_hire_body_may_be_up_to_2_mib(self):
         headers = {"Authorization": f"Bearer {TOKEN}", "Content-Type": "application/json"}
-        # Past the other kinds' 256 KiB: parsed, so a padded but valid body goes through.
         padded = json.dumps(dict(self.body(), pad="x" * (300 * 1024))).encode()
         status, _, raw = call(self.url + "/write/hire", "POST", headers, padded)
         self.assertEqual(status, 200, raw[:200])
         self.assertTrue(json.loads(raw)["ok"])
         status, _, raw = call(self.url + "/write/hire", "POST", headers, b"x" * (2 * 1024 * 1024 + 1))
         self.assertEqual((status, json.loads(raw)), (413, {"error": "too_large"}))
-        # Every other kind keeps 256 KiB.
         status, _, raw = call(self.url + "/write/schedule", "POST", headers, b"x" * (256 * 1024 + 1))
         self.assertEqual((status, json.loads(raw)), (413, {"error": "too_large"}))
 
     def test_a_move_clears_the_persons_shifts_at_the_site_they_leave(self):
-        # Ana works both of Gifts' shifts; Gifts is not rewritten, the game's move clears them.
         status, answer = self.post("hire", {"dryRun": False, "hires": [],
                                             "moves": [{"employeeId": ANA, "from": GIFTS, "to": CORNER}],
                                             "sites": [{"address": CORNER, "expect": None, "days": None}]})
@@ -1429,11 +1339,11 @@ class MockHire(LinkedMock):
     def test_bad_hire_bodies(self):
         good = self.body()
         cases = [
-            {"dryRun": True, "sites": [], "hires": []},  # moves missing
-            dict(good, sites=good["sites"][:1]),  # Corner, a move's target, has no sites[] entry
-            dict(good, sites=good["sites"] + [{"address": BARE, "expect": None, "days": None}]),  # nobody goes to Bare
-            dict(good, sites=[dict(good["sites"][0], days=None), good["sites"][1]]),  # expect with no days
-            dict(good, sites=[dict(good["sites"][0], expect=None), good["sites"][1]]),  # days with no expect
+            {"dryRun": True, "sites": [], "hires": []},
+            dict(good, sites=good["sites"][:1]),
+            dict(good, sites=good["sites"] + [{"address": BARE, "expect": None, "days": None}]),
+            dict(good, sites=[dict(good["sites"][0], days=None), good["sites"][1]]),
+            dict(good, sites=[dict(good["sites"][0], expect=None), good["sites"][1]]),
             dict(good, sites=[good["sites"][0], good["sites"][0], good["sites"][1]]),
             dict(good, hires=good["hires"] + good["hires"][:1]),
             dict(good, hires=[dict(good["hires"][0], expect=26.5)]),
@@ -1459,18 +1369,12 @@ DEE_PRINT = shift_print([(4, 8, 20, DEE, REGISTER, 1)])
 
 
 class MockHireOneAction(LinkedMock):
-    """Mod 0.4.0's hire call (features hire.reschedule and hire.undo): weeks
-    no hire or move reaches, and the undo of the whole call."""
-
     def setUp(self, bonus_used=True, employees=True):
         super().setUp()
-        # The synthetic company with Dee working at Bare, where nobody else does.
         company = es3_fixture.link_company()
         company["EmployeeInstances"].append({
             "id": DEE, "characterData": {"name": "Dee Park", "skills": [{"name": "ba:skill_customerservice", "value": 50.0}]},
             "assignedAddress": es3_fixture.address("ba:street_fifthavenue", 4)})
-        # A company that has had employees: the game's once-only first-employee
-        # bonus is used, so an undo has nothing it cannot give back.
         if bonus_used:
             company["usedHappinessModifiers"] = ["ba:happinessmodifier_first_employee"]
         else:
@@ -1482,9 +1386,6 @@ class MockHireOneAction(LinkedMock):
         self.link.refresh(force=True)
 
     def call_body(self, **over):
-        """Ida hired into Gifts, whose week opens all hours; Ana moved from
-        Gifts (where she has two shifts) to Corner; Bare's week, which no hire
-        or move reaches, rewritten."""
         body = {"dryRun": False,
                 "sites": [{"address": GIFTS, "expect": GIFTS_PRINT, "openAllHours": True,
                            "days": [{"d": 3, "shifts": [shift(IDA, REGISTER)]}]},
@@ -1526,7 +1427,6 @@ class MockHireOneAction(LinkedMock):
         self.assertEqual(self.post("undo", {"kind": "hire"})[0], 200)
 
     def prints(self):
-        """Each site's print now, as the next write would compare it."""
         save = self.link._save()
         return {key: shift_print(self.link._entries(save, self.link._registration(save, key), key))
                 for key in (("ba:street_secondavenue", 10), ("ba:street_broadway", 2), ("ba:street_fifthavenue", 4))}
@@ -1543,7 +1443,6 @@ class MockHireOneAction(LinkedMock):
         self.assertEqual(json.loads(call(self.url + "/health")[2])["features"], [])
         self.link.configure({"reset": True})
         self.assertEqual(json.loads(call(self.url + "/health")[2])["features"], ["hire.reschedule", "hire.undo", "rent.undo", "wholesale.undo", "streetFood.routes"])
-        # --features "" is a Link with none; a 0.1.0 mock lists neither key.
         older = game_link_mock.Link(self.path, character="abc", company="Mock Co", day=34, hour=14, cash=1.5,
                                     build=3680, schema=1, throttle=False, refuse=None, features=[])
         self.assertEqual(older.health()["features"], [])
@@ -1559,13 +1458,10 @@ class MockHireOneAction(LinkedMock):
         status, answer = self.post("hire", only)
         self.assertEqual(status, 200, answer)
         self.assertEqual(self.prints()[("ba:street_fifthavenue", 4)], DEE_PRINT)
-        # Checked like any site with a week: a stale print is changed.
         status, answer = self.post("hire", only)
         self.assertEqual((status, answer["rows"]), (409, [{"scope": "site", "address": BARE, "error": "changed"}]))
-        # A reschedule-only site with no week does nothing: 400.
         status, answer = self.post("hire", dict(only, sites=[{"address": BARE, "expect": None, "days": None}]))
         self.assertEqual((status, answer["error"]), (400, "bad_request"))
-        # Without hire.reschedule, as before 0.4.0.
         self.link.configure({"features": ["hire.undo"]})
         status, answer = self.post("hire", dict(only, dryRun=True))
         self.assertEqual((status, answer["error"]), (400, "bad_request"))
@@ -1577,7 +1473,6 @@ class MockHireOneAction(LinkedMock):
         self.assertEqual([s["openedHours"] for s in done["sites"]], [True, False, False])
         self.assertEqual(self.link.opened[("ba:street_secondavenue", 10)], {0, 1})
         self.assertEqual(self.link.moved[ANA], ("ba:street_broadway", 2))
-        # A dry run of the undo answers the verdict and changes nothing.
         kept = self.state()
         status, dry = self.post("undo", {"kind": "hire", "dryRun": True})
         self.assertEqual((status, dry["ok"], dry["dryRun"], dry["undo"], dry["rows"]), (200, True, True, True, []))
@@ -1598,31 +1493,26 @@ class MockHireOneAction(LinkedMock):
                           ("HART. Corner", done["sites"][1]["after"]["print"], CORNER_PRINT, False),
                           ("HART. Bare", DEE_PRINT, shift_print([]), False)])
         self.assertEqual([w["kind"] for w in self.link.applied], ["hire", "undo"])
-        # Every week as it was, the opened days closed again.
         self.assertEqual(self.prints(), before)
         self.assertEqual(self.link.opened[("ba:street_secondavenue", 10)], set())
         _, again = self.post("schedule", {"dryRun": True, "address": GIFTS, "expect": GIFTS_PRINT,
                                           "openAllHours": True, "days": []})
         self.assertTrue(again["openedHours"], "Gifts' days are not open all day any more")
-        # Ida is a candidate again, and hireable again; Ana is back at Gifts.
         self.assertIn(IDA, self.link._candidates(self.link._save()))
         _, again = self.post("hire", dict(self.call_body(), dryRun=True))
         self.assertTrue(again["ok"], again)
         self.assertEqual(([h["candidateId"] for h in again["hired"]], again["skipped"]), ([IDA], []))
         self.assertNotIn(ANA, self.link.moved)
-        # An undo is not itself undoable.
         self.assertEqual(self.post("undo", {"kind": "hire"}), (409, {"error": "nothing_to_undo"}))
 
     def test_the_undo_refuses_when_the_game_has_moved_on(self):
         self.assertEqual(self.post("hire", self.call_body())[0], 200)
-        # The day has moved on.
         self.link.configure({"day": 35})
         day = [{"scope": "day", "error": "changed"}]
         self.assertEqual(self.post("undo", {"kind": "hire"}), (409, {"error": "changed", "rows": day}))
         status, dry = self.post("undo", {"kind": "hire", "dryRun": True})
         self.assertEqual((status, dry["ok"], dry["rows"]), (200, False, day))
         self.link.configure({"day": 34})
-        # A person not where the call left them, a hire no longer hired.
         self.link.moved[ANA] = ("ba:street_fifthavenue", 4)
         self.link.hired.discard(IDA)
         _, dry = self.post("undo", {"kind": "hire", "dryRun": True})
@@ -1630,25 +1520,21 @@ class MockHireOneAction(LinkedMock):
                                        {"scope": "hire", "id": IDA, "error": "changed"}])
         self.link.moved[ANA] = ("ba:street_broadway", 2)
         self.link.hired.add(IDA)
-        # BizMan's schedule screen open on a site it restores.
         self.link.configure({"screenOpen": [BARE]})
         refused = {"error": "refused", "rows": [{"scope": "site", "address": BARE, "error": "screen_open"}]}
         self.assertEqual(self.post("undo", {"kind": "hire"}), (409, refused))
         status, dry = self.post("undo", {"kind": "hire", "dryRun": True})
         self.assertEqual((status, dry["ok"], dry["rows"]), (200, False, refused["rows"]))
         self.link.configure({"screenOpen": []})
-        # MyEmployees open: the apply cannot write, the dry run is blocked.
         self.link.configure({"myEmployees": True})
         self.assertEqual(self.post("undo", {"kind": "hire"}), (409, {"error": "cannot_write", "reason": "myemployees"}))
         status, dry = self.post("undo", {"kind": "hire", "dryRun": True})
         self.assertEqual((status, dry["ok"], dry["blocked"], dry["rows"]), (200, False, "myemployees", []))
         self.link.configure({"myEmployees": False})
-        # --refuse-write answers as the hire write's refusal.
         self.link.refuse_write = "refused"
         self.assertEqual(self.post("undo", {"kind": "hire"}), (409, {"error": "refused", "rows": [
             {"scope": "site", "address": GIFTS, "error": "screen_open"}]}))
         self.link.refuse_write = None
-        # A later schedule write to a site the call wrote: its print is not the call's.
         corner = self.prints()[("ba:street_broadway", 2)]
         status, _ = self.post("schedule", {"address": CORNER, "expect": corner,
                                            "days": [{"d": 2, "shifts": [shift(CY, CORNER_REGISTER)]}]})
@@ -1671,14 +1557,10 @@ class MockHireOneAction(LinkedMock):
         self.assertEqual(self.post("undo", {"kind": "hire"}), (409, {"error": "nothing_to_undo"}))
 
     def test_the_undo_refuses_a_mover_with_hours_where_it_restores_no_week(self):
-        # Gifts is not rewritten: the move alone clears Ana's two shifts there.
         move = {"hires": [], "moves": [{"employeeId": ANA, "from": GIFTS, "to": CORNER}],
                 "sites": [{"address": CORNER, "expect": None, "days": None}]}
         self.assertEqual(self.post("hire", move)[0], 200)
         self.assertEqual(self.prints()[("ba:street_secondavenue", 10)], shift_print([]))
-        # A later schedule write gives her hours at Corner, whose week the undo
-        # does not restore: clearing them would leave nothing to put back, so the
-        # undo refuses, as the mod does (HireWrite.Undo), and nothing changes.
         corner = self.prints()[("ba:street_broadway", 2)]
         self.assertEqual(self.post("schedule", {"address": CORNER, "expect": corner, "days": [
             {"d": 2, "shifts": [shift(CY, CORNER_REGISTER)]}, {"d": 5, "shifts": [shift(ANA, CORNER_REGISTER)]}]})[0], 200)
@@ -1697,7 +1579,6 @@ class MockHireOneAction(LinkedMock):
         self.assertEqual(self.prints()[("ba:street_secondavenue", 10)], GIFTS_PRINT)
 
     def test_the_apply_says_it_can_be_undone_and_keeps_no_week_it_left_as_it_was(self):
-        # Bare's week sent as it stands: nothing for the undo to put back there.
         body = self.call_body()
         body["sites"][2] = {"address": BARE, "expect": shift_print([]), "days": []}
         status, done = self.post("hire", body)
@@ -1716,8 +1597,6 @@ class MockHireOneAction(LinkedMock):
                                        {"scope": "site", "address": CORNER, "error": "changed"}])
 
     def test_a_driver_moved_keeps_their_hours_where_they_were(self):
-        # Ana can drive: the game's move (UnassignEmployeeFromAllWorkshifts)
-        # clears no shift of a delivery driver's, so none is counted or cleared.
         company = es3_fixture.link_company()
         ana = next(e for e in company["EmployeeInstances"] if e["id"] == ANA)
         ana["characterData"]["skills"] = list(ana["characterData"]["skills"]) + [{"name": "ba:skill_deliverydriver", "value": 40.0}]
@@ -1732,7 +1611,6 @@ class MockHireOneAction(LinkedMock):
         self.assertEqual(status, 200, done)
         self.assertEqual(done["moved"][0]["shiftsCleared"], 0)
         self.assertEqual(self.prints()[("ba:street_secondavenue", 10)], before)
-        # The undo moves them back the same way: nothing cleared where they were sent.
         status, undo = self.post("undo", {"kind": "hire"})
         self.assertEqual(status, 200, undo)
         self.assertEqual(undo["moved"][0]["shiftsCleared"], 0)
@@ -1755,14 +1633,10 @@ class MockHireOneAction(LinkedMock):
 
 
 class MockOfficeSchedule(LinkedMock):
-    """An office's week goes through /write/schedule like a shop's: only a
-    headquarters is refused (the mod's ScheduleWrite.cs)."""
-
     OFFICE = {"street": "ba:street_park", "number": 88}
     LAWYER = "LLLLemployeeLLLLLLLLLLLL"
 
     def setUp(self):
-        # The synthetic company with an office in it, written where the mock reads.
         real = es3_fixture.write_link_save
 
         def write(path):
@@ -1799,9 +1673,6 @@ class MockOfficeSchedule(LinkedMock):
 
 
 class MockHireFirstEmployee(MockHireOneAction):
-    """A company with nobody employed yet, whose first employee the call hires:
-    the game's once-only bonus comes with it, which no undo can take back."""
-
     def setUp(self):
         super().setUp(bonus_used=False, employees=False)
 
@@ -1814,7 +1685,6 @@ class MockHireFirstEmployee(MockHireOneAction):
         self.assertEqual(self.post("undo", {"kind": "hire"}), (409, {"error": "changed", "rows": [
             {"scope": "hire", "id": IDA, "error": "changed"}]}))
         self.assertEqual(self.state(), kept)
-        # The bonus is used now: the next hire's call is undone as usual.
         second = {"hires": [{"candidateId": OSKAR, "address": GIFTS, "expect": {"wage": 22.0}}], "moves": [],
                   "sites": [{"address": GIFTS, "expect": None, "days": None}]}
         status, done = self.post("hire", second)
@@ -1822,7 +1692,6 @@ class MockHireFirstEmployee(MockHireOneAction):
         status, undo = self.post("undo", {"kind": "hire"})
         self.assertEqual((status, [h["candidateId"] for h in undo["hired"]]), (200, [OSKAR]))
 
-    # The inherited cases run with the bonus used only.
     test_ownership_checks_every_source_destination_and_reschedule_atomically = None
     test_the_undo_takes_the_whole_call_back = None
     test_the_undo_refuses_when_the_game_has_moved_on = None
@@ -1846,14 +1715,11 @@ ALL_TYPES = ["SmallInternet", "MediumInternet", "LargeInternet", "SmallBillboard
 
 
 def week(days=range(1, 8), start=8, end=17):
-    """An agency's scheduleDays: open `days` (Monday 1 to Sunday 7) from start to end."""
     return [{"day": d, "isOpen": d in days, "openingHourSlots": [{"startingHour": start, "endingHour": end}],
              "workShifts": []} for d in range(1, 8)]
 
 
 class RentWrite(LinkedMock):
-    """Owned buildings in a synthetic save; pricing facts are the committed table."""
-
     RETAIL = {"street": "ba:street_broadwaystreet", "number": 7}
     VILLA = {"street": "ba:street_cottageroad", "number": 1}
     UNKNOWN = {"street": "ba:street_mockunknown", "number": 1}
@@ -1940,7 +1806,6 @@ class RentWrite(LinkedMock):
         self.assertEqual(self.post("undo", {"kind": "rent"}), (409, {"error": "nothing_to_undo"}))
 
     def served(self):
-        """The served save's (price, pending, days) for the retail building."""
         status, _, raw = call(self.url + "/save")
         self.assertEqual(status, 200)
         with tempfile.TemporaryDirectory() as tmp:
@@ -1953,7 +1818,6 @@ class RentWrite(LinkedMock):
         return (entry["pricePerSqm"], round(entry["pendingPricePerSqm"], 2), entry["daysUntilUpdatingPricePerSqm"])
 
     def test_an_apply_is_in_the_served_save_and_its_undo_too(self):
-        # The board reads pending prices from the bytes: the next save carries them.
         self.assertEqual(self.served(), (10.0, self.LOW, 3))
         status, _ = self.rent(dry=False)
         self.assertEqual(status, 200)
@@ -1983,7 +1847,6 @@ class RentWrite(LinkedMock):
             self.assertIsNone(row["before"])
             self.assertFalse(row["set"])
             self.assertEqual([row[k] for k in ("marketRentPerSqm", "min", "max")], [None] * 3)
-            # No building to read: every field about it is null, as the mod answers.
             self.assertEqual([row[k] for k in ("pricePerSqm", "pendingPricePerSqm", "daysUntilUpdatingPricePerSqm",
                                                "appliesOnDay", "totalSqm")], [None] * 5)
 
@@ -2006,12 +1869,10 @@ class RentWrite(LinkedMock):
             self.assertEqual(row["error"], "changed")
             self.assertIsNone(row["before"])
             self.assertEqual([row[k] for k in ("marketRentPerSqm", "min", "max")], [None] * 3)
-            # Another company's building: nothing of this save's is said about it.
             self.assertEqual([row[k] for k in ("pricePerSqm", "pendingPricePerSqm", "daysUntilUpdatingPricePerSqm",
                                                "appliesOnDay", "totalSqm")], [None] * 5)
         status, answer = self.rent(dry=False, expect={"character": "other"})
         self.assertEqual(status, 409)
-        # The refusal carries the dry run's whole answer, as the mod's does.
         self.assertEqual((answer["error"], answer["ok"], answer["kind"], answer["dryRun"]), ("changed", False, "rent", False))
 
     def test_duplicate_address_is_bad_request(self):
@@ -2080,7 +1941,7 @@ class RentWrite(LinkedMock):
         for field, value in (("pendingPricePerSqm", 0), ("daysUntilUpdatingPricePerSqm", 6), ("pricePerSqm", 11)):
             with self.subTest(field=field):
                 self.link.rents.clear()
-                self.link.refresh(force=True)  # the served bytes carry an apply
+                self.link.refresh(force=True)
                 self.rent(dry=False)
                 self.link.rents[address][field] = value
                 self.assertEqual(self.post("undo", {"kind": "rent"})[0], 409)
@@ -2089,7 +1950,6 @@ class RentWrite(LinkedMock):
         self.config({"refuseWrite": "refused"})
         status, answer = self.rent(dry=False)
         self.assertEqual((status, answer["error"], answer["rows"][0]["error"]), (409, "refused", "villa"))
-        # As the mod answers a refusal: the whole answer, nothing planned, the building as it stands.
         self.assertEqual((answer["ok"], answer["kind"], answer["dryRun"], answer["day"]), (False, "rent", False, self.link.day))
         row = answer["rows"][0]
         self.assertFalse(row["set"])
@@ -2098,7 +1958,7 @@ class RentWrite(LinkedMock):
         self.assertEqual([row[k] for k in fields], [row["before"][k] for k in fields])
         days = row["before"]["daysUntilUpdatingPricePerSqm"]
         self.assertEqual(row["appliesOnDay"], self.link.day + days if days else None)
-        status, answer = self.rent(self.item(BARE), dry=False)  # not owned: nothing to read
+        status, answer = self.rent(self.item(BARE), dry=False)
         self.assertEqual([answer["rows"][0][k] for k in ("pricePerSqm", "appliesOnDay", "set")], [None, None, False])
         status, answer = self.post("undo", {"kind": "rent"})
         self.assertEqual((status, answer["error"], answer["rows"]), (409, "changed", [{"error": "changed"}]))
@@ -2109,7 +1969,6 @@ class RentWrite(LinkedMock):
         self.assertEqual(self.link.undo, {})
 
     def test_older_cli_features_leave_out_rent_and_disallow_undo(self):
-        # Exercise the CLI's default-writes rule, without launching another server.
         with patch.object(sys, "argv", ["game_link_mock.py", self.path, "--features", ""]), \
                 patch.object(game_link_mock, "MockServer") as server, \
                 patch.object(game_link_mock.time, "sleep", side_effect=KeyboardInterrupt), \
@@ -2130,9 +1989,6 @@ class RentWrite(LinkedMock):
 
 
 class MarketingMock(LinkedMock):
-    """The synthetic company with marketing campaigns and both agencies. The
-    mock's clock is day 34 (a Saturday) at 14:00."""
-
     CITYADS_WEEK = week()
     CITYADS_TEMPORARILY_CLOSED = False
 
@@ -2149,9 +2005,6 @@ class MarketingMock(LinkedMock):
             es3_fixture.write_link_save = real
 
     def company(self):
-        """The synthetic company, with Gifts (an office building in Hell's Kitchen,
-        660 m², foot traffic 74) running a large internet campaign and a small
-        billboard, and both agencies in the city, open and in the phone's contacts."""
         company = es3_fixture.link_company()
         gifts = company["BuildingRegistrations"][0]
         gifts["marketingCampaigns"] = [
@@ -2186,10 +2039,6 @@ class MarketingMock(LinkedMock):
 
 
 class MockMarketing(MarketingMock):
-    """POST /write/marketing: the cheapest mix set through agencies that are phone
-    contacts and open now, every site set up with their switches, and the enabled
-    flags undone (docs/game-link-api.md)."""
-
     def test_unsupported_runtime_catalogue_refuses_preview_apply_and_undo(self):
         import copy
         from ba_facts import CAMPAIGNS
@@ -2214,7 +2063,6 @@ class MockMarketing(MarketingMock):
         site["prediction"] = {"dailyCost": 600, "marketing": 18, "total": 87}
         status, answer = self.post("marketing", {"dryRun": True, "sites": [site]})
         self.assertTrue(answer["ok"])
-        # A value change after preview must fail the same unchanged body.
         from unittest.mock import patch
         with patch.object(self.link, "_promotion", return_value={"trafficIndex": 74, "marketing": 10, "total": 81}):
             status, answer = self.post("marketing", {"sites": [site]})
@@ -2240,7 +2088,6 @@ class MockMarketing(MarketingMock):
         self.assertEqual(row["before"], {"on": ["LargeInternet", "SmallBillboard"], "dailyCost": 1000.0,
                                          "promotion": {"trafficIndex": 74, "marketing": 24, "total": 91}})
         self.assertEqual((row["on"], row["dailyCost"]), (["SmallInternet", "SmallBillboard"], 600.0))
-        # 120 m² of reach over 660 m² is 18; 74 + 18 × 0.7 (Hell's Kitchen) rounds to 87.
         self.assertEqual(row["promotion"], {"trafficIndex": 74, "marketing": 18, "total": 87})
         self.assertEqual((row["turnedOn"], row["turnedOff"]), (["SmallInternet"], ["LargeInternet"]))
         self.assertEqual(row["entriesAdded"], ["SmallInternet", "MediumInternet", "MediumBillboard", "LargeBillboard"])
@@ -2253,9 +2100,9 @@ class MockMarketing(MarketingMock):
         status, answer = self.post("marketing", {"dryRun": True, "sites": [
             self.site(),
             self.site({"street": "ba:street_nowhere", "number": 1}, was=()),
-            self.site(BARE, was=("SmallInternet",)),   # the game runs nothing there
-            self.site(DEPOT, was=()),                   # a building the game never scores
-            self.site(CORNER, was=())]})               # a building the table does not know
+            self.site(BARE, was=("SmallInternet",)),
+            self.site(DEPOT, was=()),
+            self.site(CORNER, was=())]})
         self.assertEqual(status, 200)
         self.assertFalse(answer["ok"])
         self.assertEqual([row["error"] for row in answer["rows"]], [None, "not_found", "changed", "no_promotion", None])
@@ -2271,8 +2118,6 @@ class MockMarketing(MarketingMock):
 
     def test_an_agency_that_is_no_contact_refuses_only_a_new_switch_the_plan_needs(self):
         self.config({"noContact": [CITYADS]})
-        # Gifts keeps its small billboard as it is: CityAds is not touched, and gets
-        # no switches either, since the set-up only uses agencies the player knows.
         _, answer = self.post("marketing", {"dryRun": True, "sites": [self.site()]})
         row = answer["rows"][0]
         self.assertEqual((row["error"], row["entriesAdded"]), (None, ["SmallInternet", "MediumInternet"]))
@@ -2281,11 +2126,9 @@ class MockMarketing(MarketingMock):
         self.assertEqual(row["waiting"], [{"type": "MediumBillboard", "agency": cityads, "opens": None},
                                           {"type": "LargeBillboard", "agency": cityads, "opens": None}],
                          "the billboard switches wait for the player to know CityAds")
-        # Gifts' existing billboard switch is flipped off like the phone does, contact or not.
         _, answer = self.post("marketing", {"dryRun": True, "sites": [self.site(on=("SmallInternet",))]})
         row = answer["rows"][0]
         self.assertEqual((row["error"], row["turnedOff"]), (None, ["LargeInternet", "SmallBillboard"]))
-        # Bare has no billboard switch: turning one on needs a new entry at CityAds.
         bare = self.site(BARE, on=("MediumBillboard",), was=())
         status, answer = self.post("marketing", {"dryRun": True, "sites": [bare]})
         row = answer["rows"][0]
@@ -2298,8 +2141,6 @@ class MockMarketing(MarketingMock):
         self.assertEqual(self.link.campaigns, {})
 
     def test_a_switch_waits_for_an_agency_closed_by_the_knob_or_the_clock(self):
-        # CityAds forced closed: Gifts' plan leaves its billboard alone, so it goes
-        # through, and the two billboard switches wait for tomorrow at 8.
         self.config({"agencyClosed": [CITYADS]})
         _, answer = self.post("marketing", {"dryRun": True, "sites": [self.site()]})
         row = answer["rows"][0]
@@ -2307,7 +2148,6 @@ class MockMarketing(MarketingMock):
         self.assertEqual([(w["type"], w["agency"]["name"], w["opens"]) for w in row["waiting"]],
                          [("MediumBillboard", "CityAds", {"day": 35, "hour": 8}),
                           ("LargeBillboard", "CityAds", {"day": 35, "hour": 8})])
-        # Both open again, but the clock past 17:00: every switch to add waits for 8.
         self.config({"agencyClosed": [], "hour": 19})
         _, answer = self.post("marketing", {"dryRun": True, "sites": [self.site(BARE, on=(), was=())]})
         row = answer["rows"][0]
@@ -2315,7 +2155,6 @@ class MockMarketing(MarketingMock):
         self.assertEqual([w["type"] for w in row["waiting"]], ALL_TYPES)
         self.assertEqual({(w["agency"]["address"]["number"], str(w["opens"])) for w in row["waiting"]},
                          {(17, str({"day": 35, "hour": 8})), (5, str({"day": 35, "hour": 8}))})
-        # The apply answers the same list.
         status, answer = self.post("marketing", {"sites": [self.site(BARE, on=(), was=())]})
         self.assertEqual((status, len(answer["rows"][0]["waiting"])), (200, 6))
 
@@ -2327,7 +2166,6 @@ class MockMarketing(MarketingMock):
         self.assertEqual(row["opens"], {"day": 35, "hour": 8})
         self.config({"agencyClosed": [], "agencyOpen": [MCCAINS]})
         self.assertTrue(self.post("marketing", {"dryRun": True, "sites": [self.site()]})[1]["ok"])
-        # Evening: past both agencies' 17:00.
         self.config({"agencyOpen": [], "hour": 19})
         _, answer = self.post("marketing", {"dryRun": True, "sites": [self.site()]})
         self.assertEqual((answer["rows"][0]["error"], answer["rows"][0]["opens"]), ("agency_closed", {"day": 35, "hour": 8}))
@@ -2338,7 +2176,6 @@ class MockMarketing(MarketingMock):
         self.assertEqual(status, 200)
         self.assertEqual(answer["stamp"], before)
         self.assertNotEqual(self.stamp(), before)
-        # The next write sees it: what runs now, and all six entries.
         status, again = self.post("marketing", {"dryRun": True, "sites": [
             self.site(on=("SmallInternet", "SmallBillboard"), was=("SmallInternet", "SmallBillboard"))]})
         row = again["rows"][0]
@@ -2366,8 +2203,6 @@ class MockMarketing(MarketingMock):
         self.assertEqual((status, answer["rows"][0]["on"]), (200, ["LargeInternet", "SmallBillboard"]))
 
     def test_existing_switches_flip_while_every_agency_is_closed(self):
-        # Gifts runs a large internet campaign and a small billboard: switching the
-        # small billboard off and the large internet on again needs no new entry.
         self.config({"agencyClosed": [MCCAINS, CITYADS]})
         status, answer = self.post("marketing", {"sites": [self.site(on=("LargeInternet",))]})
         row = answer["rows"][0]
@@ -2378,7 +2213,7 @@ class MockMarketing(MarketingMock):
     def test_an_undo_after_a_switch_by_hand_is_changed_and_undoes_nothing(self):
         self.assertEqual(self.post("marketing", {"sites": [self.site()]})[0], 200)
         by_hand = self.link.campaigns[("ba:street_secondavenue", 10)]
-        next(c for c in by_hand if c["type"] == 0)["enabled"] = False  # small internet off in BizMan
+        next(c for c in by_hand if c["type"] == 0)["enabled"] = False
         status, answer = self.post("undo", {"kind": "marketing", "dryRun": True})
         self.assertEqual((status, answer["ok"], answer["rows"][0]["error"]), (200, False, "changed"))
         status, answer = self.post("undo", {"kind": "marketing"})
@@ -2399,7 +2234,6 @@ class MockMarketing(MarketingMock):
         row = answer["rows"][0]
         self.assertEqual((row["error"], row["on"], row["dailyCost"], row["entriesAdded"]),
                          (None, ["MediumBillboard"], 2500.0, ALL_TYPES))
-        # 250 m² of reach covers the 225 m² shop: marketing 100, × 0.9 in the Garment District.
         self.assertEqual(row["promotion"]["marketing"], 100)
 
     def test_bad_bodies(self):
@@ -2423,9 +2257,6 @@ class MockMarketing(MarketingMock):
 
 
 class MockMarketingWeekdays(MarketingMock):
-    """CityAds keeps the game's own hours, Monday to Friday 8 to 17: on the mock's
-    Saturday it is closed, and opens on Monday, day 36, at 8."""
-
     CITYADS_WEEK = week(days=range(1, 6))
 
     def test_a_closed_agency_names_its_next_opening(self):
@@ -2433,10 +2264,8 @@ class MockMarketingWeekdays(MarketingMock):
         row = answer["rows"][0]
         self.assertEqual((row["error"], row["agency"], row["opens"]),
                          ("agency_closed", {"name": "CityAds", "address": CITYADS}, {"day": 36, "hour": 8}))
-        # Gifts' own billboard switch flips off while CityAds is closed.
         _, answer = self.post("marketing", {"dryRun": True, "sites": [self.site(on=("SmallInternet",))]})
         self.assertEqual(answer["rows"][0]["error"], None)
-        # A row that needs no new CityAds switch goes through, without billboard switches.
         _, answer = self.post("marketing", {"dryRun": True, "sites": [self.site()]})
         self.assertEqual((answer["rows"][0]["error"], answer["rows"][0]["entriesAdded"]),
                          (None, ["SmallInternet", "MediumInternet"]))
@@ -2445,8 +2274,6 @@ class MockMarketingWeekdays(MarketingMock):
 
 
 class MockMarketingTemporarilyClosed(MarketingMock):
-    """A temporarily closed agency: closed, and no schedule says until when."""
-
     CITYADS_WEEK = week()
     CITYADS_TEMPORARILY_CLOSED = True
 

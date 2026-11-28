@@ -1,12 +1,3 @@
-// The cheapest marketing mix on the board (docs/dashboard-reference.md,
-// Promotion): the Promotion block's line and Set button on a shop and an
-// office, the promotion finding's action, Standards' "Set up all", and the
-// write dialog for kind "marketing". The board is the real page from render(),
-// its payload the real extract() of the synthetic company in
-// tests/es3_fixture.py with a hand-made marketing overlay; its source is a stub
-// that answers the game link's health and writes as each test says. Never a
-// real save. Install Playwright and its Chromium browser to run; NODE_PATH may
-// point at an existing Playwright installation.
 const {test, before, after} = require('node:test');
 const assert = require('node:assert/strict');
 const {en, enRe} = require('./_i18n.cjs');
@@ -20,14 +11,10 @@ const root = path.join(__dirname, '..');
 const PYTHON = process.env.PYTHON || 'python';
 const G = 'ba:street_secondavenue#10', B = 'ba:street_fifthavenue#4', O = 'ba:street_park#88';
 const addr = key => ({street: key.slice(0, key.lastIndexOf('#')), number: Number(key.slice(key.lastIndexOf('#') + 1))});
-// The host page's source, as web/app.js hands one over, plus the game link:
-// window.mkLink is /health as the board last read it (null: not linked), and
-// window.mkAnswer(kind, body, o) answers a write.
 const STUB = '<script>window.mkWrites = []; window.LEDGER_SOURCE = {label: "Live", data: async () => null, '
   + 'name: async () => null, watch(h){ window.calmWatch = h; }, link: () => window.mkLink || null, '
   + 'write: async (kind, body, o) => { window.mkWrites.push({kind, body: JSON.parse(JSON.stringify(body)), dryRun: !!(o && o.dryRun)}); '
   + 'return window.mkAnswer ? window.mkAnswer(kind, body, o) : {status: 0, error: "unreachable", body: null}; }};</script>';
-// Day 36 is a Monday: both agencies open 8 to 17 on weekdays.
 const LINK = {writes: ['uniforms', 'imports', 'schedule', 'hire', 'marketing'], day: 36, hour: 14, minute: 0, character: 'default', company: 'Link Co'};
 const NET = 'ba:street_thirdavenue#17', ADS = 'ba:street_secondavenue#5';
 const WEEK = [[], [[8, 17]], [[8, 17]], [[8, 17]], [[8, 17]], [[8, 17]], []];
@@ -41,8 +28,6 @@ const AGENCIES = [
 const plan = (on, was, o = {}) => Object.assign({on, was, costNow: 0, costPlan: 0, marketingNow: 0, marketingPlan: 0,
   promotionNow: 0, promotionPlan: 100, target: 'promotion', needsSetup: true, agencies: [NET, ADS], visit: [],
   setupTypes: ['SmallInternet', 'MediumInternet', 'SmallBillboard', 'MediumBillboard', 'LargeBillboard'], setupAgencies: [NET, ADS]}, o);
-// Gifts runs Large internet and the plan is Small internet and Small billboard;
-// Bare runs its plan but misses switches; the office overspends and is set up.
 function withMarketing(text) {
   const d = JSON.parse(text);
   const at = key => d.businesses.find(b => b.key === key);
@@ -62,9 +47,6 @@ function withMarketing(text) {
     marketingPlan: plan(['SmallBillboard'], ['SmallBillboard', 'LargeBillboard'],
       {costNow: 6500, costPlan: 500, promotionNow: 100, needsSetup: false, agencies: [ADS], setupTypes: [], setupAgencies: []})}));
   d.marketingAgencies = AGENCIES;
-  // The promotion findings alone, so no other warning folds them away: the
-  // line of the sites the plan raises (Gifts) and of those it only saves at
-  // (the office), each told apart by its sentence's key, as _alerts() writes them.
   d.alerts = [
     {level: 'warn', site: 'HART. Gifts', group: 'promotion', siteKey: G, id: 'promo-gifts', worth: null, unit: '',
      text: 'HART. Gifts can reach 100% promotion for $100/day more',
@@ -112,12 +94,6 @@ async function board(t, {link = LINK, data = payload} = {}) {
 const openSite = (page, key) => page.evaluate(k => openSite(k, false), key);
 const phase = (page, p) => page.waitForFunction(p => document.querySelector('dialog.gw-dlg')?.dataset.phase === p, p);
 const writes = page => page.evaluate(() => window.mkWrites);
-// The game's answer: every site as the page asked, at 100 unless a test says
-// otherwise, and `error` per site key.
-// `entries`: per site key, the switches the game adds (entriesAdded), and
-// `waiting`, the ones it skips for an agency ({type, agency, opens}); a site
-// left out of `entries` answers neither, as an older mod, and the board
-// reckons them.
 async function answering(page, {errors = {}, total = {}, entries = {}, waiting = {}} = {}) {
   await page.evaluate(({errors, total, entries, waiting}) => {
     const key = a => `${a.street}#${a.number}`;
@@ -205,7 +181,6 @@ test('a site on plan: running, and Set up only while a switch is missing', async
   const setup = page.locator('#sp-pull [data-gw="marketing"]');
   assert.equal(await setup.innerText(), en("sp.mk.setup"));
   assert.equal(await setup.getAttribute('data-gw-mode'), 'setup');
-  // Set up and on plan: nothing to press.
   const done = JSON.parse(payload);
   done.businesses.find(b => b.key === B).marketingPlan.needsSetup = false;
   const quiet = await board(t, {data: JSON.stringify(done)});
@@ -225,15 +200,12 @@ test('the promotion finding and Standards: every site at once, a site on plan on
   const page = await board(t);
   await answering(page, {errors: {[O]: 'no_agency'}});
   await page.evaluate(() => { showPage('today'); });
-  // Gifts and the office run another mix than their plan; Bare runs its own.
-  // Each line's button is over its own sites alone.
   const act = page.locator('#alerts .find[data-id="promo-gifts"] [data-gw="marketing"]');
   const save = page.locator('#alerts .find[data-id="promo-law"] [data-gw="marketing"]');
   assert.equal(await act.innerText(), en("sp.gw.mk.all", {"n":1}));
   assert.equal(await save.innerText(), en("sp.gw.mk.all", {"n":1}));
   await page.evaluate(() => openRoute('businesses/standards'));
   const std = page.locator('#secStandards .bz-mk [data-gw="marketing"]');
-  // textContent: the section may not be laid out yet when it is read.
   assert.deepEqual(await std.evaluateAll(bs => bs.map(b => b.textContent.trim())), [en("sp.gw.mk.all", {"n":2}), en("sp.gw.mk.setupall", {"n":2})]);
   await std.nth(1).click();
   await phase(page, 'ready');
@@ -242,7 +214,6 @@ test('the promotion finding and Standards: every site at once, a site on plan on
   assert.deepEqual((await writes(page))[0].body.sites.map(s => `${s.address.street}#${s.address.number}`), [G, B]);
   assert.match(await dlg.locator('.gw-mkrow').nth(1).innerText(), enRe("sp.gw.mk.plus", {n:5}));
   assert.match(await dlg.locator('.gw-tally').innerText(), /\$3,000[\s\S]*\$3,100/);
-  // A refused site in a run of many is said in its row, with Leave it out.
   await page.keyboard.press('Escape');
   await std.nth(0).click();
   await phase(page, 'ready');
@@ -254,7 +225,6 @@ test('the promotion finding and Standards: every site at once, a site on plan on
   assert.equal(await dlg.locator('[data-gw-b="apply"]').isDisabled(), false);
   assert.equal(await dlg.locator('h2').textContent(), en("sp.gw.mk.all", {"n":1}));
   assert.deepEqual((await writes(page)).at(-1).body.sites.map(s => s.address.number), [10]);
-  // The savings line's button sends the office alone.
   await page.keyboard.press('Escape');
   await page.evaluate(() => { showPage('today'); });
   await save.click();
@@ -263,7 +233,6 @@ test('the promotion finding and Standards: every site at once, a site on plan on
 });
 
 test('a new switch from a shut agency: the button waits and one line beside it says when', async (t) => {
-  // Monday 20:00: shut until Tuesday 8:00. Gifts' plan needs new switches at both.
   const page = await board(t, {link: Object.assign({}, LINK, {hour: 20})});
   await openSite(page, G);
   const set = page.locator('#sp-pull [data-gw="marketing"]');
@@ -271,16 +240,13 @@ test('a new switch from a shut agency: the button waits and one line beside it s
   assert.equal(await page.locator('#sp-pull .spmk-why').innerText(), en("sp.mk.why.open.day", {"d":2,"h":8}));
   assert.equal(await set.getAttribute('data-tip'), null, 'hover does not repeat the line beside it');
   assert.equal(await set.getAttribute('aria-label'), en('nav.dlg.offlabel', {name:en('sp.mk.set.name'), why:en('sp.mk.why.open.day', {d:2, h:8})}));
-  // Before opening on the same day: the hour alone, and one agency by name.
   const early = await board(t, {link: Object.assign({}, LINK, {hour: 7})});
   await openSite(early, O);
   assert.equal(await early.locator('#sp-pull .spmk-why').innerText(), en("sp.mk.why.opens", {"agency":"CityAds","h":8}));
-  // The raise line's action waits too, its reason on hover.
   await early.evaluate(() => { showPage('today'); });
   const all = early.locator('#alerts .find[data-id="promo-gifts"] [data-gw="marketing"]');
   assert.equal(await all.getAttribute('aria-disabled'), 'true');
   assert.equal(await all.getAttribute('data-tip'), en("sp.mk.why.open", {"h":8}));
-  // An agency not in the phone yet: a first visit.
   const d = JSON.parse(payload);
   d.marketingAgencies.find(a => a.key === ADS).contact = false;
   const stranger = await board(t, {data: JSON.stringify(d)});
@@ -288,8 +254,6 @@ test('a new switch from a shut agency: the button waits and one line beside it s
   assert.equal(await stranger.locator('#sp-pull .spmk-why').innerText(), en("sp.mk.why.visit", {"agency":"CityAds"}));
 });
 
-// Peter's rule: a switch the site already has flips at any time, like the
-// phone; only a new one needs its agency known and open.
 function flipsOnly() {
   const d = JSON.parse(payload);
   const g = d.businesses.find(b => b.key === G);
@@ -299,7 +263,6 @@ function flipsOnly() {
   return JSON.stringify(d);
 }
 test('a plan that only flips switches the site has goes through while the agencies are shut', async (t) => {
-  // Monday 17:45: both agencies shut.
   const page = await board(t, {link: Object.assign({}, LINK, {hour: 17, minute: 45}), data: flipsOnly()});
   await openSite(page, G);
   const set = page.locator('#sp-pull [data-gw="marketing"]');
@@ -310,7 +273,6 @@ test('a plan that only flips switches the site has goes through while the agenci
 });
 
 test('the game\'s clock turning the hour redraws the gate, with no new board', async (t) => {
-  // 16:00: open. The link's clock moves to 17:00 without new bytes.
   const page = await board(t, {link: Object.assign({}, LINK, {hour: 16})});
   await openSite(page, G);
   assert.equal(await page.locator('#sp-pull [data-gw="marketing"]').getAttribute('aria-disabled'), null);
@@ -329,7 +291,6 @@ test('no agency in the phone yet: the line names where to go, and there is no bu
   assert.equal((await page.locator('#sp-pull .spmk').innerText()).trim(),
     en('sp.mk.novisit2', {agencies:en('sp.mk.agency', {agency:"McCain's eMarketing", address:'17 Third Avenue'}) + ', ' + en('sp.mk.agency', {agency:'CityAds', address:'5 Second Avenue'})}));
   assert.equal(await page.locator('#sp-pull [data-gw]').count(), 0);
-  // An agency that would make a better plan: one hint under the plan.
   const better = JSON.parse(payload);
   better.businesses.find(b => b.key === B).marketingPlan.visit = [NET];
   const hint = await board(t, {data: JSON.stringify(better)});
@@ -344,8 +305,6 @@ test('the game refuses a row for a shut or unknown agency, and an undo goes thro
   await page.locator('#sp-pull [data-gw="marketing"]').click();
   await phase(page, 'ready');
   const dlg = page.locator('dialog.gw-dlg');
-  // The row names the agency by the board's name for its address; the
-  // answer's own opening hour is said.
   await page.evaluate(() => { window.mkAnswer = async (kind, body) => ({status: 200, error: null, body: {ok: false, kind: 'marketing', dryRun: true,
     rows: body.sites.map(s => ({address: s.address, error: 'agency_closed', agency: {address: {street: 'ba:street_secondavenue', number: 5}},
       opens: {day: 37, hour: 8}}))}}); });
@@ -357,8 +316,6 @@ test('the game refuses a row for a shut or unknown agency, and an undo goes thro
     rows: body.sites.map(s => ({address: s.address, error: 'no_contact', agency: {name: 'CityAds'}}))}}); });
   await dlg.getByRole('button', {name: en('nav.dlg.tryagain')}).click();
   await dlg.locator('.gw-no').filter({hasText:enRe('nav.dlg.refuse.nocontact.rule', {agency:'CityAds'})}).waitFor();
-  // An apply, then its undo after the agencies have shut: the mod only flips
-  // switches the site has, so it goes through (MarketingWrite's undo).
   await answering(page);
   await dlg.getByRole('button', {name: en('nav.dlg.tryagain')}).click();
   await phase(page, 'ready');
@@ -384,14 +341,11 @@ test('an undo after a switch was flipped by hand is refused as changed, and not 
     body: {error: 'changed', rows: [{address: g, error: 'changed'}]}}); }, addr(G));
   await dlg.locator('[data-gw-b="undo"]').click();
   await phase(page, 'failed');
-  // The game has moved on: nothing was put back, and the way on is a refresh.
   assert.match(await dlg.innerText(), new RegExp(enRe('nav.dlg.say.moved').source + '[\\s\\S]*' + enRe('nav.dlg.unchanged').source));
   assert.equal(await dlg.locator('[data-gw-again]').count(), 0);
   assert.equal(await page.evaluate(() => 'marketing' in gwUndoable), false);
 });
 
-// Monday 7:00: CityAds opens at 8:00; McCain's, in this variant, is open
-// around the clock. Gifts' plan switches at McCain's alone.
 function earlyMorning() {
   const d = JSON.parse(payload);
   d.marketingAgencies.find(a => a.key === NET).hours = WEEK.map(() => [[0, 24]]);
@@ -408,7 +362,6 @@ test('set-up while an agency is shut: waits when every one is, says what waits w
   assert.match(await setup.getAttribute('aria-label'), enRe('nav.dlg.offlabel', {name:en('sp.mk.setup.name')}, {anchor:'start'}));
 
   const page = await board(t, {link: Object.assign({}, LINK, {hour: 7}), data: earlyMorning()});
-  // An older mod's answer: no `waiting`, so the board reckons by its clock.
   await answering(page);
   await page.evaluate(() => { const was = window.mkAnswer; window.mkAnswer = async (...a) => {
     const res = await was(...a); res.body.rows.forEach(r => { r.entriesAdded = ['SmallInternet', 'MediumInternet', 'LargeInternet']; }); return res; }; });
@@ -425,8 +378,6 @@ test('set-up while an agency is shut: waits when every one is, says what waits w
   await dlg.locator('[data-gw-b="apply"]').click();
   await phase(page, 'done');
   assert.equal(await dlg.locator('.gw-said').textContent(), en("sp.gw.mk.done.some", {n:3}) + " " + en("sp.gw.mk.done.later", {n:2}));
-  // Nothing added: McCain's three were there already, and CityAds' two wait.
-  // One line, and no Apply that would do nothing.
   await page.keyboard.press('Escape');
   await answering(page);
   await page.evaluate(() => { const was = window.mkAnswer; window.mkAnswer = async (...a) => {
@@ -438,7 +389,6 @@ test('set-up while an agency is shut: waits when every one is, says what waits w
   assert.equal(await dlg.locator('[data-gw-b="apply"]').isDisabled(), true);
   assert.equal(await dlg.locator('[data-gw-b="apply"]').getAttribute('title'), null);
 
-  // Both agencies open and nothing added: the switches were there already.
   const open = await board(t);
   await answering(open, {entries: {[B]: []}});
   await openSite(open, B);
@@ -453,7 +403,6 @@ test('set-up while an agency is shut: waits when every one is, says what waits w
 test('each line\'s button counts only the sites the game takes now', async (t) => {
   const page = await board(t, {link: Object.assign({}, LINK, {hour: 7}), data: earlyMorning()});
   await page.evaluate(() => { showPage('today'); });
-  // Gifts switches at McCain's, open; the office waits for CityAds.
   const raise = page.locator('#alerts .find[data-id="promo-gifts"] [data-gw="marketing"]');
   const save = page.locator('#alerts .find[data-id="promo-law"] [data-gw="marketing"]');
   assert.equal(await raise.innerText(), en("sp.gw.mk.all", {"n":1}));
@@ -479,7 +428,6 @@ test('each promotion line carries its own button, and a filter hides it with its
 
 const CITYADS = {name: 'CityAds', address: {street: 'ba:street_secondavenue', number: 5}};
 test('the game says what waits: its `waiting`, not the board\'s clock', async (t) => {
-  // Monday 14:00: the board thinks CityAds open, but the game has it shut.
   const page = await board(t);
   await answering(page, {entries: {[B]: []}, waiting: {[B]: [
     {type: 'SmallBillboard', agency: CITYADS, opens: {day: 37, hour: 8}},
@@ -502,7 +450,6 @@ test('an idle dry run offers Try again, and asks the game again when its hour tu
   assert.equal(await dlg.locator('.gw-verdict b').innerText(), en("sp.gw.mk.idle.day", {"d":2,"h":8,"agency":"CityAds"}));
   assert.equal(await dlg.getByRole('button', {name: en('nav.dlg.tryagain')}).count(), 1);
   const asked = (await writes(page)).length;
-  // Tuesday 8:00: the game now adds the switch.
   await answering(page, {entries: {[B]: ['SmallBillboard']}});
   await page.evaluate(() => { window.mkLink = Object.assign({}, window.mkLink, {day: 37, hour: 8}); window.calmWatch.linkClock(); });
   await dlg.locator('.gw-verdict').filter({hasText:enRe('sp.gw.mk.switches', {n:1})}).waitFor();
@@ -517,10 +464,8 @@ test('an idle dialog asks again when the hour turns with a new board, as the mod
   await page.locator('#sp-pull [data-gw="marketing"]').click();
   await phase(page, 'ready');
   const asked = (await writes(page)).length;
-  // A board built from new bytes at the same hour asks nothing.
   await page.evaluate(p => window.calmWatch.changed(JSON.parse(p)), payload);
   assert.equal((await writes(page)).length, asked);
-  // The new bytes come with Tuesday 8:00, with no clock tick of their own.
   await answering(page, {entries: {[B]: ['SmallBillboard']}});
   await page.evaluate(p => { window.mkLink = Object.assign({}, window.mkLink, {day: 37, hour: 8}); window.calmWatch.changed(JSON.parse(p)); }, payload);
   await page.locator('dialog.gw-dlg .gw-verdict').filter({hasText:enRe('sp.gw.mk.switches', {n:1})}).waitFor();
@@ -532,11 +477,9 @@ test('a site not trading yet: left out of the cheapest mix for all, kept in the 
   d.businesses.find(b => b.key === G).notTrading = [];
   const page = await board(t, {data: JSON.stringify(d)});
   await page.evaluate(() => { showPage('today'); });
-  // Its promotion is the not-trading finding's business, as in _alerts().
   assert.equal(await page.locator('#alerts .find[data-id="promo-gifts"] [data-gw="marketing"]').count(), 0);
   await page.evaluate(() => openRoute('businesses/standards'));
   const std = page.locator('#secStandards .bz-mk [data-gw="marketing"]');
-  // A new site is the set-up's first case: it stays in "Set up all".
   assert.deepEqual(await std.evaluateAll(bs => bs.map(b => b.textContent.trim())), [en("sp.gw.mk.all", {"n":1}), en("sp.gw.mk.setupall", {"n":2})]);
   await answering(page);
   await std.nth(1).click();
@@ -572,28 +515,22 @@ test('silencing a promotion line takes its button with it, and undo brings both 
   assert.deepEqual(await carriers(), ['promo-law']);
   await page.locator('#silenced a').click();
   assert.deepEqual(await carriers(), ['promo-gifts', 'promo-law']);
-  // The focus goes back to the row that was silenced.
   assert.equal(await page.evaluate(() => document.activeElement.closest('.find')?.dataset.id), 'promo-gifts');
 });
 
 test('undoing a silence puts the focus on the row it brings back, or on the first row shown', async (t) => {
   const d = JSON.parse(earlyMorning());
-  d.alerts[1].level = 'info';  // the office's finding an opportunity
+  d.alerts[1].level = 'info';
   const page = await board(t, {link: Object.assign({}, LINK, {hour: 7}), data: JSON.stringify(d)});
   await page.evaluate(() => { showPage('today'); });
   const focused = () => page.evaluate(() => document.activeElement.closest('.find')?.dataset.id || null);
-  // No button moves here: the focus still goes to the row brought back.
   await page.locator('#alerts .find[data-id="promo-law"] .mark').click();
   await page.locator('#silenced a').click();
   assert.equal(await focused(), 'promo-law');
-  // Its band filtered away: the first row shown takes the focus instead.
   await page.locator('#alerts .find[data-id="promo-law"] .mark').click();
   await page.locator('#alertHead .sev[data-kind="opp"]').click();
   await page.locator('#silenced a').click();
   assert.equal(await focused(), 'promo-gifts');
-  // The opportunities still filtered, Gifts' warning silenced and the
-  // warnings filtered too: no row is shown, so the focus goes to the filter
-  // of the band the row belongs to.
   await page.locator('#alerts .find[data-id="promo-gifts"] .mark').click();
   await page.locator('#alertHead .sev[data-kind="watch"]').click();
   await page.locator('#silenced a').click();
@@ -616,7 +553,6 @@ test('a switch waiting for an agency the board thinks is a contact is not called
 test('switches of an agency the board knows is no contact: a first visit, never "every switch"', async (t) => {
   const d = JSON.parse(payload);
   d.marketingAgencies.find(a => a.key === ADS).contact = false;
-  // The board plans set-up with McCain's alone.
   Object.assign(d.businesses.find(b => b.key === B).marketingPlan,
     {setupTypes: ['SmallInternet', 'MediumInternet', 'LargeInternet'], setupAgencies: [NET]});
   const page = await board(t, {data: JSON.stringify(d)});
@@ -630,7 +566,6 @@ test('switches of an agency the board knows is no contact: a first visit, never 
   await dlg.locator('[data-gw-b="apply"]').click();
   await phase(page, 'done');
   assert.equal(await dlg.locator('.gw-said').textContent(), en("sp.gw.mk.done.some", {n:3}) + " " + en("sp.gw.mk.done.later", {n:2}));
-  // With nothing to add, the one line names the visit.
   await page.keyboard.press('Escape');
   await answering(page, {entries: {[B]: []}, waiting: {[B]: [
     {type: 'SmallBillboard', agency: CITYADS, opens: null}, {type: 'LargeBillboard', agency: CITYADS, opens: null}]}});

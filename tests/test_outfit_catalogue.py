@@ -1,4 +1,3 @@
-"""Synthetic catalogue reuse regressions; layout state never enters the index."""
 import copy
 import tempfile
 from pathlib import Path
@@ -66,8 +65,6 @@ class CatalogueTests(unittest.TestCase):
             with patch.object(board, 'load_store_rules', return_value=rules), \
                  patch.object(board, 'load_item_prices', return_value=prices):
                 first = board._open_store_section(build)['openStore']
-                # All catalogue prices change; each subsequent invocation must
-                # read them, even with the same Build and rule dictionary.
                 for row in prices['items'].values():
                     if row.get('p'):
                         row['p'] *= 2

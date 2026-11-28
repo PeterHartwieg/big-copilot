@@ -1,12 +1,7 @@
 const {boardHtml} = require('./_page.cjs');
-// The site panel's mechanical half: the findings it lists and where they point,
-// the kind fork, the standards lamps' state, the crew fold and the rank.
-// Install Playwright and its Chromium browser to run; NODE_PATH may point at an
-// existing Playwright installation.
 const {test, before, after} = require('node:test');
 const assert = require('node:assert/strict');
 const {en, enBetween, enRe, escapeRe} = require('./_i18n.cjs');
-// Any ceiling sentence ("… is the limit; the fix is …"), whatever its numbers.
 const LIMIT = new RegExp([1, 2].map(n => escapeRe(enBetween('sp.cap.ceiling', 'limit', 'fix', {n}).trim())).join('|'));
 const {spawnSync} = require('node:child_process');
 const path = require('node:path');
@@ -22,17 +17,10 @@ after(async () => { await browser?.close(); });
 
 const KEY = 'ba:street_secondavenue#10';
 const OTHER = 'ba:street_broadway#2';
-// The shape _condense() really writes: `rank` and `subject` are popped there,
-// and what the panel points at travels as `ev`.
 const finding = (id, group, site = 'HART. Gifts', siteKey = KEY, level = 'warn', ev = null) =>
   Object.assign({id, level, site, siteKey, group, text: `${site}: ${group} finding`,
                  worth: null, unit: ''}, ev ? {ev} : {});
 
-// A shop panel, over a fixture whose every field the panel may read is filled
-// in. `shop` overrides the site that opens, `alerts` and `minor.rows` the two
-// finding lists it reads.
-// A finding's landing is over once a row in `table` is lit and the page has
-// not scrolled for three frames; what the landing shows is then asserted.
 const landingSettled = (page, table) => page.waitForFunction(table => {
   const mark = window.landingMark;
   window.landingMark = {y: scrollY, frames: mark && mark.y === scrollY ? mark.frames + 1 : 0};
@@ -41,9 +29,6 @@ const landingSettled = (page, table) => page.waitForFunction(table => {
 async function site(overrides = {}) {
   const page = await browser.newPage({viewport: overrides.viewport || {width: 1280, height: 1100}});
   await page.route('https://**', route => route.abort());
-  /* The board is served from an origin of its own rather than set into a blank
-     page: localStorage is denied on an opaque origin, and the panel reads the
-     recipes the player named there. */
   await page.route('https://site-panel.test/', route =>
     route.fulfill({contentType: 'text/html; charset=utf-8', body: html}));
   await page.goto('https://site-panel.test/', {waitUntil: 'load'});
@@ -97,18 +82,13 @@ test('the findings here are the ones about this site, and each lights its block'
     const rows = await page.$$eval('#sitePanel .sp-find', rows =>
       rows.map(r => ({id: r.dataset.id, ev: r.dataset.ev, hit: r.dataset.hit || null})));
     assert.deepEqual(rows, [
-      // This fixture stocks nothing, so there is no shelf row to pulse: the
-      // block is still worth scrolling to, and the hit is dropped rather than
-      // dimming the page for nothing.
       {id: 'a1', ev: 'shelves', hit: null},
       {id: 'a3', ev: 'standards', hit: 'music'},
-      // The counted-away list under the findings is read too.
       {id: 'a5', ev: 'hours', hit: null},
     ]);
     const blocks = await page.evaluate(() => ALERT_EVIDENCE);
     for(const [group, ev] of Object.entries(blocks))
       assert.ok(ev.block, `${group} names the block its evidence sits in`);
-    // Hovering a row lights the block the table names, and nothing else.
     await page.hover('.sp-find[data-id="a3"]');
     const lit = await page.evaluate(() => ({
       lit: [...document.querySelectorAll('#sitePanel [data-block].sp-lit')].map(b => b.dataset.block),
@@ -129,7 +109,6 @@ test('a finding arrived at from the list is marked, and show all unfolds the res
     assert.match(await page.locator('#sitePanel .sp-findmore').innerText(), new RegExp(enRe('sp.finds.more', {n: 2}).source + ' · ' + enRe('sp.finds.all').source));
     await page.click('[data-allfinds]');
     assert.equal(await page.locator('#sitePanel .sp-find').count(), 6);
-    // Arriving from the board's own list marks the row it came from.
     await page.evaluate(() => openSite(D.businesses[0].key, false, 'a5'));
     assert.equal(await page.locator('#sitePanel .sp-find.arrived').getAttribute('data-id'), 'a5');
   } finally { await page.close(); }
@@ -139,9 +118,7 @@ test('an office draws no amenity lamps, and its Promotion block', async () => {
   const page = await site({shop: {status: 'office', type: 'Law Firm', basket: 387.89}});
   try {
     assert.equal(await page.locator('#sitePanel [data-amenity]').count(), 0);
-    // Offices run campaigns too (docs/dashboard-reference.md, Promotion).
     assert.equal(await page.locator('#sitePanel [data-block="pull"]').count(), 1);
-    // The standards it is asked about are the four satisfaction parts alone.
     const parts = await page.$$eval('#sitePanel [data-sat]', els => els.map(e => e.dataset.sat));
     assert.deepEqual(parts, ['service', 'pricing', 'cleanliness', 'facility']);
     assert.equal(await page.locator('#sitePanel [data-block="standards"]').count(), 1);
@@ -153,7 +130,6 @@ test('a shop the game has not scored draws every lamp dashed and none lit', asyn
   try {
     const lamps = await page.$$eval('#sitePanel [data-amenity]', els =>
       els.map(e => [e.dataset.amenity, e.dataset.state]));
-    // A lamp the type never asks for has no row at all, scored or not.
     assert.deepEqual(lamps, [['bathroom', 'unk'], ['sink', 'unk']]);
     assert.equal(await page.locator('#sitePanel [data-amenity][data-state="ok"]').count(), 0);
   } finally { await page.close(); }
@@ -192,20 +168,12 @@ test('a big crew folds into one row a role, a dozen still read as pills', async 
       {role: 'CSCustomer service', dots: 7, off: 1, open: false},
       {role: 'CLCleaning', dots: 6, off: 0, open: false},
     ]);
-    // Opening a role shows its people as the usual pills.
     await big.click('#sitePanel .sp-rrow .sp-rbtn');
     const pills = await big.$$eval('#sitePanel .sp-rrow.open .sp-rpeople .person', els => els.length);
     assert.equal(pills, 7);
   } finally { await big.close(); }
 });
 
-// A big crew in a narrow Crew block: one role of eighty beside a small one. The
-// block sits a third of the page wide beside Fees, and the three columns (role,
-// dots, count) left the eighty dots a single column, a dot a line, with the role
-// and its count adrift halfway down. Stacked instead, a role and its count still
-// fought for one line at a tablet's width: the badge squashed, the name ran into
-// the count, and a long role's count spilled out of the block. Every row now
-// keeps its whole name, its count inside the block and its dots in lines of many.
 test('a big role in a narrow Crew block keeps its name, its count and its dots inside it', async () => {
   const person = n => ({name: `Person ${n}`, role: n <= 3 ? 'Customer service' : 'Logistics manager',
                         absent: n % 17 === 0 || n === 2, daily: n <= 3 ? 250 : 800});
@@ -233,7 +201,6 @@ test('a big role in a narrow Crew block keeps its name, its count and its dots i
           btnTop: btn.top - top,
           badge: button.querySelector('i').getBoundingClientRect().width,
           overflow: button.scrollWidth - button.clientWidth,
-          // The role and its count never cover each other.
           apart: btn.right <= count.left || btn.bottom <= count.top,
           spill: Math.max(...[...range.getClientRects()].map(rc => rc.right)) - edge,
           width: roster.width,
@@ -252,10 +219,6 @@ test('a big role in a narrow Crew block keeps its name, its count and its dots i
         assert.ok(r.spill <= 0.5, `${at}: ${r.role}'s count runs ${r.spill.toFixed(1)}px out of the block`);
       }
       assert.match(rows[1].count, new RegExp('^80\\s·\\s' + enRe('sp.crew.off', {n: 4}).source + '\\s·\\s\\$64,000/day$'));
-      // Eighty dots at 16px a dot (11 and a 5px gap) fill the block's whole
-      // width: a handful of lines, not eighty. Six where the block is 220px or
-      // wider; about 200px wide (768px beside the sidebar's rail) it holds
-      // twelve or thirteen a line, and at 700px, 185px, eleven.
       const perLine = Math.floor((rows[1].width + 5) / 16);
       assert.ok(rows[1].lines <= Math.min(Math.ceil(80 / perLine), rows[1].width >= 220 ? 6 : rows[1].width >= 195 ? 7 : 8),
         `${at}: ${rows[1].lines} lines of dots in ${rows[1].width.toFixed(0)}px`);
@@ -264,15 +227,12 @@ test('a big role in a narrow Crew block keeps its name, its count and its dots i
 });
 
 test('a silent shop shows the six pre-flight checks in the order it needs them', async () => {
-  // Prices, stock and shelves are one chain in _alerts(): only the first of
-  // them can fail, and the ones behind it were never looked at.
   const page = await site({shop: {revenue: 0, notTrading: ['prices', 'plan']}});
   try {
     const checks = await page.$$eval('#sitePanel .sp-pre [data-check]', els =>
       els.map(e => [e.dataset.check, e.className]));
     assert.deepEqual(checks, [
       ['closed', 'ok'], ['staff', 'ok'], ['prices', 'no'],
-      // Never checked: the chain stops at prices.
       ['stock', 'unk'], ['shelves', 'unk'], ['plan', 'no'],
     ]);
   } finally { await page.close(); }
@@ -287,8 +247,6 @@ test('a silent shop shows the six pre-flight checks in the order it needs them',
     ]);
   } finally { await stock.close(); }
 
-  // A cinema pricing only its tickets has nothing to stock, shelve or deliver
-  // (issue #159): three lamps, as an office has.
   const ticket = {item: 'Cinema Ticket', slug: 'ba:itemname_cinematicket', units: 0, rate: 0,
                   price: 12, revenue: 0, soldPerDay: 0, issued: true};
   const cinema = await site({shop: {revenue: 0, notTrading: [], lines: [ticket]}});
@@ -298,8 +256,6 @@ test('a silent shop shows the six pre-flight checks in the order it needs them',
     assert.deepEqual(checks, [['closed', 'ok'], ['staff', 'ok'], ['prices', 'ok']]);
   } finally { await cinema.close(); }
 
-  // Shut with the game's switch and otherwise ready: the door is the one red
-  // lamp, and its tip says closed rather than "missing: open".
   const closed = await site({shop: {revenue: 0, notTrading: ['closed']}});
   try {
     const checks = await closed.$$eval('#sitePanel .sp-pre [data-check]', els =>
@@ -310,23 +266,18 @@ test('a silent shop shows the six pre-flight checks in the order it needs them',
     assert.equal(checks[1][2], en('sp.check.staff'));
   } finally { await closed.close(); }
 
-  // Every check passed and the site simply has not booked a day yet.
   const ready = await site({shop: {revenue: 0, notTrading: []}});
   try {
     const checks = await ready.$$eval('#sitePanel .sp-pre [data-check]', els => els.map(e => e.className));
     assert.deepEqual(checks, ['ok', 'ok', 'ok', 'ok', 'ok', 'ok']);
   } finally { await ready.close(); }
 
-  // An older shop with a $0 day was never looked at by that finding, so it has
-  // no list and draws no checks — five green ticks would be a lie.
   const old = await site({shop: {revenue: 0}});
   try {
     assert.equal(await old.locator('#sitePanel .sp-pre').count(), 0);
     assert.equal(await old.locator('#sitePanel .sp-lamp.off').count(), 1);
   } finally { await old.close(); }
 
-  // An office has nothing to stock, shelve or deliver, and a trading site has
-  // nothing to explain.
   const office = await site({shop: {status: 'office', type: 'Law Firm', revenue: 0,
                                     notTrading: ['staff', 'prices']}});
   try {
@@ -341,8 +292,6 @@ test('a silent shop shows the six pre-flight checks in the order it needs them',
   } finally { await trading.close(); }
 });
 
-// The fixture's save was written on day 29, so a full fortnight behind it runs
-// days 15 to 28 — the same window _site_trends() compares.
 const TODAY = 29;
 const fortnight = (n = 16, last = TODAY - 1) => Array.from({length: n}, (_, i) =>
   ({day: last - n + 1 + i, profit: 100 + i, revenue: 1000 + i * 10, customers: 20 + i}));
@@ -358,15 +307,7 @@ const grid = (office, staffedAt) => {
     door: 50, cap: 50, counters: 3, stationCount: 4, basket: 30, peak: 6, capHours: 3,
   }];
 };
-// A day with one hour at each of the three ceilings. An hour is at the ceiling
-// when the customers seen reach the capacity that was on, so customers and
-// effective match; the number on the floor is what decides which ceiling held
-// it: 50 reaches the door, 2 is short of the three counters, 3 mans them.
 const STAFFED_AT = {9: 50, 12: 2, 15: 3};
-// _hourly() gives every trading site a role per skill its stations ask for, so
-// a shop with counters has exactly one, and it keeps the words the board has
-// always used: `noun` null, so its cells and its findings say "register
-// capacity", "staffing" and "registers" rather than naming the furniture.
 const SERVICE = 'ba:skill_customerservice';
 const mixedGrid = () => {
   const row = () => Array.from({length: 24}, (_, h) => STAFFED_AT[h] || 0);
@@ -397,17 +338,14 @@ test("the tiles carry the fortnight, the costs of the day and the ceilings", asy
     hours: grid(false, 3),
   });
   try {
-    // A fortnight of bars, the last seven of them picked out in the trend's colour.
     const spark = await page.$$eval('#sp-tiles .sp-spark', els =>
       els.map(e => [e.className.trim(), e.children.length, e.querySelectorAll('i.l').length]));
     assert.deepEqual(spark, [['sp-spark dn', 14, 7], ['sp-spark', 14, 7]]);
-    // The cost bar replaces the profit tile's tooltip, and ends in the profit.
     assert.equal(await page.locator('#sp-tiles .sstat', {hasText: en('sp.tile.profit')}).getAttribute('data-tip'), null);
     const parts = await page.$$eval('#sp-tiles .sp-cost i', els =>
       els.map(e => [e.className, e.dataset.read]));
     assert.equal(parts.at(-1)[0], 'p');
     assert.match(parts.at(-1)[1], enRe('sp.tile.profit', {}, {anchor: 'start'}));
-    // The three ceilings, with the one this shop's busy hours ran into lit.
     const ceil = await page.$$eval('#sp-tiles .sp-ceil .sp-i', els =>
       els.map(e => e.classList.contains('on')));
     assert.deepEqual(ceil, [true, false, false]);
@@ -431,7 +369,6 @@ test('two full weeks shade the chart with their own averages', async () => {
       els.map(e => [e.classList.contains('last'), e.dataset.read]));
     assert.equal(bands.length, 2);
     assert.equal(bands[1][0], true);
-    // The windows are day numbers, not positions: days 15-21 and 22-28.
     assert.match(bands[0][1], enRe('sp.profit.band', {from: 15, to: 21}));
     assert.match(bands[1][1], enRe('sp.profit.band', {from: 22, to: 28}));
     assert.equal(await page.locator('#sp-profit polyline[stroke-dasharray]').count(), 0);
@@ -439,7 +376,6 @@ test('two full weeks shade the chart with their own averages', async () => {
 });
 
 test('a gap in the series is not two weeks, however many entries there are', async () => {
-  // Days 1-7 and then 22-28: fourteen entries, one full week behind them.
   const page = await site({
     shop: {series: fortnight(7, 7).concat(fortnight(7, TODAY - 1))},
     trends: READY,
@@ -467,7 +403,6 @@ test('the ramp chip counts only while the site is still ramping up', async () =>
     assert.equal((await ramping.locator('#sp-tiles .chip').first().innerText()).trim(), en('sp.trend.ramp', {n: 9, of: 14}));
   } finally { await ramping.close(); }
 
-  // Old enough for a trend, but without the history behind it: no number to give.
   const old = await site({shop: {daysOpen: 40}});
   try {
     const chip = old.locator('#sp-tiles .chip').first();
@@ -502,13 +437,6 @@ for(const booths of [1, 2]) test(`a cinema equipment limit with ${booths} booths
 });
 
 test('every ceiling the busy hours ran into gets a chip and a lit icon', async () => {
-  // Three hours a day at the ceiling, each held by a different one: 09:00 has
-  // the whole 50/h door on the floor, 12:00 runs 2 of the 3 counters, 15:00
-  // runs all three. That is _hour_findings()' rule — door reached, else fewer
-  // staffed than counters, else the counters themselves — so the three cap
-  // rows below are what it would emit for this grid.
-  // These three rows are not hand-written: they are what the real
-  // _hour_findings() emits for mixedGrid(), copied verbatim.
   const cap = (when, limit, heldBy, fix, at, throughput, limits) => ({kind: 'cap', key: KEY,
     site: 'HART. Gifts', office: false, hours: 7, when, limit, heldBy, fix, cap: at, capTop: at,
     basket: 30, throughput, ...(limits ? {limits, noun: null} : {})});
@@ -521,17 +449,10 @@ test('every ceiling the busy hours ran into gets a chip and a lit icon', async (
     ],
   });
   try {
-    // Before anything is pointed at, the read-out opens on the worst hour with
-    // something to fix: 15:00, not the building's busier 09:00.
     assert.match(await page.locator('#hourRead').textContent(), new RegExp('^' + enRe('sp.hour.worst').source + ' · ' + enRe('sp.hour.when', {d: 1, h: '15'}).source + ' '));
-    // A cell says which kind of ceiling held it and whose role held it, as
-    // `<kind>:<skill>`; the door is nobody's role, so its token stands alone.
     const chips = await page.$$eval('#sp-hours .sp-hchip.cap', els =>
       els.map(e => e.dataset.show));
     assert.deepEqual(chips, ['door', `staff:${SERVICE}`, `post:${SERVICE}`]);
-    // The building's chip is information, not a warning: the neutral
-    // modifier, no fix arrow, and a tip that only says how much. The staffing
-    // and registers chips keep their warning look and their fixes.
     const chipLook = await page.$$eval('#sp-hours .sp-hchip.cap', (els, ceilingPattern) =>
       els.map(e => [e.classList.contains('sp-bcap'),
         e.querySelector('.fix') ? e.querySelector('.fix').textContent : null,
@@ -544,19 +465,14 @@ test('every ceiling the busy hours ran into gets a chip and a lit icon', async (
     assert.match(await door.getAttribute('data-tip'),
       enRe('sp.cap.door', {hours: 7, when: 'every day 9'}, {anchor: 'full'}));
     assert.match(await door.innerText(), enRe('sp.hour.atdoor'));
-    // Its hours wear the neutral ring too; the other ceilings' hours do not.
     const rings = await page.$$eval('#sp-hours .hc.cap', els =>
       [...new Set(els.map(e => `${e.dataset.caps.split(':')[0]}:${e.classList.contains('sp-bcap')}`))].sort());
     assert.deepEqual(rings, ['door:true', 'post:false', 'staff:false']);
-    // And the ceiling tile's door icon is lit without the warning colour.
     assert.deepEqual(await page.$$eval('#sp-tiles .sp-ceil .sp-i.on', els => els.map(e => e.classList.contains('sp-bcap'))),
       [true, false, false]);
-    // All three ceilings held hours here, so all three icons are lit.
     const ceil = await page.$$eval('#sp-tiles .sp-ceil .sp-i', els =>
       els.map(e => e.classList.contains('on')));
     assert.deepEqual(ceil, [true, true, true]);
-    // Each hour wears the ceiling that held it, and it is the right hour: the
-    // grid is seven rows of 24 cells, so cell wd*24+h is that weekday's hour h.
     const marks = await page.evaluate(skill => {
       const cells = [...document.querySelectorAll('#sp-hours .hc')];
       const mark = e => e.dataset.caps || null;
@@ -567,8 +483,6 @@ test('every ceiling the busy hours ran into gets a chip and a lit icon', async (
     }, SERVICE);
     for(const day of marks)
       assert.deepEqual(day, ['door', `staff:${SERVICE}`, `post:${SERVICE}`]);
-    // A chip lights exactly its own ceiling's hours — nothing else on the
-    // grid, and not another ceiling's capped hours either.
     const HOUR = {door: 9, [`staff:${SERVICE}`]: 12, [`post:${SERVICE}`]: 15};
     for(const [mine, hour] of Object.entries(HOUR)){
       await page.hover(`#sp-hours .sp-hchip[data-show="${mine}"]`);
@@ -581,7 +495,6 @@ test('every ceiling the busy hours ran into gets a chip and a lit icon', async (
 });
 
 test('a site held only by its building opens on its busiest hour, at building capacity', async () => {
-  // mixedGrid() with the 12:00 and 15:00 hours emptied: only the door's 09:00 is full.
   const [g] = mixedGrid();
   [g.customers, g.staffed, g.onShift, g.effective, g.roles[0].staffed, g.roles[0].onShift]
     .forEach(week => week.forEach(day => { day[12] = 0; day[15] = 0; }));
@@ -608,8 +521,6 @@ test('a name out of the save is text, in the row and in the read-out it feeds', 
   });
   try {
     assert.equal(await page.locator('#sitePanel img').count(), 0);
-    // The read-out assigns data-read to innerHTML, so the escaping has to
-    // survive the trip through the attribute.
     await page.hover('#sitePanel .sp-dot');
     assert.equal(await page.locator('#sitePanel img').count(), 0);
     assert.match(await page.locator('#sitePanel .sp-roster + .sp-readout').innerText(), /onerror/);
@@ -623,7 +534,6 @@ test('an office draws its workstations where a shop draws its pull, and its pull
     assert.equal(await page.locator('.sp-stack > #sp-desks + #sp-pull').count(), 1);
     const squares = await page.$$eval('#sp-desks .sp-m', els =>
       els.map(e => e.classList.contains('sp-z')));
-    // Four workstations, three of them manned at the busiest hour.
     assert.deepEqual(squares, [false, false, false, true]);
     assert.match(await page.locator('#sp-desks .sp-readout').innerText(), enRe('sp.desks.read', {n: 3, of: 4}));
   } finally { await page.close(); }
@@ -651,7 +561,6 @@ test('the dimming a hovered finding switches on comes off with the redraw', asyn
       drawSite();
       return document.getElementById('sitePanel').classList.contains('sp-focus');
     }), false);
-    // The row the pointer landed on lets go again when it leaves.
     await page.locator('.sp-find[data-id="a1"]').hover();
     await page.mouse.move(1, 1);
     assert.equal(await page.locator('#sitePanel.sp-focus').count(), 0);
@@ -665,21 +574,15 @@ test('rank is the place by the last seven days of profit, or nothing under seven
   try {
     assert.deepEqual(await page.evaluate(k => spRank(k), KEY), {place: 1, of: 2});
     assert.deepEqual(await page.evaluate(k => spRank(k), OTHER), {place: 2, of: 2});
-    // A peer with under seven entries has no place, and does not hand one on:
-    // the shop above is still 1st of the two sites that trade.
     const short = await page.evaluate(() => {
       D.businesses[1].series = D.businesses[1].series.slice(0, 6);
       return [spRank(D.businesses[1].key), spRank(D.businesses[0].key)];
     });
     assert.deepEqual(short, [{place: null, of: 2}, {place: 1, of: 2}]);
-    // And the chip by the name says the same thing.
     assert.match(await page.locator('#sitePanel .sp-rank').innerText(), /1\s*\/2/);
   } finally { await page.close(); }
 });
 
-// --- the depot and the factory ---------------------------------------------
-// The fixture's save was written on day 29, so a delivery on day 33 is four
-// days out and its truck sits on the fifth cell of the rail.
 const DEPOT = {
   status: 'support', type: 'Warehouse', name: 'HART. Depot', revenue: 0, customers: 0,
   basket: null, profit: -400, margin: null, lines: [
@@ -696,15 +599,10 @@ const importRow = (over = {}) => Object.assign({
 }, over);
 const deadRow = {s: 0, item: 'Napkins', slug: 'napkins', stock: 5000, perWeek: 0, weeks: null,
                  target: 0, price: 1, value: 5000, dead: true, level: 'warn'};
-/* Python's verdict on a line (supplyFact), which the depot and factory blocks
-   read: a depot line's use is a week, an input's a day. */
 const LVL = {covered: 'ok', made: 'ok', new: 'info', tight: 'warn', stalled: 'warn', idle: 'warn'};
 const sf = (st, why = null, extra = {}) => ({st, why, lvl: LVL[st] || 'critical', role: 'depot', cad: 'weekly',
   use: 0, need: 0, have: 0, setTo: null, parts: {lines: 0, sites: 0, route: 0}, ...extra});
-// Tokens are a one-to-one encoding of the item's own label, so the test spells
-// them the way the panel does rather than hand-rolling a second rule.
 const tok = s => 'sp-' + s.replace(/[^A-Za-z0-9-]/g, c => '_' + c.codePointAt(0).toString(16) + '_');
-// A line is keyed on its slug, a machine on its list position.
 const slugTok = slug => tok('s-' + slug);
 const slotTok = slot => tok('m-' + slot);
 
@@ -735,32 +633,23 @@ test('a depot draws its week of trucks, and no hour grid', async () => {
     },
   });
   try {
-    // An hour grid belongs to a shop and an office; a depot has none.
     assert.equal(await page.locator('#sp-hours').count(), 0);
     assert.equal(await page.locator('#sp-stock').count(), 1);
     assert.deepEqual(await railOf(page), [
-      // Soda: one whole day covered, dry until the truck on the fifth cell.
       {el: `${slugTok('soda')} short`, cells: ['sp-c', 'sp-d', 'sp-d', 'sp-d', 'sp-c', 'sp-c', 'sp-c'],
        trucks: [{d: '4', held: false, early: false}], zzz: false},
-      // A paused contract's truck is struck through and nothing behind it fills.
       {el: `${slugTok('cheapgift')} paused`,
        cells: ['sp-c', 'sp-c', 'sp-d', 'sp-d', 'sp-d', 'sp-d', 'sp-d'],
        trucks: [{d: '5', held: true, early: false}], zzz: false},
-      // Nothing draws on the napkins, so there is no cover to run out.
       {el: `${slugTok('napkins')} dead`, cells: Array(7).fill(''), trucks: [], zzz: true},
     ]);
-    // One row a site that draws on the depot, and the tile that counts them.
     assert.equal(await page.locator('#sp-feeds .sp-feed').count(), 1);
     assert.match(await page.locator('#sp-tiles .sstat', {hasText: en('sp.tile.feeds')}).innerText(), enRe('sp.tile.feeds.sub', {n: 1}));
-    // A depot books no sale, so the cost bar has no profit to close it with.
     assert.equal(await page.locator('#sp-tiles .sp-cost i.p, #sp-tiles .sp-cost i.l').count(), 0);
   } finally { await page.close(); }
 });
 
 test('a paused import whose delivery day has gone by is dry all week', async () => {
-  // A paused contract keeps the delivery day it had when it was stopped, so
-  // `arrives` is usually behind today, or never set at all. Neither leaves a
-  // day for the dry run to end on.
   for (const arrives of [12, 0]) {
     const page = await site({
       shop: DEPOT,
@@ -780,9 +669,6 @@ test('a paused import whose delivery day has gone by is dry all week', async () 
 });
 
 test('the truck the cover is measured against is the one the rail draws', async () => {
-  // Two active suppliers, days 31 and 34. _scheduled_import_gap() projects
-  // through the last drop, so cover, runsOut and catchUp are about day 34 —
-  // and that is where the loaded truck goes. The earlier one rides along quietly.
   const page = await site({
     shop: DEPOT,
     supply: {day: 29, imports: [importRow({arrives: 31, coverageUntil: 34, cover: 3,
@@ -791,8 +677,8 @@ test('the truck the cover is measured against is the one the rail draws', async 
   try {
     const [row] = await railOf(page);
     assert.deepEqual(row.trucks, [
-      {d: '2', held: false, early: true},   // day 31, quietly
-      {d: '5', held: false, early: false},  // day 34, the one the numbers are about
+      {d: '2', held: false, early: true},
+      {d: '5', held: false, early: false},
     ]);
     assert.deepEqual(row.cells,
       ['sp-c', 'sp-c', 'sp-c', 'sp-d', 'sp-d', 'sp-c', 'sp-c']);
@@ -802,8 +688,6 @@ test('the truck the cover is measured against is the one the rail draws', async 
 });
 
 test('a delivery beyond the seven days still leaves the week dry', async () => {
-  // Day 29, two days of cover, the order due on day 40: those five days are
-  // dry before a delivery the rail has no room to draw.
   const far = await site({shop: DEPOT, supply: {day: 29, imports: [importRow({
     cover: 2, coverFit: 'short', runsOut: 'Monday', catchUp: 900,
     arrives: 40, coverageUntil: 40})], facts: {0: {soda: sf('short', 'shortfall')}}}});
@@ -813,14 +697,11 @@ test('a delivery beyond the seven days still leaves the week dry', async () => {
     assert.deepEqual(row.trucks, []);
   } finally { await far.close(); }
 
-  // A line nothing delivers at all is a different thing: what happens after
-  // the cover runs out is unknown, not dry.
   const own = await site({
     shop: {...DEPOT, lines: [
       {item: 'Burger', slug: 'burger', units: 800, rate: 0, price: 1, revenue: 0, soldPerDay: 0}]},
     supply: {day: 29, shops: [{s: 1, item: 'Burger', slug: 'burger', sold: 400, peakSold: 400,
       peakDay: 'Friday', target: 500, pressure: 80, stock: 10, from: 0, level: 'ok'}],
-      // Its use a day is the fact's week: 2,800 over seven days.
       facts: {0: {burger: sf('covered', null, {use: 2800})}}},
   });
   try {
@@ -837,7 +718,6 @@ test('an item token tells names apart that a slug would run together', async () 
       ['A+B', 'A B', 'A-B', 'AB', 'Бублик', 'Bublik', ''].map(spTok));
     assert.equal(new Set(toks).size, toks.length, 'every name keeps a token of its own');
     for (const t of toks) assert.doesNotMatch(t, /\s/, 'a token never carries whitespace');
-    // Two names that differ only in punctuation used to collapse into one.
     assert.notEqual(await page.evaluate(() => spTok('A+B')),
                     await page.evaluate(() => spTok('A B')));
   } finally { await page.close(); }
@@ -851,7 +731,6 @@ test('a depot finding pulses the line it is about', async () => {
              finding('d2', 'dead', 'HART. Depot', KEY, 'info', {slug: 'napkins'})],
   });
   try {
-    // Stock standing still is a shelf on a shop and a line on a depot.
     const rows = await page.$$eval('#sitePanel .sp-find', rs =>
       rs.map(r => [r.dataset.id, r.dataset.ev, r.dataset.hit]));
     assert.deepEqual(rows, [['d1', 'stock', slugTok('soda')], ['d2', 'stock', slugTok('napkins')]]);
@@ -878,10 +757,6 @@ test('a depot and a factory say each line\'s word as Checks does', async () => {
   } finally { await page.close(); }
 });
 
-/* Supply › Deliveries is where a top-up or wholesale finding's own link goes
-   (tests/alert_kinds.test.cjs); a business's page still lands on the row for
-   a kind whose link targets the site, which is what these take the kinds
-   through (ALERT_LANDS_ON_ROW). */
 const onTheSite = a => { ALERT_LINKS[a.group] = {sec: 'secDetail', site: true}; showPage('today'); goToAlert(a); };
 
 test('a wholesale finding opens its shop on the shelf row, lit, and a depot on its Stock', async () => {
@@ -900,9 +775,7 @@ test('a wholesale finding opens its shop on the shelf row, lit, and a depot on i
     };
     await landingSettled(page, '#sp-shelves');
     const landed = await page.evaluate(landing);
-    // The drink sits in the folded odds and ends: the fold opens for it.
     assert.deepEqual(landed, {row: true, lit: true, inView: true});
-    // And its row says the word Checks says.
     const cell = await page.$$eval('#sp-shelves tbody tr', rs => rs.map(r => r.cells[0].firstChild.textContent.trim() + ' ' +
       (r.cells[0].querySelector('.chip') || {}).textContent));
     assert.ok(cell.includes('Energy Drink ' + en('sb.word.short')), JSON.stringify(cell));
@@ -915,8 +788,6 @@ test('a wholesale finding opens its shop on the shelf row, lit, and a depot on i
   } finally { await depot.close(); }
 });
 
-/* A link from Today to a line of a depot's Stock opens the depot there with
-   the line lit, even where the depot holds none of it yet. */
 for (const width of [1440, 390]) {
   test(`a top-up or wholesale finding on a depot lands on its Stock row, lit (${width} px)`, async () => {
     for (const [group, slug, fact] of [
@@ -979,7 +850,6 @@ const FACTORY_SITE = {
 const factories = (over = {}) => Object.assign(
   {sites: [FACTORY_SITE], machines: 5, unnamed: 2, character: 'sp-fixture',
    aliases: {}, depots: {}, depotOther: {}}, over);
-/* The two inputs' facts: the beef's top-up is below a day's need, the grapes are fed. */
 const FACTORY_FACTS = {0: {
   gb: sf('short', 'target', {role: 'input', cad: 'daily', use: 9600, need: 9600, have: 8000, setTo: 9600}),
   grapes: sf('covered', null, {role: 'input', cad: 'daily', use: 2400, need: 2400, have: 2400}),
@@ -988,8 +858,6 @@ const FACTORY = {...DEPOT, name: 'HART. Works', type: 'Factory',
                  lines: [{item: 'Burger', slug: 'burger', units: 2100, rate: 0, price: 1,
                           revenue: 0, soldPerDay: 0}]};
 
-/* The panel kind is the site's own, whichever page is open (#107 BA-2): with
-   the factory's page open, a depot is still a depot, and the reverse. */
 test('a site is a factory by its own row, not by the page that is open', async () => {
   const page = await site({shop: FACTORY, peer: {...DEPOT, key: OTHER},
     supply: {day: 29, factories: factories()}});
@@ -1018,16 +886,12 @@ test('a factory fills each machine square by the week it is rostered', async () 
     assert.deepEqual(lines, [
       {line: slugTok('burger'), fill: ['100%', '100%'], mark: ['sp-m', 'sp-m'],
        slots: [slotTok(1), slotTok(2)], stop: false},
-      // 144 of 168 hours rostered: the square is 86% full.
       {line: slugTok('wine'), fill: ['86%'], mark: ['sp-m'], slots: [slotTok(3)], stop: false},
-      // A machine running a recipe the board cannot name keeps its picker.
       {line: 'sp-unnamed-0', fill: [''], mark: ['sp-m sp-q'], slots: [slotTok(4)], stop: false},
-      // One with no recipe at all is staffed, rented, and making nothing.
       {line: 'sp-unnamed-1', fill: [''], mark: ['sp-m sp-z'], slots: [slotTok(5)], stop: true},
     ]);
     assert.equal(await page.locator('#sp-lines select.linepick').count(), 1);
     assert.equal(await page.locator('#sp-lines .sp-pile').count(), 1);
-    // The read-out names the machine and the hours behind the fill.
     await page.hover(`#sp-lines .sp-line[data-line="${slugTok('wine')}"] .sp-m`);
     assert.match(await page.locator('#sp-lines .sp-readout').innerText(),
       new RegExp(enRe('sp.mach.read.off2', {slot: 3, hours: 144, of: 168, off: 'on Sundays'}).source.replace(/<[^>]*>/g, '')));
@@ -1035,7 +899,6 @@ test('a factory fills each machine square by the week it is rostered', async () 
 });
 
 test('the picker is offered on the same terms the Supply page offers it', async () => {
-  // No candidates to choose from, or no recipe id to attach a choice to.
   const page = await site({shop: FACTORY, supply: {day: 29, factories: factories({sites: [
     {...FACTORY_SITE, lines: [], unnamed: [
       {rid: 'r9', workstation: 'Food Workstation', slots: [4], machines: 1, idle: false,
@@ -1062,19 +925,13 @@ test('hovering a factory input lights the lines that draw on it', async () => {
     const lit = await page.$$eval('#sp-lines .sp-line.sp-on', els => els.map(e => e.dataset.line));
     assert.deepEqual(lit, [slugTok('burger')]);
     assert.equal(await page.locator('#sp-lines .sp-lines.sp-dim').count(), 1);
-    // The top-up that has to be raised says what to set it to.
     assert.match(await page.locator('#sp-inputs .sp-up.bad').innerText(), /8,000\s*9,600/);
   } finally { await page.close(); }
 });
 
 test('every finding on a depot and a factory points at a block and a row that are there', async () => {
-  // A depot and a factory are both `support` sites, so the import, idle-stock
-  // and staffing findings can all carry one of their keys. `satisfaction` is
-  // a shop's alone and neither of them draws its block.
   const groups = ['notrading', 'loss', 'trend', 'staff', 'jobdemand', 'dead', 'target',
                   'shortfall', 'order', 'paused', 'feed', 'unnamed', 'unset', 'satisfaction'];
-  // What each group carries as its evidence, in the shape _alerts() writes it.
-  // The depot holds "Soda"; the factory eats "gb" and makes "burger".
   const evOf = kind => ({
     staff: {slot: 3, slug: kind === 'factory' ? 'wine' : null},
     dead: {slug: kind === 'factory' ? 'burger' : 'soda'},
@@ -1082,9 +939,6 @@ test('every finding on a depot and a factory points at a block and a row that ar
     shortfall: {slug: kind === 'factory' ? 'gb' : 'soda'},
     order: {slug: kind === 'factory' ? 'gb' : 'soda'},
     paused: {slug: kind === 'factory' ? 'gb' : 'soda'},
-    // _feed_notes re-keys an import finding to the depot that imports it, and
-    // the slug is the only thing that joins the recipe's label to the depot's.
-    // On the depot the goods are its own line; nothing else here shares it.
     feed: {slug: kind === 'factory' ? 'gb' : 'cheapgift'},
   });
   for (const [kind, shop, supply] of [
@@ -1103,24 +957,17 @@ test('every finding on a depot and a factory points at a block and a row that ar
       const blocks = await page.$$eval('#sitePanel [data-block]', bs => bs.map(x => x.dataset.block));
       for (const [id, block, hit] of rows) {
         if (block) assert.ok(blocks.includes(block), `${kind}: ${id} points at ${block}, which is drawn`);
-        // A hit has to sit inside the block the row scrolls to: elsewhere on
-        // the page is a dimmed panel and a pulse the reader never sees.
         for (const t of (hit || '').split(' ').filter(Boolean))
           assert.ok(await page.locator(`[data-block="${block}"] [data-el~="${t}"]`).count() > 0,
             `${kind}: ${id} pulses ${t}, which is inside ${block}`);
       }
-      // And the ones that belong somewhere else on this kind land there.
       const at = g => rows[groups.indexOf(g)][1];
       assert.equal(at('trend'), 'tiles');
       assert.equal(at('shortfall'), kind === 'depot' ? 'stock' : 'inputs');
       assert.equal(at('feed'), kind === 'depot' ? 'stock' : 'inputs');
       assert.equal(at('staff'), kind === 'depot' ? 'crew' : 'lines');
-      // Stock standing still is a line on a depot; at a factory it follows
-      // the goods — an input it eats, or something it makes.
       assert.equal(at('dead'), kind === 'depot' ? 'stock' : 'lines');
       assert.equal(at('target'), kind === 'depot' ? 'stock' : 'inputs');
-      // A group neither kind draws points nowhere at all, rather than dimming
-      // the page and scrolling to nothing.
       assert.equal(at('satisfaction'), null);
       assert.equal(at(kind === 'depot' ? 'unnamed' : 'notrading'),
         kind === 'depot' ? null : 'tiles');
@@ -1133,8 +980,6 @@ test("a factory's own findings pulse the machine and the line they name", async 
     shop: FACTORY, supply: {day: 29, factories: factories()},
     alerts: [
       finding('f1', 'staff', 'HART. Works', KEY, 'critical', {slot: 3, slug: 'wine'}),
-      // A machine the board cannot read names a workstation, not an item, so
-      // these two keep the fixed marks their rows carry.
       finding('f2', 'unnamed', 'HART. Works', KEY, 'warn'),
       finding('f3', 'unset', 'HART. Works', KEY, 'critical'),
     ],
@@ -1143,7 +988,6 @@ test("a factory's own findings pulse the machine and the line they name", async 
     const rows = await page.$$eval('#sitePanel .sp-find', rs =>
       rs.map(r => [r.dataset.id, r.dataset.ev, r.dataset.hit]));
     assert.deepEqual(rows, [
-      // A staffing finding names a list position as well as its line.
       ['f1', 'lines', `${slugTok('wine')} ${slotTok(3)}`],
       ['f2', 'lines', 'unnamed'],
       ['f3', 'lines', 'unset'],
@@ -1158,8 +1002,6 @@ test("a factory's own findings pulse the machine and the line they name", async 
 });
 
 test('unknown production reads as a dash, never as a zero', async () => {
-  // Every machine runs a recipe the board cannot name: what it makes is not
-  // known, and nothing here is measured at nought.
   const blind = await site({shop: FACTORY, supply: {day: 29, factories: factories({sites: [
     {...FACTORY_SITE, lines: [], needs: []}]})}});
   try {
@@ -1167,12 +1009,10 @@ test('unknown production reads as a dash, never as a zero', async () => {
       els.map(e => e.querySelector('.v').textContent.trim()));
     assert.deepEqual(tiles.slice(0, 3), ['5', '—', '—']);
     assert.equal(await blind.locator('#sp-tiles .sp-meter').count(), 0);
-    // And the reader is told why the totals are short.
     assert.match(await blind.locator('#sp-lines .why').getAttribute('data-tip'),
       enRe('sp.lines.why.blind'));
   } finally { await blind.close(); }
 
-  // The production keys missing outright: still a dash, not a zero.
   const bare = await site({shop: FACTORY, supply: {day: 29, factories: factories({sites: [
     {s: 0, machines: 3, lines: [{item: 'Burger', slug: 'burger', workstation: 'Food Workstation',
                                  slots: [1], machines: 1}], unnamed: []}]})}});
@@ -1184,8 +1024,6 @@ test('unknown production reads as a dash, never as a zero', async () => {
 });
 
 test('a depot line nothing imports is covered by what leaves it', async () => {
-  // The recipe calls the input "Bag of Tomatoes"; the depot line is "Tomatoes".
-  // Only the slug says they are the same goods.
   const page = await site({
     shop: {...DEPOT, lines: [
       {item: 'Tomatoes', slug: 'tomato', units: 14200, rate: 0, price: 1, revenue: 0, soldPerDay: 0},
@@ -1206,18 +1044,14 @@ test('a depot line nothing imports is covered by what leaves it', async () => {
       cells: [...r.querySelectorAll('td')].map(td => td.textContent.trim()),
       zzz: !!r.querySelector('.sp-zz'),
     })));
-    // 14,200 on hand against 4,100 a day is 3.5 days, and the factory that
-    // makes the soup is not what tops this line up.
     assert.equal(rows[0].el, slugTok('tomato'));
     assert.equal(rows[0].read, en('sp.stock.read.days1', {n: 3.5}));
     assert.equal(rows[0].cells.at(-1), '1');
     assert.equal(rows[0].zzz, false);
-    // Nothing draws on the napkins, so there is no cover and no truck.
     assert.equal(rows[1].el, `${slugTok('napkins')} dead`);
     assert.equal(rows[1].zzz, true);
     assert.match(rows[1].read, enRe('sp.stock.read.still'));
     assert.equal(rows[1].cells.at(-2), '—');
-    // The Thinnest tile reads the same row, not only the imported lines.
     assert.match(await page.locator('#sp-tiles .sstat', {hasText: en('sp.tile.thinnest')}).innerText(),
       new RegExp(enRe('sp.tile.days', {x: 3.5}).source + '\\s*Tomatoes'));
   } finally { await page.close(); }
@@ -1250,30 +1084,23 @@ test('naming a line on the factory panel redraws it named', async () => {
       {...FACTORY_SITE, lines: [], needs: [], unnamed: [FACTORY_SITE.unnamed[0]]}]})},
   });
   try {
-    // Nothing is named yet: one machine, no output the board can put a figure to.
     assert.equal(await page.locator('#sp-lines select.linepick').count(), 1);
     assert.match(await page.locator('#sp-tiles .sstat', {hasText: en('sp.tile.made')}).innerText(), /—/);
     assert.equal(await page.locator('#sp-inputs tbody tr').count(), 0);
 
     await page.selectOption('#sp-lines select.linepick', {label: 'Pizza'});
 
-    // nameLine() keeps the choice and redraws the open site, so the line is
-    // named here the same way it is on the Supply page.
     const lines = await page.$$eval('#sp-lines .sp-line:not(.sp-head)', rows =>
       rows.map(r => r.textContent.replace(/\s+/g, ' ').trim()));
     assert.equal(lines.length, 1);
     assert.match(lines[0], /^Pizza\s*Food Workstation · #4/);
     assert.equal(await page.locator('#sp-lines select.linepick').count(), 0);
-    // Its input followed it in, and its output is a figure now.
     assert.match(await page.locator('#sp-inputs tbody tr').first().innerText(), /Dough/);
-    // The input names the line that eats it by the line's key, as a line
-    // Python named does, so the input row points at the Pizza line.
     assert.equal(await page.locator('#sp-inputs tbody tr').first().getAttribute('data-lines'), tok('s-pizza'));
     assert.deepEqual(await page.evaluate(() => factoryView().sites[0].needs.map(n => [n.lines, n.lineSlugs])),
       [[['Pizza'], ['pizza']]]);
     assert.match(await page.locator('#sp-tiles .sstat', {hasText: en('sp.tile.made')}).innerText(),
       new RegExp('960\\s*' + enRe('sp.lines.rated', {n: '960'}).source));
-    // And the choice really went to the store the Supply page reads.
     assert.deepEqual(await page.evaluate(() => localNames()), {r9: 'pizza'});
   } finally { await page.close(); }
 });
@@ -1284,15 +1111,12 @@ test('an empty depot and an unreadable factory still draw', async () => {
     assert.equal(await bare.locator('#sp-stock').count(), 1);
     assert.equal(await bare.locator('#sp-stock tbody tr').count(), 0);
     assert.equal((await bare.locator('#sp-stock .quiet').innerText()).trim(), en('sp.stock.none'));
-    // Empty blocks and tiles are left out (declutter BP12): no Feeds, no Thinnest.
     assert.equal(await bare.locator('#sp-feeds').count(), 0);
     assert.equal(await bare.locator('#sp-tiles .sstat', {hasText: en('sp.tile.thinnest')}).count(), 0);
     assert.equal(await bare.locator('#sp-tiles .sstat', {hasText: en('sp.tile.feeds')}).count(), 0);
     assert.match(await bare.locator('#sp-tiles .sstat', {hasText: en('sp.tile.floor')}).innerText(), /—/);
   } finally { await bare.close(); }
 
-  // A factory row with the keys simply missing: no needs, no unnamed, a line
-  // with no machines and no gaps, and an item with no name at all.
   const holes = await site({shop: FACTORY, supply: {day: 29, factories: factories({sites: [
     {s: 0, lines: [{item: null, slug: null, workstation: null}]}]})}});
   try {
@@ -1302,15 +1126,11 @@ test('an empty depot and an unreadable factory still draw', async () => {
     assert.equal(await holes.locator('#sp-tiles .sstat').count(), 4);
   } finally { await holes.close(); }
 
-  // A machine listed among the gaps is not fully rostered by definition, so
-  // one whose hours did not come through is unknown, never a full square.
   const noHours = await site({shop: FACTORY, supply: {day: 29, factories: factories({sites: [
     {...FACTORY_SITE, unnamed: [], needs: [], lines: [{...FACTORY_SITE.lines[0],
       slots: [1], machines: 1, gaps: [{slot: 1, off: 'Sunday'}]}]}]})}});
   try {
     const square = noHours.locator('#sp-lines .sp-m').first();
-    // Its own mark: an empty dashed square, not the amber ? of a recipe the
-    // board cannot name.
     assert.equal(await square.getAttribute('class'), 'sp-m sp-u');
     assert.equal((await square.innerText()).trim(), '');
     assert.match(await square.getAttribute('data-read'),
@@ -1318,13 +1138,10 @@ test('an empty depot and an unreadable factory still draw', async () => {
     assert.equal(await square.evaluate(e => e.style.getPropertyValue('--h')), '');
   } finally { await noHours.close(); }
 
-  // _factories() hands back `sites: []` when nothing could be read at all, and
-  // a factory with no row of its own is a depot as far as the fork is concerned.
   const none = await site({shop: FACTORY, supply: {day: 29, factories: factories({sites: []})}});
   try {
     assert.equal(await none.locator('#sp-lines').count(), 0);
     assert.equal(await none.locator('#sp-stock').count(), 1);
-    // Its own holding is all a depot has to show for it.
     assert.equal(await none.locator('#sp-stock tbody tr').count(), 1);
   } finally { await none.close(); }
 });
@@ -1363,8 +1180,6 @@ test("a name out of the save is text on the depot and the factory page", async (
     assert.equal(await depot.locator('#sitePanel img').count(), 0);
     await depot.hover('#sp-stock tbody tr:first-child');
     assert.equal(await depot.locator('#sitePanel img').count(), 0);
-    // The read-out assigns data-read to innerHTML, so the escaping has to
-    // survive the trip through the attribute.
     assert.equal(await depot.evaluate(() => window.__pwned), undefined);
     assert.equal(await depot.locator('#sp-feeds .sp-feed').count(), 1);
     assert.equal(await depot.locator('#sp-feeds img').count(), 0);
@@ -1372,9 +1187,6 @@ test("a name out of the save is text on the depot and the factory page", async (
 });
 
 test('a depot expected to hold something and holding none draws that row', async () => {
-  // A factory input routed from this depot, with no standing import and
-  // nothing on the floor: the slug is in none of imports, idle rows or
-  // holdings, and its absence is the whole finding.
   const page = await site({
     shop: {...DEPOT, lines: []},
     supply: {day: 29, factories: factories({sites: [{...FACTORY_SITE, s: 1, unnamed: [],
@@ -1382,7 +1194,6 @@ test('a depot expected to hold something and holding none draws that row', async
       needs: [{...FACTORY_SITE.needs[0], item: 'Bag of Tomatoes', slug: 'tomato',
                perDay: 4100, lines: ['Burger'], lineSlugs: ['burger'], from: 0, target: 0,
                status: 'noplan', level: 'warn'}]}]}),
-      // Nothing brings it to the depot: no standing import.
       facts: {0: {tomato: sf('noplan')}}},
     alerts: [finding('n1', 'feed', 'HART. Depot', KEY, 'warn', {slug: 'tomato'})],
   });
@@ -1395,7 +1206,6 @@ test('a depot expected to hold something and holding none draws that row', async
     })));
     assert.equal(rows.length, 1);
     assert.equal(rows[0].el, slugTok('tomato'));
-    // Nothing on hand, in red, with the factory that draws it counted.
     assert.equal(rows[0].cells[1], '0');
     assert.equal(rows[0].red, true);
     assert.equal(rows[0].cells[2], '4,100');
@@ -1403,7 +1213,6 @@ test('a depot expected to hold something and holding none draws that row', async
     assert.equal(rows[0].cells.at(-1), '1');
     assert.deepEqual(rows[0].cells7, Array(7).fill(''));
     assert.match(rows[0].read, enRe('sp.stock.read.none', {n: '4,100'}, {anchor: 'start'}));
-    // And the finding that named it now has a row to pulse.
     const row = await page.$eval('#sitePanel .sp-find', r => [r.dataset.ev, r.dataset.hit]);
     assert.deepEqual(row, ['stock', slugTok('tomato')]);
     await page.hover('#sitePanel .sp-find');
@@ -1412,9 +1221,6 @@ test('a depot expected to hold something and holding none draws that row', async
 });
 
 test('a finding whose row the panel did not draw carries no hit at all', async () => {
-  // Nothing on this depot knows the slug: no import, no idle pile, no holding
-  // and no factory drawing it from here. The block is still worth scrolling
-  // to; a pulse that lands on nothing would only dim the page.
   const depot = await site({
     shop: DEPOT,
     supply: {day: 29, imports: [importRow()], idle: [deadRow]},
@@ -1426,7 +1232,6 @@ test('a finding whose row the panel did not draw carries no hit at all', async (
     assert.deepEqual(rows, [['x1', 'stock', null]]);
   } finally { await depot.close(); }
 
-  // A machine position no square on this factory's Lines carries.
   const works = await site({
     shop: FACTORY,
     supply: {day: 29, factories: factories()},
@@ -1436,23 +1241,17 @@ test('a finding whose row the panel did not draw carries no hit at all', async (
   try {
     const rows = await works.$$eval('#sitePanel .sp-find', rs =>
       rs.map(r => [r.dataset.id, r.dataset.ev || null, r.dataset.hit || null]));
-    // Each keeps the half of its evidence the Lines block really holds.
     assert.deepEqual(rows, [['x2', 'lines', slugTok('wine')],
                             ['x3', 'lines', slotTok(3)]]);
   } finally { await works.close(); }
 });
 
 test('a token from a block this kind does not draw is not a hit', async () => {
-  // A factory whose own holding lists Soda, which none of its lines makes and
-  // none of its inputs eats. The shelves table that would carry that row is
-  // not composed for a factory at all, so the finding keeps its block and
-  // drops the pulse rather than dimming the page for nothing.
   const page = await site({
     shop: {...FACTORY, lines: [
       {item: 'Soda', slug: 'soda', units: 1, rate: 0, price: 1, revenue: 0, soldPerDay: 0}]},
     supply: {day: 29, factories: factories({sites: [{...FACTORY_SITE, unnamed: []}]})},
     alerts: [finding('s1', 'dead', 'HART. Works', KEY, 'info', {slug: 'soda'}),
-             // And one that does name a line the factory makes.
              finding('s2', 'dead', 'HART. Works', KEY, 'info', {slug: 'burger'})],
   });
   try {
@@ -1468,9 +1267,6 @@ test('a token from a block this kind does not draw is not a hit', async () => {
 });
 
 test('the same goods on two blocks pulse only in the one the finding names', async () => {
-  // This factory makes Dough on one line and eats it on another, so the token
-  // is a row of Lines and a row of Inputs at once. The finding is about the
-  // input, and Lines is a block it has just dimmed.
   const page = await site({
     shop: FACTORY,
     supply: {day: 29, factories: factories({sites: [{...FACTORY_SITE, unnamed: [],
@@ -1482,11 +1278,9 @@ test('the same goods on two blocks pulse only in the one the finding names', asy
   try {
     const row = await page.$eval('#sitePanel .sp-find', r => [r.dataset.ev, r.dataset.hit]);
     assert.deepEqual(row, ['inputs', slugTok('dough')]);
-    // Both blocks carry a row under that token.
     assert.equal(await page.locator(`#sp-lines [data-el~="${slugTok('dough')}"]`).count(), 1);
     assert.equal(await page.locator(`#sp-inputs [data-el~="${slugTok('dough')}"]`).count(), 1);
     await page.hover('#sitePanel .sp-find');
-    // Only the one inside the lit block pulses.
     const lit = await page.$$eval('#sitePanel .sp-hit', els =>
       els.map(e => e.closest('[data-block]').dataset.block));
     assert.deepEqual(lit, ['inputs']);
@@ -1494,8 +1288,6 @@ test('the same goods on two blocks pulse only in the one the finding names', asy
 });
 
 test('the same goods on a shelf and on a line are told apart by their block', async () => {
-  // The token is the same; only the block the finding sends the reader to
-  // decides whether it is a row there.
   const page = await site({
     shop: {...FACTORY, status: 'retail', type: 'Gift Shop', revenue: 900, customers: 30,
            lines: [{item: 'Burger', slug: 'burger', units: 5, rate: 2, price: 3,
@@ -1512,11 +1304,6 @@ test('the same goods on a shelf and on a line are told apart by their block', as
 });
 
 test('the zero-stock row says why there is none of it, for every verdict', async () => {
-  // Every state the depot line's fact can be in. _supply() builds its import
-  // rows from what a site holds, so a contract signed before its first
-  // delivery has a live order and no row on the floor; goods made in one of
-  // this company's factories are never imported at all; and a verdict that
-  // says nothing about the supply leaves the column at a dash.
   const need = over => ({...FACTORY_SITE.needs[0], item: 'Bag of Tomatoes', slug: 'tomato',
                          perDay: 4100, lines: ['Burger'], lineSlugs: ['burger'], from: 0, target: 0,
                          importWeekly: null, madeAt: [], ...over});
@@ -1530,7 +1317,6 @@ test('the zero-stock row says why there is none of it, for every verdict', async
     [sf('made'), {madeAt: [1]}, enRe('sp.stock.madeat', {site: 'HART. Other'}),
      enRe('sp.stock.read.made', {site: 'HART. Other'})],
     [sf('noplan'), {}, enRe('sp.stock.noimport'), nothing],
-    // Nothing these say is about the supply, so nothing is claimed about it.
     [sf('short', 'target'), {}, /^—$/, nothing],
     [sf('stalled', 'waiting'), {}, /^—$/, nothing],
     [sf('covered', 'staffing'), {}, /^—$/, nothing],
@@ -1541,8 +1327,6 @@ test('the zero-stock row says why there is none of it, for every verdict', async
     const status = `${fact.st}/${fact.why}`;
     const page = await site({
       shop: {...DEPOT, lines: []},
-      // The site that makes it has to be a factory of this company for the
-      // `made` verdict to have a name to give.
       peer: {name: 'HART. Other', status: 'support'},
       supply: {day: 29, factories: factories({sites: [{...FACTORY_SITE, s: 1, unnamed: [],
         lines: [{...FACTORY_SITE.lines[0], item: 'Bag of Tomatoes', slug: 'tomato'}],
@@ -1554,14 +1338,12 @@ test('the zero-stock row says why there is none of it, for every verdict', async
       assert.match(cells.at(-2).replace(/\s+/g, ' '), order, status);
       assert.match(await page.locator('#sp-stock tbody tr').first().getAttribute('data-read'),
         read, status);
-      // Whatever the reason, nothing on hand still reads in red.
       assert.equal(cells[1], '0', status);
       assert.equal(await page.locator('#sp-stock tbody tr .sp-red').count(), 1, status);
     } finally { await page.close(); }
   }
 });
 test('a cinema ticket is issued, not stocked: no plan chip and no red zero', async () => {
-  // Issue #159. Popcorn beside it is real stock and still asks for a plan.
   const line = (item, slug, units, over = {}) => ({item, slug, units, rate: 100, tradeRate: 100,
     weekSold: 700, price: 12, configuredPrice: 12, revenue: 1200, soldPerDay: 100, soldPerWeek: 700,
     cover: null, ...over});
@@ -1580,14 +1362,9 @@ test('a cinema ticket is issued, not stocked: no plan chip and no red zero', asy
     assert.deepEqual(popcorn, {item: 'Popcorn', noplan: true, red: true, onHand: '0'});
   } finally { await page.close(); }
 });
-// --- a home -----------------------------------------------------------------
-// A flat is the one address the panel draws that is not a business. It is
-// reached from its map card alone, so the picker never lists it. Hell's Kitchen
-// is in the board's own HOOD_TAGS table, so the head's bullet reads HK.
 const HOME = {key: 'ba:street_bleeckerstreet#14', address: '14 Bleecker Street',
               rent: 1150, m: 204, hood: 'ba:neighborhood_hellskitchen'};
 
-// Opens a home over the shop fixture, the way the map card does.
 async function home(row = HOME) {
   const page = await site({homes: [row]});
   await page.evaluate(key => openSite(key, false), row.key);
@@ -1599,27 +1376,21 @@ test('a home draws its three tiles and none of the shop blocks', async () => {
   try {
     const tiles = await page.$$eval('#sitePanel .sp-hometiles .sstat', ts => ts.map(t => [
       t.querySelector('.lab').textContent, t.querySelector('.v').textContent]));
-    // Rent a day, never a week as well: the week is only seven of them.
     assert.deepEqual(tiles, [
       [en('sp.home.rentday'), '$1,150'],
       [en('sp.home.size'), '204m²'],
       [en('sp.home.perm2'), en('sp.home.perm2.v', {x: 5.64}) + en('sp.perday')],
     ]);
-    // The head names the flat and its neighbourhood, with the hood's two letters.
     assert.equal(await page.textContent('#sitePanel .sitehead h2'), '14 Bleecker Street');
     assert.equal(await page.textContent('#sitePanel .sitehead .bullet'), 'HK');
     assert.match(await page.textContent('#sitePanel .sitehead .sub'), new RegExp('^' + enRe('sp.home.kind').source + " · Hell's Kitchen$"));
-    // Nothing a shop draws belongs to a flat, and neither does the picker.
     for(const sel of ['#sp-tiles', '#sp-standards', '#sp-pull', '#sp-hours', '#sp-crew',
                       '#sp-shelves', '#sp-profit', '#sp-week', '#sp-stock', '.sp-find', '#sitePick'])
       assert.equal(await page.locator(`#sitePanel ${sel}`).count(), 0, sel);
     assert.equal(await page.locator('#sitePanel .sp-house svg').count(), 1);
-    // The lit windows carry their own modifier: an unscoped .sp-lit rule, which
-    // means "this block holds the evidence", must never light a window.
     assert.equal(await page.locator('#sitePanel .sp-house .sp-win.sp-win-on').count(), 3);
     assert.equal(await page.locator('#sitePanel .sp-house .sp-win.sp-win-late').count(), 2);
     assert.equal(await page.locator('#sitePanel .sp-house .sp-lit').count(), 0);
-    // Closing it puts the section back exactly as a business leaves it.
     await page.evaluate(() => closeSite());
     assert.equal(await page.locator('#secDetail').isHidden(), true);
     assert.equal(await page.evaluate(() => $('sitePanel').innerHTML), '');
@@ -1631,7 +1402,6 @@ test('a flat the building table does not carry reads as a dash, never a zero', a
   try {
     const tiles = await page.$$eval('#sitePanel .sp-hometiles .sstat .v', vs => vs.map(v => v.textContent));
     assert.deepEqual(tiles, ['$1,150', '—', '—']);
-    // No neighbourhood is no bullet and no second half of the line.
     assert.equal(await page.textContent('#sitePanel .sitehead .sub'), en('sp.home.kind'));
     assert.equal(await page.locator('#sitePanel .sitehead .bullet').count(), 0);
   } finally { await page.close(); }
@@ -1649,17 +1419,12 @@ test('a fractional rent reads as whole dollars a day, and the rate per m² from 
 });
 
 test('a key in both lists is the business: the flat never wins the fork', async () => {
-  // extract() bills an address as a residence or as a business and never as
-  // both, so this cannot happen today; the fork is ordered so that it cannot
-  // matter if it ever does.
   const page = await site({homes: [{...HOME, key: KEY, address: 'Not the shop'}]});
   try {
     await page.evaluate(k => openSite(k, false), KEY);
     assert.equal(await page.locator('#sitePanel .sp-house').count(), 0);
     assert.equal(await page.locator('#sitePanel #sp-tiles').count(), 1);
-    // The shop's own head, rank chip and all, not the flat's address.
     assert.match(await page.textContent('#sitePanel .sitehead h2'), /^HART\. Gifts\b/);
-    // Pins the wording: the obsolete home-versus-shop warning must stay absent.
     assert.doesNotMatch(await page.textContent('#sitePanel .sitehead'), /Not the shop/);
   } finally { await page.close(); }
 });
@@ -1673,16 +1438,11 @@ test('a save with no home at all opens nothing and throws nothing', async () => 
       openSite('ba:street_bleeckerstreet#14', false);
       return siteKey;
     });
-    // The shop that was open stays open; the address that is nothing is refused.
     assert.equal(still, 'ba:street_secondavenue#10');
     assert.deepEqual(errors, []);
   } finally { await page.close(); }
 });
 
-// Overstaffed hours. The site's Today line prices and names its whole week, so
-// the hours block has to tell that same week: the same staff-hours, the same
-// hours lit, the same wages. Grid, finding and Today row all come out of the
-// real Python (tests/idle_week_fixture.py), so the two halves cannot drift.
 const idleFixture = (...args) => {
   const r = spawnSync(process.env.PYTHON || 'python', ['-m', 'tests.idle_week_fixture', ...args],
     {cwd: path.join(__dirname, '..'), maxBuffer: 4 * 1024 * 1024});
@@ -1694,7 +1454,6 @@ const idleSite = (findings = IDLE.findings, fx = IDLE) => site({
   shop: {key: fx.grid.key, name: fx.grid.name, type: 'Gym'},
   hours: [fx.grid], hourFindings: findings, minor: [fx.row],
 });
-// The grid's cells wearing `cls`, as "weekday:hour"; its rows run Monday first.
 const cellsWith = (page, cls) => page.evaluate(cls => {
   const rows = [1, 2, 3, 4, 5, 6, 0];
   return [...document.querySelectorAll('#sp-hours .hc')]
@@ -1704,17 +1463,12 @@ const cellsWith = (page, cls) => page.evaluate(cls => {
 const hoursOf = (days, from, to) =>
   days.flatMap(wd => Array.from({length: to - from}, (_, k) => `${wd}:${from + k}`));
 
-/* The overstaffed week is the finding row's to tell on the page (declutter
-   BP5): no chip under the grid says it again. The row lights the week, and
-   arrived from it the read-out tells the week as the Overview line does. */
 const idleArrive = (page, row, fx = IDLE) => page.evaluate(([key, id]) => openSite(key, false, id), [fx.grid.key, row.id]);
 test('the hours block tells the overstaffed week the Today line tells', async () => {
   const page = await idleSite();
   try {
     assert.equal(await page.locator('#sp-hours .sp-hchip.idle').count(), 0, 'the finding row says it; no chip repeats it');
-    // Not arrived from the line, the read-out opens on the grid's own hour.
     assert.doesNotMatch(await page.locator('#hourRead').textContent(), enRe('sp.hours.read.idle', {}, {anchor: 'start'}));
-    // The finding's row lights the hours block and pulses the same week.
     const row = page.locator(`.sp-find[data-id="${IDLE.row.id}"]`);
     assert.equal(await row.getAttribute('data-ev'), 'hours');
     assert.equal(await row.getAttribute('data-hit'), 'idle');
@@ -1736,13 +1490,11 @@ test('arrived from the Today line, the hours block opens on its week', async () 
 });
 
 test('a roster that differs by day is told one headcount at a time, on the page as on Today', async () => {
-  // Two trainers on Monday, four on Tuesday: never "4 ... Mon, Tue".
   const MIXED = idleFixture('mixed');
   const page = await idleSite(MIXED.findings, MIXED);
   try {
     const worth = await page.evaluate(w => fmt(w), MIXED.row.worth);
     const runs = '2 fitness planning boards Mon 8-20; 4 fitness planning boards Tue 8-20';
-    // Not a Msg: MIXED.row.text is a plain str after the fixture's JSON dump.
     assert.match(MIXED.row.text, new RegExp(': ' + runs + ', at '));
     await idleArrive(page, MIXED.row, MIXED);
     assert.equal((await page.locator('#hourRead').textContent()).trim(), en('sp.hours.read.idle', {read: en('sp.idle.read', {n: 48, runs: runs, w: worth})}).replace(/<[^>]*>/g, ''));
@@ -1752,20 +1504,16 @@ test('a roster that differs by day is told one headcount at a time, on the page 
 });
 
 test('a week of three headcounts names the biggest two, on the page as on Today, and wraps on a phone', async () => {
-  // Two, three and four trainers on Monday, Tuesday and Wednesday.
   const MANY = idleFixture('many');
   const page = await idleSite(MANY.findings, MANY);
   try {
     const worth = await page.evaluate(w => fmt(w), MANY.row.worth);
     const runs = '3 fitness planning boards Tue 8-20; 4 fitness planning boards Wed 8-20 (and 1 more)';
-    // Not a Msg: MANY.row.text is a plain str after the fixture's JSON dump.
     assert.ok(MANY.row.text.includes(': ' + runs + ', at '), MANY.row.text);
     await idleArrive(page, MANY.row, MANY);
     assert.equal((await page.locator('#hourRead').textContent()).trim(), en('sp.hours.read.idle', {read: en('sp.idle.read', {n: 72, runs: en('sp.idle.more', {said: '3 fitness planning boards Tue 8-20; 4 fitness planning boards Wed 8-20', n: 1}), w: worth})}).replace(/<[^>]*>/g, ''));
-    // "(and 1 more)": every hour of the week is still lit, Monday's included.
     await page.locator(`.sp-find[data-id="${MANY.row.id}"]`).hover();
     assert.deepEqual(await cellsWith(page, 'sp-hit'), hoursOf([1, 2, 3], 8, 20));
-    // On a phone the read-out wraps inside the page rather than pushing it sideways.
     await page.setViewportSize({width: 390, height: 900});
     await idleArrive(page, MANY.row, MANY);
     const fit = await page.evaluate(() => {
@@ -1791,8 +1539,6 @@ test('a finding written before the week existed reads as a week of its one run',
   } finally { await page.close(); }
 });
 
-/* A factory's and a depot's page on a phone: the lines and the stock keep a
-   width they can be read at and scroll inside their own box, never the page. */
 test('a factory and a depot on a phone scroll their wide blocks inside themselves', async () => {
   const slots = Array.from({length: 40}, (_, i) => i + 1);
   const busy = {...FACTORY_SITE, machines: 40, lines: [{...FACTORY_SITE.lines[0], slots, machines: 40}]};
@@ -1825,7 +1571,6 @@ test('a factory and a depot on a phone scroll their wide blocks inside themselve
 
 test('a factory page carries the sizing switch, and its inputs follow it', async () => {
   const facts = JSON.parse(JSON.stringify(FACTORY_FACTS));
-  // Under Demand the beef is sized for the shops at the end of the chain, one of them new.
   facts[0].gb.dem = {st: 'covered', why: null, lvl: 'ok', use: 7000, need: 8050, setTo: null, ramp: [1]};
   const page = await site({shop: FACTORY, supply: {day: 29, factories: factories(), facts}});
   try {
@@ -1837,7 +1582,6 @@ test('a factory page carries the sizing switch, and its inputs follow it', async
     assert.match(await row.innerText(), new RegExp('7,000\\s*' + enRe('sb.ramp').source));
     assert.equal(await row.locator('.sp-up').count(), 0, 'nothing to raise under Demand');
     assert.match(await page.locator('#sp-inputs .sz-ramp').getAttribute('data-tip'), /HART\. Other/);
-    // Kept for this company only (SIZING_KEY in the board script).
     assert.deepEqual(await page.evaluate(() => [sizing, szRead(),
       D.meta.character ? localStorage.getItem('ba_dash_sizing:' + D.meta.character) : 'dem', localStorage.getItem('ba_dash_sizing')]),
       ['dem', 'dem', 'dem', null]);

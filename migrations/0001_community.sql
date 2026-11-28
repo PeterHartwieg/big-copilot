@@ -1,8 +1,3 @@
--- Community tables for the Big Copilot Worker API (presence + feature votes).
--- Local:  npx wrangler d1 migrations apply big-copilot-community --local
--- Remote: npx wrangler d1 migrations apply big-copilot-community --remote
--- No raw IPs, browser fingerprints or save data are stored in these tables.
-
 CREATE TABLE community_presence (
   browser_id TEXT PRIMARY KEY,
   last_seen INTEGER NOT NULL

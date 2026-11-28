@@ -1,12 +1,3 @@
-"""The words the board does not use (AGENTS.md, "Names on screen and in code").
-
-One lint over the whole English catalogue (`python tools/i18n.py extract`), so
-the vocabulary rules do not have to be pinned sentence by sentence in the
-tests of each feature: no "roster", "shift" or "post", and "building capacity",
-not "door cap". Placeholder names ({rostered}) are code, not words, and the
-Shift key is a key. The game's own text (a job demand's "No evening shifts")
-never enters the catalogue, so it is not checked here.
-"""
 import importlib.util
 import os
 import re

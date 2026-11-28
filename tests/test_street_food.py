@@ -1,4 +1,3 @@
-"""Street Food compatibility uses synthetic saves, including broken mod blocks."""
 import copy
 import json
 from pathlib import Path
@@ -93,8 +92,6 @@ class StreetFoodTests(unittest.TestCase):
         self.assertEqual((food["wages"], food["parking"], food["profit"]), (0, 0, 753))
 
     def test_exported_link_snapshot_preserves_freshness_requirement(self):
-        # Old links export current game data alongside the last saved modData.
-        # A new crew assignment after that save is absent from the mod block.
         for marker, status, reserved in ((None, "stale", True),
                                          ({"status": "fresh"}, "ready", False)):
             with self.subTest(marker=marker), tempfile.TemporaryDirectory() as tmp:

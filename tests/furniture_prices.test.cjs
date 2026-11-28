@@ -21,7 +21,6 @@ test('Sommerhus shopping prices distinguish one chair from ten chairs (#523)', (
 test('the Installation firm keeps separate quantity, unit price and total columns (#523)', () => {
   const board = loadBoard();
   const item = 'ba:itemname_armchair1', vendor = rules.furniture[item].v[0];
-  // The openStore payload's item and vendor records, as _open_store() writes them.
   const openStore = {items: {[item]: {p: prices.items[item].p, v: [vendor]}},
     vendors: {[vendor]: rules.vendors[vendor]}, game: {installFee: 586, delivery: 250}, hoods: {}};
   vm.runInContext(`D = {openStore: ${JSON.stringify(openStore)}}`, board);
@@ -30,7 +29,6 @@ test('the Installation firm keeps separate quantity, unit price and total column
   const inv = {fee: 5860, deposit: 0, firm: 7160, self: 1550, items: 10};
   const row = html => html.match(/<tr><td class="l">[^<]*Armchair 1<\/td>.*?<\/tr>/)[0]
     .match(/<td[^>]*>([^<]*)<\/td>/g).map(td => td.replace(/<[^>]+>/g, ''));
-  // Installation firm: Item, Why (tags), Qty, Each, Total.
   assert.deepEqual(row(board.osFirmHtml(b, out, inv)).slice(-3), ['10', '$130', '$1,300']);
 });
 
@@ -45,7 +43,6 @@ function office(capacity){
   building.cap = capacity;
   if(capacity === 1){
     const facts = payload.openStore, outfit = facts.types[type].layouts[building.layout];
-    // A synthetic one-computer office: keep required fittings, omit capacity additions.
     outfit.lines = outfit.lines.filter(l => l[2] !== 'cap');
     outfit.furniture = outfit.lines.reduce((sum, [id, n]) => sum + facts.items[id].p * n, 0);
     facts.types[type].initial[building.layout] = 1;
@@ -81,7 +78,6 @@ for(const capacity of [10, 1]) test(`Self-installation distinguishes unit prices
     assert.equal(await row.locator('td').last().innerText(), '$130');
     assert.equal(await row.locator('.sub').count(), 0);
   }
-  // Vendor subtotals include one delivery; investment still includes the deposit.
   const vendorTotal = await store.locator('.os-sh .t').innerText();
   assert.equal(vendorTotal, capacity > 1 ? '$20,130' : '$3,660');
   assert.equal(await page.locator('#osBody .os-total b').innerText(), `$${before.inv.self.toLocaleString('en-US')}`);

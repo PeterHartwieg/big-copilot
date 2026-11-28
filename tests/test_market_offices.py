@@ -1,4 +1,3 @@
-"""The by-type market grid: every type ranked on its average demand, offices as a band."""
 import unittest
 from unittest.mock import patch
 
@@ -19,8 +18,6 @@ NAMES = Names({
     "ba:itemname_hourlylawyerfee": "Lawyer Fee (Hourly)",
 })
 POPCORN = "ba:itemname_popcorn"
-# The two F1 help page shapes, as the game writes them: an office's one fee under
-# "can sell", a cinema's ticket under "primarily sell" with extras after it.
 HELP = {
     "help_ba:businesstype_lawfirm_content": (
         "**Law Firm** businesses operate out of office buildings. \n\n"
@@ -59,7 +56,6 @@ def firm(status="office", hood="ba:neighborhood_hellskitchen"):
 
 class MarketOfficeTests(unittest.TestCase):
     def market(self, businesses=(), buildings=BUILDINGS, help_pages=False):
-        # The supermarket's range reads 70, 64 and 58 in Midtown.
         goods = [entry(item, [reading("midtown", demand, 3), reading("hellskitchen", 40, 4),
                               reading("industrycity", 50, 2)])
                  for item, demand in zip(GOODS, (70, 64, 58))]
@@ -71,7 +67,7 @@ class MarketOfficeTests(unittest.TestCase):
                      "BuildingRegistrations": {"$items": []},
                      "productMarketEntries": {"$items": goods + [fee, ticket, popcorn]}}, {}, "")
         with patch("ba_dashboard.load_buildings", return_value=buildings):
-            if help_pages:  # the real catalogue, read from the stub help pages
+            if help_pages:
                 names = Names({**NAMES.locale, **HELP})
                 return _market(save, names, list(businesses), 10, History(None), "test")
             catalogue = {LAW: {FEE}, SHOP: set(GOODS), CINEMA: {TICKET}}
@@ -83,21 +79,15 @@ class MarketOfficeTests(unittest.TestCase):
         self.assertEqual([o["fees"] for o in market["offices"]], [["Lawyer Fee (Hourly)"]])
         [cinema] = market["types"]
         self.assertEqual((cinema["slug"], cinema["products"]), (CINEMA, 1))
-        # Popcorn is an extra ("can additionally sell"), so its 10 never drags
-        # the cinema's Midtown reading down from the ticket's 80.
         self.assertEqual(dict(zip(market["hoods"], cinema["cells"]))["ba:neighborhood_midtown"]["demand"], 80)
 
     def test_every_shop_type_ranks_on_the_average_demand_of_its_range(self):
         market = self.market()
-        # A one-product cinema is listed and reads its ticket's own demand; it
-        # outranks the supermarket because its best neighbourhood reads higher.
         self.assertEqual([t["slug"] for t in market["types"]], [CINEMA, SHOP])
         self.assertNotIn("typesHidden", market)
         cinema, shop = (dict(zip(market["hoods"], t["cells"])) for t in market["types"])
         self.assertEqual((cinema["ba:neighborhood_midtown"]["demand"], cinema["ba:neighborhood_midtown"]["count"]), (80, 1))
         self.assertEqual(market["types"][0]["peak"], 80)
-        # 70, 64 and 58 average 64, and that average is the whole reading: no
-        # count of products over the 60 line travels with it.
         self.assertEqual((shop["ba:neighborhood_midtown"]["demand"], shop["ba:neighborhood_midtown"]["count"]), (64, 3))
         self.assertNotIn("strong", shop["ba:neighborhood_midtown"])
         self.assertEqual(market["types"][1]["peak"], 64)
@@ -135,8 +125,6 @@ class MarketOfficeTests(unittest.TestCase):
         self.assertFalse(any(c and c["here"] for c in market["offices"][0]["cells"]))
 
     def test_only_types_the_help_lists_rank_even_when_the_city_sells_more(self):
-        # Two city-owned gas stations stock the supermarket's goods; nobody can
-        # open one, so it has no help page and never ranks as a type to open.
         station = {"businessTypeName": "ba:businesstype_gasstation",
                    "retailPrices": {"$items": [{"itemName": item} for item in GOODS]}}
         goods = [entry(item, [reading("midtown", 70, 1)]) for item in GOODS]
@@ -145,7 +133,6 @@ class MarketOfficeTests(unittest.TestCase):
                      "BuildingRegistrations": {"$items": [station, dict(station)]},
                      "productMarketEntries": {"$items": goods + [ticket]}}, {}, "")
         names = Names({**NAMES.locale, **HELP})
-        # Nobody in this city runs a law firm or a cinema; both are still listed.
         self.assertEqual(_type_catalogue(names, set(GOODS) | {FEE, TICKET}),
                          {LAW: {FEE}, CINEMA: {TICKET}})
         with patch("ba_dashboard.load_buildings", return_value=BUILDINGS):

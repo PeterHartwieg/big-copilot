@@ -27,14 +27,12 @@ WIKI = "web/wiki-data.json"
 
 
 def at_rev(rev: str, path: str):
-    """The file as committed at rev, parsed."""
     raw = subprocess.run(["git", "show", f"{rev}:{path}"], cwd=ROOT, check=True,
                          capture_output=True).stdout
     return json.loads(raw.decode("utf-8"))
 
 
 def load(rev: str | None, path: str):
-    """The file at rev, or in the working tree when rev is None."""
     if rev:
         return at_rev(rev, path)
     with open(os.path.join(ROOT, path), encoding="utf-8") as fh:
@@ -42,7 +40,6 @@ def load(rev: str | None, path: str):
 
 
 def first_difference(a, b, where: str = "") -> str:
-    """The path to the first place two JSON values part, and both sides there."""
     if isinstance(a, dict) and isinstance(b, dict):
         for k in sorted(set(a) | set(b)):
             if a.get(k) != b.get(k):
@@ -52,7 +49,6 @@ def first_difference(a, b, where: str = "") -> str:
             if x != y:
                 return first_difference(x, y, f"{where}[{i}]")
     if isinstance(a, str) and isinstance(b, str):
-        # Long help text: start a little before the first character that differs.
         at = next((i for i, (x, y) in enumerate(zip(a, b)) if x != y), min(len(a), len(b)))
         a, b = a[max(0, at - 40):], b[max(0, at - 40):]
     short = lambda v: json.dumps(v, ensure_ascii=False)[:120]  # noqa: E731
@@ -64,7 +60,6 @@ def by_id(rows: list, key: str) -> dict:
 
 
 def compare(label: str, old: dict, new: dict, detail: bool) -> int:
-    """Print keys added, removed and changed; return how many changed at all."""
     added = sorted(set(new) - set(old))
     removed = sorted(set(old) - set(new))
     changed = sorted(k for k in set(old) & set(new) if old[k] != new[k])
@@ -94,18 +89,10 @@ def main() -> None:
                      sha(pn, "helpStructure"), (po.get("steam") or {}).get("buildId"),
                      (pn.get("steam") or {}).get("buildId"), po.get("sourceDate"),
                      pn.get("sourceDate")))
-    # Every guide carries its own SOURCES (file sizes, hashes, the extraction
-    # date) and quotes the Steam build id in its GAPS, so any rebuild changes
-    # them all. Leave SOURCES out, and read the old side as if it had quoted the
-    # new build id, which leaves the changes that matter.
     a, b = (po.get("steam") or {}).get("buildId"), (pn.get("steam") or {}).get("buildId")
     if a and b and a != b:
         old = json.loads(json.dumps(old, ensure_ascii=False)
                          .replace(f"buildid {a}", f"buildid {b}"))
-    # The guides share their supplier rows and labels, written once at the top
-    # (share_guide_tables() in tools/build_wiki_data.py): compare each guide with
-    # its rows put back, and the labels once. A file from before the sharing
-    # carries them, and a CATEGORIES block nothing read, in every guide.
     for side in (old, new):
         expand_guides(side)
         side.pop("SUPPLIERS", None)

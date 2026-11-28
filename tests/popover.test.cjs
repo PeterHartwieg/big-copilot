@@ -1,12 +1,3 @@
-// bodyPopover() and popFit() in template/board.js, on their own: the lifecycle
-// every body-level popover shares (#demCellPop, #pcPop, #fvDiffPop, #alertPop)
-// and the list placement #pcPop and #gnPop share. The two functions come from
-// the board script loaded whole (tests/_board.cjs) and run on a bare page in
-// Chromium, with real events and real layout; each popover's own behaviour on
-// the board is in its suite (finder_layout, plan_extra, open_factory,
-// fold_views, search, businesses_expansion). Browser test: install Playwright
-// and its Chromium browser to run; NODE_PATH may point at an existing
-// Playwright installation.
 'use strict';
 
 const {test} = require('node:test');
@@ -14,9 +5,6 @@ const assert = require('node:assert/strict');
 const {loadBoard} = require('./_board.cjs');
 const {suiteBrowser, openPage} = require('./_page.cjs');
 
-// The real functions, as the board script defines them. Each reaches only the
-// page's document and window and the board's hideTip(), which the page below
-// stands in for.
 const board = loadBoard();
 const HELPER = [board.bodyPopover, board.popFit].map(String).join('\n');
 
@@ -50,8 +38,6 @@ const PAGE = `<!doctype html><meta charset="utf-8">
 
 const browser = suiteBrowser();
 
-/* The bare page in a context of its own (tests/_page.cjs), with its script
-   errors asserted empty when the test ends. */
 async function page(t, viewport = {width: 800, height: 600}){
   const {page: p} = await openPage(t, await browser(), {viewport});
   await p.setContent(PAGE);
@@ -105,7 +91,6 @@ test('Escape closes it, hands focus back to the anchor and puts the tooltip away
   assert.equal(r.tips, 1);
   assert.deepEqual(r.log, ['place', 'close:true']);
   assert.equal(prevented, false, 'the key keeps its default unless escPrevent');
-  // Closed, Escape is not its business.
   await p.keyboard.press('Escape');
   assert.deepEqual(await p.evaluate(() => log), ['place', 'close:true']);
 });
@@ -174,7 +159,6 @@ test('the page scrolling places it again; its own list scrolling does not', asyn
   await p.evaluate(() => window.scrollTo(0, 300));
   await p.waitForFunction(() => log.length > 0);
   assert.deepEqual(await p.evaluate(() => [...new Set(log)]), ['place']);
-  // Closed, nothing is placed.
   await p.evaluate(() => { pop.close(false); log.length = 0; window.scrollTo(0, 0); });
   await p.waitForTimeout(50);
   assert.deepEqual(await p.evaluate(() => log), []);
@@ -206,7 +190,6 @@ test('two popovers open at once each close on one Escape, as before the helper',
   assert.deepEqual(r, [false, false]);
 });
 
-/* popFit(): an anchor at `top` in a 600 px window, a list of `rows` 30 px rows. */
 async function fit(p, {top, rows, gap = 8, scroll = 0}){
   return p.evaluate(({top, rows, gap, scroll}) => {
     const el = document.createElement('div');
@@ -215,7 +198,6 @@ async function fit(p, {top, rows, gap = 8, scroll = 0}){
     document.body.appendChild(el);
     const at = {left: 100, right: 180, top, bottom: top + 24, width: 80, height: 24};
     popFit(el, at, gap);
-    // Scrolled, then placed again (the page scrolled).
     if(scroll){ el.scrollTop = scroll; popFit(el, at, gap); }
     const r = el.getBoundingClientRect();
     const out = {top: r.top, bottom: r.bottom, left: r.left, height: r.height, scroll: el.scrollTop};
@@ -248,7 +230,6 @@ test('popFit: on the roomier side, its rows scrolling, never out of the window',
   assert.equal(up.top, 12);
   assert.equal(up.bottom, 392);
 
-  // The rows stay where they were scrolled.
   const kept = await fit(p, {top: 150, rows: 40, scroll: 200});
   assert.equal(kept.scroll, 200);
 });

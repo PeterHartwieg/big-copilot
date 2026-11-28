@@ -1,15 +1,9 @@
-// Mods › Browse mods and Mods › Street Food (the sf* functions in
-// template/board.js), drawn in a VM against synthetic payloads: what each
-// catalogue row says about the save and the board's support, the planner's
-// states, plans kept per character and never replaced by an import, the
-// model's issues as sentences, and when the route write is offered.
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const vm = require('node:vm');
 const {loadBoard, recordingDocument} = require('./_board.cjs');
 
-/* An inert stub like _board.cjs's, for a window that also carries a source. */
 const inert = new Proxy(function(){}, {
   get(_, key){
     if(key === Symbol.toPrimitive) return () => 0;
@@ -23,12 +17,10 @@ function storage(){
   const m = new Map();
   return {getItem: k => m.has(k) ? m.get(k) : null, setItem: (k, v) => { m.set(k, String(v)); }, removeItem: k => { m.delete(k); }, map: m};
 }
-/* The board with a recording document, a real storage and, when given, a linked source. */
 function board({store = storage(), link = null} = {}){
   const {document, element} = recordingDocument();
   const source = {label: 'Live', data: async () => null, link: () => link, write: async () => ({status: 0, error: 'unreachable', body: null}),
     section: async () => ({})};
-  // What a test sets on window (the page's embedded artwork) is kept.
   const own = {};
   const window = new Proxy({}, {get: (_, key) => key === 'LEDGER_SOURCE' ? source : key in own ? own[key] : inert[key],
     set: (_, key, value) => { own[key] = value; return true; }});
@@ -71,7 +63,6 @@ test('Browse mods keeps what the save carries apart from what the board supports
   assert.match(html, /In this save, version 0\.10\.0/);
   assert.match(html, /In this save: Summer, day 3 of 14/);
   assert.equal((html.match(/Not in this save/g) || []).length, 4, 'HART, RLO, Retail and Economy Expansion are absent');
-  // What the board reads and does not cover stays, folded into one closed disclosure per mod.
   const det = [...html.matchAll(/<details class="md-det"( open)?><summary>What Big Copilot reads<\/summary>([\s\S]*?)<\/details>/g)];
   assert.equal(det.length, 6);
   assert.ok(det.every(d => !d[1]), 'the details start closed');
@@ -99,12 +90,10 @@ test('My other mods shows each of Peter\'s other Workshop mods with its artwork;
   assert.match(mine, /<img src="mods\/campaign-objectives\.webp\?v=b%207%2F1" alt="" loading="lazy" decoding="async">/, 'served beside the page, stamped with the build');
   assert.match(mine, /<img src="data:image\/webp;base64,AAAA"/, 'an embedded copy wins where the page carries one, unstamped');
   assert.doesNotMatch(mine, /AAAA\?v=/);
-  // Without a build stamp the served path is left as it is.
   vm.runInContext('window.LEDGER_BUILD = "";', b);
   b.drawMods();
   assert.match(element('secMods').innerHTML, /<img src="mods\/campaign-objectives\.webp" alt=""/);
   assert.match(mine, /A roadster with electric motors/);
-  // Above: each supported mod with its artwork, the Workshop's title and its real author.
   assert.match(above, /<img src="mods\/street-food\.webp\?v=b%207%2F1"/);
   assert.match(above, /<img src="mods\/seasons\.webp\?v=b%207%2F1"/);
   assert.match(above, /Alcware - Seasons<\/h3>[\s\S]*?by Alcsaar/);
@@ -172,23 +161,19 @@ test('an import is a new plan beside the player\'s own, kept per company of each
   assert.equal(plans[0].stops[0].key, 'ba:street_a#1', 'an imported stop at a building keeps its key');
   assert.deepEqual([...store.map.keys()], [keyOf(KIM_A)]);
   assert.match(element('sfPlan').innerHTML, /Copied from the save/);
-  // A refresh of the same company keeps the plans and their edits.
   vm.runInContext('sfEdit(p => { p.stops[1].close = 960; })', b);
   setD(b, {meta: {...KIM_A}, businesses: [], streetFood: SF()});
   b.drawStreetFood();
   assert.equal(vm.runInContext('sfPlan().stops[1].close', b), 960, 'a refresh keeps the edit');
-  // The same character's other company, on the same board, has none of them.
   setD(b, {meta: {...KIM_B}, businesses: [], streetFood: SF()});
   b.drawStreetFood();
   assert.equal(vm.runInContext('sfPlans.length', b), 0);
   vm.runInContext('sfNewPlan({name: "Carts only", weekday: 2})', b);
-  // Back on the first company: its two plans, the edit included.
   setD(b, {meta: {...KIM_A}, businesses: [], streetFood: SF()});
   b.drawStreetFood();
   assert.deepEqual(names(b), plans.map(p => p.name));
   assert.equal(vm.runInContext('sfPlan().stops[1].close', b), 960);
   assert.deepEqual([...store.map.keys()].sort(), [keyOf(KIM_A), keyOf(KIM_B)].sort());
-  // Reloaded, each company reads back its own.
   const a = board({store});
   setD(a.b, {meta: {...KIM_A}, businesses: [], streetFood: {...SF(), vehicles: []}});
   a.b.drawStreetFood();
@@ -198,7 +183,6 @@ test('an import is a new plan beside the player\'s own, kept per company of each
   setD(c.b, {meta: {...KIM_B}, businesses: [], streetFood: SF()});
   c.b.drawStreetFood();
   assert.deepEqual(names(c.b), ['Carts only']);
-  // Another character with a company of the same name starts with none.
   const other = board({store});
   setD(other.b, {meta: {character: 'lee', save: 'Kim Foods'}, businesses: [], streetFood: SF()});
   other.b.drawStreetFood();
@@ -225,19 +209,16 @@ test('the model\'s issues read as sentences about the stops the player ordered',
   assert.doesNotMatch(html, /no crew in the save/, 'a draft has no crew to check');
   assert.match(html, /Crew is checked once the route names one of your vehicles/);
   assert.match(html, /Travel assumes the game's normal speed/);
-  // The order stays the player's: nothing reorders the stops to fix the clash.
   assert.deepEqual(JSON.parse(vm.runInContext('JSON.stringify(sfPlan().stops.map(s => s.id))', b)), ['s1', 's2']);
 });
 
 test('the route write is offered only for a live, owned vehicle whose route fits', () => {
   const ready = SF();
-  // No link: no write at all.
   let t = board();
   setD(t.b, {meta: {character: 'kim'}, businesses: [], streetFood: ready});
   t.b.drawStreetFood();
   vm.runInContext('sfImport("v1", 1)', t.b);
   assert.doesNotMatch(t.element('sfPlan').innerHTML, /data-gw="streetFoodRoute"/);
-  // Linked, the mod writes routes, the vehicle is owned and the route fits.
   t = board({link: {writes: ['streetFoodRoute'], features: ['streetFood.routes'], approved: true}});
   setD(t.b, {meta: {character: 'kim'}, businesses: [], streetFood: ready});
   t.b.drawStreetFood();
@@ -245,28 +226,23 @@ test('the route write is offered only for a live, owned vehicle whose route fits
   let html = t.element('sfPlan').innerHTML;
   assert.match(html, /data-gw="streetFoodRoute"/);
   assert.doesNotMatch(html, /data-gw="streetFoodRoute"[^>]*aria-disabled/);
-  // A draft cannot be set.
   vm.runInContext('sfEdit(p => { p.vehicleId = null; })', t.b);
   html = t.element('sfPlan').innerHTML;
   assert.match(html, /data-gw="streetFoodRoute"[^>]*aria-disabled="true"/);
   assert.match(html, /Choose one of your vehicles/);
-  // An empty draft is no route to clear: still refused.
   vm.runInContext('sfEdit(p => { p.stops = []; })', t.b);
   html = t.element('sfPlan').innerHTML;
   assert.match(html, /data-gw="streetFoodRoute"[^>]*aria-disabled="true"/);
   assert.match(html, /Choose one of your vehicles/);
-  // The same empty plan for the owned vehicle clears that day, after a review.
   vm.runInContext('sfEdit(p => { p.vehicleId = "v1"; })', t.b);
   html = t.element('sfPlan').innerHTML;
   assert.doesNotMatch(html, /data-gw="streetFoodRoute"[^>]*aria-disabled/);
   assert.match(html, /Clear in the game/);
-  // Stale records hold it back.
   t = board({link: {writes: ['streetFoodRoute'], features: ['streetFood.routes'], approved: true}});
   setD(t.b, {meta: {character: 'kim'}, businesses: [], streetFood: {...ready, status: 'stale'}});
   t.b.drawStreetFood();
   vm.runInContext('sfImport("v1", 1)', t.b);
   assert.match(t.element('sfPlan').innerHTML, /read from the running game/);
-  // An older mod says to update it.
   t = board({link: {writes: [], approved: true}});
   setD(t.b, {meta: {character: 'kim'}, businesses: [], streetFood: ready});
   t.b.drawStreetFood();
@@ -277,7 +253,6 @@ test('the route write is offered only for a live, owned vehicle whose route fits
 test('missing crew and a late return are warnings a review may go ahead with; route errors hold it back', () => {
   const link = {writes: ['streetFoodRoute'], features: ['streetFood.routes'], approved: true};
   const enabled = html => /data-gw="streetFoodRoute"/.test(html) && !/data-gw="streetFoodRoute"[^>]*aria-disabled/.test(html);
-  // An owned vehicle with nobody on it: the issue shows, and the review is offered.
   let t = board({link});
   const crewless = SF();
   crewless.vehicles[0].crew = [];
@@ -287,7 +262,6 @@ test('missing crew and a late return are warnings a review may go ahead with; ro
   let html = t.element('sfPlan').innerHTML;
   assert.match(html, /This vehicle has no crew in the save\./);
   assert.ok(enabled(html), 'missing crew does not hold the review back');
-  // The estimated return home after the latest close: shown, not blocking.
   t = board({link});
   const late = SF();
   late.vehicles[0].home = {x: 0, z: 0, name: 'Pier commissary'};
@@ -298,7 +272,6 @@ test('missing crew and a late return are warnings a review may go ahead with; ro
   html = t.element('sfPlan').innerHTML;
   assert.match(html, /The route runs past 03:00 \+1/);
   assert.ok(enabled(html), 'a late return does not hold the review back');
-  // Bad times, an overlap and too little travel time do.
   for (const [label, edit, said] of [
     ['bad times', 'p.stops[0].close = p.stops[0].open', /closes before it opens/],
     ['overlap', 'p.stops[1].open = 700', /opens before stop 1 closes/],
@@ -351,8 +324,6 @@ test('the route write reviews first, binds Apply to the quote, and offers no und
   const drawn = spec.draw(answer, 'ready');
   assert.match(drawn, /In the game now/);
   assert.match(drawn, /placed 3 m from your spot/);
-  // Each stop says where it is, never only its coordinates: the game's stop
-  // today, and each proposed one with the place it was asked for.
   const lists = [...drawn.matchAll(/<ol class="sf-gwlist">([\s\S]*?)<\/ol>/g)].map(m => m[1]);
   assert.match(lists[0], /09:00–10:00<\/span><span class="sf-gwwhere">at Tower<\/span>/, 'the stop in the game now, by its place');
   assert.match(lists[1], /10:00–12:00<\/span><span class="sf-gwwhere">at Tower<\/span><span class="quiet">for Pier<\/span>/);
@@ -366,7 +337,6 @@ test('the route write reviews first, binds Apply to the quote, and offers no und
   assert.notEqual(spec.idle({...answer, rows: [{...answer.rows[0], changed: false}]}), '');
   assert.equal(spec.changed(answer), false, 'no undo for a route write yet');
   assert.match(spec.draw({ok: false, reason: 'vehicle_busy'}, 'refused'), /cannot take a new route/);
-  // An edit after the review changes the body, so Apply asks the game again.
   vm.runInContext('sfEdit(p => { p.stops[1].close = 960; })', t.b);
   assert.notDeepEqual(JSON.parse(JSON.stringify(spec.body())), body);
 });

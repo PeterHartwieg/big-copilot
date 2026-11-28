@@ -3,13 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<!-- Legally required to be reachable from every page, not to be found by search engines. -->
 <meta name="robots" content="noindex">
 <title>Privacy · Big Copilot</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230d100f'/%3E%3Ccircle cx='16' cy='16' r='8' fill='%2343c07a'/%3E%3C/svg%3E">
 <script>
-/* The theme the board's footer pinned, so opening this page from there does not
-   flip to the operating system's. Same key and same attribute as the board. */
 try{ var t = localStorage.getItem("ba_dash_theme"); if(t === "light" || t === "dark") document.documentElement.setAttribute("data-theme", t); }catch(e){}
 </script>
 <link rel="stylesheet" href="/fonts/fonts.css">
@@ -33,15 +30,6 @@ a{color:var(--accent);overflow-wrap:anywhere}
 <main>
   <h1>Privacy notice</h1>
   <p class="lead"><span lang="de">Datenschutzerklärung</span> for bigcopilot.com</p>
-
-  <!-- Every promise here is backed by the code: fonts and Pyodide are served
-       from this site (build_web.py, web/worker.js), the online count keeps its
-       id in memory (web/community.js), the daily cleanup deletes presence rows
-       and ended polls (server/worker.mjs), a bug report sends only what
-       web/report.js lists and R2's lifecycle rule deletes its folder after 30 days
-       (wrangler.jsonc, docs/community-features.md), Worker invocation logs and traces are off
-       (wrangler.jsonc), and Cloudflare's automatic Web Analytics injection is
-       switched off for the domain in the dashboard. Change the text when any of those change. -->
 
   <h2>1. Controller</h2>
   <address>

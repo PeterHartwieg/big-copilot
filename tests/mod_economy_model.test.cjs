@@ -78,7 +78,7 @@ test('operating selects covered monthly internet, separates startup and term ren
   assert.equal(result.requirements[0].provider,1);
   assert.equal(result.componentCost(0).licences,0);
   assert.equal(result.componentCost(12).licences,0);
-  assert.equal(result.componentCost(13).licences,10000); // paid now extends the free grace
+  assert.equal(result.componentCost(13).licences,10000);
   assert.equal(result.componentCost(23).licences,10000);
   assert.equal(result.componentCost(0).company,0);
   assert.equal(result.componentCost(0).officeIt,model.officeItDayCents({terms:hart,seats:3,
@@ -98,7 +98,7 @@ test('closed days, seasonal future days and late hours use explicit inputs',()=>
   const base=model.utilityUse({terms:t,service:'power',kind:2,area:100,open:false,season:model.seasonAt(t,9)});
   assert.equal(result.componentCost(0).power,model.utilityDayCents({terms:t,service:'power',
     use:model.equipmentUse({terms:hart,service:'power',use:base,hours:0,equipment:eq})}));
-  assert.equal(result.byDayCents[2],result.dayCost(0)); // day 9 is Tuesday
+  assert.equal(result.byDayCents[2],result.dayCost(0));
   assert.equal(result.componentCost(t.yearDays*7).power,result.componentCost(0).power);
   const late=officePlan();late.open[0]=[[4,5]];
   assert.equal(model.create(planning()).operating(late).startupCents,42000);
@@ -202,7 +202,6 @@ test('existing site needs no company record when all site cost parts are disable
   c.rlo.modules.utilities=disabled();c.hart.modules.runningCosts=disabled();
   let out=model.create(c).operating(p);
   assert.equal(out.status,'ready');assert.equal(out.dailyCents,0);assert.equal(out.startupCents,0);
-  // Stale disabled rows may even be incomplete: none are dereferenced.
   c.rlo.modules.company.data.sites=[{address:{street:'Test',number:1}}];
   out=model.create(c).operating(p);assert.equal(out.status,'ready');assert.equal(out.dailyCents,0);
 });
@@ -221,7 +220,7 @@ test('licence run-rate accrues fee per term independently from renewal dates and
   c.rlo.modules.company.data.sites[0].licences[0].valid=false;
   current=model.create(c).operating(p);
   assert.equal(current.startupCents,10000);assert.equal(current.requirements[0].status,'required');
-  assert.equal(current.dayCost(2),0);assert.equal(current.dayCost(12),10000); // Grant extends max(until, day-1).
+  assert.equal(current.dayCost(2),0);assert.equal(current.dayCost(12),10000);
 });
 
 test('component deltas cancel the same unknown cover renewal but retain changed unknown inputs',()=>{

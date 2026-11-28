@@ -1,13 +1,3 @@
-"""The staffing and hour-grid words as messages (sp.py.*), English unchanged.
-
-_hour_phrase(), _off_hours(), _idle_parts(), _role_words(), _hour_findings()'s
-limit, fix and noun, _staff_notes() and the factory roster's line and station
-names return msg()s now. Each writes, byte for byte, what the f-strings it
-replaced wrote: the old code is kept here as the reference and both run over
-the same inputs. docs/architecture.md, "UI text".
-
-Synthetic data only.
-"""
 import collections
 import itertools
 import json
@@ -24,7 +14,6 @@ from tests import cinema_fixture
 from tests.test_site_panel_fields import stub
 
 
-# --- the code these replaced, as it stood before the conversion ------------
 def old_hour_phrase(hours_by_day, sep="; "):
     def runs(hours):
         out, start = [], None
@@ -57,7 +46,6 @@ def old_hour_phrase(hours_by_day, sep="; "):
             label = ", ".join(WEEKDAYS[d][:3] for d in picked)
         parts.append(f"{label} {', '.join(shape)}")
     phrase = sep.join(parts)
-    # One scattered hour is singular now, a deliberate English fix.
     return f"{phrase} and {spare} scattered hour{'' if spare == 1 else 's'}" if spare else phrase
 
 
@@ -114,7 +102,6 @@ def old_staff_text(named, slot, hours, week, off, lost):
 
 
 def random_hours(rng):
-    """A weekday -> set of hours map, from sparse to every hour of the week."""
     out = {}
     for wd in range(7):
         if rng.random() < 0.3:
@@ -131,7 +118,6 @@ def random_hours(rng):
 
 
 def keys_in(m):
-    """Every key a message and its nested messages use."""
     if not isinstance(m, Msg):
         return set()
     return {m.key} | set().union(*(keys_in(v) for v in m.p.values()))
@@ -147,7 +133,6 @@ class PhrasesAreTheOldEnglish(MsgAsserts, unittest.TestCase):
             for sep in ("; ", " and "):
                 with self.subTest(case=case, sep=sep):
                     got = _hour_phrase(case, sep=sep)
-                    # Pins the wording: translation migration preserves the hour-phrase rendering.
                     self.assertEqual(got, old_hour_phrase(case, sep=sep))
                     if got:
                         self.assertIsInstance(got, Msg)
@@ -161,7 +146,6 @@ class PhrasesAreTheOldEnglish(MsgAsserts, unittest.TestCase):
         for covered in cases:
             with self.subTest(covered=sorted(covered)[:5]):
                 got = _off_hours(covered)
-                # Pins the wording: translation migration preserves the uncovered-hour rendering.
                 self.assertEqual(got, old_off_hours(covered))
                 if got:
                     self.assertIsInstance(got, Msg)
@@ -176,11 +160,8 @@ class PhrasesAreTheOldEnglish(MsgAsserts, unittest.TestCase):
                          for _ in range(count)]
                 for office in (False, True):
                     got = _idle_parts(parts, _sp_counters(office))
-                    # Pins the wording: translation migration preserves the idle-parts rendering.
                     self.assertEqual(got, old_idle_parts(parts, "workstations" if office else "counters"))
                     self.assertIsInstance(got, Msg)
-                    # The plain default the Today line passes today reads the same.
-                    # Pins the wording: a plain-str default preserves the legacy idle-parts fallback rendering.
                     self.assertEqual(_idle_parts(parts, "counters"), old_idle_parts(parts, "counters"))
 
     def test_staff_notes(self):
@@ -201,11 +182,9 @@ class PhrasesAreTheOldEnglish(MsgAsserts, unittest.TestCase):
                 [row] = notes
                 lost = round((week - hours) / 7 * lost_rate)
                 with self.subTest(mode=mode, week=week, hours=hours, lost=lost):
-                    # Pins the wording: translation migration preserves the factory staffing sentence.
                     self.assertEqual(row["text"], old_staff_text(tea, 3, hours, week, line["gaps"][0]["off"], lost))
                     self.assertTrue(row["text"].key.startswith("sp.py.staff"))
                     self.assertMsg(row["named"], "sp.py.staff.named", item="Tea", slot=3)
-                    # Not a Msg: subject is a plain str used to hash the finding id.
                     self.assertEqual(row["subject"], "Tea at position 3")
                     _wire_msgs(row)
                     self.assertEqual(row["i18n"]["text"][0], row["text"].key)
@@ -231,9 +210,6 @@ class LimitsAndCapitals(MsgAsserts, unittest.TestCase):
         self.assertMsg(gym["staffing"][1], "sp.py.fix.role.staff", role=trainer)
         self.assertMsg(gym["posts"][0], "sp.py.limit.station", stations="fitness planning boards")
         self.assertMsg(gym["posts"][1], "sp.py.fix.role.post", station="fitness planning board")
-        # The station's words stay the English plural; the grid's noun, which
-        # the page compares against a limit's English, stays a plain str. The
-        # messages made of them carry the name as a token beside them.
         self.assertIs(type(gym["noun"]), str)
         board = tok("ba:itemname_fitnessplanningboard", "Fitness Planning Board")
         for said in gym["posts"]:
@@ -256,20 +232,16 @@ class LimitsAndCapitals(MsgAsserts, unittest.TestCase):
         for limit, key in cases:
             with self.subTest(limit=limit):
                 got = _cap_first(limit)
-                # Pins the wording: sentence-initial capitalisation changes only the first character.
                 self.assertEqual(got, limit[:1].upper() + limit[1:])
                 self.assertIsInstance(got, Msg)
                 self.assertEqual(got.key, key)
         self.assertMsg(_cap_first(joined).p["a"], "sp.py.limit.staffing.first")
-        # On the wire the nested message travels as {"m": [key, params, english]}.
         wired = _cap_first(joined).wire()[1]["a"]["m"]
         self.assertEqual(wired[:2], ["sp.py.limit.staffing.first", {}])
         self.assertEqual(wired[2], str(_cap_first(joined).p["a"]))
-        # A station's own plural keeps its name's token.
         booth = tok("ba:itemname_projectionbooth", "Projection Booth")
         station = _cap_first(msg("sp.py.limit.station", "{stations}", stations="projection booths", station_name=booth))
         self.assertMsg(station, "sp.py.limit.station.first", stations="Projection booths", station_name=booth)
-        # Pins the wording: the plain-str fallback capitalises the first character.
         self.assertEqual(_cap_first("projection booths"), "Projection booths")
         self.assertEqual(_cap_first(""), "")
 
@@ -295,9 +267,6 @@ class LimitsAndCapitals(MsgAsserts, unittest.TestCase):
                 self.assertEqual(f["i18n"]["when"][0], "sp.py.when.part")
 
     def test_a_station_word_carries_the_station_name_as_a_token(self):
-        # "staffing and projection booths" / "... and another projection booth":
-        # the station's part of the limit and of the fix each carry the token a
-        # German template writes instead of the English plural.
         booth = tok("ba:itemname_boothprojection", "Projection Booth")
         payload = json.loads(json.dumps(_wire_msgs({"hourFindings": cinema_fixture.rows()["findings"]})))
         [tie] = [f for f in payload["hourFindings"] if f["kind"] == "cap" and f["limits"] == 2]
@@ -311,10 +280,6 @@ class LimitsAndCapitals(MsgAsserts, unittest.TestCase):
 
 
 class TheTodayLinesKeepTheirWords(MsgAsserts, unittest.TestCase):
-    """The at-capacity and overstaffed lines _alerts() writes carry this area's
-    words as nested messages: the limit opening a sentence through
-    _cap_first() and the posts' noun through _sp_counters()."""
-
     SUPPLY = {"graph": {"links": []}, "shops": [], "idle": [], "imports": []}
 
     def rows(self, hours, office):

@@ -1,17 +1,3 @@
-"""web/ matches the sources, and the stamp does not depend on line endings.
-
-The code-derived site is not committed: `python build_web.py --assemble` writes
-it from the sources (CI and `npm run deploy` run it first). build_web.check()
-holds the assembled folder, and the committed game-derived files it reads, to
-the sources without the installed game. This suite runs that check over the
-repository, over a doctored copy of it, and once through the command line
-itself, and assembles a copy with every route to the game shut.
-
-Each class makes its copy once. A test that doctors it puts the original bytes
-back through kept(), so the next test starts from the same copy. The command
-line checks run side by side, each on a hard-linked sibling of the copy, and
-the module works out this checkout's UI text once (setUpModule).
-"""
 from contextlib import contextmanager
 from pathlib import Path
 import json
@@ -29,8 +15,6 @@ import build_web
 
 ROOT = Path(__file__).resolve().parents[1]
 
-# The stamped assets, plus the copies and generated files check() compares,
-# and the hand-written articles it holds web/wiki-data.json to.
 CHECK_INPUTS = tuple(dict.fromkeys(
     build_web.STAMP_INPUTS + ("tools/wiki_topics.json",)
     + tuple(build_web.worker_assets()[1])
@@ -38,19 +22,15 @@ CHECK_INPUTS = tuple(dict.fromkeys(
     + ("web/version.json", "web/index.html", "web/update.js", "web/translate/index.html", "web/wiki-data.min.json")
 ))
 
-# What a standalone `python build_web.py --check` reads on top of those: the
-# modules build_web imports, and the web/ assets render() embeds in the page.
 CLI_INPUTS = tuple(dict.fromkeys(
     CHECK_INPUTS
     + ("ba_save.py", "ba_dashboard.py", "template/board.html", "template/board.js", "template/mod-economy-model.js", "template/mod-demand-model.js", "template/open-store-model.js", "template/open-factory-model.js", "web/changelog.json", "web/map.js", "web/map.css",
        "web/wiki.js", "web/wiki.css", "web/wiki-data.json", "web/sitemap.xml", "web/robots.txt")
 ))
-# The translations under i18n/ are the source of web/i18n/, which --check rebuilds.
 CLI_TREES = ("tools/*.py", "tools/wiki_sample.json", "web/py/*", "web/assets/**/*", "web/maps/*", "web/wiki/**/*", "i18n/*.json")
 
 
 def place(root, name, data):
-    """Write one file under root, making its folder first."""
     path = Path(root, name)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(data)
@@ -58,13 +38,11 @@ def place(root, name, data):
 
 
 def copy_inputs(root, names):
-    """Copy files out of the repository into root, keeping relative paths."""
     for name in names:
         place(root, name, (ROOT / name).read_bytes())
 
 
 def standalone(root):
-    """A copy of the repository holding everything --check reads, and no more."""
     copy_inputs(root, CLI_INPUTS)
     for pattern in CLI_TREES:
         for source in sorted(ROOT.glob(pattern)):
@@ -74,10 +52,6 @@ def standalone(root):
 
 @contextmanager
 def kept(root, *names, trees=()):
-    """Put names, and every file under trees, back as they were once the block ends.
-
-    A file the block deletes comes back; one it adds under a tree is removed.
-    """
     paths = [Path(root, name) for name in names]
     for tree in trees:
         paths += [path for path in Path(root, tree).rglob("*") if path.is_file()]
@@ -97,15 +71,6 @@ def kept(root, *names, trees=()):
 
 
 def setUpModule():
-    """Work out this checkout's UI text once for the whole module.
-
-    check() and assemble() spend most of their time on the expected UI tables:
-    the call-site scan, then each language's shipped table and public
-    catalogue. All of that reads this checkout only (root redirects just the
-    tables compared or written), and no test here edits this checkout, so the
-    answers cannot change between calls. The comparison against each copy's
-    own web/i18n/ and web/translations/ still runs every time.
-    """
     from tools import i18n, translation_catalogue
 
     memo = {}
@@ -114,8 +79,6 @@ def setUpModule():
         original = getattr(module, name)
 
         def wrapper(*args, **kwargs):
-            # Keep the arguments alive with the answer, so an id() in the key
-            # is never reused by a later object.
             slot = (name, key(*args, **kwargs))
             if slot not in memo:
                 memo[slot] = (args, kwargs, original(*args, **kwargs))
@@ -128,7 +91,6 @@ def setUpModule():
     def arg(args, kwargs, index, name, default=None):
         return args[index] if len(args) > index else kwargs.get(name, default)
 
-    # The scan reads this checkout's sources; its list is only ever read.
     remembered(i18n, "calls", lambda: ())
     remembered(i18n, "catalogue", lambda *a, **k: (id(arg(a, k, 0, "found")), arg(a, k, 1, "where", False)))
     remembered(i18n, "passed", lambda *a, **k: id(arg(a, k, 0, "found")))
@@ -140,8 +102,6 @@ def setUpModule():
 
 
 class SharedCopy(unittest.TestCase):
-    """One copy of the repository per class, made by fill(root) before its tests."""
-
     @staticmethod
     def fill(root):
         raise NotImplementedError
@@ -155,7 +115,6 @@ class SharedCopy(unittest.TestCase):
 
 
 def start_check(root):
-    """`python build_web.py --check` against a copy, with nothing of ours in it, started."""
     return subprocess.Popen(
         [sys.executable, str(Path(root, "build_web.py")), "--check"],
         cwd=root, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
@@ -164,9 +123,6 @@ def start_check(root):
 
 @contextmanager
 def started():
-    """A list for start_check()'s runs. Any run still going when the block
-    ends, say because a sibling could not be made, is killed and waited for,
-    so the folder it runs in can go and the real error shows."""
     runs = []
     try:
         yield runs
@@ -178,8 +134,6 @@ def started():
 
 
 def linked_copy(root, target):
-    """A copy of root whose files are hard links to root's. Replace a file
-    (unlink, then write) rather than writing into it, or root changes too."""
     shutil.copytree(root, target, copy_function=os.link, ignore=shutil.ignore_patterns("__pycache__"))
     return target
 
@@ -194,8 +148,6 @@ class WebFresh(unittest.TestCase):
                 tempfile.TemporaryDirectory() as svg_crlf:
             for name in build_web.STAMP_INPUTS:
                 if name.endswith(".webp"):
-                    # Binary covers are identical on every platform; text
-                    # checkout conversion must never touch their bytes.
                     raw = (ROOT / name).read_bytes()
                     for target in (lf, crlf, svg_crlf):
                         place(target, name, raw)
@@ -203,8 +155,6 @@ class WebFresh(unittest.TestCase):
                 unix = (ROOT / name).read_bytes().replace(b"\r\n", b"\n")
                 dos = unix.replace(b"\n", b"\r\n")
                 if name.endswith(".svg"):
-                    # Marked -text in .gitattributes: the same bytes everywhere,
-                    # so the stamp has to notice when they are not.
                     place(lf, name, unix)
                     place(crlf, name, unix)
                     place(svg_crlf, name, dos)
@@ -274,8 +224,6 @@ class WebFresh(unittest.TestCase):
 
 
 class CheckedCopy(SharedCopy):
-    """build_web.check() and friends over one copy of what check() reads."""
-
     @staticmethod
     def fill(root):
         copy_inputs(root, CHECK_INPUTS)
@@ -294,8 +242,6 @@ class CheckedCopy(SharedCopy):
             self.assertIn("web/py/ba_dashboard.py", build_web.check(tmp))
 
     def test_the_wiki_s_compact_copy_is_checked(self):
-        # The copy the page fetches is assembled from web/wiki-data.json:
-        # edited, indented or missing, it is named.
         tmp = self.root
         served = "web/" + build_web.WIKI_SERVED
         self.assertNotIn(served, build_web.check(tmp))
@@ -310,15 +256,12 @@ class CheckedCopy(SharedCopy):
             self.assertIn(served, build_web.check(tmp))
 
     def test_generators_are_not_stamp_inputs(self):
-        # Their output is stamped and compared, so an edit that changes nothing
-        # served must not tell every open tab to update (#345).
         for generator in ("tools/build_wiki_data.py", "tools/wiki_data.py", "tools/wiki_paths.py",
                           "tools/wiki_sample.json", "tools/wiki_topics.json", "tools/i18n.py",
                           "tools/translation_catalogue.py"):
             self.assertNotIn(generator, build_web.STAMP_INPUTS)
 
     def test_an_edited_article_names_the_wiki_payload(self):
-        # Not only the stamp: the payload that carries the articles is named.
         tmp = self.root
         with kept(tmp, "tools/wiki_topics.json"):
             edited = Path(tmp, "tools/wiki_topics.json")
@@ -350,9 +293,6 @@ class CheckedCopy(SharedCopy):
     def test_missing_modified_and_crlf_content_assets_are_stale(self):
         tmp = self.root
         assets = build_web.worker_assets()[1]
-        # The loop handles all descriptors alike. Exercise code, data, worker
-        # and metadata without repeating the full page/wiki freshness build
-        # for every table; worker startup covers every individual digest.
         for entry in (name for name in assets if name.endswith(("worker.js", "ba_dashboard.py", "ba_item_prices.json")) or "/manifest-" in name):
             with self.subTest(asset=entry), kept(tmp, entry):
                 asset = Path(tmp, entry)
@@ -378,21 +318,16 @@ class CheckedCopy(SharedCopy):
 
 
 class CommandLine(SharedCopy):
-    """`python build_web.py --check` and assemble() over one standalone copy."""
-
     @staticmethod
     def fill(root):
         standalone(root)
 
     def test_command_line_reports_a_stale_copy(self):
-        # unittest runs a class's tests in name order, so this runs after the
-        # assemble test: its "up to date" also shows that test left nothing behind.
-        # The stale run edits a hard-linked sibling, so both checks run at once.
         with tempfile.TemporaryDirectory() as siblings:
             sibling = linked_copy(self.root, Path(siblings, "stale"))
             copy = Path(sibling, "web/py/ba_dashboard.py")
             data = copy.read_bytes()
-            copy.unlink()  # never write through the link into the shared copy
+            copy.unlink()
             copy.write_bytes(data + b"\n# stale\n")
             with started() as runs:
                 runs += start_check(self.root), start_check(sibling)
@@ -403,11 +338,6 @@ class CommandLine(SharedCopy):
         self.assertIn("stale: web/py/ba_dashboard.py", stale[0])
 
     def test_command_line_reports_an_edited_template(self):
-        # render() reads the board markup, script and calculation core, so an
-        # edit to any changes the page and, through STAMP_INPUTS, the stamp.
-        # --check writes nothing, so each edit gets its own sibling of the copy,
-        # hard-linked but for the one file it replaces, and the four checks run
-        # at once.
         edits = (("board.html", b"<title>"), ("board.js", b"let D = "), ("open-store-model.js", b"const OpenStoreModel = "),
                  ("open-factory-model.js", b"const OpenFactoryModel = "))
         with tempfile.TemporaryDirectory() as siblings, started() as runs:
@@ -415,7 +345,7 @@ class CommandLine(SharedCopy):
                 sibling = linked_copy(self.root, Path(siblings, name))
                 board = Path(sibling, "template", name)
                 data = board.read_bytes()
-                board.unlink()  # never write through the link into the shared copy
+                board.unlink()
                 board.write_bytes(data.replace(before, before + b"x", 1))
                 runs.append(start_check(sibling))
             results = {name: (*run.communicate(), run.returncode) for (name, _before), run in zip(edits, runs)}
@@ -427,15 +357,12 @@ class CommandLine(SharedCopy):
                     self.assertIn("stale: web/index.html", stdout)
 
     def test_assemble_rebuilds_what_check_compares_without_the_game(self):
-        # Every file --check compares is written from the committed sources;
-        # any route to the installed game fails the test.
         def no_game(*_args, **_kwargs):
             raise AssertionError("assemble() looked for the installed game")
 
         tmp = self.root
         assembled = ("web/index.html", "web/version.json", "web/sitemap.xml", "web/robots.txt", "web/wiki-data.min.json",
                      *(f"web/py/{name}" for name in build_web.PY_COPIED))
-        # What assemble() deletes or writes, put back for the other tests.
         with kept(tmp, *assembled, "web/translate/index.html", "web/wiki-data.json", "tools/wiki_topics.json",
                   trees=("web/i18n", "web/translations", "web/wiki", "web/assets")), \
                 mock.patch("ba_save.load_game_locale", no_game), \
@@ -457,7 +384,6 @@ class CommandLine(SharedCopy):
                             (ROOT / name).read_bytes().replace(b"\r\n", b"\n"))
                 self.assertEqual(Path(tmp, name).read_bytes().replace(b"\r\n", b"\n"),
                                  expected, name)
-            # An edited article reaches the wiki payload too, as check() expects.
             topics = Path(tmp, "tools/wiki_topics.json")
             topics.write_text(topics.read_text(encoding="utf-8").replace(
                 "0.02482", "0.02483", 1), encoding="utf-8")

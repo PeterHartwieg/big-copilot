@@ -1,14 +1,3 @@
-/* --- Company > Staff: hiring for every site (docs/dashboard-reference.md) --
-   What every planned site still needs, per role, filled first by the people
-   the plans already count on (the unassigned bench), then by moving spare
-   people between sites, then from the headhunters' candidates; one review and
-   one confirm hires, moves and writes the week through the game link
-   (gwConfirm, kind "hire"). Everything from here to hrModel() is pure: it
-   takes the payload (hiring, candidates, the sites' plans), the filters and
-   the player's ticks, and gives back who goes where. Quick hire (hqModel())
-   hires the best matches for one role at any site on the same call. Payroll
-   is a tab of its own (drawPayroll()). The design and its wording
-   are mockup/staff-hire-v2 (NOTES.md). */
 const HR_P = {
   move: '<path d="M4 8h13M13 4l4 4-4 4"></path><path d="M20 16H7M11 12l-4 4 4 4"></path>',
   filter: '<path d="M4 5h16l-6 7.5V19l-4 2v-8.5z"></path>',
@@ -35,13 +24,8 @@ function hrName(slug){
 const hrRole = skill => gameName(skill) ? spEsc(gameName(skill)) : gwSkillName(skill);
 const hrNum = n => num(Number(n || 0));
 const hrWage = n => n == null || !Number.isFinite(Number(n)) ? tt("co.mod.wageNotQuoted", "Unavailable") : `$${num(Number(n), {maximumFractionDigits: 2})}`;
-const HR_DAYS = HOUR_ROWS;  // Monday first, as the game's week reads
+const HR_DAYS = HOUR_ROWS;
 
-/* The filters: the company's, and a role's own where Change picks set one.
-   Kept per character in this browser; storage may refuse, and the page then
-   keeps them for as long as it is open. Part-time is left out by default, and
-   the company's Part-time counts for the roles hired into a shop only
-   (hrFilterFor); a set kept before that default (no `v`) gets it once. */
 const HR_STORE = "ba_dash_hire:";
 const HR_PT = "ba:jobdemand_parttime";
 let hrFilterMem = null;
@@ -67,10 +51,6 @@ function hrFiltersSave(){
   if(!f.who) return;
   rememberJson(HR_STORE + f.who, {v: 2, company: f.company, roles: f.roles});
 }
-/* The filter a role is picked by: its own, applied as it is, else the
-   company's without Part-time, with `pt` saying whether the company's
-   Part-time bars its askers from the role's shop weeks (never its other
-   sites': the default is per destination). */
 function hrFilterFor(skill){
   const f = hrFilters();
   if(f.roles[skill]) return {f: f.roles[skill], pt: false};
@@ -78,13 +58,7 @@ function hrFilterFor(skill){
 }
 const hrAsksPt = c => (c.demands || []).includes(HR_PT);
 
-/* The player's own ticks on this page: a candidate left out (skip) or added
-   over the plan (force), a reassign group unticked; the role open in Change
-   picks, and the Quick hire form. Kept while the page is open, for one
-   company. */
 const hrQuickNew = () => ({skill: "", site: "", n: 1, min: 0, ex: null});
-/* Candidates the game hired from this board: {board, ids}, for as long as
-   the board is the one they were hired on. */
 function hrHiredAdd(ids){
   if(!hrUi.hired || hrUi.hired.board !== D) hrUi.hired = {board: D, ids: new Set()};
   ids.filter(Boolean).forEach(id => hrUi.hired.ids.add(id));
@@ -101,7 +75,6 @@ function hrTicks(){
   return hrUi;
 }
 
-/* Only a candidate's primary profession qualifies them for hiring work. */
 const hrLevel = (c, skill) => {
   if(c.skill !== skill) return null;
   const s = (c.skills || []).find(x => x && x.skill === skill);
@@ -112,24 +85,15 @@ const hrPasses = (c, skill, f) => {
   return !c.wageUnavailable && Number.isFinite(c.wage) && lv !== null && lv >= f.min && (f.max === null || Number(c.wage) <= f.max)
     && !(c.demands || []).some(d => f.ex.includes(d));
 };
-/* Most skilled in the role first, a tie to the lower wage, then the id. */
 const hrRank = skill => (a, b) => (hrLevel(b, skill) - hrLevel(a, skill)) || (Number(a.wage) - Number(b.wage))
   || (String(a.id) < String(b.id) ? -1 : String(a.id) > String(b.id) ? 1 : 0);
 
-/* The schedule demands, judged against the hire week a person would get:
-   the game's own rules (JOB_DEMANDS in Python). A demand this table does not
-   know is not judged. */
 const HR_WINDOWS = {"ba:jobdemand_nomornings": [[6, 10]], "ba:jobdemand_noafternoons": [[14, 16]],
   "ba:jobdemand_noevenings": [[18, 22]], "ba:jobdemand_nonights": [[22, 24], [0, 4]]};
 function hrBreaks(slug, w, row){
   const slots = w.slots || [];
   const hours = Number.isFinite(Number(w.hours)) && w.hours !== undefined ? Number(w.hours) : gwHours(slots);
   const days = Number.isFinite(Number(w.days)) && w.days !== undefined ? Number(w.days) : new Set(slots.map(s => s.d)).size;
-  /* The hours demands are the game's own (JOB_DEMANDS,
-     HoursWorkingPerWeek.Fulfilled), both ends included: a part-timer takes a
-     week of 10 to 30 hours (a "part" week, or a "full" one of exactly 30), a
-     full-timer 30 to 50. The plan's `band` names the contract a week suits;
-     the demand is judged on its hours. */
   switch(slug){
     case "ba:jobdemand_fulltime": return hours < 30 || hours > 50;
     case "ba:jobdemand_parttime": return hours < 10 || hours > 30;
@@ -146,17 +110,9 @@ function hrBreaks(slug, w, row){
 }
 const hrKind = slug => ((D.hiring || {}).demandKinds || {})[slug] || null;
 
-/* A planned site's plan as the Staff page reads it: a shop the plan its
-   Staffing block is on (spPlanOf()); a factory the sizing on Supply; an
-   office its own. `row` is the plan row the hire weeks point into. */
 function hrVariant(site){
   const plans = site.plans || {};
   if(site.kind === "shop"){
-    /* Full cover (24/7) only where the player picked it on the shop's
-       Staffing block: its week is cut against 0 to 24 and its write opens
-       the shop around the clock (hrRequest()). Staff writes never open a
-       shop otherwise. A payload with no `full` plan falls back to the
-       open-hours plan, as before 29 September 2026. */
     const on = spPlanOf(spRosterRow(site.key));
     if(on === "full" && plans.full) return "full";
     if(plans.open && (on === "open" || on === "full" || !plans.demand)) return "open";
@@ -179,9 +135,6 @@ function hrPlanRow(site, variant){
   const row = list.find(r => r.key === site.key && !r.failed);
   return (variant === "open" ? row?.openCover : row) || null;
 }
-/* Who a person is: the hiring payload's own table ({name, skills, wage,
-   site, hours, demands}), else the plan's (a name). Their role is their
-   best skill, and a move keeps to it. */
 const hrPerson = (id, row) => {
   const had = ((D.hiring || {}).people || {})[id];
   const p = Object.assign({id}, had || ((row || {}).people || []).find(x => x.id === id) || {});
@@ -192,23 +145,10 @@ const hrPerson = (id, row) => {
   return p;
 };
 
-/* The contract a candidate asks for: "part", "full" or none. */
 const hrWants = c => hrAsksPt(c) ? "part" : (c.demands || []).includes("ba:jobdemand_fulltime") ? "full" : null;
-/* The week to give candidate `c` from weeks that fit them (`pool`, site list
-   order). The fewest people for the hours: the first site in list order with
-   a week of the contract they ask for (a part-timer a "part" week, a
-   full-timer a "full" one), else the first with a week some contract suits,
-   else the first with any; there, a week of
-   their own contract, else any; among those the best tier first (a week
-   too short for any contract last, which only one ticked in by hand gets,
-   and for someone who asks for neither a 30 h week, which either contract
-   may take, after the others), and only within that tier a desk that meets
-   their desk demands. */
 function hrPickWeek(c, pool){
   const want = hrWants(c);
   const own = want ? pool.filter(x => x.w.band === want) : [];
-  /* With none of their own contract, a site with a week a contract suits
-     before one whose only week is too short for any. */
   const real = pool.filter(x => x.w.band !== "short");
   const S = (own.length ? own : real.length ? real : pool)[0].S;
   const rank = x => (x.w.band === "short" ? 2 : 0) + (!want && Number(x.w.hours) === 30 ? 1 : 0);
@@ -218,25 +158,8 @@ function hrPickWeek(c, pool){
   const top = set.filter(x => rank(x) === rank(set[0]));
   return top.find(x => !hrDeskMiss(c.demands, S, x.w).length) || set[0];
 }
-/* The schedule demands a person's week `x` ({w, S}) breaks, and whether it
-   breaks none: the hard filter automatic picks and moves go through. */
 const hrFails = (p, x) => (p.demands || []).filter(d => hrKind(d) === "schedule" && hrBreaks(d, x.w, x.S && x.S.row));
 const hrFits = (p, x) => !hrFails(p, x).length;
-/* The page's whole answer, deterministic for one payload, one set of
-   filters and one set of ticks:
-     sites  one per hiring site: {site, b, variant, plan, row, weeks, planned}
-            with weeks [{w, j, S, who}] in the payload's order; who is
-            {type: "move", m} or {type: "hire", c, misfit: [slugs]}
-     moves  the bench the plans count on (fixed), then spares and the
-            unassigned moved to a week in their own role (group, off)
-     roles  one per skill with hire weeks: pool, picked, short, pass, out,
-            shop / allShop (some / every week at a shop), f, the filter it
-            is picked by, pt (the company's Part-time bars its shop weeks)
-            and passes(c)
-     quick  Quick hire's plan (hrQuickPlan()), made before the roles: its
-            picks win, and its weeks are not the roles'
-     overs  candidates ticked over the plan: {c, S, skill}
-     used   candidate id -> the site they are picked for */
 function hrModel(){
   const H = D.hiring || {sites: []};
   const ui = hrTicks();
@@ -246,30 +169,17 @@ function hrModel(){
     const plan = variant ? (site.plans || {})[variant] || {} : {};
     const S = {site, i, key: site.key, b: byKey.get(site.key) || null, variant, plan,
                row: variant ? hrPlanRow(site, variant) : null, planned: !!site.planned, weeks: []};
-    /* Only weeks in a role the site takes: the game refuses a hire for any
-       other (`no_skill`), and the plan leaves such stations out anyway. */
     const takes = new Set(site.accepts || []);
     S.weeks = (plan.hireWeeks || []).map((w, j) => ({w, j, S, who: null})).filter(x => takes.has(x.w.skill));
     return S;
   });
   const moves = [];
-  /* Someone in training: the game's move turns them away, so nobody in
-     training is moved or assigned from here. */
   const training = id => !!(((H.people || {})[id] || {}).training);
-  /* 1. The unassigned people a plan already counts on: assigned there. */
   sites.forEach(S => (S.plan.bench || []).forEach(id => {
     if(training(id)) return;
     const p = hrPerson(id, S.row);
     moves.push({id, p, from: null, to: S, week: null, skill: p.skill || null, fixed: true, group: `bench|${S.key}`});
   }));
-  /* 2. Spare people, and the unassigned nobody plans on, into another site's
-     week in their primary profession; the sites' spares in list order,
-     then the rest. Secondary spare-role metadata cannot qualify them for
-     another profession. Their schedule demands
-     are a hard filter (Peter, 28 September 2026): only a week that meets
-     them all, at the first site in list order that has one, and there the
-     one at a desk that meets their desk demands first. Nobody is moved into
-     a week they would not keep; they stay spare. */
   const counted = new Set(sites.flatMap(S => S.plan.bench || []));
   const spares = [];
   sites.forEach(S => (S.plan.spare || []).forEach(id => spares.push({id, from: S})));
@@ -301,13 +211,10 @@ function hrModel(){
     }
   });
   sites.forEach(S => S.weeks.forEach(x => { delete x.taken; }));
-  /* 3. The candidates, less anyone the game has just hired from this board
-     (they are staff now, until the board reads the game again); Quick hire
-     first, then each role most skilled first, nobody picked twice. */
   const hired = hrUi.hired && hrUi.hired.board === D ? hrUi.hired.ids : null;
   const cands = (D.candidates || []).filter(c => !(hired && hired.has(c.id)));
   const byId = new Map(cands.map(c => [c.id, c]));
-  const used = new Map();  // candidate id -> the site they are picked for
+  const used = new Map();
   const quick = hrQuickPlan(sites, cands, used);
   const mine = S => S.weeks.filter(x => !(x.who && x.who.type === "quick"));
   const skills = new Map();
@@ -321,13 +228,8 @@ function hrModel(){
     const atShop = x => x.S.site.kind === "shop";
     const shop = weeks.some(atShop), allShop = weeks.every(atShop);
     const open = weeks.filter(x => !x.who);
-    /* The shop default that leaves Part-time askers out predates part-time
-       weeks: it bars them from full-time shop weeks only, and a role with an
-       open part-time week lets them in (PR #187's `band`). */
     const partOpen = open.some(x => x.w.band === "part");
-    /* A Part-time asker passes a role with a week they may take. */
     const passes = c => hrPasses(c, skill, f) && !(pt && allShop && !partOpen && hrAsksPt(c));
-    /* Weeks too short for any contract are no places: counted nowhere. */
     const places = weeks.filter(x => x.w.band !== "short");
     const role = {skill, f, pt, shop, allShop, passes, own: !!hrFilters().roles[skill], pool, weeks, need: open.length,
                   moved: places.filter(x => x.who).length, picked: [], pass: 0, out: 0, at: new Map()};
@@ -339,17 +241,7 @@ function hrModel(){
       if(used.has(c.id)){ role.at.set(c.id, {elsewhere: used.get(c.id)}); return; }
       if(ui.skip.has(c.id)) return;
       const barred = x => pt && !forced && hrAsksPt(c) && atShop(x) && x.w.band !== "part";
-      /* A week too short for any contract (`band` "short") is no hire's
-         unless the player ticks one in by hand. */
       const free = open.filter(x => !x.who && !barred(x) && (forced || x.w.band !== "short"));
-      /* Their schedule demands are a hard filter (Peter, 28 September 2026):
-         the first site in list order with a week they meet, at every site's
-         open weeks of the role; there the one at a desk that meets their
-         desk and chair demands first, the weeks of a role being otherwise
-         interchangeable. Nobody no week fits is picked: the next best is.
-         Only someone the player ticks in by hand (Change picks) takes a week
-         that breaks a demand, the first free one, and is hired anyway,
-         warned. */
       const fits = free.filter(x => hrFits(c, x));
       if(fits.length || (free.length && forced)){
         const wk = hrPickWeek(c, fits.length ? fits : free);
@@ -368,8 +260,6 @@ function hrModel(){
         used.set(c.id, S);
       }
     });
-    /* Places that stay open; a week too short for any contract is no place,
-       only hours no hire can take (`tooFew`). */
     role.short = open.filter(x => !x.who && x.w.band !== "short").length;
     role.tooFew = open.filter(x => !x.who && x.w.band === "short").reduce((n, x) => n + Number(x.w.hours || 0), 0);
     return role;
@@ -377,32 +267,21 @@ function hrModel(){
   return {sites, moves, roles, overs, cands, byId, used, quick};
 }
 
-/* A desk or chair demand against a week: whether one of the stations the week
-   puts them on stands in furniture that meets it (the site's `stations`), the
-   game's own test. No week, no station: the game leaves their list empty. */
 const hrDeskMet = (slug, S, w) => !!(S && w) && (w.slots || []).some(sl =>
   (((S.site.stations || {})[String(sl.station)]) || []).includes(slug));
 const hrDeskAnywhere = (slug, S) => !!S && Object.values(S.site.stations || {}).some(l => (l || []).includes(slug));
-/* The desk and chair demands a week of this site leaves unmet. */
 const hrDeskMiss = (demands, S, w) => (demands || []).filter(d => hrKind(d) === "station" && !hrDeskMet(d, S, w));
-/* A demand of someone going to a site, as the page judges it: "ok", "warn"
-   (not met here, met at another planned site, or at another desk here), "no"
-   (met nowhere) or null (not judged). Schedule demands are judged against
-   their week, desk and chair demands against the stations it is on. */
 function hrDemandAt(m, slug, S, wk){
   const kind = hrKind(slug);
   if(kind === "schedule") return wk ? (hrBreaks(slug, wk.w, S && S.row) ? "warn" : "ok") : null;
   if(kind === "station"){
     if(!S) return null;
     if(hrDeskMet(slug, S, wk && wk.w)) return "ok";
-    /* No week (a site with no plan, the headquarters): the player seats them. */
     if(!(wk && wk.w)) return hrDeskAnywhere(slug, S) || m.sites.some(x => hrDeskAnywhere(slug, x)) ? "warn" : "no";
     return m.sites.some(x => x.planned && hrDeskAnywhere(slug, x)) ? "warn" : "no";
   }
   if(kind === "company"){
     const c = ((D.hiring || {}).company || {})[slug];
-    /* "plan": an HR manager's plan offers it, but a hire joins none until
-       the player adds them to it. */
     return c === undefined ? null : c === "plan" ? "warn" : c ? "ok" : "no";
   }
   if(kind === "site"){
@@ -413,13 +292,10 @@ function hrDemandAt(m, slug, S, wk){
   }
   return null;
 }
-/* The warnings a placed candidate carries: the demands their place does not
-   meet. They never stop a pick. */
 function hrWarns(m, c, S, wk){
   return (c.demands || []).map(d => [d, hrDemandAt(m, d, S, wk)]).filter(([, t]) => t === "warn" || t === "no");
 }
 
-/* Totals the order panel and the review share. */
 function hrTotals(m){
   const hires = m.sites.flatMap(S => S.weeks.filter(x => x.who && x.who.type === "hire"));
   const moves = m.moves.filter(x => !x.off);
@@ -429,35 +305,11 @@ function hrTotals(m){
           bill, short: m.roles.reduce((n, r) => n + r.short, 0)};
 }
 
-/* --- the write: POST /write/hire (docs/game-link-api.md) ------------------ */
-/* The week a touched site gets: its plan's entries with somebody on them,
-   and each hire week's entries with the person put on it. A week nobody
-   fills stays empty. An unassigned person the plan counts on keeps their
-   entries only when this call assigns them here (`arriving`): a "Pick
-   more" that sends no move leaves them empty. The
-   write replaces all seven days, so the shifts the plan does not own stay
-   as the game has them, except for anyone this call moves away: a
-   cover-only shop plan's serving entries, and at a factory or an office
-   every shift on a station the plan does not staff (the drivers', the
-   cleaners'). The plan's entries win where one of those overlaps them: the
-   kept shift is cut around them, and the hours cut off are added to
-   `lost.hours` for the review.
-   `o.additive`: a site outside the action's scope that somebody is moved to
-   (Staff this site's own spare reassigned there): no plan entry at all, the
-   game's week as it is, every entry kept whole, with the mover's entries
-   added on hours free there (hrFitsFree()).
-   `o.stranded`: filled with the site's own people who end the week with no
-   hours here (see `stay` below), for the review to name. */
-/* Whether the week found for a move `x` lies inside its shop's opening hours
-   (a factory's or an office's always does): a shop outside the action's
-   scope is written additively and never opened around the clock. */
 const hrFitsOpen = x => {
   if(!x.week || x.to.site.kind !== "shop") return true;
   const open = (spRosterRow(x.to.key) || {}).open || [];
   return (x.week.w.slots || []).every(sl => (open[sl.d] || []).some(([a, b]) => a <= sl.f && sl.t <= b));
 };
-/* Whether every hour of that week is free at its station in the site's week
-   as the game has it: an additive week never cuts anybody's hours there. */
 const hrFitsFree = x => {
   if(!x.week) return true;
   const row = x.to.row || {}, st = i => ((row.stations || [])[i] || {}).id;
@@ -467,15 +319,6 @@ const hrFitsFree = x => {
     return !now.some(s => s.d === sl.d && st(s.s) === at && s.f < sl.t && sl.f < s.t);
   });
 };
-/* Where one site's action can send its own spare `x` (a move of the page's
-   model, or one it made for a spare the model did not move): the model's own
-   week first; then, as hrModel() picks, their primary profession and the
-   first site in list order with an
-   open week that meets their schedule demands, lies inside its opening hours
-   and on hours free there (every site but theirs is outside that action's
-   scope), a desk that meets their desk demands first. {x: the move with that
-   week}, or {why: "closed" | "busy", S} for the first week it had to pass
-   over, or {why: "none"}. `taken`: weeks already given to another spare. */
 function hrOutWeek(m, x, taken){
   const p = x.p || {};
   const level = k => { const v = (p.skills || []).find(y => y && y.skill === k); return v ? Number(v.level) || 0 : k === p.skill ? Number(p.level) || 0 : -1; };
@@ -503,13 +346,6 @@ function hrOutWeek(m, x, taken){
   }
   return why || {why: "none"};
 }
-/* One site's own spares, where its action can send each (hrOutWeek()): id ->
-   {x} or {why, S}. Every spare its plan names, not only those the
-   company-wide model moved (a week another site's spare took there is free
-   when only this site is staffed); nobody in training. A ticked spare's own
-   model week, where the action can write it, is theirs before any fallback
-   search; an unticked one's is said as theirs too (the advice is what
-   ticking would do) but reserved for nobody. */
 function hrOutPlan(m, S0){
   const out = new Map();
   if(!S0) return out;
@@ -558,9 +394,6 @@ function hrWeek(S, fill, away, arriving, lost, o = {}){
   const flat = () => [...days].flatMap(([d, list]) => list.map(x => Object.assign({d}, x)));
   const now = (row.current || {}).list || [];
   const idOf = s => ((row.people || [])[s.p] || {}).id;
-  /* The shifts the plan does not own that stay as the game has them (a
-     cover-only shop's serving entries; a factory's or an office's stations
-     the plan does not staff). */
   const kept = new Set();
   if(o.additive) now.forEach(s => kept.add(s));
   else if(S.site.kind === "shop"){
@@ -571,30 +404,18 @@ function hrWeek(S, fill, away, arriving, lost, o = {}){
       ? s.k || !gwOfficeComputers(row).has(s.s)
       : !owned.has(s.s) && !((row.stations || [])[s.s] || {}).skill).forEach(s => kept.add(s));
   }
-  /* The site's own people with hours here now and no entry in this week, whom
-     the call does not move away. The plan staffs its hours with the fewest
-     people (Peter, 29 September 2026): nobody's planned hours are cut to keep
-     somebody else on, and a spare no open week elsewhere takes ends the week
-     with no hours here. Whoever that leaves with none is named in the review
-     (`o.stranded`), with why. */
   const inWeek = new Set(flat().map(x => x.employeeId));
   const stay = [...new Set(now.map(idOf))].filter(id => spHasId(id) && !away.has(id) && !inWeek.has(id));
   const planned = flat();
   const keep = s => {
     const st = (row.stations || [])[s.s], who = (row.people || [])[s.p];
     if(!st || !who || away.has(who.id)) return;
-    /* The parts of the shift no planned entry for the same person or
-       station covers; an additive week keeps it whole (the mover's hours
-       are free there, hrFitsFree()). */
     let parts = [[s.f, s.t]];
     if(!o.additive) planned.filter(x => x.d === s.d && (x.employeeId === who.id || x.itemInstanceId === st.id)).forEach(x => {
       parts = parts.flatMap(([f, t]) => x.t <= f || t <= x.f ? [[f, t]] : [[f, Math.min(t, x.f)], [Math.max(f, x.t), t]].filter(([a, b]) => a < b));
     });
     const kept = parts.reduce((n, [f, t]) => n + t - f, 0);
     if(lost && kept < s.t - s.f) lost.hours = (lost.hours || 0) + (s.t - s.f - kept);
-    /* An entry the game holds past the grid's 12 hours (an older build could
-       leave one) goes back as the same hours in pieces of 12 at most: the
-       write replaces the week whole, and the grid refuses a longer entry. */
     parts.forEach(([f, t]) => { for(let a = f; a < t; a += GW_CAP) put(s.d, a, Math.min(t, a + GW_CAP), who.id, st.id); });
   };
   now.filter(s => kept.has(s)).forEach(keep);
@@ -604,31 +425,15 @@ function hrWeek(S, fill, away, arriving, lost, o = {}){
   }
   return [...days].sort((a, b) => a[0] - b[0]).map(([d, shifts]) => ({d, shifts: shifts.sort((a, b) => a.f - b.f || a.t - b.t)}));
 }
-/* How many people Staff this site would hire or reassign into a site (never
-   the site's own people it reassigns out): its
-   share of the Staff page's plan. None where the site plans no staffing, or
-   the board has no hiring payload. */
-let hrSiteMemo = null;  // {board, key, model}: one Staff page model a board and a set of picks
-/* The Staff page's model for this board and these picks, made once for
-   every site block that asks. */
+let hrSiteMemo = null;
 function hrMemoModel(){
-  /* The model is the Staff page's, which the filters, the ticks and a Quick
-     hire's hold decide; a site block asks twice as it draws. */
   const ui = hrTicks(), set = x => [...(x || [])].sort().join(",");
   const picks = [JSON.stringify(hrFilters()), set(ui.skip), set(ui.force), set(ui.moveOff), String(ui.quickHold || ""),
     JSON.stringify(ui.quick), ui.hired && ui.hired.board === D ? set(ui.hired.ids) : "",
-    /* The plan each site is on (a shop's pick of full cover, the factories'
-       sizing on Supply) decides its weeks too. */
     (((D.hiring || {}).sites) || []).map(x => x.planned ? hrVariant(x) || "" : "").join(",")].join("|");
   if(!hrSiteMemo || hrSiteMemo.board !== D || hrSiteMemo.key !== picks) hrSiteMemo = {board: D, key: picks, model: hrModel()};
   return hrSiteMemo.model;
 }
-/* Why an open week `x` stays open: a reassign that would take it is
-   unticked ({off: move}), or everybody of its role who is free -- candidates
-   nobody picked, spares at other sites and unassigned staff nobody moves --
-   asks for something the week breaks ({demand}, the one most of them ask
-   for). Null where somebody free could take it (the filters or the picks
-   left it) or nobody of the role is free. */
 function hrGapWhy(m, x){
   const off = (m.moves || []).find(v => v.off && v.week === x);
   if(off) return {off};
@@ -653,19 +458,16 @@ function hrGapWhy(m, x){
   const top = [...count].sort((a, b) => b[1] - a[1] || String(a[0]).localeCompare(String(b[0])))[0];
   return top ? {demand: top[0]} : null;
 }
-/* The why, short, for a site's row in the review. */
 const hrGapWhyShort = (m, x) => {
   const w = hrGapWhy(m, x);
   return !w ? "" : w.off ? tt("co.hire.p.off", "a reassign that takes it is unticked")
     : tt("co.hire.p.askfor", "the free {role} people ask for {demand}", {role: hrRole(x.w.skill), demand: hrName(w.demand)});
 };
-/* The why, a sentence, for the review's gap line. */
 const hrGapWhySentence = (m, S, x) => {
   const w = hrGapWhy(m, x), site = spEsc(S && S.b ? shortName(S.b) : tt("co.hire.asite.cap", "A site"));
   return !w ? "" : w.off ? tt("co.hire.gap.off", "<b>{site}</b>: a reassign that would take this week is unticked.", {site})
     : tt("co.hire.gap.askfor.site", "<b>{site}</b>: the free {role} people ask for {demand}.", {site, role: hrRole(x.w.skill), demand: hrName(w.demand)});
 };
-/* How many sites Staff all sites would write or assign at. */
 function hrAllSites(){
   if(!D.hiring) return 0;
   const r = hrRequest(hrMemoModel(), {mode: "both", one: true});
@@ -676,21 +478,14 @@ function hrSitePeople(key){
   if(!site || !site.planned) return 0;
   hrMemoModel();
   const r = hrRequest(hrSiteMemo.model, {mode: "hire", site: key, one: true});
-  /* Hired or reassigned into it; its own spare reassigned out is not one of them. */
   return r.body.hires.length + r.body.moves.filter(x => gwKeyOf(x.to) === key).length;
 }
-/* The site's own spares Staff this site would reassign out (item 7 of the
-   in-game test: a site whose only staffing work is its spares moving). */
 function hrSiteOut(key){
   const site = ((D.hiring || {}).sites || []).find(s => s.key === key);
   if(!site || !site.planned) return 0;
   const r = hrRequest(hrMemoModel(), {mode: "hire", site: key, one: true});
   return r.body.moves.filter(x => x.from && gwKeyOf(x.from) === key).length;
 }
-/* The people elsewhere who fit this site's open weeks: spares at other
-   sites and unassigned staff the page moves in (not the plan's own bench,
-   which `addPeople` names already), by role. Said before "hire N": they come
-   first, and only the rest are hires. */
 function hrFromElsewhere(key){
   const by = new Map(), hours = new Map();
   if(!D.hiring) return {n: 0, by, hours};
@@ -700,12 +495,6 @@ function hrFromElsewhere(key){
   });
   return {n: [...by.values()].reduce((a, b) => a + b, 0), by, hours};
 }
-/* The plan's "add these people" less those who can come from other sites:
-   {add (hires reduced by role), from (how many can come)}. The hours stay
-   whole: they are empty until somebody actually works them, and a
-   schedule-only write leaves a mover's hours empty until Staff this site
-   moves them. Only with a mod that hires: without one nothing is moved from
-   here, so the full count stands. */
 function hrAddLess(key, add){
   const {by} = hrFromElsewhere(key);
   if(!add || !by.size || !hrCanHire()) return {add, from: 0};
@@ -717,10 +506,6 @@ function hrAddLess(key, add){
   }).filter(x => x.people > 0);
   return {add: Object.assign({}, add, {hire, people: Math.max(0, (add.people || 0) - from)}), from};
 }
-/* A plan row with its hiring counts less the people who can come from other
-   sites (hrAddLess()): `headcount[skill].hire`, `addPeople`, and
-   `fromOthers` / `fromHand` for the note. Every hiring read-out reads the
-   row this gives, so they agree. */
 function spRowLess(row){
   if(!row || !row.key || row.fromOthers !== undefined) return row;
   const {by, hours} = hrFromElsewhere(row.key);
@@ -732,7 +517,6 @@ function spRowLess(row){
   Object.entries(row.headcount || {}).forEach(([skill, h]) => {
     const k = Math.min(h.hire || 0, by.get(skill) || 0);
     from += k;
-    /* The new wages lose the hours of the weeks the movers take. */
     const took = k ? Math.round((hours.get(skill) || 0) * k / (by.get(skill) || 1)) : 0;
     headcount[skill] = Object.assign({}, h, {hire: (h.hire || 0) - k},
       h.hireHours !== undefined ? {hireHours: Math.max(0, (Number(h.hireHours) || 0) - took)} : {});
@@ -740,9 +524,6 @@ function spRowLess(row){
   const less = row.addPeople ? hrAddLess(row.key, row.addPeople) : {add: row.addPeople, from: 0};
   return Object.assign({}, row, {headcount, addPeople: less.add, fromOthers: Math.max(from, less.from), fromHand: 0});
 }
-/* "N can come from other sites": with a mod that hires, Staff this site
-   does it; without, the player reassigns them by hand. Its own class: a
-   note, not a step to tick. */
 const hrFromCall = (row, lift) => {
   const n = (row && row.fromOthers) || 0, m = (row && row.fromHand) || 0;
   const text = n ? tt("co.hire.elsewhere", {
@@ -754,8 +535,6 @@ const hrFromCall = (row, lift) => {
     : "";
   return !text ? "" : lift ? gwLiftCall("info", "hire", text) : `<div class="hr-from">${gwCall("info", "hire", text)}</div>`;
 };
-/* A mod that takes the hire write: Staff this site stands in for the step
-   that sends the player to MyEmployees only then. */
 const hrCanHire = () => { const l = gwLink(); return !!l && (l.writes || []).includes("hire"); };
 /* Whether the linked mod takes the whole staffing action in one call, undone
    in one step (docs/game-link-api.md: /health `features` lists
@@ -765,10 +544,6 @@ const hrOneCall = () => {
   const f = (gwLink() || {}).features;
   return Array.isArray(f) && f.includes("hire.reschedule") && f.includes("hire.undo");
 };
-/* The game's week at a site, entry for entry, against the one a write would
-   send: whether writing it changes anything. The entries of people the call
-   moves away do not count, since the game's move clears them itself; a full
-   cover week at a shop not yet open around the clock always does. */
 function hrDiffers(row, days, away){
   if(row.full && !row.openNow) return true;
   const line = (d, s) => [d, s.f, s.t, s.employeeId, s.itemInstanceId].join("|");
@@ -776,21 +551,12 @@ function hrDiffers(row, days, away){
   const have = ((row.current || {}).list || []).map(s => ({d: s.d, f: s.f, t: s.t,
     employeeId: ((row.people || [])[s.p] || {}).id, itemInstanceId: ((row.stations || [])[s.s] || {}).id}))
     .filter(x => !away.has(x.employeeId))
-    /* Cut as hrWeek() sends an entry longer than the grid takes, so the cut alone is no change. */
     .flatMap(x => { const out = []; for(let a = x.f; a < x.t; a += GW_CAP) out.push(line(x.d, Object.assign({}, x, {f: a, t: Math.min(x.t, a + GW_CAP)}))); return out; })
     .sort();
   return want.length !== have.length || want.some((x, i) => x !== have[i]);
 }
-/* Whether the game's grid takes every entry of a week as it is: whole hours
-   within the day, 12 at most (ScheduleWrite's bad_hours). */
 const hrSendable = days => days.every(({shifts}) => shifts.every(s => Number.isInteger(s.f) && Number.isInteger(s.t)
   && s.f >= 0 && s.f < s.t && s.t <= 24 && s.t - s.f <= 12));
-/* One planned site's week in the action: {days, lost, changes}. An office
-   nobody arrives at keeps its own additive write (gwRosterWeek(): every entry
-   as it stands, the office default added where computer and person are free),
-   less the entries of anyone the call moves away; every other site gets its
-   plan's week (hrWeek()), which is what the Staff page has always sent where
-   it hires. */
 function hrSiteWeek(S, fill, away, arriving, inbound, additive){
   const lost = {hours: 0};
   if(S.site.kind === "office" && !spOfficeReplaces(S.row) && !inbound){
@@ -800,7 +566,6 @@ function hrSiteWeek(S, fill, away, arriving, inbound, additive){
     const row = Object.assign({}, base, {shifts: (base.shifts || []).filter(s => !gone(s)),
       current: Object.assign({}, base.current, {list: ((base.current || {}).list || []).filter(s => !gone(s))})});
     const week = gwRosterWeek(row);
-    /* The office default's hours left out for someone, as its own write says. */
     const leftOut = (week.leftOut || []).map(x => ({name: ((row.people || [])[x.p] || {}).name, hours: x.hours}));
     return {days: week.days, lost, changes: week.sent > 0 && !week.unreadable, leftOut};
   }
@@ -808,16 +573,11 @@ function hrSiteWeek(S, fill, away, arriving, inbound, additive){
   const days = hrWeek(S, fill, away, arriving, lost, {additive: !!additive, stranded});
   return {days, lost, stranded, changes: inbound || hrDiffers(S.row || {}, days, away)};
 }
-/* Whom a `shift` refusal row of a hire answer names: its site's week in
-   the call, that day, that entry. */
 function hrShiftWho(req, row){
   const site = row.address && ((req.body || {}).sites || []).find(x => x.days && gwKeyOf(x.address) === gwKeyOf(row.address));
   const day = site && site.days.find(x => x.d === row.d);
   return ((day && day.shifts || [])[row.i] || {}).employeeId;
 }
-/* A parser refusal has a request path rather than the structured rows of a
-   dry-run refusal. Resolve it against the exact batch that was sent. Leave
-   unknown paths alone; gwProblem escapes the resulting plain text. */
 function hrRequestProblem(res, req, m){
   if(res.status !== 400 || typeof res.body?.detail !== "string") return res;
   const detail = res.body.detail.replace(/body\.(moves|hires|sites)\[(\d+)\](?:\.\w+|\[\d+\])*/g, (path, kind, i) => {
@@ -832,45 +592,21 @@ function hrRequestProblem(res, req, m){
   });
   return Object.assign({}, res, {body: Object.assign({}, res.body, {detail})});
 }
-/* The action, one call: who is hired and moved where, and every week it
-   writes, with what the review needs to name every row of it.
-     mode   "both": hire, move, and write the week at every site the call
-            reaches and every site in scope whose week changes;
-            "hire": hire and move only, every site assign-only (no hours);
-            "week": no hire or move, the weeks alone
-     site   one site's key: the hires and moves into it, and its own week
-     quick  Quick hire's plan (hrQuickPlan()): its picks at its site
-     only   {"<site key>|<skill>": n}: that many hires a site and role and
-            no move or other week, the partial result's "Pick more"
-     one    the mod takes it all in one call (hrOneCall()); else the weeks no
-            hire or move reaches are `rest`, one /write/schedule body each,
-            written after the hire
-   A move's source is written only where its week changes by more than the
-   mover's entries, which the game's move clears by itself. */
 function hrRequest(m, o = {}){
   const mode = o.mode || "both", only = o.only || null, Q = o.quick || null;
   const one = o.one === undefined ? hrOneCall() : !!o.one;
   const inScope = S => !!S && (Q ? S === Q.S : !o.site || S.key === o.site);
   const t = hrTotals(m);
-  const touched = new Map();  // key -> {S, fill: [{id, w}], hires: [{c, w, skill}], moves: [x], inbound, week}
+  const touched = new Map();
   const touch = S => {
     if(!touched.has(S.key)) touched.set(S.key, {S, fill: [], hires: [], moves: [], inbound: false, week: false});
     return touched.get(S.key);
   };
-  const names = new Map();    // id -> {name, skill, c | move}
+  const names = new Map();
   const hires = [], moves = [], away = new Set(), arriving = new Set(), zero = [];
-  /* All sites share one employee namespace, including candidates. A site's
-     bench can still name somebody another plan uses, or somebody who has
-     left since that plan was read. Recheck the current board on every build
-     (also before Apply), before adding either the assignment or its hours.
-     Single-site and Quick hire keep their own planning paths. */
   const batch = !o.site && !Q && !only;
   const hiringPeople = (D.hiring || {}).people || {};
   const people = Object.assign({}, hiringPeople);
-  /* Hiring names only the bench and spares. An ordinary employee can leave
-     that table while still working a current schedule. Resolve those people
-     from the fresh roster entries, never from a plan's people table alone:
-     that table can also name unassigned people the plan hopes to use. */
   if(batch){
     const offices = D.officeStaffing || [];
     const rows = [...(D.staffing || []), ...Object.values(D.factoryStaffing || {}).flat(),
@@ -884,8 +620,6 @@ function hrRequest(m, o = {}){
   const skip = (S, id, name, reason) => {
     if(!skipped.has(S.key)) skipped.set(S.key, new Map());
     skipped.get(S.key).set(id, {name: name || id, reason});
-    /* Rejected people must not survive in a plan's existing entries either.
-       Keep hours only at their accepted destination or current assignment. */
     excluded.set(id, claimed.get(id) || (people[id] && people[id].site) || null);
   };
   if(batch){
@@ -899,16 +633,11 @@ function hrRequest(m, o = {}){
       (S.plan.bench || []).forEach(id => check(S, id, null));
       (S.plan.spare || []).forEach(id => check(S, id, S.key));
     });
-    /* A refreshed model may no longer know the spare's skill or intended
-       destination. Keep the skipped result at the site already reviewed. */
     (o.reviewedMoves || []).forEach(x => {
       const S = m.sites.find(S => S.key === x.to);
       if(S){ const reason = check(S, x.id, x.from, x.name); if(reason) staleMoves.set(x.id, reason); }
     });
   }
-  /* One site's action: where each of its own spares can go (hrOutWeek()),
-     worked out whatever the mode, for the review to say why. */
-  /* One site's action: where each of its own spares goes (hrOutPlan()). */
   const out = o.site && !Q && !only ? hrOutPlan(m, m.sites.find(S => S.key === o.site)) : new Map();
   const left = Object.assign({}, only || {});
   const hire = (c, S, w, skill, misfit, nofit) => {
@@ -924,20 +653,12 @@ function hrRequest(m, o = {}){
     at.inbound = true;
     at.hires.push({c, w, skill, misfit: misfit || [], nofit: nofit || null});
     if(w) at.fill.push({id: c.id, w});
-    /* Joins with no hours at a site whose week the call writes: said, never silent. */
     else if(mode === "both" && S.planned && S.row) zero.push({c, S, nofit: nofit || null});
   };
   if(mode !== "week"){
     if(Q){
       if(Q.S) Q.picks.forEach(p => hire(p.c, Q.S, p.w, Q.q.skill, p.misfit, p.nofit));
     } else {
-      /* One site's action also moves its own spare people out to the week the
-         page found them elsewhere, as Staff all sites does: the plan leaves
-         them no hours here, and nobody stays assigned at 0 hours when a week
-         that fits them is open (Peter, 29 September 2026). */
-      /* A site outside the scope gets an additive week, never opened around
-         the clock: the spare goes to a week inside its opening hours and on
-         hours free there (hrOutWeek()), or is left spare, with that said. */
       const sent = o.site
         ? [...[...out.values()].filter(r => r.x && !r.x.off).map(r => r.x), ...t.moves.filter(x => inScope(x.to) && !(x.from && x.from.key === o.site))]
         : t.moves.filter(x => inScope(x.to));
@@ -954,8 +675,6 @@ function hrRequest(m, o = {}){
         arriving.add(x.id);
         const at = touch(x.to);
         at.inbound = true;
-        /* Outside the scope (Staff this site's own spare reassigned out): the
-           destination's week as the game has it, with the mover added. */
         if(!inScope(x.to)) at.additive = true;
         at.moves.push(x);
         if(x.week) at.fill.push({id: x.id, w: x.week.w});
@@ -975,8 +694,6 @@ function hrRequest(m, o = {}){
   m.sites.forEach(S => {
     const at = touched.get(S.key);
     const weekly = mode !== "hire" && S.planned && !!S.row;
-    /* A week no hire or move reaches: every planned site in scope, never in
-       Quick hire or "Pick more". */
     const may = weekly && !only && !Q && inScope(S);
     if(!at && !may) return;
     const address = gwAddress(S.key);
@@ -992,11 +709,6 @@ function hrRequest(m, o = {}){
       return;
     }
     const expect = S.b && typeof S.b.shiftPrint === "string" ? S.b.shiftPrint : null;
-    /* A week this board cannot compare with the game's is not written unless
-       somebody arrives there (and then the review asks for a new read); nor
-       one that keeps an entry the game's grid refuses (longer than 12 hours,
-       as an older build could leave): the call is all or nothing, and a
-       site nobody arrives at is not worth refusing the rest for. */
     if(!at && (expect === null || !hrSendable(wk.days))) return;
     const additive = !!(at && at.additive && !inScope(S));
     const entry = {address, expect, openAllHours: !!(S.row && S.row.full) && !additive, days: wk.days};
@@ -1009,8 +721,6 @@ function hrRequest(m, o = {}){
     if(at || one || sources.has(S.key)) sites.push(entry);
     else { own.rest = true; rest.push({S, body: entry}); }
   });
-  /* The sites the review names, in list order: the ones the call reaches, and
-     in scope the places nobody fills. */
   const gaps = new Map();
   if(!Q) m.sites.filter(inScope).forEach(S => {
     const open = S.weeks.filter(x => !x.who || (x.who.type === "move" && x.who.m.off)
@@ -1022,26 +732,15 @@ function hrRequest(m, o = {}){
   return {body: {sites, hires, moves}, names, touched, rest, unreadableSites, zero, gaps, shown, skipped, mode, one, batch, out, inScope, quick: !!Q, only: !!only,
           weeks: sites.filter(s => s.days).length + rest.length};
 }
-/* --- drawing -------------------------------------------------------------- */
-/* The page is numbers and a few words (mockup/staff-hire-v2, NOTES.md): no
-   paragraph, no "?" and no pill on it. Open places on the left, one row a
-   role; what the button does, the button and Quick hire on the right;
-   Current staff at the foot. Change picks opens one role over the page. */
 const hrSiteName = S => S ? (S.b ? shortName(S.b) : S.site.name || "?") : "";
-/* A role's name for a count of people, English plural rules only while the
-   game's names are English: "22 Lawyers", "3 Customer Service". */
 function hrRoles(skill, n){
   const name = gameName(skill) || (D.skillNames || {})[skill] || String(skill || "").replace(/^ba:skill_/, "");
   const many = n === 1 || gnLang !== "en" ? name : /man$/i.test(name) ? name.replace(/man$/i, "men")
     : /(er|or|ant|ent|ist|ian|ard|ger)$/i.test(name) ? `${name}s` : name;
   return spEsc(many);
 }
-/* A count of people in a role, "22 Lawyers", as one message: the English
-   plural is a param (`roles`), and a translation writes the game's own name
-   (`role_name`) where it cannot decline it, "22 × Anwalt". */
 const hrRoleCount = (skill, n) => tt("co.hire.roles", {one: "{n:,} {roles}", other: "{n:,} {roles}"},
   {n, roles: hrRoles(skill, n), role_name: hrRole(skill)});
-/* A site's kind as one word, "shop", for Quick hire's site list. */
 function hrKindWord(kind){
   switch(kind){
     case "shop": return tt("co.hire.kind.shop", "shop");
@@ -1052,7 +751,6 @@ function hrKindWord(kind){
   }
   return null;
 }
-/* Where a role hires, in a few words: the site, or "4 shops". */
 function hrWhere(sites){
   if(sites.length === 1) return `${spEsc(hrSiteName(sites[0]))}${sites[0].site.new ? `<span class="hs-tag">${tt("co.hire.tag.new", "new")}</span>` : ""}`;
   const kinds = new Set(sites.map(S => S.site.kind)), n = sites.length;
@@ -1065,14 +763,12 @@ function hrWhere(sites){
   }
   return tt("co.hire.where.sites", {one: "{n} site", other: "{n} sites"}, {n});
 }
-/* A list ending in "and": "A, B and C". */
 function hrAndList(items){
   if(items.length < 2) return items.length ? items[0] : "";
   if(items.length === 2) return tt("co.hire.and", "{a} and {b}", {a: items[0], b: items[1]});
   return tt("co.hire.list", "{a}, {b}", {a: items[0], b: hrAndList(items.slice(1))});
 }
 const hrChev = () => hrSvg("chev");
-/* How long a candidate's application has left. */
 function hrExpires(c){
   const h = Number(c.hoursLeft);
   if(c.hoursLeft === null || c.hoursLeft === undefined || !Number.isFinite(h)) return "–";
@@ -1080,21 +776,17 @@ function hrExpires(c){
     : tt("co.hire.exp.days", {one: "{n} day", other: "{n} days"}, {n: Math.floor(h / 24)});
 }
 function hrLinkState(){
-  /* Linked is the normal state, and not linked is said under the hire
-     button: only a mod too old to hire speaks here (declutter T4). */
   const l = gwLink();
   if(l && !(l.writes || []).includes("hire")) return `<span class="hs-link old"><i></i>${l.mod
     ? tt("co.hire.link.old.v", "Mod {v} · too old to hire", {v: spEsc(l.mod)}) : tt("co.hire.link.old", "Mod · too old to hire")}</span>`;
   return "";
 }
 
-/* The reassign groups, in the model's order: {group, people, x}. */
 function hrGroups(m){
   const groups = [];
   m.moves.forEach(x => { const g = groups.find(y => y.group === x.group); if(g) g.people.push(x); else groups.push({group: x.group, people: [x], x}); });
   return groups;
 }
-/* One reassign group as the line under its role. */
 function hrReLine(g){
   const {x, people} = g, n = people.length;
   const to = spEsc(hrSiteName(x.to));
@@ -1106,7 +798,6 @@ function hrReLine(g){
     <label><input type="checkbox" class="hs-cb" data-hr-move="${attr(g.group)}"${x.off ? "" : " checked"} aria-label="${
       attr(tt("co.hire.re.aria", "Reassign {n} {role}", {n, role: gameName(x.skill) || ""}))}">${tt("co.hire.re.box", "Reassign")}</label></div>`;
 }
-/* A role's row: Open · Own staff · New hires · Stays open · Wages/day. */
 function hrRoleRow(m, r, lines){
   const sites = [];
   r.weeks.forEach(x => { if(!sites.includes(x.S)) sites.push(x.S); });
@@ -1130,8 +821,6 @@ function hrRoleRow(m, r, lines){
     <td class="${bill ? "num" : "dim"} opt">${bill ? `+${fmt(bill)}` : "–"}</td>${act}</tr>`;
   return row + (lines ? `<tr class="hs-subrow"><td class="l" colspan="7">${lines}</td></tr>` : "");
 }
-/* The filter bar: the demands to leave out, the lowest skill and the highest
-   wage. `target` is "" for the company's, or a role's skill in Change picks. */
 const HR_SKILLS = [0, 50, 60, 70, 80, 90, 100];
 const HR_WAGES = [10, 15, 20, 25, 30, 40, 50, 60, 80, 100];
 function hrDemLabel(ex){
@@ -1152,8 +841,6 @@ function hrFbar(target, f, count){
       wages.map(v => `<option value="${v}"${v === f.max ? " selected" : ""}>${hrWage(v)}</option>`).join("")}</select>${hrChev()}</label>
     ${count ? `<span class="hs-fsum">${count}</span>` : ""}</div>`;
 }
-/* Open places: the filter bar, one row a role with its reassign lines under
-   it, the total, and one line of candidate facts. */
 function hrOpenHtml(m){
   const f = hrFilters().company;
   const match = new Set(m.roles.flatMap(r => r.pool.filter(r.passes).map(c => c.id))).size;
@@ -1162,21 +849,15 @@ function hrOpenHtml(m){
   const skills = new Set(m.roles.map(r => r.skill));
   const stray = groups.filter(g => !skills.has(g.x.skill)).map(hrReLine).join("");
   const soon = m.cands.filter(c => Number(c.hoursLeft) < 24).length;
-  // No candidates is the role rows' to say (declutter T5).
   const nc = m.cands.length;
-  /* How many candidates, and how many of them expire soon: two messages, each
-     pluralised on its own count. */
   const expiring = !soon ? null : gwLink()
     ? tt("co.hire.facts.soon", {one: "<b class='warn'>{n:,}</b> expires within 24 h", other: "<b class='warn'>{n:,}</b> expire within 24 h"}, {n: soon})
     : tt("co.hire.facts.soon.save", {one: "<b class='warn'>{n:,}</b> expires within 24 h (as of the save)",
         other: "<b class='warn'>{n:,}</b> expire within 24 h (as of the save)"}, {n: soon});
   const facts = nc ? `<p class="hs-facts2">${[tt("co.hire.facts", {one: "<b>{n:,}</b> candidate", other: "<b>{n:,}</b> candidates"}, {n: nc}),
     expiring].filter(Boolean).join(" · ")}</p>` : "";
-  /* No "Open places" heading: the filters under "Whom to hire" say what the
-     table is (Peter's testing, A10). */
   const head = hrNoHoursHtml();
   if(!m.roles.length){
-    /* Nothing to hire, but maybe people to give hours: then not "has its people". */
     const idle = hrIdleHtml(m);
     return `${head}${idle ? "" : `<p class="hs-note">${tt("co.hire.allstaffed", "Every planned site has its people.")}</p>`}${stray ? `<div class="hs-scroll">${stray}</div>` : ""}${idle}${hrSpareHtml()}${facts}`;
   }
@@ -1187,10 +868,7 @@ function hrOpenHtml(m){
     <tbody>${m.roles.map(r => hrRoleRow(m, r, lines(r.skill))).join("")}${stray ? `<tr class="hs-subrow"><td class="l" colspan="7">${stray}</td></tr>` : ""}</tbody></table></div>
     ${hrFindHtml(m)}${hrIdleHtml(m)}${hrSpareHtml()}${facts}`;
 }
-/* Shops the game opens no hour: no plan, and nothing is hired for them,
-   until the player sets their opening hours. */
 function hrNoHoursHtml(){
-  /* A shop the player put on full cover (24/7) is planned 0 to 24 all the same. */
   const shut = ((D.hiring || {}).sites || []).filter(s => s.noHours && !((s.plans || {}).full && spPlanOf(spRosterRow(s.key)) === "full"));
   const byKey = new Map((D.businesses || []).map(b => [b.key, b]));
   const names = shut.map(s => spEsc(byKey.get(s.key) ? shortName(byKey.get(s.key)) : s.name || tt("co.hire.ashop", "A shop"))).join(", ");
@@ -1198,11 +876,6 @@ function hrNoHoursHtml(){
     one: "{names} opens no hour in the game: set its opening hours first.",
     other: "{names} open no hour in the game: set their opening hours first."}, {n: shut.length, names})}</p>` : "";
 }
-/* Staff with no hours: planned sites whose week in the game leaves the plan's
-   hours with nobody on, where the site's own people would work them (the
-   plan's `unstaffed`); nothing is hired for those, so the order would say
-   nothing. The link opens the site's Staffing, whose write puts the week in. */
-/* The plan the site's Staffing block shows and writes (spPlanOf()): its gap of people with no hours, or undefined. */
 function hrUnstaffedOf(S){
   const u = S.site.unstaffed || {};
   return S.site.kind === "office" ? u[spOfficePlanOf(S.key)] : u[spPlanOf(spRosterRow(S.key)) || "demand"];
@@ -1219,11 +892,6 @@ function hrIdleHtml(m){
   }).join("");
   return rows ? `<div class="hs-find hs-idle"><h4>${tt("co.hire.idle.title", "Staff with no hours")}</h4><ul>${rows}</ul></div>` : "";
 }
-/* The people the game's week gives no hours and the plan on screen none
-   either (spSpareIds()): no demand of theirs is a warning, and fewer on the
-   payroll is a good thing in this game, so they are one neutral note. Those
-   the plan does use are Staff with no hours (hrIdleHtml()), to be given
-   their week, not let go. */
 function hrSpareHtml(){
   const sites = (D.businesses || []).map(b => [b, spSpareIds(b).length]).filter(([, n]) => n);
   const n = sites.reduce((t, [, k]) => t + k, 0);
@@ -1232,17 +900,11 @@ function hrSpareHtml(){
     other: "{n:,} people aren't needed where they are: move them to a site that needs them, or let them go · {sites}"},
     {n, sites: sites.map(([b, k]) => `${spEsc(shortName(b))} ${hrNum(k)}`).join(", ")})}</p>` : "";
 }
-/* Where to find them: for each role places stay open in, how many and where
-   the people come from, for an early company whose headhunters recruit few
-   roles or none. A headhunter already recruiting the role is said; otherwise
-   a Headhunter at the headquarters, or the game's Recruitment Agency. */
 function hrFindHtml(m){
   const short = m.roles.filter(r => r.short > 0);
   if(!short.length) return "";
   const recruiting = (D.hiring || {}).recruiting || {};
   const agency = gameName("ba:businesstype_recruitmentagency") || "Recruitment Agency";
-  /* The table says how many stay open and whether there are candidates;
-     this says where to find more, and what the filters leave out. */
   const rows = short.map(r => {
     const out = r.pool.length - r.pass;
     const have = !r.pool.length ? ""
@@ -1264,15 +926,10 @@ function hrFindHtml(m){
         {n: genericRoles.length, roles: hrAndList(genericRoles), headhunter: hrRole("ba:skill_headhunter"), agency: spEsc(agency)})}</p>` : "";
   return `<div class="hs-find"><h4 class="nx-sr">${tt("co.hire.find.title", "Where to find them")}</h4><ul>${rows}</ul>${generic}</div>`;
 }
-/* "When you hire": what Staff all sites does, in numbers (the reassigns,
-   the hires, the weeks it writes, the places that stay open), then the
-   button, then what keeps it off. */
 function hrOrderHtml(m, t){
   const l = gwLink(), old = !!l && !(l.writes || []).includes("hire");
   const byRole = m.roles.map(r => [r, r.picked.length]).filter(([, n]) => n);
   const short = m.roles.filter(r => r.short);
-  /* The weeks it writes: every site a hire or reassign reaches, and every
-     planned site whose week is not the plan's yet. */
   const weeks = hrRequest(m, {mode: "both", one: true}).weeks;
   const items = [
     t.move ? `<li><span>${tt("co.hire.tile.move", "Reassign")}</span><b>${hrNum(t.move)}</b></li>` : "",
@@ -1285,7 +942,6 @@ function hrOrderHtml(m, t){
   const off = !l || old || !n;
   const why = !l ? tt("co.hire.order.why.link", "needs the game linked") : old ? tt("co.hire.order.why.old", "needs Big Copilot Link 0.3.0")
     : !n ? tt("co.hire.order.why.none", "nothing to hire, reassign or schedule") : "";
-  /* Not linked, no data-gw: nothing on the board is a write while it reads a save. */
   const btn = `<button type="button" class="hs-cta wide" data-hs-review${l ? ` data-gw="hire"` : ""}${off ? ` aria-disabled="true"` : ""} aria-label="${
     attr(why ? tt("nav.dlg.offlabel", "{name}: {why}", {name: label, why}) : label)}">${off && n ? gwSvg("plug") : ""}<span>${label}</span>${off ? "" : gwSvg("right")}</button>`;
   const under = !l ? `<details class="hs-gate"><summary>${tt("co.hire.gate.link", "Link the game to hire")}</summary><ol><li>${tt("co.hire.gate.sub", "Subscribe to Big Copilot Link (Steam Workshop)")}</li><li>${
@@ -1300,9 +956,6 @@ function hrOrderHtml(m, t){
     <div class="hs-sum"><span>${tt("co.hire.tile.wages", "Added wages")}</span><b>+${fmt(t.bill)}${tt("co.hire.perday", "/day")}</b></div>${mcOrdinaryWageNote()}${btn}${under}`;
 }
 
-/* The page, whole, or only the blocks named in `parts` (ids), which keeps a
-   control outside them where it is. Change picks and the demand list, when
-   open, are drawn again with it. */
 function drawStaff(parts){
   drawStaffPage(parts);
   hrSelRepoint();
@@ -1310,11 +963,7 @@ function drawStaff(parts){
 function drawStaffPage(parts){
   const sec = $("secStaff");
   if(!sec) return;
-  /* The Staff page's key is a section (odNeed()): worked out when the page
-     is on screen, and said so until it arrives. */
   if(!odNeed("hiring")){
-    /* Change picks and the demand list read the key too: they close, and the
-       picks themselves (hrUi) stay for when it arrives. */
     if(hrPop) hrPopClose();
     const sheet = $("hsSheet");
     if(sheet && sheet.open) sheet.close();
@@ -1327,7 +976,6 @@ function drawStaffPage(parts){
   const notice = blocked.map(r=>`<p class="quiet">${spEsc(r.name || r.key)}: ${spEsc(mcStaffText(r))}</p>`).join("")
     + ((D.candidates || []).some(c=>c.wageUnavailable) ? `<p class="quiet">${tt("co.mod.candidateUnknown", "Candidates with unverified wage quotes are excluded from hiring recommendations.")}</p>` : "");
   const html = {hsOpen: () => hrOpenHtml(m), hsOrder: () => hrOrderHtml(m, t), hsQuick: () => hrQuickHtml(m)};
-  /* A redraw (a live refresh among them) puts the keyboard back where it was. */
   const had = document.activeElement, sheet = $("hsSheet");
   const keep = had && ((sec.contains(had) && sec) || (sheet && sheet.contains(had) && sheet)) ? hrKey(had) : null;
   if(parts && sec.querySelector("#hsOpen")) parts.forEach(id => { const el = sec.querySelector(`#${id}`); if(el) el.innerHTML = html[id](); });
@@ -1348,15 +996,12 @@ function drawStaffPage(parts){
     if(b) b.focus({preventScroll: true});
   }
 }
-/* Repaint after a control changed, and put the keyboard back where it was:
-   `focus` is a selector, looked for in Change picks first. */
 function hrRepaint(focus, parts){
   drawStaff(parts);
   if(!parts) wireTips();
   if(focus){
     const sheet = $("hsSheet");
     const el = (sheet && sheet.querySelector(focus)) || $("secStaff").querySelector(focus);
-    /* The stepper's button at 1 or 99 is off: the keyboard goes to the number. */
     const at = el && el.disabled ? $("secStaff").querySelector("[data-hq-n]") : el;
     if(at) at.focus({preventScroll: true});
   }
@@ -1373,8 +1018,6 @@ const hrKey = el => {
   return null;
 };
 
-/* --- Change picks: one role over the page --------------------------------- */
-/* Why a demand is not met where someone goes, in a few words. */
 function hrWhy(m, slug, S, wk){
   const kind = hrKind(slug);
   const nowhere = () => tt("co.hire.why.nowhere", "none at any site");
@@ -1389,13 +1032,10 @@ function hrWhy(m, slug, S, wk){
   const tone = hrDemandAt(m, slug, S, wk);
   return tone === "warn" ? notHere() : nowhere();
 }
-/* A hire's demands their place in the action does not meet, each with why,
-   as Change picks says them: the review's site list and its note share it. */
 function hrHireUnmet(m, h, S){
   const wk = h.w ? {w: h.w, S} : null;
   return hrWarns(m, h.c, S, wk).map(([d]) => tt("co.hire.cand.unmet", "{demand} ({why})", {demand: hrName(d), why: hrWhy(m, d, S, wk)}));
 }
-/* One candidate as a row of Change picks. */
 function hrCandRow(m, r, c){
   const at = r.at.get(c.id);
   const picked = !!(at && (at.week || at.over));
@@ -1406,7 +1046,6 @@ function hrCandRow(m, r, c){
   const lv = hrLevel(c, r.skill);
   const unmet = d => tt("co.hire.cand.unmet", "{demand} ({why})", {demand: hrName(d), why: hrWhy(m, d, S, wk)});
   const dem = (c.demands || []).map(d => warned.has(d) ? `<span class="warn">${unmet(d)}</span>` : hrName(d)).join(", ");
-  /* On a phone Asks for is hidden: the unmet ones go under the name. */
   const why = [...warned.keys()].map(unmet).join(", ");
   const noShop = !picked && !elsewhere && r.pt && r.shop && !r.allShop && hrAsksPt(c);
   const to = elsewhere ? `<span class="dim">${tt("co.hire.cand.elsewhere", "picked for {site}", {site: spEsc(hrSiteName(elsewhere))})}</span>`
@@ -1426,15 +1065,11 @@ const hrCandHead = () => `<thead><tr><th class="l" style="width:34px"><span clas
   tt("co.hire.col.cand", "Candidate")}</th><th class="l">${tt("co.hire.col.skill", "Skill")}</th><th>${tt("co.hire.col.wage", "Wage/h")}</th><th class="l">${
   tt("co.hire.col.to", "Goes to")}</th><th class="l opt">${tt("co.hire.col.asks", "Asks for")}</th><th>${tt("co.hire.col.expires", "Expires in")}</th></tr></thead>`;
 function hrSheetHtml(m, r){
-  /* The places hires fill, as the role row counts them: no week too short
-     for any contract, none a reassign takes. */
   const places = r.weeks.filter(x => x.w.band !== "short" && !(x.who && x.who.type === "move"));
   const need = places.length;
   const sites = [];
   places.forEach(x => { const s = sites.find(y => y.S === x.S); if(s) s.n++; else sites.push({S: x.S, n: 1}); });
   const own = !!hrFilters().roles[r.skill];
-  /* The filter as it applies here: the company's Part-time shows only where
-     it bars a week of this role (a shop's). */
   const f = own ? r.f : Object.assign({}, r.f, {ex: r.pt && r.shop ? [...r.f.ex, HR_PT] : r.f.ex});
   const placed = c => { const at = r.at.get(c.id); return !!(at && (at.week || at.over)); };
   const picked = r.pool.filter(placed);
@@ -1471,8 +1106,6 @@ function hrSheetHtml(m, r){
       <div class="end"><a class="link" href="#" data-hs-reset>${tt("co.hire.sheet.reset", "Reset to automatic")}</a><button type="button" class="hs-cta" data-hs-done data-od-close>${
         tt("co.hire.sheet.done", "Done")}</button></div></div>`;
 }
-/* Change picks is a dialog on <body>: open for hrUi.sheet, drawn again with
-   the page, closed when that role is gone. */
 function hrSheetPaint(m){
   let dlg = $("hsSheet");
   const r = hrUi.sheet && m.roles.find(x => x.skill === hrUi.sheet);
@@ -1504,12 +1137,7 @@ function hrSheetPaint(m){
   if(!dlg.open){ dlg.showModal(); (dlg.querySelector("[data-hs-dem-open]") || dlg).focus({preventScroll: true}); }
 }
 
-/* --- the demand list ------------------------------------------------------- */
-/* One list for every "Leave out who asks for": the page's (target ""), a
-   role's in Change picks (its skill) or Quick hire's ("quick"). It hangs off
-   <body>, or the open dialog, placed against its button: a section clips
-   what is absolutely placed inside it. */
-let hrPop = null;  // {target, all}
+let hrPop = null;
 function hrPopFilter(m, target){
   if(target === "quick") return {ex: hrQuickModel(m).ex};
   const f = hrFilters();
@@ -1522,7 +1150,6 @@ function hrPopPool(m, target){
 }
 function hrPopDraw(m){
   const anchor = document.querySelector(`[data-hs-dem-open="${CSS.escape(hrPop.target)}"]`);
-  /* Read off the Staff page's key: never drawn without it (odReady()). */
   if(!anchor || !odReady("hiring")){ hrPopClose(); return; }
   m = m || hrModel();
   const f = hrPopFilter(m, hrPop.target);
@@ -1541,8 +1168,6 @@ function hrPopDraw(m){
   const host = anchor.closest("dialog") || document.body;
   if(pop.parentElement !== host) host.appendChild(pop);
   const had = document.activeElement && pop.contains(document.activeElement) ? document.activeElement.getAttribute("data-hr-dem") : null;
-  /* The company's Part-time counts at shops only: said so, and a role with no
-     shop week cannot change it from its own list. */
   const company = f === hrFilters().company;
   const r = hrPop.target && hrPop.target !== "quick" ? m.roles.find(x => x.skill === hrPop.target) : null;
   const fixed = d => company && d === HR_PT && !!r && !r.shop;
@@ -1565,12 +1190,7 @@ function hrPopPlace(anchor, pop){
   pop.style.left = `${left}px`;
   pop.style.top = `${below + h > vh - 12 && above >= 12 ? above : below}px`;
 }
-/* The option list of a Staff select, drawn by the page instead of the
-   system's white list (Peter's in-game test, 25 September 2026). The select
-   stays the control: the list sets its value and fires its change, so every
-   handler and the keyboard's own arrows keep working. Only where the pointer
-   is a mouse: a phone's own picker is the better one there. */
-let hrSel = null;  // {select, at, key, root}: the select whose list is open, the option lit
+let hrSel = null;
 const hrSelFine = () => !window.matchMedia || window.matchMedia("(pointer: fine)").matches;
 function hrSelOpen(select){
   if(!select || select.disabled || odActionBlocked(select)) return;
@@ -1587,7 +1207,6 @@ function hrSelOpen(select){
   pop.setAttribute("aria-label", select.getAttribute("aria-label") || "");
   pop.innerHTML = opts.map((o, i) => `<div class="hs-selopt${o.value === "" && !o.selected ? " ph" : ""}" role="option" id="hsSelOpt${i}" data-hs-opt="${i}" aria-selected="${o.selected}"${
     o.disabled ? ` aria-disabled="true"` : ""}><span>${spEsc(o.textContent)}</span>${hrSvg("check2")}</div>`).join("");
-  /* Where to find the select again once the page is drawn anew under it. */
   const root = select.closest("#hsSheet") ? "hsSheet" : "secStaff";
   hrSel = {select, at: Math.max(0, select.selectedIndex), key: hrKey(select), root, typed: "", typedAt: 0};
   pop.hidden = false;
@@ -1607,8 +1226,6 @@ function hrSelLight(){
   const on = pop.querySelector(".hs-selopt.on");
   if(on){ on.scrollIntoView({block: "nearest"}); pop.setAttribute("aria-activedescendant", on.id); }
 }
-/* A live refresh draws the page anew under an open list: the list follows
-   its select to the new page, or closes where the select is gone. */
 function hrSelRepoint(){
   if(!hrSel || hrSel.select.isConnected) return;
   const root = $(hrSel.root), found = root && hrSel.key ? root.querySelector(hrSel.key) : null;
@@ -1640,7 +1257,6 @@ function hrSelPick(i){
 }
 function hrSelBind(){
   const inStaff = t => t && t.closest && t.closest("#secStaff, #hsSheet, dialog.hr-wide");
-  /* A press on the field opens the list rather than the system's. */
   document.addEventListener("mousedown", e => {
     const t = e.target;
     if(e.button !== 0 || !inStaff(t) || !hrSelFine()) return;
@@ -1661,8 +1277,6 @@ function hrSelBind(){
   });
   document.addEventListener("keydown", e => {
     const t = e.target;
-    /* On the select: Enter, Space, Alt+Down or F4 open the list; the arrows
-       alone change the value as a select always has. */
     if(!hrSel){
       if(t && t.tagName === "SELECT" && t.closest(".hs-sel") && inStaff(t) && hrSelFine()
          && (e.key === "Enter" || e.key === " " || e.key === "F4" || (e.altKey && e.key === "ArrowDown"))){
@@ -1681,7 +1295,6 @@ function hrSelBind(){
     else if(e.key === "Escape"){ e.preventDefault(); e.stopPropagation(); hrSelClose(true); }
     else if(e.key === "Tab"){ hrSelClose(true); }
     else if(e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey){
-      /* Type-ahead: the next option whose name starts with what was typed. */
       e.preventDefault();
       const now = Date.now();
       hrSel.typed = (now - hrSel.typedAt < 700 ? hrSel.typed : "") + e.key.toLowerCase();
@@ -1713,18 +1326,6 @@ function hrPopClose(back){
     if(b) b.focus({preventScroll: true});
   }
 }
-/* --- Quick hire: the best matches for one role, at any site --------------- */
-/* Role, site (headquarters, warehouse, office, factory or shop), how many,
-   the lowest skill and the demands to leave out; the best matches are picked
-   as the planned hires are (most skilled first, a tie to the lower wage). Its
-   picks win over Open places: hrModel() plans them first (hrQuickPlan()), and
-   at a site with a staffing plan each takes one of the plan's weeks in that
-   role there, which Open places then leaves to it. Past those, and at a site
-   with no plan, they join with no hours. Its confirm is the one action's
-   (hrReview(), scope "quick"): hire and schedule writes the site's week with
-   the hires on their plan weeks, as Staff this site does; hire only, the one
-   choice at a headquarters or a warehouse, assigns them with no hours.
-   Part-time is left out by default at a shop. */
 function hrQuickPlan(sites, cands, used){
   const q = hrUi.quick, H = D.hiring || {};
   const skills = [...new Set((H.sites || []).flatMap(s => s.accepts || []))]
@@ -1734,39 +1335,20 @@ function hrQuickPlan(sites, cands, used){
   if(q.site && !at.some(S => S.key === q.site)) q.site = "";
   const S = q.site ? at.find(x => x.key === q.site) : null;
   const shop = !!S && S.site.kind === "shop";
-  /* The page's own filters (declutter T9): part-time left out at a shop only,
-     as Open places does, and there only while the role has no open
-     part-time week. */
   const partOpen = !!S && !!q.skill && (S.weeks || []).some(x => x.w.skill === q.skill && !x.who && x.w.band === "part");
   const f = hrFilters().company;
   const ex = f.ex.filter(d => d !== HR_PT || (shop && !partOpen));
   q.min = f.min;
-  /* Its plan weeks are held, and its picks kept from Open places, only while
-     its confirm is open or its write is under way (hrUi.quickHold); a form
-     merely filled in holds nothing. */
   const hold = !!hrUi.quickHold;
   const out = {q, skills, sites: at, S, shop, ex, ready: !!(q.skill && S), hold, plan: false, matches: [], picks: [], short: 0, held: 0};
   if(!out.ready) return out;
   out.matches = cands.filter(c => !c.wageUnavailable && Number.isFinite(c.wage) && hrLevel(c, q.skill) !== null && hrLevel(c, q.skill) >= q.min
     && (f.max === null || Number(c.wage) <= f.max)
     && !(c.demands || []).some(d => ex.includes(d))).sort(hrRank(q.skill));
-  /* The plan's weeks in this role here that nobody reassigned takes. */
   out.plan = !!(S.planned && S.row);
   const open = out.plan ? S.weeks.filter(x => x.w.skill === q.skill && !x.who && x.w.band !== "short") : [];
-  /* Weeks too short for any contract left here, and nothing else. */
   out.tooFew = out.plan && !open.length && S.weeks.some(x => x.w.skill === q.skill && !x.who && x.w.band === "short");
-  /* Best match first. While the plan has weeks left here, a match takes one
-     that meets their schedule demands, at a desk that meets their desk
-     demands first; a match no week left fits is held back (Peter, 28
-     September 2026). The places still to fill then go, best match first,
-     to everyone not placed, those held back included, with no hours, as at
-     a site with no plan. The picks are listed best first. */
-  /* As Open places: at a shop, the Part-time default keeps a part-time
-     asker to its part-time weeks, and to none once those are taken (no
-     place with no hours either). */
   const ptBar = c => shop && f.ex.includes(HR_PT) && hrAsksPt(c);
-  /* The plan weeks given out, best match first, `cap` of them at most:
-     {placed: id -> week, held: id -> the demands no open week met, open}. */
   const place = cap => {
     const weeks = open.slice(), placed = new Map(), held = new Map();
     for(const c of out.matches){
@@ -1774,8 +1356,6 @@ function hrQuickPlan(sites, cands, used){
       if(ptBar(c) && !weeks.some(x => x.w.band === "part")) continue;
       const fit = weeks.filter(x => hrFits(c, x) && !(ptBar(c) && x.w.band !== "part"));
       if(!fit.length){
-        /* Never empty: a part-time asker reaches here only with a part week
-           still open, which their demands broke. */
         held.set(c.id, [...new Set(weeks.filter(x => !(ptBar(c) && x.w.band !== "part")).flatMap(x => hrFails(c, x)))]);
         continue;
       }
@@ -1785,37 +1365,25 @@ function hrQuickPlan(sites, cands, used){
     }
     return {placed, held, open: weeks};
   };
-  /* A part-time asker who gets no part week however many are asked for is
-     no match here (the headline count does not move with How many). */
   const all = place(Infinity);
   const leftOut = c => !all.placed.has(c.id) && ptBar(c);
   out.leftOut = out.matches.filter(leftOut).length;
-  /* At a site with open plan weeks, a match is someone who can take one;
-     the rest would only join with no hours (item 6 of the in-game test). */
   out.fitting = out.plan && open.length
     ? out.matches.filter(c => !leftOut(c) && open.some(x => hrFits(c, x) && !(ptBar(c) && x.w.band !== "part"))).length : null;
   const capped = place(q.n), {placed, held} = capped;
   const partLeft = capped.open.some(x => x.w.band === "part");
-  /* With no part week left open, a part-time asker not placed gets no place
-     with no hours at such a shop, held back or not. */
   const out1 = c => !placed.has(c.id) && ptBar(c) && !partLeft;
   let left = q.n - placed.size;
   out.picks = out.matches.filter(c => placed.has(c.id) || (!out1(c) && left > 0 && left-- > 0)).map(c => {
     const wk = placed.get(c.id) || null;
     if(wk && hold){ wk.who = {type: "quick", c}; out.held++; }
     if(hold) used.set(c.id, S);
-    /* Held back and placed past the weeks anyway: `nofit` names why. */
     return Object.assign({c, w: wk ? wk.w : null, misfit: []}, !wk && held.has(c.id) ? {nofit: held.get(c.id)} : {});
   });
   out.short = Math.max(0, q.n - out.picks.length);
   return out;
 }
 const hrQuickModel = m => m.quick;
-/* The note beside a pick, each their own reason: a match held back from the
-   plan's open weeks names the demands none of them met; anyone past those
-   weeks at a planned site joins with no hours because none was left. (The
-   one action writes their plan week as it is, so no hours already set there
-   can cut it: the kept-week clash of the additive write is gone with it.) */
 const hrQuickNote = (p, Q) => {
   if(p.nofit) return `<small class="warn">${tt("co.hire.quick.nofit", "no open week fits {demands}", {demands: p.nofit.map(hrName).join(", ")})}</small>`;
   if(!p.w && Q.plan && Q.tooFew) return `<small>${tt("co.hire.p.short", "too few hours for a hire")}</small>`;
@@ -1825,13 +1393,10 @@ function hrQuickHtml(m){
   const Q = hrQuickModel(m), q = Q.q;
   const l = gwLink(), off = !l || !(l.writes || []).includes("hire");
   const kind = S => S.b && S.b.type ? S.b.type : hrKindWord(S.site.kind) || S.site.kind;
-  /* The matches that can be picked: not a part-time asker the shop's default leaves out. */
   const pickable = Q.matches.length - (Q.leftOut || 0);
   const k = Q.picks.length, n = Q.fitting === null || Q.fitting === undefined ? pickable : Q.fitting;
   const match = !Q.ready ? ""
     : !pickable ? `<p class="hs-match none">${tt("co.hire.quick.none", "Nobody matches.")}</p>`
-    /* Picks that would join with no hours are said apart from the matches
-       that fit an open week (item 6 of the in-game test). */
     : Q.picks.some(p => !p.w) && Q.fitting !== null && Q.fitting !== undefined ? `<details class="hs-match" data-hq-list${q.open ? " open" : ""}><summary>${tt("co.hire.quick.fit",
         {one: "<b>{n}</b> fits an open week · <span class='warn'>{k} would join with no hours</span>", other: "<b>{n}</b> fit an open week · <span class='warn'>{k} would join with no hours</span>"},
         {n, k: Q.picks.filter(p => !p.w).length})}${hrChev()}</summary><ul>${Q.picks.map(p => { const {c} = p; return `<li><span>${spEsc(c.name || "?")}${hrQuickNote(p, Q)}</span><span class="m">${Math.round(hrLevel(c, q.skill))}%</span><span class="m">${hrWage(c.wageUnavailable ? null : c.wage)}/h</span></li>`; }).join("")}</ul></details>`
@@ -1859,14 +1424,8 @@ function hrQuickHtml(m){
       : k ? tt("co.hire.go.hire", "Hire {n}", {n: hrNum(k)}) : tt("co.hire.quick.hire", "Hire")}${dis ? "" : gwSvg("right")}</button>`;
 }
 
-/* The confirm: the one action's (hrReview()), narrowed to this role, this
-   site and these picks. Its plan weeks are held while it is open. */
 let hrQuickSeq = 0;
 function hrQuickReview(){
-  /* Each confirm owns its hold (a token): a late release from an earlier
-     one never clears a newer confirm's. hrUi.quickPending is the token of a
-     confirm closed while its write is still under way; Quick hire's button
-     says "Hiring…" and is off until that write ends. */
   if(hrUi.quickPending) return;
   const token = ++hrQuickSeq;
   hrUi.quickHold = false;
@@ -1883,15 +1442,11 @@ function hrQuickReview(){
     }
   };
   const opened = hrReview({scope: "quick"}, {
-    /* Waiting for a new board holds no picks from the old one. */
     onPlan: () => { hrUi.quickHold = token; },
-    /* Who the game hired is staff now (hrReview()); the form starts again,
-       and a confirm closed while it applied ends its hold here. */
     onDone: () => {
       hrUi.quick = hrQuickNew();
       if(dlg && !dlg.open) release();
     },
-    /* Failed after the confirm was closed mid-apply: the hold ends too. */
     onFailed: () => { if(dlg && !dlg.open) release(); },
     more: {label: tt("co.hire.quick.again", "Hire more"), go: () => {
       if(gwOpen) gwOpen.close();
@@ -1902,23 +1457,15 @@ function hrQuickReview(){
   if(!opened){ release(); return; }
   dlg = gwOpen;
   if(dlg){
-    /* Closed, however: the held weeks go back to Open places, unless the
-       write is still under way (onDone or onFailed ends the hold then). */
     dlg.addEventListener("close", () => {
       if(dlg.dataset.phase !== "applying") return release();
-      /* The close event comes after close(): an answer may have released
-         this confirm already, and then nothing is pending. */
       if(hrUi.quickHold !== token) return;
       hrUi.quickPending = token;
       if($("secStaff")) drawStaff(["hsQuick"]);
     });
   }
-  /* Quick hire's own markup does not change with the hold: its Hire button
-     stays, for the keyboard to come back to. */
   drawStaff(["hsOpen", "hsOrder"]);
 }
-/* The filters a control changes: Change picks' role (its own set, when it has
-   one), or the company's. */
 function hrFilterTarget(el){
   const box = el.closest("[data-hr-filters]");
   const skill = box && box.dataset.hrFilters;
@@ -1926,7 +1473,6 @@ function hrFilterTarget(el){
   if(skill && f.roles[skill]) return f.roles[skill];
   return f.company;
 }
-/* Bound once, on the first draw: once() and on() are declared further down. */
 let hrBound = false;
 function bindStaff(){
   if(hrBound) return;
@@ -1943,7 +1489,6 @@ function bindStaff(){
     hrSheetPaint(hrModel());
     wireTips();
   });
-  /* The filter bar's two dropdowns, on the page and in Change picks. */
   const pick = el => {
     const f = hrFilterTarget(el), v = el.value;
     if(el.hasAttribute("data-hr-min")) f.min = Number(v) || 0;
@@ -1955,8 +1500,6 @@ function bindStaff(){
   on("change", `${sheet} [data-hr-scope]`, el => {
     const skill = hrUi.sheet, f = hrFilters();
     if(!skill) return;
-    /* A role's own filter starts as the one it is picked by now: Part-time
-       only when every week of the role is at a shop. */
     const r = hrModel().roles.find(x => x.skill === skill);
     if(el.dataset.hrScope === "own"){ if(!f.roles[skill] && r) f.roles[skill] = hrCleanFilter(Object.assign({}, r.f, {ex: r.pt && r.allShop ? [...r.f.ex, HR_PT] : r.f.ex})); }
     else delete f.roles[skill];
@@ -1965,7 +1508,6 @@ function bindStaff(){
   });
   on("change", `${sheet} [data-hr-pick]`, el => {
     const id = el.dataset.hrPick;
-    /* Ticked: back in if it was left out, else over the plan. */
     if(el.checked){ if(hrUi.skip.has(id)) hrUi.skip.delete(id); else hrUi.force.add(id); }
     else { if(hrUi.force.has(id)) hrUi.force.delete(id); else hrUi.skip.add(id); }
     hrRepaint(hrKey(el));
@@ -1978,10 +1520,8 @@ function bindStaff(){
     hrRepaint("[data-hs-reset]");
   });
   on("click", `${sheet} [data-hs-done], ${sheet} [data-hs-close]`, () => { const d = $("hsSheet"); if(d) d.close(); });
-  /* The demand list. */
   on("click", `${page} [data-hr-roster]`, (el, e) => {
     e.preventDefault();
-    /* Staffing › Schedules, on the site: its week, and its write. */
     openRoute("staffing/schedules", {pick: el.dataset.hrRoster, arrival: routeCarry("staffing/schedules"), into: "#sp-roster"});
     const block = $("sp-roster");
     if(block){ block.classList.remove("sp-arrived"); void block.offsetWidth; block.classList.add("sp-arrived"); }
@@ -2014,7 +1554,6 @@ function bindStaff(){
     if(!hrPop) return;
     if(hrPop.target === "quick"){ hrUi.quick.ex = []; hrRepaint(null, ["hsOpen", "hsOrder", "hsQuick"]); }
     else {
-      /* A role with no shop week clears its own list, not the shops' Part-time. */
       const f = hrFilterTarget(document.querySelector(`[data-hs-dem-open="${CSS.escape(hrPop.target)}"]`) || document.body);
       const r = hrPop.target ? hrModel().roles.find(x => x.skill === hrPop.target) : null;
       f.ex = f === hrFilters().company && r && !r.shop ? f.ex.filter(d => d === HR_PT) : [];
@@ -2022,8 +1561,6 @@ function bindStaff(){
       hrRepaint(null);
     }
   });
-  /* A click anywhere else, or Escape, closes the list; a scroll or a resize
-     places it again. */
   document.addEventListener("click", e => {
     if(!hrPop) return;
     const t = e.target;
@@ -2042,8 +1579,6 @@ function bindStaff(){
   };
   window.addEventListener("resize", replace);
   window.addEventListener("scroll", replace, {passive: true});
-  /* Quick hire. */
-  /* A quick hire's picks take plan weeks from Open places: all of it again. */
   const quick = (el, set) => { set(hrUi.quick); hrRepaint(hrKey(el), ["hsOpen", "hsOrder", "hsQuick"]); };
   on("change", `${page} [data-hq-role]`, el => quick(el, q => { q.skill = el.value; }));
   on("change", `${page} [data-hq-site]`, el => quick(el, q => { q.site = el.value; q.ex = null; }));
@@ -2054,14 +1589,6 @@ function bindStaff(){
 }
 function wireStaff(){ bindStaff(); bindHireReview(); hrMoreReady(); }
 
-/* --- the review: gwConfirm, kind "hire" ----------------------------------- */
-/* One action (Peter, 28 September 2026): "Staff this site" on a site's
-   Staffing, "Staff all sites" on this page and Quick hire all open this
-   review, one confirm and, with mod 0.4.0, one undo. What it does is one of
-   three, picked at the top of the review, and the confirm's verb says which:
-   hire and schedule (the hires and moves, and the new week at every site it
-   reaches or whose week changes), hire only (assigned, no hours), schedule
-   only (the weeks alone). */
 const hrWeekStrip = (slots, gap) => {
   const on = new Set((slots || []).map(s => s.d));
   const tip = HR_DAYS.filter(d => on.has(d)).map(d => {
@@ -2070,8 +1597,6 @@ const hrWeekStrip = (slots, gap) => {
   }).join(" · ");
   return `<span class="hr-wk${gap ? " gap" : ""}" data-tip="${attr(tip || tt("co.hire.wk.none", "no hours: assigned only"))}">${HR_DAYS.map(d => `<i class="${on.has(d) ? "on" : ""}"></i>`).join("")}</span>`;
 };
-/* A moved person's days: their hire week, or, for the bench a plan already
-   counts on, their entries in that plan. */
 const hrBenchSlots = (S, x) => {
   if(x.week) return x.week.w.slots || [];
   const row = S.row || {}, p = (row.people || []).findIndex(y => y.id === x.id);
@@ -2081,7 +1606,6 @@ const HR_MODES = ["both", "hire", "week"];
 const HR_MODE_ICON = {both: "roster", hire: "hire", week: "clock"};
 const hrModeWord = k => k === "both" ? tt("co.hire.mode.both", "Hire and schedule")
   : k === "hire" ? tt("co.hire.mode.hire", "Hire only") : tt("co.hire.mode.week", "Schedule only");
-/* The three as pills, the one on pressed; none when only one can do anything. */
 const hrModeHtml = (modes, mode) => modes.length < 2 ? ""
   : `<div class="gw-pick hr-mode"><span class="nx-sr" id="hrModeLab">${tt("co.hire.mode.label", "What this does")}</span><span class="gw-presets" role="group" aria-labelledby="hrModeLab">${
     modes.map(k => `<button type="button" class="gw-preset" aria-pressed="${k === mode ? "true" : "false"}" data-hr-mode="${k}"><span class="ic">${
@@ -2125,8 +1649,6 @@ function hrReviewSites(req, phase, gone, status){
     const gaps = req.gaps.get(S.key) || [];
     const weekly = !!at.week;
     const hires = at.hires.filter(h => h.w), extra = at.hires.filter(h => !h.w), moves = at.moves;
-    /* Done: only who the game hired counts; an application that expired is
-       a place still open. Before that, the planned figures. */
     const took = h => !(phase === "done" && gone.has(h.c.id));
     const hired = hires.filter(took), got = extra.filter(took);
     const missed = phase === "done" ? hires.length - hired.length : 0;
@@ -2145,7 +1667,6 @@ function hrReviewSites(req, phase, gone, status){
         : tt("co.hire.plan.unread", "every station where nothing is measured yet"))
       : S.site.kind === "office" && !spOfficeReplaces(S.row) && !at.inbound ? tt("co.hire.plan.office", "the office default, added where free")
       : tt("co.hire.plan.board", "hours from the board's plan");
-    /* Each site's own outcome once the action has run. */
     const said = phase !== "done" || (!weekly && !people) ? null : at.rest ? st[S.key] || "wait" : "done";
     const mark = !said ? "" : said === "done" ? `<span class="hr-st ok">${gwSvg("tick")}${weekly ? tt("co.hire.st.week", "week written") : tt("co.hire.st.assigned", "assigned")}</span>`
       : said === "wait" ? `<span class="hr-st wait">${tt("co.hire.st.wait", "writing the week…")}</span>`
@@ -2156,13 +1677,9 @@ function hrReviewSites(req, phase, gone, status){
       <span class="m">${lv}</span><span class="m">${wage}</span>${hrWeekStrip(slots, cls === "gap")}<span class="m">${hours}</span></div>`;
     const struck = (c, g) => g ? `<span class="hr-struck">${spEsc(c.name)}</span>` : spEsc(c.name);
     const expired = tt("co.hire.p.expired", "application expired");
-    /* A hire whose demands their site does not meet, marked orange as in
-       Change picks, with what they ask for: the review's note counts them. */
     const unmet = h => { const u = hrLast ? hrHireUnmet(hrLast.m, h, at.S || S) : [];
       return u.length ? tt("co.hire.p.unmet", "asks for {demands}", {demands: u.join(", ")}) : ""; };
     const hireCls = (h, g) => g ? "gap" : unmet(h) ? "warn" : "";
-    /* Hires and moves have their own rows below. Existing staff also belong
-       in an all-sites review, even when a site only changes its week. */
     const incoming = new Set([...at.hires.map(h => h.c.id), ...moves.map(x => x.id)]);
     const existing = open && weekly && req.batch ? (hrSentPeople(req, S) || []).filter(p => !incoming.has(p.id)) : [];
     const drawer = open ? `<div class="hr-dpeople"><div class="hr-dp hd"><span>${tt("co.hire.p.person", "Person")}</span><span>${tt("co.hire.p.role", "Role")}</span><span class="m">${
@@ -2172,8 +1689,6 @@ function hrReviewSites(req, phase, gone, status){
         const who = ((D.hiring || {}).displayPeople || {})[p.id] || hrPerson(p.id, S.row);
         const stations = (S.row || {}).stations || [];
         const skills = [...new Set(p.slots.map(s => stations.find(st => st.id === s.station)?.skill).filter(Boolean))];
-        // Retained office duties can name a station without its role. The
-        // employee's saved skills are ordered with their primary one first.
         if(!skills.length){
           const primary = who.skills?.[0]?.skill || who.skill;
           if(primary) skills.push(primary);
@@ -2211,13 +1726,9 @@ function hrReviewSites(req, phase, gone, status){
   }).join("");
   return `<div class="hr-dsites">${rows}</div>`;
 }
-let hrLast = null;  // the action on screen: {m, req, o, modes, mode, one, answer, chain}
-/* The most a hire body may weigh: the mod's cap for /write/hire, 2 MiB. */
+let hrLast = null;
 const HR_MAX_BODY = 2 * 1024 * 1024;
 const hrBodyBytes = body => new TextEncoder().encode(JSON.stringify(body)).length;
-/* The people a move takes off a site whose week this call does not replace:
-   the game clears their shifts there and nobody takes those hours. From the
-   answer's moved[].shiftsCleared. */
 function hrLeftEmpty(req, answer){
   const rewritten = new Set([...(req.body.sites || []).filter(s => s.days).map(s => gwKeyOf(s.address)),
     ...(req.rest || []).map(r => r.S.key)]);
@@ -2227,14 +1738,8 @@ function hrLeftEmpty(req, answer){
     return n > 0 && x && x.from && !rewritten.has(x.from.key) ? {x, n} : null;
   }).filter(Boolean);
 }
-/* The action for one of the three, from the page's model now. */
 const hrAction = (o, mode, m, reviewedMoves = []) => hrRequest(m, {mode, only: o.only || null, site: o.scope === "site" ? o.site : null,
   quick: o.scope === "quick" ? m.quick : null, reviewedMoves});
-/* Which of the three can do anything here, the first the one it opens on:
-   hire and schedule where somebody is hired or moved and some week is
-   written; hire only where somebody is (a headquarters' or a warehouse's
-   only one, having no plan); schedule only where a week changes, never in
-   Quick hire or "Pick more". */
 function hrModesOf(o, reqs){
   const people = reqs.hire.body.hires.length + reqs.hire.body.moves.length;
   return [people && reqs.both.weeks ? "both" : null, people ? "hire" : null,
@@ -2243,24 +1748,17 @@ function hrModesOf(o, reqs){
 /* A week an older mod writes after the hire: what it answered, in a few words. */
 function hrChainSay(res){
   if(res.error === "changed") return tt("co.hire.st.changed", "changed in the game: not written");
-  /* No answer: it may or may not have been written. */
   if(res.error === "uncertain") return tt("co.hire.st.uncertain", "no answer came: check this week in the game");
   const row = res.error === "refused" && ((res.body || {}).rows || []).find(r => r && r.error);
   const known = row && (GW_REFUSE.schedule[row.error] || GW_REFUSE.any[row.error]);
   return known ? spEsc(typeof known === "function" ? known(row).rule : known.rule) : tt("co.hire.st.failed", "week not written");
 }
-/* The site list's phase for the dialog's: while applying, "wait" until the
-   hire call is answered, then each site's own outcome as the weeks after it
-   come in (the chain's entries). */
 const hrSitesPhase = (phase, chain) => phase === "applying" ? (Object.keys(chain || {}).length ? "done" : "wait")
   : phase === "done" ? "done" : "ready";
 /* The weeks no hire or move reached, written one by one after the hire as
    /write/schedule, where the mod cannot take them in the same call (before
    0.4.0). Each site says how it went, in the review it came from. */
 async function hrChain(last, dlg){
-  /* While the dialog shows the action, its site list says each site's own
-     outcome (the sites the hire call wrote are done from the start), and
-     while it is applying, the verdict says how far the chain is. */
   const paint = () => {
     if(!dlg || !dlg.open || !["applying", "done"].includes(dlg.dataset.phase)) return;
     const say = dlg.dataset.phase === "applying" && dlg.querySelector(".gw-verdict b");
@@ -2278,14 +1776,10 @@ async function hrChain(last, dlg){
     paint();
     const res = await SOURCE.write("schedule", body, {dryRun: false, approval: gwApprovalView(dlg, () => {})});
     last.chain[S.key] = res.error ? {say: hrChainSay(res), error: res.error} : "done";
-    /* Each week written this way replaces the game's one schedule undo, so the
-       board's Undo for an earlier schedule write would undo the wrong site. */
     if(!res.error || res.error === "uncertain"){ delete gwUndoable.schedule; gwToast(); }
     paint();
   }
 }
-/* The board's schedule Undo goes where the game's does: a hire call or its
-   undo that touched its site drops it. */
 function hrUndoTouched(keys){
   const sched = gwUndoable.schedule;
   if(sched && (sched.sites || []).some(k => keys.has(k))){ delete gwUndoable.schedule; gwToast(); }
@@ -2295,12 +1789,7 @@ const hrChainNote = n => gwCall("info", "roster", `${tt("co.hire.chain.later", {
   one: "This mod writes {n} more week after the hire, on its own, and cannot undo any of it.",
   other: "This mod writes the other {n} weeks after the hire, one at a time, and cannot undo any of it."}, {n})} ${
   tt("co.hire.chain.update", "A newer Big Copilot Link does it all in one step, with Undo.")}`);
-/* The action's review and confirm. `o`: {scope: "all" | "site" | "quick",
-   site (a key), only (Pick more), mode (the one to open on)}; `hooks`:
-   onPlan, onDone, onFailed and more, for Quick hire's hold.
-   Returns whether the review opened. */
 function hrReview(o = {}, hooks = {}){
-  /* Open at once; gwConfirm's waiting state holds every planning read. */
   const scope = odScope();
   o = Object.assign({scope: "all"}, o);
   let pick = o.mode || null;
@@ -2331,10 +1820,8 @@ function hrReview(o = {}, hooks = {}){
   const siteB = () => o.scope === "site" ? (D.businesses || []).find(b => b.key === o.site) || null
     : o.scope === "quick" && hrLast.m.quick.S ? hrLast.m.quick.S.b : null;
   const people = answer => (answer.hired || []).length + (answer.moved || []).length;
-  /* The company's first hire comes with the game's one-time first-employee
-     bonus, which no undo takes back: the mod answers it `undoable` false. */
   const firstHire = () => !!hrLast.one && hrLast.mode !== "week" && counts().hire > 0 && !(D.staff && D.staff.total);
-  let firstAsked = false;  /* as the last dry run judged it: an apply rebuilds hrLast */
+  let firstAsked = false;
   const weeksOf = answer => (answer.sites || []).filter(s => s && s.before && s.after).length;
   /* An older mod's weeks written after the call (hrChain()): written, refused
      or not written, and those that got no answer. */
@@ -2343,8 +1830,8 @@ function hrReview(o = {}, hooks = {}){
     return {done: ch.filter(x => x === "done").length, none: ch.filter(x => x && x.error === "uncertain").length,
             failed: ch.filter(x => x && x.error && x.error !== "uncertain").length, all: ch.length};
   };
-  let written = [];  // the progress records of the apply (pgHireDone())
-  let applied = null;  // the action as applied, for its Undo
+  let written = [];
+  let applied = null;
   gwConfirm({
     kind: "hire", icon: "hire", needs: ["hiring"], scope,
     title: () => {
@@ -2355,8 +1842,6 @@ function hrReview(o = {}, hooks = {}){
       : tt("co.hire.title.all", "Staff all sites");
     },
     where: () => !planned ? "" : siteB() ? gwWhere(siteB()) : `<span>${tt("co.hire.where.all", {one: "{n} site", other: "{n} sites"}, {n: counts().sites})}</span>`,
-    /* Asked first on every dry run and apply: the action is planned afresh
-       from the board on screen and the pick, then judged. */
     nothing: () => {
       build();
       const c = counts();
@@ -2377,16 +1862,11 @@ function hrReview(o = {}, hooks = {}){
     verdict: answer => answer.ok ? (goneOf(answer).size ? `<b>${tt("co.hire.v.some", "The game can take {n} of {of}", {n: counts().hire - goneOf(answer).size, of: counts().hire})}</b>`
         : `<b>${tt("co.hire.v.all", "The game can take all of it")}</b>`)
       : answer.blocked === "myemployees" ? `<b>${tt("co.hire.v.myemployees", "Close MyEmployees in the game")}</b>` : `<b>${tt("sp.gw.refuses", "The game refuses this")}</b>`,
-    /* A refused hire or move never happens, so the game reads every shift
-       of theirs in the same call as somebody not assigned there: those rows
-       are the refusal above, not a second problem. */
     fold: rows => {
       const out = new Set(rows.filter(r => r && r.error && (r.scope === "hire" || r.scope === "move")).map(r => r.id));
       return out.size ? rows.filter(r => !(r && r.scope === "shift" && r.error === "not_assigned" && out.has(hrShiftWho(hrLast.req, r)))) : rows;
     },
     object: row => {
-      /* A candidate is nobody's staff yet: the chip says where and as what
-         the plan hires them, so it does not read as someone already here. */
       if(row.scope === "hire" || row.scope === "move"){
         const sent = row.scope === "hire" ? hrLast.req.body.hires.find(x => x.candidateId === row.id)
           : hrLast.req.body.moves.find(x => x.employeeId === row.id);
@@ -2408,11 +1888,9 @@ function hrReview(o = {}, hooks = {}){
         [tt("co.hire.tile.restored", "Weeks as they were"), null, hrNum(weeksOf(answer))]]);
       const sites = hrReviewSites(req, hrSitesPhase(phase, hrLast.chain), gone, hrLast.chain);
       if(phase === "applying") return `<div class="hr-prog"><i></i></div>${sites}`;
-      /* The wages a day of those hired onto a week: nobody is paid for hours they are not given. */
       const bill = [...req.touched.values()].filter(at => at.week).reduce((n, at) => n + at.hires.filter(h => h.w && !gone.has(h.c.id))
         .reduce((k, h) => k + Number(h.c.wage || 0) * Number(h.w.hours || 0) / 7, 0), 0);
       const allGaps = [...req.gaps].flatMap(([key, list]) => list.map(x => ({S: m.sites.find(y => y.key === key), x})));
-      /* A week too short for any contract is hours left open, said apart. */
       const gaps = allGaps.filter(g => g.x.w.band !== "short");
       const shortGaps = [...new Map(allGaps.filter(g => g.x.w.band === "short").map(({S, x}) => [`${S.key}|${x.w.skill}`, {S, skill: x.w.skill,
         h: allGaps.filter(g => g.S === S && g.x.w.skill === x.w.skill && g.x.w.band === "short").reduce((n, g) => n + Number(g.x.w.hours || 0), 0)}])).values()];
@@ -2423,7 +1901,6 @@ function hrReview(o = {}, hooks = {}){
         h: gaps.filter(g => g.S === S && g.x.w.skill === x.w.skill).reduce((n, g) => n + Number(g.x.w.hours || 0), 0)}])).values()]
         .map(g => tt("co.hire.gap", {one: "<b>{site} keeps {n} {role} place open</b> ({h} hours a week)", other: "<b>{site} keeps {n} {role} places open</b> ({h} hours a week)"},
           {site: spEsc(g.S.b ? shortName(g.S.b) : tt("co.hire.asite.cap", "A site")), n: g.n, role: hrRole(g.skill), h: g.h})).join("; ");
-      /* Why nobody free takes them, a sentence each after the list. */
       const gapWhy = [...new Map(gaps.map(({S, x}) => [`${S.key}|${x.w.skill}`, {S, x}])).values()]
         .map(({S, x}) => hrGapWhySentence(m, S, x)).filter(Boolean).join(" ");
       const goneCall = gone.size ? gwCall("warn", "alert", `${tt("co.hire.gone", {one: "<b>{n} application expired before the game reached it:</b>", other: "<b>{n} applications expired before the game reached them:</b>"}, {n: gone.size})} ${
@@ -2434,7 +1911,6 @@ function hrReview(o = {}, hooks = {}){
           {name: spEsc(x.p.name || tt("co.hire.someone", "someone")), n, site: spEsc(x.from.b ? shortName(x.from.b) : tt("co.hire.asite", "a site"))})).join(", ")})) : "";
       if(phase === "done"){
         const hired = (answer.hired || []).length, moved = (answer.moved || []).length;
-        /* "Pick N more" re-picks week hires only: a gone hire with no hours is not a place. */
         const open = req.body.hires.filter(h => gone.has(h.candidateId)
           && [...req.touched.values()].some(at => at.hires.some(x => x.c.id === h.candidateId && x.w))).length;
         const button = `<button type="button" class="gw-mini-b" data-hr-more disabled title="${
@@ -2442,7 +1918,6 @@ function hrReview(o = {}, hooks = {}){
         const more = open ? gwCall("", "hire", tt("co.hire.more.said", {
           one: "{n} place still open: {button} opens the review for it alone.",
           other: "{n} places still open: {button} opens the review for those alone."}, {n: open, button})) : "";
-        /* Why there is no Undo: the first hire's bonus (firstHire()). */
         const first = firstAsked && answer.undoable === false && hired ? gwCall("info", "info",
           tt("co.hire.done.first", "No Undo: this was your company's first hire, and the game's one-time first-employee bonus cannot be taken back.")) : "";
         /* An older mod's weeks after the call count once written. */
@@ -2457,10 +1932,6 @@ function hrReview(o = {}, hooks = {}){
       const blocked = answer.blocked === "myemployees" ? `<div class="gw-no"><span class="ic">${hrSvg("phone")}</span><div class="rule">${tt("co.hire.myemployees", "MyEmployees is open in the game.")}</div><div class="fix">${
         gwSvg("right")}<span>${tt("co.hire.myemployees.fix", "Close the MyEmployees app on your in-game phone, then try again.")}</span></div></div>` : "";
       const rewritten = (answer.sites || []).filter(s => s && s.before && s.after);
-      /* Who this leaves with no hours at a site: the site's own people the
-         week gives none (`stranded`) and those the game's answer names
-         (`leftWithout`), each once, in one plain note: they stay on as spare,
-         which is fine (Peter, 29 September 2026). */
       const spare = new Map();
       [...req.touched.values()].forEach(at => (at.stranded || []).forEach(id => {
         if(!spare.has(id)) spare.set(id, gwWho(id, at.S.row).name);
@@ -2481,9 +1952,6 @@ function hrReview(o = {}, hooks = {}){
       const displacedCall = displaced.length ? gwCall("", "roster", tt("co.hire.displaced", "<b>Hours the plan takes over</b>: hours the plan does not own that overlap its own are cut to fit, {where}. The people on them keep any hours outside the plan's.",
         {where: displaced.map(at => tt("co.hire.displaced.one", {one: "{site} {n} hour a week", other: "{site} {n} hours a week"},
           {site: spEsc(at.S.b ? shortName(at.S.b) : tt("co.hire.asite", "a site")), n: at.lost.hours})).join(", ")})) : "";
-      /* Hires that join with no hours at a site whose week this writes: said,
-         with the way to hire without hours on purpose. */
-      /* Each with their own reason, as Quick hire's list gives it (PR #184). */
       const zeroWhy = z => z.nofit ? tt("co.hire.quick.nofit", "no open week fits {demands}", {demands: z.nofit.map(hrName).join(", ")})
         : tt("co.hire.zero.noweek", "the plan has no open week left for them");
       const zero = mode === "both" && req.zero.length ? gwCall("warn", "clock", `${tt("co.hire.zero.head",
@@ -2491,9 +1959,6 @@ function hrReview(o = {}, hooks = {}){
         tt("co.hire.zero.fix", "Choose Hire only to hire without hours, or hire fewer.")}<ul class="gw-chk">${
         req.zero.map(z => `<li>${tt("co.hire.zero.one", "<b>{name}</b>: {why}", {name: spEsc(z.c.name || "?"), why: zeroWhy(z)})}</li>`).join("")}</ul>`) : "";
       const chain = !hrLast.one && req.rest.length ? hrChainNote(req.rest.length) : "";
-      /* Every week this call writes, checked per person (gwWeekCheck()). */
-      /* Somebody the call moves elsewhere is checked where they go, not left
-         an empty week where they were (PR #184). */
       const writes = [...req.body.sites.filter(x => x.days), ...req.rest.map(r => r.body)], away = new Set(req.body.moves.map(x => x.employeeId));
       const checked = writes.flatMap(x => {
         const S = m.sites.find(y => y.key === gwKeyOf(x.address));
@@ -2520,7 +1985,6 @@ function hrReview(o = {}, hooks = {}){
       dlg.querySelectorAll("[data-hr-mode]").forEach(b => { b.onclick = () => {
         if(b.getAttribute("aria-pressed") === "true" || b.classList.contains("gw-busy")) return;
         pick = b.dataset.hrMode;
-        /* Said at once on the pill; the rest waits for the game's answer. */
         dlg.querySelectorAll("[data-hr-mode]").forEach(x => x.setAttribute("aria-pressed", x === b ? "true" : "false"));
         replan(b);
       }; });
@@ -2534,19 +1998,12 @@ function hrReview(o = {}, hooks = {}){
       : tt("co.hire.hint.noundo", "This mod cannot undo a hire. To let someone go later, fire them in the MyEmployees app in the game."); },
     refusedHint: answer => answer.blocked === "myemployees" ? tt("co.hire.refused.myemployees", "The game cannot hire while you are in that app.") : tt("sp.gw.unchanged", "Nothing was changed."),
     learn: answer => { hrLast.answer = answer; if(answer.dryRun !== false) firstAsked = firstHire(); },
-    /* Every person picked has left the candidate list since the board read
-       the game: a Quick hire, or a hire with nothing else to do (no reassign
-       and no week), would write nothing but the week with nobody on it (and
-       open a shop around the clock). Apply stays off until the board reads
-       the game again. Anywhere else the moves and weeks still go, and the
-       pills stay. */
     idle: answer => {
       const b = hrLast.req.body, n = b.hires.length;
       if(!n || goneOf(answer).size < n || (o.scope !== "quick" && (b.moves.length || hrLast.req.weeks))) return "";
       return tt("co.hire.idle.gone", {one: "Nobody to hire: the application ran out since the board read the game. Refresh the board to pick again.",
         other: "Nobody to hire: all {n} applications ran out since the board read the game. Refresh the board to pick again."}, {n});
     },
-    /* The verb says which of the three it does. */
     applyLabel: () => {
       if(!planned) return tt("co.hire.go.both", "Hire and schedule");
       const c = counts(), mode = hrLast.mode;
@@ -2556,8 +2013,6 @@ function hrReview(o = {}, hooks = {}){
         : tt("co.hire.go.both", "Hire and schedule");
     },
     applying: tt("co.hire.applying", "Hiring, reassigning and writing the weeks…"),
-    /* One undo for the whole of it, from mod 0.4.0 (none before), where the
-       mod says it kept it (`undoable`). */
     changed: answer => !!hrLast.one && answer.undoable === true && (people(answer) > 0
       || (answer.sites || []).some(s => s && s.before && s.after && (s.before.print !== s.after.print || s.openedHours))),
     done: answer => {
@@ -2578,8 +2033,6 @@ function hrReview(o = {}, hooks = {}){
       last.answer = answer;
       applied = last;
       written = pgHireDone(last.req.body, answer);
-      /* The game drops its schedule undo for a site this call wrote (HireWrite's
-         ForgetScheduleUndo): so does the board. */
       const wrote = new Set([...(answer.sites || []).filter(x => x && x.after).map(x => gwKeyOf(x.address)),
         ...(answer.moved || []).filter(x => x && x.shiftsCleared).map(x => ((last.req.names.get(x.employeeId) || {}).move || {}).from).filter(Boolean).map(S => S.key)]);
       const sched = gwUndoable.schedule;
@@ -2593,7 +2046,6 @@ function hrReview(o = {}, hooks = {}){
         if(x){ const k = `${at.S.key}|${x.skill}`; only[k] = (only[k] || 0) + 1; }
       });
       hrUi.more = Object.keys(only).length ? {only, board: D} : null;
-      /* Placed people leave the page's ticks: they are staff now. */
       last.req.body.hires.forEach(h => { hrUi.force.delete(h.candidateId); hrUi.skip.delete(h.candidateId); });
       hrHiredAdd((answer.hired || []).map(h => h && h.candidateId));
       /* An older mod: the other weeks now, one by one, each said in the review. */
@@ -2607,14 +2059,9 @@ function hrReview(o = {}, hooks = {}){
     /* Done is said once an older mod's weeks after the call are all answered. */
     settle: () => (applied && applied.chainRun) || null,
     onFailed: res => { if(hooks.onFailed) hooks.onFailed(res); },
-    /* Undone: whoever it hired is a candidate again, and its records go. */
-    /* The call this Undo is for (`applied`), not the review on screen now: the
-       strip's Undo can come after another review opened. */
     onUndo: () => {
       pgDrop(written); written = [];
       const back = new Set((((applied || {}).answer || {}).hired || []).map(h => h && h.candidateId));
-      /* The mod drops its schedule undo for every site the hire undo touched
-         (ForgetScheduleUndo): so does the board. */
       const b = ((applied || {}).req || {}).body || {};
       hrUndoTouched(new Set([...(b.sites || []).map(x => x.address), ...(b.hires || []).map(x => x.address),
         ...(b.moves || []).flatMap(x => [x.to, x.from])].filter(Boolean).map(gwKeyOf)));
@@ -2627,9 +2074,6 @@ function hrReview(o = {}, hooks = {}){
   if(gwOpen) gwOpen.classList.add("hr-wide");
   return !!(gwOpen && gwOpen.open);
 }
-/* The people a replaced week gives fewer hours than the game has them on now,
-   by the site's plan (`fewer`), for the sites the dry run says it rewrites
-   and the ones written after it; never at an office whose write only adds. */
 function hrFewer(m, req, rewritten){
   const keys = new Set([...(rewritten || []).map(s => s && s.address && gwKeyOf(s.address)).filter(Boolean),
     ...((req && req.rest) || []).map(r => r.S.key)]);
@@ -2638,14 +2082,11 @@ function hrFewer(m, req, rewritten){
     .flatMap(S => {
       const row = S.row || {};
       const sent = hrSentPeople(req, S);
-      /* A row that does not carry the game's week: the plan's own figures. */
       if(!row.current || !sent) return (S.plan.fewer || []).map(r => ({S, r}));
-      /* Nobody moved away, and nobody left with none (named on their own). */
       return sent.filter(p => spHasId(p.id) && !away.has(p.id) && p.hours > 0 && p.hours < p.now)
         .map(p => ({S, r: {id: p.id, name: gwWho(p.id, row).name, now: p.now, hours: p.hours}}));
     });
 }
-/* A site row in the review opens for its people. */
 let hrReviewBound = false;
 function bindHireReview(){
   if(hrReviewBound) return;
@@ -2663,38 +2104,25 @@ function bindHireReview(){
     if(again) again.focus();
     wireTips();
   });
-  /* "Pick N more" after a partial result: once the board has read the game,
-     the review again for those places only. */
   on("click", "[data-hr-more]", el => {
     const more = hrUi.more;
     if(!more || more.board === D) return;
-    /* Kept until the review opens: it may wait for the Staff page's key. */
     odThen("hiring", () => { hrUi.more = null; hrReview({only: more.only}); }, "hrReview");
   });
 }
-/* The button waits for the board read after the apply. */
 function hrMoreReady(){
   const more = hrUi.more;
   if(!more || more.board === D || !gwOpen) return;
   gwOpen.querySelectorAll("[data-hr-more]").forEach(b => { b.disabled = false; b.removeAttribute("title"); });
 }
-/* A roster's pick between its two plans changes what Staff proposes: it is
-   drawn again when it is next shown. */
 function hrStale(){
   const row = PAGE_DRAWS.find(r => r[2] === "staff");
   if(row && hasData()) pageStale.add(row);
 }
-/* ...and what Staffing › Schedules summarises for that shop. */
 function nxSchedStale(){
   const row = PAGE_DRAWS.find(r => r[2] === "schedules");
   if(row && hasData()) pageStale.add(row);
 }
-/* Staffing › Payroll (docs/architecture.md, Pages): the Payroll view main folded
-   into Company › Staff (issue #89) stays a view of its own in the redesign, beside
-   Staff needs.
-   Payroll is the headcount by role against the biggest role, and whatever needs
-   doing as a chip beside the heading: nobody unhappy and nothing absent leaves
-   one satisfaction chip. */
 function payrollWhy(){
   const off = (D.businesses || [])
     .map(b => [b, (b.wages || 0) - (b.staffCost || 0)])
@@ -2707,8 +2135,6 @@ function payrollWhy(){
       ? tt("co.pay.why.differ.more", "They differ at {sites} and {n} more.", {sites, n: off.length - 4})
       : tt("co.pay.why.differ", "They differ at {sites}.", {sites})));
 }
-/* The sites whose booked wages part from their people's rates and hours,
-   largest first: what explains the Payroll's two figures. */
 const payrollOff = () => (D.businesses || [])
   .map(b => [b, (b.wages || 0) - (b.staffCost || 0)])
   .filter(([b, d]) => !b.wageUnavailable && !b.staffCostUnavailable && Math.abs(d) >= Math.max(100, (b.staffCost || 0) * .05))
@@ -2722,11 +2148,7 @@ function drawPayroll(){
                     tt("co.pay.complaining.tip", "With an open complaint")]].filter(([,v]) => v);
   const max = Math.max(...st.roles.map(r => r.count), 1);
   const booked = D.kpi && (D.daily || []).length ? D.kpi.wageBill || 0 : null;
-  /* Two wage figures that legitimately differ, each saying what it is, and
-     the difference only where both are known. */
   const diff = booked === null || st.wageUnavailable ? null : (st.dailyCost || 0) - booked;
-  /* The labels say what each tile is; the formulas are the heading's tip
-     (payrollWhy()). Only a missing statement is said under its tile. */
   const tile = (lab, v, small, cls = "") => `<div class="pay-tile ${cls}"><span class="lab">${lab}</span><b>${v}</b>${small ? `<small>${small}</small>` : ""}</div>`;
   const tiles = `<div class="pay-tiles">${tile(tt("co.pay.tile.people", "People"), num(st.total), "")}${
     tile(tt("co.pay.tile.rate", "At today's rates"), st.wageUnavailable ? "—" : fmt(st.dailyCost || 0), st.wageUnavailable ? tt("co.mod.wageUnknown", "Current hourly wages could not be verified.") : "")}${

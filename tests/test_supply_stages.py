@@ -1,12 +1,3 @@
-"""_supply()'s stages, each on its own, on synthetic fixtures only.
-
-_supply() runs in stages (docs/architecture.md, "Supply stages"): the save's
-facts (_supply_plans(), _supply_imports(), _supply_wholesale(),
-_DeliveryLog), the network's ends (_supply_leaves()), sizing
-(_DemandSizing, _supply_depot_rows() over _supply_walk()) and presentation
-(_supply_shop_rows(), _supply_graph()). These tests hold each stage to what it
-takes and returns, and the stages, composed by hand, to what _supply() ships.
-"""
 import collections
 import copy
 import unittest
@@ -35,9 +26,6 @@ def no_peak(_business):
 
 
 class PlansStageTests(unittest.TestCase):
-    """_supply_plans(): every plan's target in the save's order, and the one
-    target that counts where several plans top one line up."""
-
     def test_edges_keep_plan_order_and_the_pier(self):
         c = Company()
         c.site(HUB, "Hub")
@@ -52,8 +40,8 @@ class PlansStageTests(unittest.TestCase):
         c.site(HUB, "Hub")
         c.site(DEPOT, "Depot")
         c.shop(SHOP_A, "Shop")
-        c.hold(HUB, SODA, 10)  # holds some: has it to send
-        c.hold(DEPOT, SODA, 0)  # holds none, imports none, nothing routes it
+        c.hold(HUB, SODA, 10)
+        c.hold(DEPOT, SODA, 0)
         c.plan(DEPOT, SHOP_A, SODA, 90)
         c.plan(HUB, SHOP_A, SODA, 40)
         _edges, targets = _supply_plans(c.save(), c.businesses())
@@ -84,9 +72,6 @@ class PlansStageTests(unittest.TestCase):
 
 
 class ImportsStageTests(unittest.TestCase):
-    """_supply_imports(): each import line with its contracts, the lines at
-    zero apart, and the next active drop."""
-
     def test_active_and_paused_contracts_on_one_line(self):
         c = Company(day=20)
         c.site(HUB, "Hub")
@@ -119,9 +104,6 @@ class ImportsStageTests(unittest.TestCase):
 
 
 class WholesaleStageTests(unittest.TestCase):
-    """_supply_wholesale(): a repeating, enabled, non-urgent contract to a
-    site of the company's is a standing supply; nothing else is."""
-
     def test_only_repeating_contracts_to_own_sites(self):
         c = Company(day=20)
         c.shop(SHOP_A, "Shop")
@@ -129,23 +111,21 @@ class WholesaleStageTests(unittest.TestCase):
         c.wholesale(SHOP_A, SODA, 30, due=22)
         c.wholesale(SHOP_A, BEER, 99, repeating=False)
         c.wholesale(SHOP_A, BEER, 99, enabled=False)
-        c.wholesale(SHOP_B, SODA, 50)  # not a site of the company's
+        c.wholesale(SHOP_B, SODA, 50)
         businesses = c.businesses()
         deals = _supply_wholesale(c.save(), index_of(businesses), c.day, 0.5)
         self.assertEqual(deals, {(key(SHOP_A), SODA): {"weekly": 100, "day": WEEKDAYS[22 % 7], "days": 1.5}})
 
 
 class DeliveryLogTests(unittest.TestCase):
-    """_DeliveryLog: what the log says happened, which sizes nothing."""
-
     def company(self):
         c = Company(day=20)
         c.site(HUB, "Hub")
         c.site(DEPOT, "Depot")
         for d in (16, 17, 18, 19):
             c.ship(d, HUB, DEPOT, {SODA: 50})
-        c.log[DEPOT].insert(0, tx(15, {SODA: 200}))  # the first fill, before the window's rounds
-        c.ship(20, HUB, DEPOT, {SODA: 50})  # today's round has left
+        c.log[DEPOT].insert(0, tx(15, {SODA: 200}))
+        c.ship(20, HUB, DEPOT, {SODA: 50})
         return c
 
     def test_tables_and_rates(self):
@@ -163,8 +143,6 @@ class DeliveryLogTests(unittest.TestCase):
         c.ship(15, HUB, DEPOT, {SODA: 200})
         log = _DeliveryLog(c.save(), 20)
         self.assertEqual(log.first_fill(key(DEPOT), SODA), (15, 150.0))
-        # The hub's outflow includes the first fill; subtract its excess over
-        # an ordinary round so only the recurring draw remains.
         self.assertEqual(log.shipped_per_day(key(HUB), SODA, {}), 80.0)
         edges = {key(HUB): [(key(DEPOT), SODA, 200)]}
         self.assertEqual(log.shipped_per_day(key(HUB), SODA, edges), 50.0)
@@ -172,7 +150,7 @@ class DeliveryLogTests(unittest.TestCase):
     def test_round_gap(self):
         c = Company(day=20)
         c.site(HUB, "Hub")
-        for d in (14, 16, 18):  # every other day, Sunday-indexed weekdays 0, 2, 4
+        for d in (14, 16, 18):
             c.ship(d, HUB, None, {SODA: 10})
         log = _DeliveryLog(c.save(), 20)
         self.assertEqual(log.round_gap(key(HUB)), 3)
@@ -186,14 +164,12 @@ class DeliveryLogTests(unittest.TestCase):
 
 
 class LeavesStageTests(unittest.TestCase):
-    """_supply_leaves(): the ends of the chain, a day of each."""
-
     def test_sales_with_the_margin_and_a_target_for_a_new_line(self):
         c = Company()
         c.site(HUB, "Hub")
         c.shop(SHOP_A, "Old Shop")
         c.shop(SHOP_B, "New Shop", trade_days=2)
-        c.hold(HUB, SODA, 500, 40)  # a depot's own "sales" are no end
+        c.hold(HUB, SODA, 500, 40)
         c.hold(SHOP_A, SODA, 10, 70)
         c.hold(SHOP_B, SODA, 0, 0)
         c.plan(HUB, SHOP_A, SODA, 300)
@@ -219,9 +195,6 @@ class LeavesStageTests(unittest.TestCase):
 
 
 class DemandSizingStageTests(unittest.TestCase):
-    """_DemandSizing: what the ends draw down the plans, as Demand sizing
-    reads it, split between two senders by their targets."""
-
     def sizing(self):
         c = Company()
         c.site(HUB, "Hub")
@@ -262,9 +235,6 @@ class DemandSizingStageTests(unittest.TestCase):
 
 
 class ComposedStagesTests(unittest.TestCase):
-    """The stages composed by hand give the rows _supply() ships, and the
-    sizing stage changes none of its inputs."""
-
     def company(self):
         c = Company(day=20, hour=12)
         c.site(HUB, "Hub")

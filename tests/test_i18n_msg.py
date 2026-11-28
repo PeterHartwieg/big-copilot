@@ -1,14 +1,3 @@
-"""Python's sentences, translatable: msg(), Msg and _wire_msgs().
-
-msg() returns the English sentence Python always wrote, as a str that also
-carries its catalogue key and params, and _wire_msgs() hands those to the page
-in each row's `i18n` field at the end of extract(). The English must not move
-by a byte, so every reader and test that compares, slices or plain()s a
-sentence sees what it saw before. docs/architecture.md, "UI text".
-
-Synthetic data only: tests/es3_fixture.py's company, the stub businesses of
-tests/test_site_panel_fields.py, and the cinema and roster fixtures.
-"""
 import copy
 import json
 import os
@@ -28,18 +17,6 @@ from ba_save import Names, load_save
 
 SUPPLY = {"graph": {"links": []}, "shops": [], "idle": [], "imports": []}
 
-# The areas whose Python prose is converted to msg(), and where that prose
-# sits in the payloads below: (payload, path to a list of rows, field[, which
-# rows]). A conversion pull request adds its area here, and from then on every
-# such sentence in the fixtures has to reach the page as a message, not as a
-# plain string that stays English.
-#
-# The findings are converted in two halves: _alerts() and _shelf_notes() (5a),
-# then the helpers after _shelf_notes() (5b). The kinds the first half writes
-# are held to it with every summary line and unit
-# (findings_5a), and the kinds the second half writes with their detail and
-# synthetic sites (findings_5b). "staff", "outruns" and "wholesale" are
-# written by both halves (and "staff" by the site panel's area too).
 FINDINGS_5A = {
     "notrading", "vacant", "loss", "satisfaction", "uniform", "bathroom", "toiletprivacy", "sink",
     "music", "interior", "jobdemand", "companydemand", "promotion", "hype", "trend", "atcap",
@@ -49,7 +26,7 @@ FINDINGS_5A = {
 
 def findings_5a(row, field):
     if field == "text" and "detail" in row:
-        return True  # a summary line (_condense)
+        return True
     if field == "unit":
         return bool(row.get("unit"))
     if field == "site":
@@ -64,7 +41,7 @@ def findings_5b(row, field):
     if row.get("group") not in FINDINGS_5B:
         return False
     if field == "text":
-        return "detail" not in row  # a summary line's own text: findings_5a
+        return "detail" not in row
     if field == "site":
         return row.get("siteKey") is None
     return True
@@ -75,34 +52,20 @@ CONVERTED = {
           for name in ("es3", "game_names") for field in ("text", "unit")]
     + [(name, "alerts", field, findings_5b)
        for name in ("data", "game_names") for field in ("text", "detail", "site")],
-    # The hour grid's words (_hour_findings(), _hour_phrase(), _idle_week()).
-    # A cap's noun, and the limit of a role short of posts, is the station's
-    # own plural: the game's name in English, not a sentence, so not here.
     "sp.py": [("cinema", "hourFindings", field) for field in ("limit", "fix", "when")]
     + [("cinema", "hourFindings.week.parts", "when")]
-    # A factory machine short of staff (_staff_notes()), and the hours nobody is on it.
     + [("data", "alerts", "text", lambda row, field: row.get("group") == "staff" and "detail" not in row),
        ("data", "supply.factories.sites.lines.gaps", "off")],
-    # Today writes its own words in the page (tt()); Python sends it numbers only.
     "today": [],
-    # Supply's chrome, and the imports and schedule write dialogs, write their
-    # own words in the page (tt()); Python sends the supply facts as codes.
     "sb": [],
-    # The order checklist words its reasons in the page (tt()); Python sends
-    # the facts, names and weekday names it reads them from.
     "sb.ck": [],
-    # Growth writes its own words in the page (tt()); Python sends it names, numbers
-    # and the supplier-event kinds, which the page words by their English.
     "gr": [],
-    # The Company page: each chain's name in the Portfolio.
     "co": [("es3", "chains", "name")],
-    # The Wiki writes its own words in the page (tt()); Python sends it none.
     "wiki": [],
 }
 
 
 def rows_at(payload, path):
-    """The rows under a dotted path: a list, or a list inside each row of one."""
     here = [payload]
     for part in path.split("."):
         nxt = []
@@ -117,20 +80,16 @@ def rows_at(payload, path):
 
 
 def uncovered(payload, path, field, which=None):
-    """The rows whose `field` reaches the page as a plain English string."""
     return [r[field] for r in rows_at(payload, path)
             if (which is None or which(r, field))
             and isinstance(r.get(field), str) and field not in (r.get("i18n") or {})]
 
 
 def fixtures():
-    """The payloads the coverage runs over, wired as extract() wires them."""
     with tempfile.TemporaryDirectory() as tmp:
         path = os.path.join(tmp, "Link Co.hsg")
         write_link_save(path)
         es3 = link_payload(path)
-        # tests/save_fixtures.py's trading company, whose factories raise
-        # findings the skeleton company is too quiet for.
         save_fixtures.write_data_save(path, save_fixtures.DAY)
         data = ba_dashboard.extract(load_save(path), Names(dict(save_fixtures.data_names())),
                                     os.path.join(tmp, "history.json"))
@@ -149,7 +108,6 @@ class MsgIsTheEnglish(unittest.TestCase):
         profit = -1234.5
         m = msg("f.loss", "Lost {w:$} yesterday", w=abs(profit))
         self.assertIsInstance(m, str)
-        # 1234.5 is a tie: halves round away from zero, as the page's fmt() does
         self.assertEqual(m, "Lost $1,235 yesterday")
         self.assertEqual((m.key, m.p), ("f.loss", {"w": 1234.5}))
         self.assertEqual(plain(m), m)
@@ -168,16 +126,12 @@ class MsgIsTheEnglish(unittest.TestCase):
                 self.assertEqual(msg("f.x", template, n=value, x=value, w=value, d=value), want)
 
     def test_each_spec_is_byte_for_byte_the_f_string_it_replaces(self):
-        # Fractional, negative, tiny and huge: the converted template writes
-        # what the old f-string wrote, including where "$" and "-" fall.
         values = (0, 7, -7, 1234, -1234, 1234.5, -1234.5, 0.30000000000000004, 1234.5678, -0.04,
                   2.675, 999999.999, 1e21, 12_345_678.9)
         pairs = [("{x}", lambda x: f"{x}"), ("{x:,}", lambda x: f"{x:,}"), ("{x:,.0f}", lambda x: f"{x:,.0f}"),
                  ("{x:.1f}", lambda x: f"{x:.1f}"), ("{x:,.2f}", lambda x: f"{x:,.2f}"),
                  ("${x:,.0f}", lambda x: f"${x:,.0f}"),
                  ("{x:$}", lambda x: ("-" if x < 0 else "") + f"${abs(x):,.0f}")]
-        # format() rounds these half to even, and 2.675 at its exact binary
-        # value; see below
         ties = {1234.5: ("{x:,.0f}", "${x:,.0f}", "{x:$}"), -1234.5: ("{x:,.0f}", "${x:,.0f}", "{x:$}"),
                 2.675: ("{x:,.2f}",)}
         for template, old in pairs:
@@ -186,10 +140,6 @@ class MsgIsTheEnglish(unittest.TestCase):
                     continue
                 with self.subTest(template=template, x=x):
                     self.assertEqual(msg("f.x", template, x=x), old(x))
-        # A tie at an exact half rounds away from zero, as fmt(), compact()
-        # and Intl round it on the page (_half_away()); format() alone would
-        # round it to even. A float is read at its shortest form, as Intl
-        # reads it: 2.675 is a tie, where format() sees 2.67499...
         for template, x, want in (("{x:,.0f}", 1234.5, "1,235"), ("{x:,.0f}", -1234.5, "-1,235"),
                                   ("${x:,.0f}", 2.5, "$3"), ("${x:,.0f}", -2.5, "$-3"),
                                   ("{x:$}", 2.5, "$3"), ("{x:$}", -2.5, "-$3"), ("{x:$}", 0.5, "$1"),
@@ -197,7 +147,6 @@ class MsgIsTheEnglish(unittest.TestCase):
                                   ("{x:,.2f}", 2.675, "2.68"), ("{x:,.0f}", 3, "3")):
             with self.subTest(template=template, x=x):
                 self.assertEqual(msg("f.x", template, x=x), want)
-        # Only a sign-first old string converts to {w:$}; "$-1,234" keeps its literal dollar.
         self.assertEqual(msg("f.x", "${x:,.0f}", x=-1234.4), "$-1,234")
         self.assertEqual(msg("f.x", "{x:$}", x=-1234.4), "-$1,234")
 
@@ -228,13 +177,11 @@ class MsgIsTheEnglish(unittest.TestCase):
             msg("f.x", "{w:%}", w=1)
 
     def test_editing_a_message_gives_plain_english(self):
-        # The loss is visible, not wrong: the row keeps its English and no key.
         m = msg("f.staff.none", "No staff assigned")
         for edited in (m + ".", m.replace("No", "No"), m.upper(), f"{m}"):
             self.assertIs(type(edited), str)
 
     def test_a_list_of_none_one_or_more_items(self):
-        # An empty list is "" (as _sp_list() has it), not an IndexError.
         self.assertEqual(ba_dashboard._msg_list([]), "")
         self.assertEqual(ba_dashboard._msg_list(["a"]), "a")
         self.assertEqual(ba_dashboard._msg_list(["a", "b"]), "a, b")
@@ -278,9 +225,6 @@ class WiringTests(unittest.TestCase):
 
 
 class WorkedExample(unittest.TestCase):
-    """f.loss and f.staff.none: the two findings PR 1 converts, as the model
-    for the rest."""
-
     def lines(self, **over):
         out = _alerts([stub("k1", "HART. Gifts", "retail", **{"promotion": 100, **over})], SUPPLY, [], [], [], [], [], 60, 0.0)
         return {r["group"]: r for r in out["lines"] + out["minor"]["rows"]}
@@ -303,7 +247,6 @@ class WorkedExample(unittest.TestCase):
         self.assertTrue(staff, "the fixture company has a shop with nobody on it")
         for row in staff:
             self.assertEqual(row["i18n"]["text"], ["f.staff.none", {}])
-        # The same save builds the same payload, messages included.
         again = fixtures()["es3"]
         for key in ("generated", "saved"):
             payload["meta"].pop(key)
@@ -312,13 +255,9 @@ class WorkedExample(unittest.TestCase):
 
 
 class PageTests(unittest.TestCase):
-    """render() splices web/i18n.js into the head, and --lang carries a table."""
-
     def test_the_head_carries_tt_before_any_other_script(self):
         page = ba_dashboard.render(None)
         self.assertIn("const TT_EMBED = null;", page)
-        # After the stylesheets, so the browser finds them first; before any
-        # markup of the body, so the page can be hidden before it paints.
         at = page.index("function tt(key, en, params)")
         self.assertLess(page.index("</style>"), at)
         self.assertLess(at, page.index('<div class="wrap">'))
@@ -330,8 +269,6 @@ class PageTests(unittest.TestCase):
         self.assertIn('const TT_EMBED = {"lang":"de","table":{"nav.today":"Heute\\u003c/script>"}};', page)
 
     def test_the_table_is_spliced_last_and_only_into_the_head(self):
-        # No later placeholder runs over the table's text, and a marker in the
-        # player's own words (the payload) stays as written.
         table = {"nav.x": "__TITLE__ <!--__FOOTER__--> /*__MAP_SCRIPT__*/"}
         page = ba_dashboard.render(None, ui={"lang": "de", "table": table})
         self.assertIn(ba_dashboard.script_json(json.dumps(table, separators=(",", ":"))), page)
@@ -342,18 +279,12 @@ class PageTests(unittest.TestCase):
         self.assertIn('"save":"Co /*__I18N_SCRIPT__*/"', page)
 
     def test_a_payload_marker_in_the_save_name_stays_in_the_title(self):
-        # The wiki and the map go in after the title, each at its first
-        # marker: a save named after either marker keeps it as written, and
-        # both payloads still land in the board's script.
-        # A name that holds the slots render() parks them in, NULs and all,
-        # reads them with U+FFFD in the title and keeps them in the payload.
         markers = "Co /*__MAP_PAYLOAD__*/ /*__WIKI_PAYLOAD__*/"
         slots = "Co " + ba_dashboard.MAP_SLOT + ba_dashboard.WIKI_SLOT + ba_dashboard.DATA_SLOT
         for name, shown in ((markers, markers), (slots, slots.replace("\x00", "\ufffd"))):
             payload = fixtures()["es3"]
             payload["meta"]["save"] = name
             page = ba_dashboard.render(payload)
-            # assertTrue, not assertIn: a failure would print the whole 15 MB page.
             self.assertTrue(f"<title>{shown} · Big Copilot</title>" in page, "the title lost the save's name")
             self.assertTrue(json.dumps(name)[1:-1] in page, "the payload lost the save's name")
             board = page.index("let D = ")
@@ -374,7 +305,6 @@ class PageTests(unittest.TestCase):
 
 
 def keys_in(value, out=None):
-    """Every message key in a Msg and the messages nested in its params."""
     out = set() if out is None else out
     if isinstance(value, Msg):
         out.add(value.key)
@@ -384,12 +314,7 @@ def keys_in(value, out=None):
 
 
 class FindingsHalfB(unittest.TestCase):
-    """The helpers after _shelf_notes(), every branch on synthetic rows: each
-    sentence and synthetic site a message, every key reached, the English as
-    the f-strings wrote it."""
-
     def facts(self):
-        """_import_notes() over one depot holding a fact of each shape."""
         facts, imports, depots, lines = {}, [], {}, []
 
         def add(fact, row=None, entry=None):
@@ -518,13 +443,10 @@ class FindingsHalfB(unittest.TestCase):
             "Solo top-up target of 800 is 3x daily sales in 1 shop; lower the target",
         ):
             self.assertIn(want, text)
-        # Several shops of one type name the type by its key, so a translation
-        # can write it in the names language.
         typed = next(r["text"] for r in found if "gift shops" in plain(r["text"]))
         self.assertIn(tok("ba:businesstype_giftshop", "gift shops"), typed)
 
 
-# Every key the helpers after _shelf_notes() write; FindingsHalfB reaches each.
 FINDINGS_5B_KEYS = {
     "f.smart", "f.smart.plus", "f.smart.counting", "f.smart.counting.plus", "f.smart.reaches",
     "f.smart.reaches.plus", "f.smart.passes", "f.smart.passes.plus",
@@ -546,9 +468,6 @@ FINDINGS_5B_KEYS = {
     "f.target", "f.target.units", "f.target.site",
 }
 class FindingsHalfA(unittest.TestCase):
-    """The kinds the fixtures do not raise, and the synthetic sites ("2 shops",
-    "Company"): every sentence, pill and unit a message."""
-
     def test_every_row_of_the_first_half_is_a_message(self):
         shop = lambda k, name, **o: stub(k, name, "retail", **{"revenue": 10.0, "promotion": 100, **o})
         businesses = [
@@ -593,8 +512,6 @@ class Coverage(unittest.TestCase):
                                      "a sentence of a converted area lost its message (a + or .replace()?)")
 
     def test_a_level_contract_is_named_by_a_message_with_its_ordinal(self):
-        # Supply (sb): "1 Pier, its 2nd of 3 contracts here", the ordinal a
-        # message of its own; one importer alone is just its name.
         line = [{"importer": "1 Pier", "order": o} for o in (4, 7, 9)] + [{"importer": "X", "order": 1}]
         for order, nth in ((4, "1st"), (7, "2nd"), (9, "3rd")):
             name = ba_dashboard._level_name(line, "1 Pier", order)
@@ -608,7 +525,6 @@ class Coverage(unittest.TestCase):
         self.assertEqual(wired["i18n"]["levelName"][0], "sb.py.levelName")
 
     def test_the_coverage_check_finds_a_sentence_that_lost_its_message(self):
-        # The guard itself: a row edited after msg() is reported, a wired one is not.
         payload = _wire_msgs({"alerts": [{"text": msg("f.staff.none", "No staff assigned")},
                                          {"text": msg("f.staff.none", "No staff assigned") + "!"}]})
         self.assertEqual(uncovered(payload, "alerts", "text"), ["No staff assigned!"])

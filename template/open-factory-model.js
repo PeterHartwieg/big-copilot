@@ -1,26 +1,8 @@
-/* Plan a factory calculation core. Python embeds this source after the store
-   model; Node imports it directly. No board, DOM, storage or translations.
-   OpenStoreModel supplies the same deterministic vendor grouping as stores. */
 const OpenFactoryModel = ((storeModel, economyModel, ownerModel) => {
   "use strict";
-  // Weekly imports, daily output deliveries, and the starter depot's shelves.
   const OF_RAW_DAYS = 7, OF_OUT_DAYS = 2, OF_DEPOT_SHELVES = 8;
   const storesFor = storeModel.create({}).stores;
 
-  /**
-   * Bind read-only facts from one payload. recipes is keyed by product slug;
-   * aliases map recipe ingredients to traded products; sources hold active
-   * import contracts. hours is production hours per day (24 on the board).
-   * investment/running take explicit counts, building, owned and current
-   * machine counts. investment additionally takes a selected depot building;
-   * running takes wantsDepot (HQ needs even when no depot is available yet).
-   * occupancy is explicit EE adapter input with preferences already applied;
-   * runningCosts can supply {daily} directly (or a list of those site quotes).
-   * Methods never change their arguments. Missing kits/building yield a null
-   * investment; other missing facts retain the board's existing zero/fallbacks,
-   * except a game value a present table lacks (driverHours, hqHours, shelf.cc),
-   * which throws: Python ships each one, and the model keeps no copy of it.
-   */
   function create({facts = {}, recipes = {}, aliases = {}, sources = {}, hours = 24, occupancy = null} = {}){
     const game = facts.game || {};
     const companion = facts.modEconomy, modded = !!(companion?.rlo || companion?.hart);
@@ -91,9 +73,6 @@ const OpenFactoryModel = ((storeModel, economyModel, ownerModel) => {
       }
       return combineCosts(rows);
     }
-    /* A value openFactory ships (_open_factory() in Python, its single source).
-       A table that is there without it is a payload bug, not a reason to guess;
-       no table at all is a plan with no facts, which counts nothing. */
     const need = (from, key, where) => {
       if(from == null) return 0;
       const v = from[key];
@@ -111,18 +90,14 @@ const OpenFactoryModel = ((storeModel, economyModel, ownerModel) => {
     const ofWholesale = slug => { const p = ofProd(slug); return unavailablePrices.has(slug) ? null : p ? (p.w || 0) * (p.i || 1) * (game.prices || 1) : 0; };
     const ofImportPrice = slug => (ofWholesale(slug) == null ? null : ofWholesale(slug) * ofDiscount());
     const ofExportPrice = slug => (ofWholesale(slug) == null ? null : ofWholesale(slug) * (game.export || 0));
-    // Recipes describe weekly consumption, not dates or totals of purchase bills.
     const wholesaleTimingUnknown = () => {
       if(prices.status !== "ready" || prices.data.livingExcludesWholesalePurchases !== false) return false;
       const {costFactorThousandths: factor, adjustmentQuiet: quiet} = prices.data;
       if(!Number.isSafeInteger(factor) || !Number.isSafeInteger(quiet)) return true;
       return factor !== 1000 && Math.abs(factor - 1000) >= quiet;
     };
-    /* The raw material one unit made eats, at import prices. */
     const ofRawUnit = slug => { const r = recipes[slug];
       return r && r.out ? (wholesaleTimingUnknown() || r.ingredients.some(i=>ofImportPrice(i.slug)==null) ? null : r.ingredients.reduce((s, i) => s + i.per * ofImportPrice(i.slug), 0) / r.out) : 0; };
-    /* SkillData.baseHourlyWage × (1 + 1.05^skill / 100) × the game's salary
-       multiplier, at skill 100, as the store flow plans its staff. */
     const baseHourly = skill => ((facts.skills || {})[`ba:skill_${skill}`] || 0) * storeModel.SKILL_100_WAGE * (game.wages || 0);
     const ofHourly = skill => {
       const base=baseHourly(skill);
@@ -130,10 +105,7 @@ const OpenFactoryModel = ((storeModel, economyModel, ownerModel) => {
       return company.status === "ready" && company.data.partStates?.staff !== "disabled"
         ? ownerModel.wage(base,company.data.newHireWageFactorThousandths) : base;
     };
-    /* What a line saves a week: the imports it replaces, less the raw material
-       its machines eat running flat out. The surplus is valued apart, as an export. */
     const ofSaves = l => known([ofImportPrice(l.slug),ofRawUnit(l.slug)]) ? Math.min(l.made, l.want) * ofImportPrice(l.slug) - l.made * ofRawUnit(l.slug) : null;
-    /* A week of raw material for these machines, per ingredient. */
     function ofRawWeek(counts){
       const out = {};
       Object.entries(counts).forEach(([slug, m]) => { const r = recipes[slug];
@@ -151,8 +123,6 @@ const OpenFactoryModel = ((storeModel, economyModel, ownerModel) => {
         if(r && m > 0) (kits[r.workstation] || []).forEach(([item]) => out.set(item, (out.get(item) || 0) + m)); });
       return out;
     }
-    /* Boxes for a week of each ingredient and two days of each product. A box
-       holds the item's own box size (Item.boxSize); an item with none is not counted. */
     function ofBoxes(counts){
       const box = slug => (ofProd(slug) || {}).bx || 0, need = new Map();
       const add = (slug, n) => need.set(slug, (need.get(slug) || 0) + n);
@@ -164,8 +134,6 @@ const OpenFactoryModel = ((storeModel, economyModel, ownerModel) => {
       need.forEach((n, slug) => { if(box(slug)) boxes += Math.ceil(n / box(slug)); });
       return boxes;
     }
-    /* Keep an empty warehouse or the depot already opened for this plan.
-       Otherwise choose an available warehouse nearby, then city-wide. */
     function selectDepot({building, buildings = [], rememberedKey = null}){
       const kept = rememberedKey && (!building || rememberedKey !== building.key)
         ? buildings.find(b => b.key === rememberedKey) : null;
@@ -181,8 +149,6 @@ const OpenFactoryModel = ((storeModel, economyModel, ownerModel) => {
       if(!F.kits) return null;
       if(!b) return null;
       const adds = owned ? Object.fromEntries(Object.entries(counts).map(([slug, m]) => [slug, Math.max(0, m - (now[slug] || 0))])) : counts;
-      /* A factory you run stores for every line it keeps after the change, its
-         other types' included, against the shelves standing there. */
       const shelf = F.shelf || {}, cc = need(F.shelf, "cc", "shelf"), boxes = ofBoxes(owned ? {...now, ...counts} : counts);
       const placed = owned ? (((F.sites || {})[b.key] || {}).shelves || 0) : 0;
       const shelves = cc ? Math.max(0, Math.ceil(boxes / cc) - placed) : 0;
@@ -257,9 +223,6 @@ const OpenFactoryModel = ((storeModel, economyModel, ownerModel) => {
         if(result.raw === null) incomplete.push(wholesaleTimingUnknown() ? "wholesale-purchase-timing-unavailable" : "material-price-unavailable");
         if(prices.status === "ready" && prices.data.carriedDebtInSiteForecast === true) incomplete.push("company-carried-debt-unavailable");
         if(result.rent === null) incomplete.push("rent-adjustment-unavailable");
-        // CityDayFigures applies the city factor to native daily salary once.
-        // The Company ordinary-hourly quote already displays that factor;
-        // it is not the unadjusted salary transaction basis.
         const cityWages = result.wages === null ? null : rentCost(result.wages/7);
         if(cityWages === null) incomplete.push("wage-adjustment-unavailable");
         const wages=cityWages === null ? null : cityWages*7;
@@ -279,7 +242,6 @@ const OpenFactoryModel = ((storeModel, economyModel, ownerModel) => {
       const rent = sum([rentCost(modded ? b?.rent ?? null : b?.rent || 0),rentCost(modded && inv?.depot ? (facts.sites?.[inv.depot.b.key] ? 0 : inv.depot.b.rent ?? null) : inv?.depot?.b.rent || 0)]);
       return finish({raw, wages: wageKnown() ? workers + driver + office : null, rent:rent==null?null:rent*7, workers, driver, hq: office, total: sum([raw, workers, driver, office, rent==null?null:rent*7])});
     }
-    /* The ingredients the plan's lines eat that no active import contract brings. */
     function ofIngredientsUncontracted(counts){
       const alias = aliases;
       return Object.keys(ofRawWeek(counts)).filter(slug => { const s = sources[alias[slug] || slug] || sources[slug]; return !(s && s.active); });

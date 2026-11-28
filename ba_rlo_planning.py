@@ -1,9 +1,3 @@
-"""Validate RLO's independently versioned planning data without reading private saves.
-
-The declarative field shapes mirror the owner's public planning.schema.json.
-Unknown additive fields are permitted, but bounded by the shared transport.
-No files are opened: the same adapter runs in CPython and Pyodide.
-"""
 from __future__ import annotations
 
 import math
@@ -14,7 +8,6 @@ from ba_companion import MAX_INT, _bounded, boolean, integer, rows, text
 
 _DECIMAL = re.compile(r"^-?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[Ee][+-]?[0-9]+)?$")
 
-# Generated from RLO contracts/companion/v1/planning.schema.json; retain field names.
 SHAPES = {'utilities': {'model': ('enum', 'rlo-utilities-v1'),
                'terms': {'accrualBasis': ('enum', 'daily-cents'),
                          'boughtStartup': ('enum', 'temporary-then-apply'),
@@ -564,7 +557,6 @@ def _identities(name, data):
 
 
 def validate(name, data):
-    """Validate every known field and identity, preserving additive owner data."""
     _bounded(data)
     _shape(data, SHAPES[name])
     _identities(name, data)

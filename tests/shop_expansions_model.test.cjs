@@ -13,7 +13,6 @@ test('an addition counts a new seller, prices a complete kit and repays only fro
   close(r.units, 6 / 7);
   assert.equal(r.price, 15);
   close(r.margin, 66 / 7);
-  // 20 capacity: two 10-capacity displays and two required supports.
   assert.deepEqual(r.kit.lines.map(l => l.slice(0, 2)), [['display', 2], ['support', 2]]);
   assert.equal(r.kit.equipment, 240);
   assert.equal(r.kit.delivery, 50);
@@ -56,7 +55,6 @@ test('selects complete equipment by total delivered cost and includes a scale on
   facts.items.big = {p: 210, v: ['shop']};
   facts.items.scale = {p: 50, v: ['shop']};
   facts.types.T.expansionDisplays.P.push({capacity: 30, lines: [['big', 1]], extra: [['scale', 1]]});
-  // First kit 240 + delivery; second 260 + delivery: first still wins.
   assert.equal(Model.create({facts}).expansions('T', building, options)[0].kit.equipment, 240);
   facts.items.big.p = 100;
   const [r] = Model.create({facts}).expansions('T', building, options);

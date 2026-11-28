@@ -1,5 +1,4 @@
 #!/usr/bin/env node
-// Local verification and CI share these stages. No shell, credentials or Git checks.
 import { spawnSync } from 'node:child_process';
 import { readdirSync, readFileSync, existsSync, realpathSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -8,12 +7,8 @@ import { createRequire } from 'node:module';
 
 export const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 export const NODE_CONCURRENCY = 2;
-// A sharded lane also prints each file's seconds for tools/shard_weights.mjs.
 export const SHARD_REPORTERS = ['--test-reporter=spec', '--test-reporter-destination=stdout',
   `--test-reporter=${pathToFileURL(path.join(ROOT, 'tools', 'shard_times.mjs')).href}`, '--test-reporter-destination=stdout'];
-// One smoke journey against the actual deployment transform. The ordinary Node
-// suite already runs CSP/Pyodide against the emitted hosted asset set and checks the optimizer
-// itself; repeating those or every functional browser suite adds no useful gate.
 export const OPTIMIZED_NODE_SUITES = ['release'].map(name => path.join('tests', `${name}.test.cjs`));
 
 export function selectPython(env = process.env, spawn = spawnSync) {
@@ -29,9 +24,6 @@ export function selectPython(env = process.env, spawn = spawnSync) {
     : 'no Python found; install Python 3 or set PYTHON to its executable path');
 }
 
-// A package's own entry point, for this Node to run (no .cmd shim, so no shell
-// on Windows). Resolved like any package, so NODE_PATH pointing at another
-// checkout's node_modules works in a worktree without one.
 function packageBin(root, name, label) {
   const require = createRequire(path.join(root, 'package.json'));
   try {
@@ -48,11 +40,8 @@ function packageBin(root, name, label) {
 export const wranglerBin = (root = ROOT) => packageBin(root, 'wrangler', 'Wrangler');
 export const eslintBin = (root = ROOT) => packageBin(root, 'eslint', 'ESLint');
 
-// The Ruff CI installs (.github/workflows/tests.yml) and docs/contributing.md names.
 export const RUFF_VERSION = '0.16.10';
 
-// Ruff on PATH, else as a module of the selected Python (or the one found when
-// the lint stage runs alone): the command and the arguments before `check`.
 export function ruffCommand(root, env, python, spawn = spawnSync, log = console.log) {
   const probe = (command, args) => {
     const result = spawn(command, [...args, '--version'], { cwd: root, encoding: 'utf8', env });
@@ -74,7 +63,6 @@ export function nodeFiles(root, requested = []) {
   return [...new Set(requested.flatMap(file => {
     const relative = path.relative(root, path.resolve(root, file));
     const name = path.basename(relative);
-    // A small filename-only wildcard keeps quoted focused patterns portable.
     const pattern = new RegExp('^' + name.split('*').map(part => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('.*') + '$');
     const matches = path.dirname(relative) === 'tests' ? files.filter(candidate => pattern.test(candidate)) : [];
     if (!matches.length) throw new Error(`unknown Node suite: ${file}; use tests/<name>.test.cjs`);
@@ -84,9 +72,6 @@ export function nodeFiles(root, requested = []) {
 
 const byName = (a, b) => a < b ? -1 : a > b ? 1 : 0;
 
-// A lane's seconds as it really runs: node --test sorts its files by name and
-// starts each on the first of `slots` workers to come free. With one slot (the
-// Python lanes) this is the plain sum.
 export function laneSeconds(files, weight, slots = 1) {
   const workers = Array(slots).fill(0);
   for (const file of [...files].sort(byName)) {
@@ -97,8 +82,6 @@ export function laneSeconds(files, weight, slots = 1) {
   return Math.max(...workers);
 }
 
-// The weight lookup assignShards() uses: a suite with no weight counts as the
-// median, and stale weights cannot move that median.
 export function weightOf(files, weights) {
   const known = files.map(file => weights[file]).filter(value => Number.isFinite(value) && value > 0).sort((a, b) => a - b);
   const middle = Math.floor(known.length / 2);
@@ -106,11 +89,6 @@ export function weightOf(files, weights) {
   return file => Number.isFinite(weights[file]) && weights[file] > 0 ? weights[file] : fallback;
 }
 
-// Heaviest suite first, each onto the lane whose laneSeconds() stays lowest;
-// ties go to the lane with less work in total, then the lower index (with two
-// workers a second file often leaves a lane's seconds unchanged). Equal
-// weights go in name order. Modelling the name-ordered schedule matters: a
-// giant suite that sorts late waits behind its lighter neighbours.
 export function assignShards(files, weights, total, slots = 1) {
   if (!Number.isSafeInteger(total) || total < 1) throw new Error('invalid shard total');
   if (!Number.isSafeInteger(slots) || slots < 1) throw new Error('invalid shard slots');
@@ -143,8 +121,6 @@ export function verify(args = [], { root = ROOT, env = process.env, spawn = spaw
   const [stage = 'all', ...focused] = args;
   if (!['all', 'assemble', 'lint', 'python', 'node', 'optimized', 'worker', 'check'].includes(stage)) throw new Error(`unknown stage: ${stage}`);
   if (focused.length && !['node', 'python'].includes(stage)) throw new Error(`${stage} does not accept extra arguments`);
-  // Explicit CLI option, never an environment variable: the full local gate must
-  // always run every suite, even when launched from a sharded CI environment.
   let shard;
   if (['node', 'python'].includes(stage) && focused[0]?.startsWith('--shard')) {
     const match = /^--shard=([1-9]\d*)\/([1-9]\d*)$/.exec(focused.shift());
@@ -163,14 +139,11 @@ export function verify(args = [], { root = ROOT, env = process.env, spawn = spaw
     if (result.signal) throw new Error(`${command} stopped by ${result.signal}`);
     return result.status ?? 1;
   };
-  // Resolve focused filenames before assembling, so an invalid invocation changes nothing.
   let files = ['all', 'node'].includes(stage) ? nodeFiles(root, focused) : [];
   let modules;
   let assembled = false;
   if (shard) {
     const weights = shardWeights(root);
-    // Discovery imports modules. Like unittest's ordinary stage, it must see
-    // the assembled web tree even in a fresh checkout.
     if (stage === 'python') {
       const status = run(python, ['build_web.py', '--assemble']);
       if (status !== 0) return status;
@@ -184,27 +157,22 @@ export function verify(args = [], { root = ROOT, env = process.env, spawn = spaw
   }
   const commands = [];
   if (!assembled && ['all', 'assemble', 'python', 'node', 'optimized'].includes(stage)) commands.push([python, ['build_web.py', '--assemble']]);
-  // Ruff is found when its stage comes, so a missing one fails there, with the
-  // install command, and never before an earlier stage has run.
   if (['all', 'lint'].includes(stage)) {
     commands.push(() => { const [command, prefix] = ruffCommand(root, childEnv, python, spawn, log); return [command, [...prefix, 'check', '.']]; });
     commands.push([process.execPath, [eslintBin(root), '.', '--max-warnings=0']]);
+    commands.push([process.execPath, [path.join(root, 'tools', 'comment_check.mjs')]]);
   }
   if (['all', 'python'].includes(stage)) commands.push([python, modules
     ? ['tools/python_shard.py', ...modules]
     : ['-m', 'unittest', ...(focused.length ? focused : ['discover', '-s', 'tests'])]]);
   if (['all', 'node'].includes(stage)) commands.push([process.execPath, ['--test', `--test-concurrency=${NODE_CONCURRENCY}`, ...(shard ? SHARD_REPORTERS : []), ...files]]);
-  // From the optimizer on, web/ holds the minified page until restoreAt assembles
-  // the readable one again; a failure in between still runs that restore.
   let optimizedAt = -1, restoreAt = -1;
   if (['all', 'optimized'].includes(stage)) {
     optimizedAt = commands.length;
-    // Load esbuild only in this child; assemble/Python CI jobs need no npm install.
     commands.push([process.execPath, [path.join(root, 'tools', 'optimize_web.mjs')]]);
     commands.push([process.execPath, [path.join(root, 'tools', 'optimize_web.mjs'), '--check']]);
     commands.push([process.execPath, ['--test', `--test-concurrency=${NODE_CONCURRENCY}`, ...OPTIMIZED_NODE_SUITES], { BOARD_TARGET: 'web' }]);
   }
-  // Freshness compares readable Python output, not the deployment transform.
   if (['all', 'optimized'].includes(stage)) {
     restoreAt = commands.length;
     commands.push([python, ['build_web.py', '--assemble']]);
@@ -221,7 +189,6 @@ export function verify(args = [], { root = ROOT, env = process.env, spawn = spaw
     return 0;
   } finally {
     if (next >= optimizedAt && next < restoreAt) {
-      // The failure's own status (or error) stands; a failed restore only adds a note.
       let failure = null;
       try {
         if (run(...commands[restoreAt]) !== 0) failure = 'failed';

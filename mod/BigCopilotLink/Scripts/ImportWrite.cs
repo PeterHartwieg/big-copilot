@@ -5,17 +5,6 @@ using Entities;
 
 namespace BigCopilotLink
 {
-    /// <summary>
-    /// POST /write/imports: purchasing-agent contract amounts, the running state and the
-    /// plan order (docs/game-link-api.md, POST /write/imports). The game's UI edits an amount
-    /// only on a stopped contract, so a running one is Cancel, edit, Start
-    /// (PurchasingAgentPlanUI, build 3680 IL); the mod writes the net of that: the new
-    /// amount, isActive, nextDeliveryDay = DeliveryHelper.GetNextDeliveryDay() as Start
-    /// sets it, isUrgentOrder cleared as Cancel clears it, and Cancel's lock rule
-    /// (CanModifyContract) before it. Activating a stopped contract is Start plus
-    /// Repeating on. The plan order is GameInstance.importPartnerships, which the game's
-    /// deliveries walk in list order.
-    /// </summary>
     public static class ImportWrite
     {
         public sealed class Request
@@ -40,7 +29,6 @@ namespace BigCopilotLink
             public double Expect;
         }
 
-        /// <summary>A contract's fields a write may change, as they stood at one moment.</summary>
         internal sealed class State
         {
             public ImportProduct[] Products;
@@ -66,7 +54,6 @@ namespace BigCopilotLink
                 return state;
             }
 
-            /// <summary>Everything back as it was: only for a write that threw halfway.</summary>
             public void Restore(ImportPartnership ip)
             {
                 for (var i = 0; i < Products.Length; i++)
@@ -78,12 +65,6 @@ namespace BigCopilotLink
             }
         }
 
-        /// <summary>
-        /// What one write changed on one contract, and only that: the amounts it moved and
-        /// the flags it set. Undo checks those still hold what the write left and puts
-        /// back those alone, so a field the player changed that the write never touched
-        /// neither blocks the undo nor is overwritten by it.
-        /// </summary>
         internal sealed class ContractChange
         {
             public ImportPartnership Contract;
@@ -113,7 +94,6 @@ namespace BigCopilotLink
                 return c;
             }
 
-            /// <summary>The fields this write changed still hold what it left there.</summary>
             public bool Holds()
             {
                 var ip = Contract;
@@ -126,7 +106,6 @@ namespace BigCopilotLink
                 return true;
             }
 
-            /// <summary>Main thread: the changed fields back to what they were before the write.</summary>
             public void Undo()
             {
                 var ip = Contract;
@@ -137,14 +116,11 @@ namespace BigCopilotLink
                 if (NextDayChanged) ip.nextDeliveryDay = Before.NextDay;
             }
 
-            // The values the contract holds once undone: the old one where the write
-            // changed it, the current one elsewhere.
             public bool ActiveAfterUndo { get { return ActiveChanged ? Before.Active : Contract.isActive; } }
             public bool RepeatingAfterUndo { get { return RepeatingChanged ? Before.Repeating : Contract.isRepeatingOrder; } }
             public int NextDayAfterUndo { get { return NextDayChanged ? Before.NextDay : Contract.nextDeliveryDay; } }
         }
 
-        /// <summary>What the last applied write changed: per contract, and the plan order.</summary>
         public sealed class UndoState
         {
             internal readonly List<ContractChange> Changes = new List<ContractChange>();
@@ -163,7 +139,6 @@ namespace BigCopilotLink
             public bool AmountsChange;
             public bool Reordered;
             public bool Restart;
-            // What the contract holds after the write (a dry run: would hold); Known once set.
             public bool Known;
             public bool Active;
             public bool Repeating;
@@ -182,8 +157,6 @@ namespace BigCopilotLink
             public string Error;
             public int Max = -1;
         }
-
-        // ---- HTTP thread -----------------------------------------------------------
 
         public static Request Parse(Dictionary<string, object> root)
         {
@@ -215,7 +188,6 @@ namespace BigCopilotLink
                     }
                     p.Amount = JsonReader.Num(pobj, "amount", ppath);
                     p.Expect = JsonReader.Num(pobj, "expect", ppath);
-                    // An empty street is no warehouse, as SameAddress matches it.
                     var key = p.ItemName + "|" + (p.HasWarehouse && !string.IsNullOrEmpty(p.Warehouse.Street)
                         ? p.Warehouse.Street + "|" + p.Warehouse.Number
                         : "");
@@ -242,8 +214,6 @@ namespace BigCopilotLink
             return req;
         }
 
-        // ---- main thread -----------------------------------------------------------
-
         public static WriteAnswer Run(WriteService ws, Request req, bool dryRun)
         {
             var list = SaveGameManager.Current.importPartnerships ?? new List<ImportPartnership>();
@@ -260,8 +230,6 @@ namespace BigCopilotLink
                 rowById[row.Id] = row;
             }
 
-            // The plan order: the slots the named contracts hold now, refilled in the
-            // given order; every other contract keeps its place.
             List<ImportPartnership> orderBefore = null, orderAfter = null;
             if (req.Order != null)
             {
@@ -305,8 +273,6 @@ namespace BigCopilotLink
 
             var failed = rows.Exists(r => r.Error != null || r.Products.Exists(p => p.Error != null));
 
-            // Pass one, nothing kept: the values after the write. NextDeliveryTotal reads
-            // the amounts, so the new ones go in for the read and always come back out.
             try
             {
                 foreach (var row in rows)
@@ -316,8 +282,6 @@ namespace BigCopilotLink
                     foreach (var p in row.Products)
                         if (p.Product != null && p.Changes) p.Product.amount = p.Amount;
 
-                    // Start (for a stopped contract being switched on) or Cancel + Start
-                    // (for a running one whose amounts change).
                     row.Restart = row.Activates || (ip.isActive && row.AmountsChange);
                     row.Active = ip.isActive || row.Activates;
                     row.Repeating = row.Activates || ip.isRepeatingOrder;
@@ -335,8 +299,6 @@ namespace BigCopilotLink
 
             if (dryRun || failed) return Answer(rows, dryRun, failed, false, null);
 
-            // Pass two: the writes, plain field sets from values already worked out. Should
-            // one throw all the same, every contract touched so far goes back as it was.
             var undo = new UndoState();
             var befores = new List<KeyValuePair<ImportPartnership, State>>();
             try
@@ -373,7 +335,6 @@ namespace BigCopilotLink
                 throw;
             }
 
-            // The last write of the kind is what undo restores, even one that changed nothing.
             var changedAnything = undo.Changes.Count > 0 || orderAfter != null;
             ws.ImportUndo = changedAnything ? undo : null;
 
@@ -384,7 +345,6 @@ namespace BigCopilotLink
             return Answer(rows, false, false, false, stamp);
         }
 
-        /// <summary>One contract's rules. "changed" first, then the contract's, then each product's.</summary>
         private static Row Check(ContractReq c, Dictionary<string, ImportPartnership> byId)
         {
             var row = new Row { Id = c.Id };
@@ -438,8 +398,6 @@ namespace BigCopilotLink
             else if (touched && NoAgent(ip)) row.Error = "no_agent";
             else if (row.AmountsChange && ip.isActive && !DeliveryHelper.CanModifyContract(ip.nextDeliveryDay))
             {
-                // Cancel's rule: inside Sunday 20:00 to Monday 08:00 the imminent
-                // Monday's delivery is in progress. It reopens Monday 08:00.
                 row.Error = "locked";
                 row.ReopenDay = ReopenDay();
             }
@@ -451,16 +409,12 @@ namespace BigCopilotLink
                 if (pr.Changes && pr.Amount > 0 && InBackorder(pr.ItemName)) pr.Error = "backorder";
                 else if (!ip.isTarget && TryRemainingCap(ip, pr.ItemName, out left) && pr.Amount > left)
                 {
-                    // A Smart Delivery amount is a stock level, so only a plain one is capped.
                     pr.Error = "over_cap";
                     pr.Max = left;
                 }
                 else if (pr.Amount > 0 && Streets.AddressHelper.IsUndefined(pr.Product.assignedWarehouse)) pr.Error = "no_warehouse";
             }
 
-            // Start's own refusals: nothing to deliver, or something to deliver nowhere
-            // (a product the request did not name counts too). They hold for a running
-            // contract whose amounts change as well: that is Cancel, edit, Start.
             if ((row.Activates || (ip.isActive && row.AmountsChange)) && row.Error == null)
             {
                 var anyAmount = false;
@@ -479,8 +433,6 @@ namespace BigCopilotLink
                 if (!anyAmount) row.Error = "no_amounts";
             }
 
-            // The contract's row names the first product's refusal too, so a page that
-            // reads only the contract error still sees why.
             if (row.Error == null)
             {
                 var refused = row.Products.Find(p => p.Error != null);
@@ -501,7 +453,6 @@ namespace BigCopilotLink
                 var row = new Row { Id = ip.id, Contract = ip };
                 rows.Add(row);
                 rowByContract[ip] = row;
-                // before: what the undo found; amount: what it puts back.
                 for (var j = 0; j < change.Products.Count; j++)
                 {
                     var product = change.Products[j];
@@ -517,8 +468,6 @@ namespace BigCopilotLink
                 else if (WriteService.PlanScreenOpenOn(ip)) row.Error = "screen_open";
                 else if (ip.isActive && (row.AmountsChange || change.ActiveChanged) && !DeliveryHelper.CanModifyContract(ip.nextDeliveryDay))
                 {
-                    // Putting amounts back on a running contract, or stopping one the write
-                    // started, is the game's Cancel, with its lock rule.
                     row.Error = "locked";
                     row.ReopenDay = ReopenDay();
                 }
@@ -547,7 +496,6 @@ namespace BigCopilotLink
 
             var failed = rows.Exists(r => r.Error != null);
 
-            // Pass one, nothing kept: the values once undone.
             try
             {
                 foreach (var change in state.Changes)
@@ -564,7 +512,6 @@ namespace BigCopilotLink
                 foreach (var row in rows)
                 {
                     if (row.Known || row.Contract == null) continue;
-                    // Only reordered: nothing of its own changes.
                     row.Active = row.Contract.isActive;
                     row.Repeating = row.Contract.isRepeatingOrder;
                     row.NextDay = row.Contract.nextDeliveryDay;
@@ -581,7 +528,6 @@ namespace BigCopilotLink
 
             if (dryRun || failed) return Answer(rows, dryRun, failed, true, null);
 
-            // Pass two: the field sets, rolled back whole should one throw.
             var befores = new List<KeyValuePair<ImportPartnership, State>>();
             try
             {
@@ -606,18 +552,10 @@ namespace BigCopilotLink
 
         private static int ReopenDay()
         {
-            // Monday 08:00: tomorrow on a Sunday, today on a Monday.
             return TimeHelper.CurrentDay +
                    (TimeHelper.GetDayOfWeek() == BigAmbitions.DayNightCycle.DayOfWeekOrdered.Sunday ? 1 : 0);
         }
 
-        // ---- the game's rules ------------------------------------------------------
-
-        /// <summary>
-        /// No purchasing agent, one who left (GetEmployeeById finds nobody), or one being
-        /// replaced: DoDeliveries delivers nothing for any of them. showError false, unlike
-        /// PurchasingAgentInstance, so a check never pops an error in game.
-        /// </summary>
         private static bool NoAgent(ImportPartnership ip)
         {
             if (string.IsNullOrEmpty(ip.employeeInstanceId)) return true;
@@ -625,22 +563,15 @@ namespace BigCopilotLink
             return agent == null || agent.isBeingReplaced;
         }
 
-        /// <summary>DoDeliveries skips a product in a backorder event, with these exact arguments.</summary>
         private static bool InBackorder(string itemName)
         {
             return Helpers.ProductMarketHelper.IsProductInMarketEvent(itemName, MarketEventType.ProductBackorder, string.Empty, false);
         }
 
-        // ImportPartnership.GetMaxOrderAmountPerImporter is private static on build 3680.
         private static readonly MethodInfo MaxPerImporterMethod = typeof(ImportPartnership).GetMethod(
             "GetMaxOrderAmountPerImporter", BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public,
             null, new[] { typeof(string) }, null);
 
-        /// <summary>
-        /// The importer's weekly cap for the item, as DoDeliveries applies it: none when
-        /// the difficulty turns limits off or ShouldLimitImporterMaxAmount says so (bags;
-        /// factory ingredients at a raw-materials importer).
-        /// </summary>
         private static bool TryCap(ImportPartnership ip, string itemName, out int cap)
         {
             cap = 0;
@@ -658,16 +589,6 @@ namespace BigCopilotLink
             }
         }
 
-        /// <summary>
-        /// What the importer still allows for the Monday delivery: the weekly cap less what
-        /// the player's contracts with it already ordered of the item this week, urgent
-        /// orders included (DoAllDeliveries clears the tally only after that Monday's
-        /// deliveries, so it counts against them). The amounts are for the delivery a
-        /// Start issued now would pick (a restart picks it; a stopped contract delivers
-        /// only after some later Start). Inside the lock window that is the Monday after
-        /// the imminent one, which comes after the reset, so the tally counts as 0 and the
-        /// whole cap is left. False when no cap applies.
-        /// </summary>
         private static bool TryRemainingCap(ImportPartnership ip, string itemName, out int left)
         {
             left = 0;
@@ -676,9 +597,6 @@ namespace BigCopilotLink
             int ordered;
             try
             {
-                // Inside the lock window the delivery Start picks is the Monday after the
-                // imminent one, and the imminent Monday's DoAllDeliveries clears the tally
-                // first: nothing ordered this week counts against it.
                 ordered = DeliveryHelper.IsLockPeriod()
                     ? 0
                     : ImportPartnership.GetItemAmountOrderedThisWeek(ip.importAddress, itemName);
@@ -691,11 +609,6 @@ namespace BigCopilotLink
             return true;
         }
 
-        /// <summary>
-        /// The game's private method by reflection; should a later build rename it, its
-        /// build-3682 body: the item's maxOrderAmountPerImporter, times 0.66 rounded
-        /// while the item is in a shortage event.
-        /// </summary>
         private static int MaxPerImporter(string itemName)
         {
             if (MaxPerImporterMethod != null)
@@ -729,9 +642,6 @@ namespace BigCopilotLink
             }
         }
 
-        // ---- the plan order --------------------------------------------------------
-
-        /// <summary>The given contracts in the order importPartnerships holds them now.</summary>
         private static List<ImportPartnership> RelativeOrder(List<ImportPartnership> list, List<ImportPartnership> named)
         {
             var result = new List<ImportPartnership>();
@@ -748,11 +658,6 @@ namespace BigCopilotLink
             return true;
         }
 
-        /// <summary>
-        /// The slots the given contracts hold, refilled in the given order. The game's own
-        /// drag (PurchasingAgentsPlanList.OnPlanReordered) is Remove and Insert of one
-        /// entry; this is the same list, rewritten only where those contracts sit.
-        /// </summary>
         private static void Reorder(List<ImportPartnership> list, List<ImportPartnership> order)
         {
             var slots = new List<int>();
@@ -774,8 +679,6 @@ namespace BigCopilotLink
             }
             return names.Count == 1 ? names[0] : WriteService.Count(names.Count, "headquarters", "headquarters");
         }
-
-        // ---- the answer ------------------------------------------------------------
 
         private static WriteAnswer Answer(List<Row> rows, bool dryRun, bool failed, bool undo, string stamp)
         {
@@ -883,7 +786,6 @@ namespace BigCopilotLink
             w.EndObject();
         }
 
-        /// <summary>Per unit after the agent's discount, as DoDeliveries charges it (urgent fee aside).</summary>
         private static float UnitPrice(ImportPartnership ip, ImportProduct product)
         {
             try

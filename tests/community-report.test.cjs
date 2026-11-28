@@ -1,22 +1,5 @@
 'use strict';
 
-/**
- * The bug report route, POST /api/report (docs/community-features.md, "Bug reports").
- *
- * Runs the real worker (server/worker.mjs) in Miniflare with an in-memory R2
- * bucket, the report limiter as wrangler.jsonc declares it, a stubbed ASSETS
- * binding and an outbound service in place of GitHub, so no test ever reaches
- * api.github.com. The contract:
- *
- *   multipart/form-data: report (JSON), save (optional file), details (optional text)
- *   -> 201 {issue: {number, url}}; attachments in R2 under one random folder;
- *      one issue, labelled bug-report, that holds only the public fields.
- *   GitHub failing -> 503, and the folder is gone again.
- *
- * The last block runs the worker source in a VM with synthetic bindings, for
- * the R2 failures Miniflare cannot produce and the console events they write.
- */
-
 const {test, before, after, beforeEach} = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -30,7 +13,6 @@ const WORKER_PATH = path.join(ROOT, 'server', 'worker.mjs');
 const TOKEN = 'test-token-not-a-github-token';
 const MAX_BYTES = 8 * 1024 * 1024;
 const ISSUE_URL = 'https://github.com/PeterHartwieg/big-copilot/issues/';
-// What the private parts carry in these tests: none of it may reach GitHub.
 const TRACE_SENTINEL = 'Traceback private-trace-sentinel /save/Alice Smith-live.hsg';
 const SAVE_SENTINEL = 'private-save-bytes-sentinel';
 
@@ -38,9 +20,8 @@ let mf = null;
 let bucket = null;
 let db = null;
 let workerScript = '';
-let vmScript = ''; // the Worker as a classic script, for vmWorker()
+let vmScript = '';
 let ipCounter = 0;
-// What the stand-in for GitHub saw, and how it answers the next call.
 const github = {calls: [], answer: null};
 
 async function bundleWorker() {
@@ -106,7 +87,6 @@ function reportJson(overrides = {}) {
   }, overrides));
 }
 
-// A multipart body as the browser's FormData writes it.
 async function multipart(fields) {
   const form = new FormData();
   for (const [name, value, filename] of fields) {
@@ -151,17 +131,13 @@ beforeEach(async () => {
   github.answer = null;
   const keys = await objects();
   if (keys.length) await bucket.delete(keys);
-  // Each test starts on an empty day, so one test's reports cannot fill the
-  // global budget for the next.
   await db.prepare('DELETE FROM report_budget').run();
 });
 
 after(async () => { if (mf) await mf.dispose(); });
 
-/* ------------------------------------------------------------- the happy path */
-
 test('report: a save and details go to R2 in one folder; the issue holds only the public fields', async () => {
-  const save = new Blob([SAVE_SENTINEL, new Uint8Array([0, 1, 2, 255])]); // not gzip: stored as it came
+  const save = new Blob([SAVE_SENTINEL, new Uint8Array([0, 1, 2, 255])]);
   const details = JSON.stringify({trace: TRACE_SENTINEL, settings: {language: 'en', theme: 'dark', platform: 'windows'}});
   const res = await send([
     ['report', reportJson({error: 'KeyError in _staffing (ba_dashboard.py line 4120)'})],
@@ -224,7 +200,6 @@ test('report: the running game and the save stamp are both on the issue, and an 
   const both = await expectStatus(await send([['report', reportJson({gameBuild: 3670, runningBuild: 3682, source: 'link'})]]), 201, 'both builds');
   assert.match(JSON.parse(github.calls.at(-1).body).body, /\| Game build \| game 3682, save 3670 \|/);
   assert.equal(both.issue.number > 0, true);
-  // No runningBuild key: a page from before the field. The save stamp still stands.
   await expectStatus(await send([['report', reportJson({gameBuild: 3670, source: 'link'})]]), 201, 'save stamp only');
   assert.match(JSON.parse(github.calls.at(-1).body).body, /\| Game build \| game unknown, save 3670 \|/);
   await expectStatus(await send([['report', reportJson({gameBuild: null, runningBuild: 3682, source: 'link'})]]), 201, 'running build only');
@@ -232,10 +207,8 @@ test('report: the running game and the save stamp are both on the issue, and an 
 });
 
 test('report: the error line is public only with the details, and only as a class and a place in the code', async () => {
-  // An error without the details part is refused: the box was not ticked.
   await expectStatus(await send([['report', reportJson({error: 'KeyError'})]]), 400, 'error without details');
   assert.equal(github.calls.length, 0);
-  // A message, a path, a quote or bytes: anything but the built shape is refused.
   for (const error of [
     'KeyError: shelf',
     "FileNotFoundError: '/save/Alice Smith-live.hsg'",
@@ -263,8 +236,6 @@ test('report: player text is fenced, so markup, links and mentions do not render
   assert.ok(issue.body.includes('`````text\n' + text + '\n`````'), 'a fence longer than any backtick run in the text');
 });
 
-/* ------------------------------------------------------------- GitHub failing */
-
 test('report: when GitHub fails the folder is deleted again and the form gets a 503', async () => {
   const answers = [
     () => new MfResponse('{"message":"Bad credentials"}', {status: 401}),
@@ -288,11 +259,7 @@ test('report: when GitHub fails the folder is deleted again and the form gets a 
   }
 });
 
-/* ------------------------------------------------------------- the body */
-
 test('report: Content-Length is checked before reading, and over 8 MB is refused', async () => {
-  // An oversized upload is answered from its header, without a read. (Run in the
-  // VM: over a real socket the client may see the early answer as a broken pipe.)
   {
     const {body, type} = await multipart([['report', reportJson()], ['save', new Blob([new Uint8Array(MAX_BYTES + 1)]), 'save.hsg']]);
     const request = new Request('https://vm.test/api/report', {method: 'POST', body,
@@ -305,7 +272,6 @@ test('report: Content-Length is checked before reading, and over 8 MB is refused
     assert.equal(res.status, 413);
     assert.equal(read, false, 'refused before reading');
   }
-  // A body with no declared length (a stream) is refused before it is read.
   const {body, type} = await multipart([['report', reportJson()]]);
   const res = await mf.dispatchFetch(`${ORIGIN}/api/report`, {
     method: 'POST',
@@ -345,7 +311,6 @@ test('report: each part is checked by name, kind and size, and the report by its
   for (const [label, fields] of cases) {
     await expectStatus(await send(fields), 400, label);
   }
-  // The text cap is 5,000 characters, not bytes.
   await expectStatus(await send([['report', reportJson({text: 'é'.repeat(5000)})]]), 201, '5,000 characters');
   const json = await mf.dispatchFetch(`${ORIGIN}/api/report`, {
     method: 'POST', headers: {origin: ORIGIN, 'content-type': 'application/json', 'CF-Connecting-IP': nextIp()}, body: reportJson(),
@@ -357,13 +322,10 @@ test('report: each part is checked by name, kind and size, and the report by its
   assert.deepEqual(await objects(), []);
 });
 
-/* ------------------------------------------------------------- limits and config */
-
 test('rate limit: a few reports a minute per IP, then 429 without touching GitHub or R2', async () => {
   const {limit, period} = limiterFromConfig('REPORT_LIMITER').simple;
   assert.equal(period, 60);
   assert.ok(limit >= 2 && limit <= 10, 'a few a minute');
-  // Miniflare's limiter windows are aligned to the wall clock: start early in one.
   while (Date.now() % 60000 > 45000) await new Promise((resolve) => setTimeout(resolve, 250));
   const ip = nextIp();
   const statuses = [];
@@ -371,7 +333,6 @@ test('rate limit: a few reports a minute per IP, then 429 without touching GitHu
   assert.deepEqual(statuses, [...Array(limit).fill(201), 429, 429]);
   assert.equal(github.calls.length, limit);
   assert.equal((await objects()).length, limit * 3, 'report.json, save.hsg and issue.json per accepted report');
-  // Another connection still has its per-IP budget.
   assert.equal((await send([['report', reportJson()]])).status, 201);
 });
 
@@ -414,9 +375,6 @@ test('daily cap: the budget plus one, across distinct IPs, is refused with no R2
   assert.equal(held.results.length, 1);
   assert.equal(held.results[0].n, cap, 'a refusal does not take another slot');
 
-  // The row is keyed by the UTC date the worker computed. Moving the full row
-  // to the previous day is that date rolling over: today has no row, so the
-  // next report starts a new counter, and the previous day's count stays put.
   const filledDay = held.results[0].day;
   const previous = new Date(Date.parse(`${filledDay}T00:00:00.000Z`) - 86400000).toISOString().slice(0, 10);
   await db.prepare('UPDATE report_budget SET day = ?1 WHERE day = ?2').bind(previous, filledDay).run();
@@ -460,7 +418,6 @@ test('config: without the bucket, the token or the database the route answers 50
       await expectStatus(await send([['report', reportJson()]], {instance: scoped}), 503, `without ${drop}`);
       assert.equal(github.calls.length, 0);
       const features = await scoped.dispatchFetch(`${ORIGIN}/api/community/features`, {headers: {'CF-Connecting-IP': nextIp()}});
-      // No D1 tables in this instance: only proves the route table is intact.
       assert.ok([200, 503].includes(features.status));
     } finally {
       await scoped.dispose();
@@ -478,10 +435,6 @@ test('config: wrangler.jsonc binds the EU bucket and names the token as a secret
   assert.doesNotMatch(example, /gh[pousr]_|github_pat_/, 'no real token shape in the example');
 });
 
-/* ------------------------------------------------------------- R2 failures, in a VM */
-
-// The bundled worker source with synthetic bindings, as the diagnostics
-// tests in community-api.test.cjs run it.
 function vmWorker(fetchImpl) {
   const events = [];
   const context = {
@@ -582,7 +535,6 @@ test('sweep: the daily cron removes folders whose issue never opened, and only t
   const {worker} = vmWorker(created);
   await worker.scheduled({}, {REPORTS: bucket});
   assert.deepEqual(deleted.sort(), ['2026-10-01-b/report.json', '2026-10-01-b/save.hsg']);
-  // A failing D1 cleanup still waits for the sweep to finish, then fails the run.
   deleted.length = 0;
   const again = sweepBucket(stored, {pageSize: 4, deleted});
   const slow = {...again, list: async (opts) => { await new Promise((r) => setTimeout(r, 30)); return again.list(opts); }};
@@ -592,8 +544,6 @@ test('sweep: the daily cron removes folders whose issue never opened, and only t
 });
 
 
-// An opaque continuation token names the last returned key, not an array
-// offset: deletions between pages must not make the synthetic R2 skip objects.
 function sweepBucket(stored, {pageSize = 2, deleted = [], onList, onDelete, checkpoint: initialCheckpoint = null} = {}) {
   const objects = new Map(stored.map(([key, at]) => [key, {key, uploaded: new Date(at)}]));
   const calls = [], batches = [];
@@ -774,7 +724,6 @@ test('sweep: retained backlog and a giant folder resume through bounded invocati
   }
   assert.equal(bucket.objects.size, 250, 'later giant orphan cannot be starved by retained folders');
   assert.ok([...bucket.objects.keys()].every(key => key.endsWith('/issue.json')));
-  // An object inserted behind the scan position is reached on the next cycle.
   bucket.objects.set('000/new.hsg', {key: '000/new.hsg', uploaded: new Date(old)});
   for (let run = 0; run < 8 && bucket.objects.has('000/new.hsg'); run++)
     await worker.scheduled({}, {REPORTS: bucket});

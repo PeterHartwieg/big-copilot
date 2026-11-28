@@ -1,11 +1,5 @@
 'use strict';
 
-// What the bug report form (web/report.js) sends, read straight from its
-// functions in a VM: nothing is attached unless its box is ticked, the
-// settings are an allowlist of three, the full traceback stays out of the
-// public report, and the error line is masked. The route's own checks are in
-// community-report.test.cjs; the form in the page is report_flow.test.cjs.
-
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -20,8 +14,6 @@ function load() {
   return window.BigCopilotReport;
 }
 
-// Browser storage as a player's holds it: the history, typed names, recent
-// searches, the game link and its approval, and the theme.
 const STORED = {
   ledger_history: '{"market":"private-history-sentinel"}',
   ba_line_names: '{"x":"private-line-name"}',
@@ -75,7 +67,6 @@ test('report.js: the details carry the traceback and three settings, and nothing
     assert.equal(parts.details.includes(value), false, `details must not carry ${value}`);
     assert.equal(parts.report.includes(value), false, `the report must not carry ${value}`);
   }
-  // The public report: the error's class and where it was raised, never its message.
   const sent = JSON.parse(parts.report);
   assert.equal(sent.gameBuild, null);
   assert.equal(sent.runningBuild, null);
@@ -90,7 +81,6 @@ test('report.js: an unexpected theme or language is sent as a fixed word', () =>
   e.doc.documentElement.lang = 'en"><script>';
   const details = JSON.parse(byName(report.parts(CTX, {text: 'x', details: true}, e)).details);
   assert.deepEqual(details.settings, {language: 'en', theme: 'auto', platform: 'windows'});
-  // Storage that throws (a private window) leaves the default.
   const blocked = env();
   blocked.storage = {getItem() { throw new Error('denied'); }};
   assert.equal(report.settings(blocked).theme, 'auto');
@@ -126,12 +116,8 @@ test('report.js: the build, source and browser are held to the values the Worker
   for (const [ua, family] of Object.entries(browsers)) assert.equal(report.browser({userAgent: ua}), family);
 });
 
-// The Worker's own pattern for the public line (server/worker.mjs, REPORT_ERROR),
-// read from its source so the two cannot drift apart.
 const WORKER_ERROR = new RegExp(/const REPORT_ERROR = \/(.+)\/;/.exec(fs.readFileSync(path.join(__dirname, '..', 'server', 'worker.mjs'), 'utf8'))[1]);
 
-// A Python traceback as Pyodide hands it over: the header, the frames with
-// their source lines, then the exception's line and its message.
 const pyTrace = (frames, rest) => ['Traceback (most recent call last):',
   ...frames.flatMap(([file, line, fn]) => [`  File "/${file}", line ${line}, in ${fn}`, '    some_code()']), ...rest].join('\n');
 
@@ -139,30 +125,18 @@ test('report.js: the public error line is the class and the deepest frame, read 
   const report = load();
   const frames = [['ba_dashboard.py', 19590, 'browser_build'], ['ba_save.py', 255, 'body']];
   const cases = [
-    // The save parser: an unquoted type name and the hex window of the bytes
-    // around the fault (UTF-16 "Alice").
     [{trace: pyTrace(frames, ['ba_dashboard.SaveShapeError: Alice Smith-live.hsg is not a save this board can read (ValueError: body tag 0xff in Private Employee Alice at offset 0x3a', '  41 00 6c 00 69 00)'])},
       'SaveShapeError in body (ba_save.py line 255)'],
-    // A type name read from the save that holds lines shaped like a class or a
-    // frame: they come after the exception's line, so they are message.
     [{trace: pyTrace(frames, ['ba_save.SaveFormatError: body tag 0x09 in Acme', 'SmithFamilyHoldingsError at offset 0x1234',
       '  File "/AliceSmith.py", line 123, in PrivateCompany', 'AliceSmithError: x', 'Traceback (most recent call last):', '  File "/Alice.py", line 1, in Bob', 'BobError'])},
       'SaveFormatError in body (ba_save.py line 255)'],
-    // A save named like a class: the message is never read.
     [{trace: pyTrace(frames, ['ValueError: AliceSmithError.hsg is not gzip']), error: 'AliceSmithError.hsg is not gzip'}, 'ValueError in body (ba_save.py line 255)'],
-    // Escaped and nested quotes.
     [{trace: pyTrace([['ba_dashboard.py', 9, '_premises']], ["KeyError: 'X\\' Alice \"Y\"'"])}, 'KeyError in _premises (ba_dashboard.py line 9)'],
-    // No frame of our shape: the class alone.
     [{trace: pyTrace([['<exec>', 3, '<module>']], ['ImportError: no module named Alice'])}, 'ImportError'],
-    // A comprehension's own frame is named as Python names it.
     [{trace: pyTrace([['ba_dashboard.py', 9, '_staffing'], ['ba_dashboard.py', 12, '<listcomp>']], ['KeyError: x'])}, 'KeyError in <listcomp> (ba_dashboard.py line 12)'],
-    // A frame name longer than the Worker takes is left out.
     [{trace: pyTrace([['ba_dashboard.py', 9, 'f'.repeat(90)]], ['KeyError: x'])}, 'KeyError'],
-    // The page's own script: only the error's name, never its stack, whose
-    // first line is the message (V8's JSON error quotes the payload).
     [{trace: 'SyntaxError: ..."Bob","x":NaN}" is not valid JSON\n    at Worker.onmessage (http://report.test/app.js?v=abc:340:27)', errorName: 'SyntaxError'}, 'SyntaxError'],
     [{trace: 'Error: x', errorName: 'not a name'}, ''],
-    // Nothing recognisable: nothing published.
     [{error: "'Alice Smith-live.hsg' could not be read", trace: ''}, ''],
   ];
   for (const [ctx, expected] of cases) {
@@ -174,8 +148,6 @@ test('report.js: the public error line is the class and the deepest frame, read 
 });
 
 test('report.js: a real Python failure on a save named like a class publishes only code words', () => {
-  // The board's own browser_build() on a broken save whose file name looks like
-  // an exception class, the traceback as Python formats it.
   const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'br-'));
   fs.writeFileSync(path.join(dir, 'AliceSmithError.hsg'), 'not gzip');
   const script = [
@@ -190,15 +162,13 @@ test('report.js: a real Python failure on a save named like a class publishes on
   const got = load().errorLine({trace: run.stdout.trim(), error: 'AliceSmithError.hsg is not a Big Ambitions save'});
   assert.match(got, WORKER_ERROR);
   assert.doesNotMatch(got, /Alice|Smith/);
-  // Windows traceback paths use backslashes; the public-line sanitizer
-  // deliberately falls back to the exception class for unrecognised frames.
   assert.match(got, process.platform === 'win32' ? /^BadGzipFile$/ : /^BadGzipFile in \w+ \(gzip\.py line \d+\)$/,
     'the cause, read from the first traceback block');
 });
 
 test('report.js: the details stay under the Worker\'s 256 KiB in bytes, whatever the script', () => {
   const report = load();
-  const wide = '中'.repeat(100000);  // three bytes each in UTF-8
+  const wide = '中'.repeat(100000);
   const ctx = {trace: `Traceback (most recent call last):\n  File "/ba_save.py", line 255, in body\nValueError: body tag in ${wide}\nTHE-END`, error: wide};
   const details = byName(report.parts(ctx, {text: 'x', details: true}, env())).details;
   assert.ok(Buffer.byteLength(details) <= 256 * 1024, `${Buffer.byteLength(details)} bytes`);

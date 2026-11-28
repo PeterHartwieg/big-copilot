@@ -1,5 +1,4 @@
 #!/usr/bin/env node
-// Operator-only, local by default. No public moderation endpoint or new secret.
 import {spawnSync} from 'node:child_process';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 import path from 'node:path';
@@ -123,8 +122,6 @@ if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.ar
         const outcome = moderationOutcome(command,rows,states);
         if (rejection) {
           outcome.mutationError = rejection; outcome.exitCode = 1;
-          // Transport/output failures can follow a committed write. Inspection
-          // establishes current state, not whether this invocation changed it.
           outcome.unconfirmed = outcome.unchanged;
           delete outcome.unchanged;
         }

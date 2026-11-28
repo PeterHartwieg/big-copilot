@@ -5,7 +5,6 @@ from ba_dashboard import _import_catch_up
 
 class ImportCatchUpTests(unittest.TestCase):
     def test_partial_day_and_delivery_day_excluded(self):
-        # Half of today plus two complete days; the drop covers day 3.
         self.assertEqual(_import_catch_up(200, 100, [1] * 7, 0, 3, .5), 50)
 
     def test_weekday_peak_across_week_boundary(self):

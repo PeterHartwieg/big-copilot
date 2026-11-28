@@ -1,15 +1,9 @@
-// A factory line's use against what it makes (issue #145): the Sold / day
-// column, the production status ("short: needs N more machines") and the
-// ingredient status, each its own chip, on Supply › Production and on the
-// factory page. Runs on the synthetic R8 fixture (tests/fixtures/r8_supply.json),
-// never a save.
 const {test, before} = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const {suiteBrowser, boardHtml, abortExternal} = require('./_page.cjs');
 const {en, enRe} = require('./_i18n.cjs');
-// The column heads and status words, from the catalogue (tests/_i18n.cjs).
 const SOLD = en('sb.col.sold'), MAKES = en('sb.col.makes'), SHIPS = en('sb.col.ships');
 const MORE1 = en('sb.word.short.machines', {n: 1});
 const ORDER = en('sb.word.short.order'), HOURS = en('sb.word.short.hours');
@@ -20,7 +14,6 @@ const browser = suiteBrowser();
 let html;
 before(() => { html = boardHtml(); });
 
-/* Supply › Production drawn from `data`, under `which` (all or changes). */
 async function board(data, {which = 'all', mode = 'cap'} = {}){
   require('./_payload_contract.cjs').assertPayloadShape(data, 'factory_use');
   const page = await (await browser()).newPage({viewport: {width: 1280, height: 1000}});
@@ -39,7 +32,6 @@ async function board(data, {which = 'all', mode = 'cap'} = {}){
 }
 const LINES = '#secProduction [data-sb-table="factory-lines"]';
 const heads = page => page.$$eval(`${LINES} thead th`, ths => ths.map(th => th.textContent.trim()));
-/* A line row's cells by header, and its status chips: word and tip. */
 const line = (page, slug) => page.$eval(`${LINES} tr[data-slug="${slug}"]`, (tr, sel) => {
   const names = [...document.querySelector(`${sel} thead tr`).cells].map(th => th.textContent.trim());
   const cells = Object.fromEntries([...tr.cells].map((c, i) => [names[i], c.textContent.replace(/\s+/g, ' ').trim()]));
@@ -47,8 +39,6 @@ const line = (page, slug) => page.$eval(`${LINES} tr[data-slug="${slug}"]`, (tr,
   return {cells, chips};
 }, LINES);
 
-/* The bread line short of a machine: its shops sell 1,000 a day, 1,150 with
-   the margin, and two machines make 960 round the clock. */
 function shortOfMachines(data){
   const bread = data.supply.factories.sites[0].lines.find(l => l.slug === 'bread');
   Object.assign(bread, {soldDay: 1000, needDay: 1150,
@@ -66,7 +56,6 @@ test('Sold / day sits beside Makes and Ships, from soldDay, on both pages', asyn
     assert.equal((await line(page, 'bread')).cells[SOLD], '826');
     assert.match(await page.$eval(`${LINES} thead th:nth-child(${at + 1})`, th => th.dataset.tip || th.title || th.innerHTML),
       enRe('sb.col.sold.tip'));
-    // The factory page draws the same column.
     const panel = await page.evaluate(() => {
       const el = document.createElement('div');
       el.innerHTML = spLines(D.supply.factories.sites[0]);
@@ -91,22 +80,16 @@ test('a line short of production reads short with the machine count, and is coun
       assert.match(prod.cls, /\bbad\b/);
       assert.match(prod.tip, enRe('sb.line.machines.tip', {n: 1, makes: 1440, need: 1150}));
       assert.match(bread.cells[SOLD], new RegExp('^1,000 ?' + enRe('sb.line.needDay', {n: 1150}).source + '$'));
-      // Its hours are covered, but a covered chip beside short reads as a
-      // contradiction: the production chip stands alone.
       assert.ok(!bread.chips.some(c => c.word === en('sb.word.covered')), JSON.stringify(bread.chips));
-      // No chip on a factory row reads a bare "short".
       assert.ok(!bread.chips.some(c => c.word === en('sb.word.short')), JSON.stringify(bread.chips));
-      // The view's verdict (its tab's tip) counts the line.
       assert.match(await page.evaluate(() => viewTips['supply/production'] || ''),
         enRe('sb.fac.machines', {n: 1}));
     } finally { await page.close(); }
   }
-  // Both sizings read it: what is sold does not depend on the basis.
   const dem = await board(shortOfMachines(fixture()), {mode: 'dem'});
   try {
     assert.ok((await line(dem, 'bread')).chips.some(c => c.word === MORE1));
   } finally { await dem.close(); }
-  // An hours problem that is short still shows beside it.
   const data = shortOfMachines(fixture());
   Object.assign(data.supply.factories.sites[0].lines.find(l => l.slug === 'bread'), {status: 'short', why: 'hours', level: 'warn', hoursNow: 12});
   const both = await board(data);
@@ -117,9 +100,6 @@ test('a line short of production reads short with the machine count, and is coun
 });
 
 test('a line sharing its product with another factory names the link of the chain (#521)', async () => {
-  // The bread line is judged on its share of what the shops past the
-  // meeting factory draw; its tip names that factory and what the chain
-  // makes there together against the need, from either end of the route.
   const base = fixture();
   const s = base.supply.factories.sites[0].s;
   const other = base.businesses.findIndex((b, i) => i !== s && b);
@@ -134,7 +114,6 @@ test('a line sharing its product with another factory names the link of the chai
       const names = await page.evaluate(([at, from]) => ({at: shortName(D.businesses[at]), from: shortName(D.businesses[from[0]])}), [at, from]);
       assert.match(prod.tip, enRe('sb.line.machines.tip', {n: 1, makes: 1440, need: 1150}));
       assert.match(prod.tip, enRe(key, {...names, makes: 1440, need: 2300}));
-      // The factory page's read-out says the same link.
       const read = await page.evaluate(() => spLinesRead(D.supply.factories.sites[0]));
       assert.match(read, enRe(key, {...names, makes: 1440, need: 2300}));
     } finally { await page.close(); }
@@ -145,7 +124,6 @@ test('unsettled demand is visible on both factory views and withholds machine ad
   for(const which of ['all', 'changes']) for(const mode of ['cap', 'dem']){
     const data = shortOfMachines(fixture());
     const row = data.supply.factories.sites[0].lines.find(l => l.slug === 'bread');
-    // Even a stale production verdict beside the flag must not become advice.
     row.demandApproximate = true;
     const page = await board(data, {which, mode});
     try {
@@ -176,7 +154,6 @@ test('unsettled demand keeps hour and ingredient estimates without checklist or 
       needHours: {cap: 24, dem: 24}, dem: {status: 'short', why: 'hours', level: 'critical', lower: 20}});
     const flour = site.needs.find(n => n.slug === 'flour');
     flour.demandApproximate = true;
-    // Defend against stale verdicts on both the input and its canonical fact.
     Object.assign(data.supply.facts[String(site.s)].flour, {dem: {use: 240, need: 240,
       demandApproximate: true, st: 'short', why: 'target', lvl: 'critical', setTo: 240, lower: 167}});
     data.factoryStaffing = {dem: [{s: site.s, key: data.businesses[site.s].key,
@@ -189,8 +166,6 @@ test('unsettled demand keeps hour and ingredient estimates without checklist or 
         const uncertain = {...input.fact, st: 'short', setTo: 500, lower: 167};
         const raw = {...input, fact: uncertain, s: site.s, setTo: 500, use: 240, week: 1680,
           fit: 'short', catchUp: 100, shortBy: 1};
-        // Cover unsourced inputs and raw one-off/import rows too: neither
-        // canonical nor stale facts may manufacture an actionable checklist.
         const rawChanges = buildOrderChecklist({imports: [{s: site.s, rows: [raw]}], loose: [raw],
           sites: [{s: site.s, rows: [raw]}], checks: [raw], businesses: D.businesses});
         const settledRaw = {...raw, fact: {...uncertain, demandApproximate: false}};
@@ -203,8 +178,6 @@ test('unsettled demand keeps hour and ingredient estimates without checklist or 
         D.supply.factories.sites.unshift(settled);
         D.supply.facts[0] ||= {};
         D.supply.facts[0].flour = {st: 'noplan', why: 'target', lvl: 'critical', use: 100, need: 115, imp: false};
-        // A settled user's fact comes first in the grouped, unsourced input.
-        // Its combined week must still inherit the later user's uncertainty.
         const mixed = supplyChecklistRows();
         return {fact: sbLineFact(bread), input: input.fact, changes: ctx.rows.filter(r =>
           r.site === site.s && ['bread', 'flour'].includes(r.slug)), rawChanges,
@@ -363,8 +336,6 @@ test('import review withholds approximate suggestions and labels use on its own 
     }
 });
 
-// Bounds of the rendered text matter: a table cell or mark can exist in the
-// DOM yet be completely hidden by the Review card's rounded clipping edge.
 async function importCardBounds(page){
   return page.$eval('#sbCard', card => {
     const rect = el => {
@@ -373,8 +344,6 @@ async function importCardBounds(page){
     };
     const elements = [...card.querySelectorAll('.sbi-now, .sbi-box, .sbi-box input, .sbi-fig, .sbi-why, .sbi-why td, .sbi-scale, .sbi-scale u, .sbi-scale em, .sbi-scale b')];
     const boxes = elements.map(el => ({text: el.textContent, ...rect(el)}));
-    // Include each text fragment, since a constrained element can still have
-    // overflowing nowrap text. Range rectangles also handle wrapped labels.
     for(const el of card.querySelectorAll('.sbi-why td, .sbi-scale em')){
       const range = document.createRange(); range.selectNodeContents(el);
       for(const r of range.getClientRects()) boxes.push({text: el.textContent, left: r.left, right: r.right, top: r.top, bottom: r.bottom});
@@ -476,8 +445,6 @@ test('uncertainty preserves observed staffing and distinguishes new inputs and m
 });
 
 test('a factory with a line critically short of machines opens, and its head says so', async () => {
-  // Nothing else to read: every input covered, the cake's hours covered, so
-  // there is no change to type and no other critical row.
   const data = shortOfMachines(fixture());
   for(const fact of Object.values(data.supply.facts['1'])){
     if(fact.st === 'made') continue;
@@ -492,15 +459,12 @@ test('a factory with a line critically short of machines opens, and its head say
       open: d.open, head: d.querySelector('summary').textContent.replace(/\s+/g, ' ')}));
     assert.ok(obj.open, JSON.stringify(obj));
     assert.match(obj.head, enRe('sb.fac.machines.chip', {n: 1}));
-    // The head's chip has a tip of its own, counting the lines.
     assert.match(await page.$eval('#secProduction details.sb-obj summary .sb-v', v => v.dataset.tip),
       enRe('sb.fac.machines.chip.tip', {n: 1}, {anchor: 'start'}));
   } finally { await page.close(); }
 });
 
 test('the factory page and the head name the line furthest short of machines: critical first', async () => {
-  // Cake comes first in the list and has more machines to add, but only the
-  // margin is past it (warn); Bread, second, is critical, so Bread is named.
   const data = shortOfMachines(fixture());
   const site = data.supply.factories.sites[0];
   assert.equal(site.lines[0].slug, 'cake');
@@ -521,7 +485,6 @@ test('the factory page and the head name the line furthest short of machines: cr
     }, ORDER);
     assert.match(got.read, enRe('sp.lines.machines', {item: 'Bread', n: 1, need: '1,150'}));
     assert.equal(got.head, 'Bread');
-    // The head's chip takes the critical line's colour.
     assert.match(await page.$eval('#secProduction details.sb-obj summary .sb-v', v => v.className), /\bbad\b/);
     assert.equal(got.tip, en('sb.line.inputs.tip', {items: 'Flour & Salt'}));
   } finally { await page.close(); }
@@ -529,8 +492,6 @@ test('the factory page and the head name the line furthest short of machines: cr
 
 test('an order short and a production short on one line are two separate statuses', async () => {
   const data = shortOfMachines(fixture());
-  // Flour, which the bread line eats, comes on an import order that does not
-  // bring the week it has to cover.
   Object.assign(data.supply.facts['1'].flour, {st: 'short', why: 'order', lvl: 'critical', cad: 'weekly'});
   delete data.supply.facts['1'].flour.dem;
   const page = await board(data);
@@ -541,10 +502,8 @@ test('an order short and a production short on one line are two separate statuse
     assert.ok(words.includes(ORDER), words.join(' | '));
     const order = bread.chips.find(c => c.word === ORDER);
     assert.match(order.tip, enRe('sb.line.inputs.tip', {items: 'Flour'}));
-    // The input's own row names its subject too.
     const flour = await page.$eval('#secProduction [data-sb-table="factory-inputs"] tr[data-slug="flour"] td.st .sb-v', v => v.textContent.trim());
     assert.equal(flour, ORDER);
-    // The factory page shows the same two chips on the line.
     const chips = await page.evaluate(() => {
       const el = document.createElement('div');
       el.innerHTML = spLines(D.supply.factories.sites[0]);

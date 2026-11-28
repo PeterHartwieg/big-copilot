@@ -1,28 +1,5 @@
 'use strict';
 
-/**
- * Community API contract tests. The contract once lived in the plan, now archived at
- * docs/archive/community-features-plan.md; these tests are the contract as it stands.
- *
- * Runs the real worker (server/worker.mjs) inside Miniflare with an in-memory D1
- * database, the COMMUNITY_IP_SECRET binding, a simulated simple rate limiter and a
- * stubbed ASSETS service binding. Exercises only the public HTTP contract:
- *
- *   POST /api/community/presence  {browserId}   -> {count, countedAt, nextHeartbeatIn}
- *   GET  /api/community/features                -> {features:[{id,title,description,votes,voted}]}
- *   POST /api/community/vote      {featureId}   -> the voted feature incl. voted:true
- *
- * Assumptions (adjust in one place if the migration spells names differently):
- *   - Table/column names below (SCHEMA); migrations/0001_community.sql is the schema
- *     contract. Everything else is discovered through the public API.
- *   - Curated feature ids are read at runtime from GET /api/community/features.
- *   - Public count aggregate may lag <=60s; unique per-test origins give exact reads.
- *   - Bodies larger than 1024 bytes -> 413. Five-minute cadence, ten-minute expiry.
- *
- * Tests run sequentially (default node:test); each starts with a cleared database
- * and its own Origin + synthetic CF-Connecting-IP, so no shared state leaks.
- */
-
 const { test, before, after, beforeEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -35,8 +12,6 @@ const ROOT = path.join(__dirname, '..');
 const WORKER_PATH = path.join(ROOT, 'server', 'worker.mjs');
 const MIGRATION_PATH = path.join(ROOT, 'migrations', '0001_community.sql');
 
-// Schema contract defined by migrations/0001_community.sql (only place that may
-// need updating if the migration names tables/columns differently).
 const SCHEMA = {
   presenceTable: 'community_presence',
   presenceBrowserId: 'browser_id',
@@ -46,23 +21,18 @@ const SCHEMA = {
   votesIpHash: 'voter_hash',
 };
 
-const HEARTBEAT_CADENCE = 300; // seconds, per contract
-const EXPIRY_WINDOW = 600; // seconds (ten minutes), per plan
-const MAX_BODY_BYTES = 1024; // per plan/task: larger bodies get 413
+const HEARTBEAT_CADENCE = 300;
+const EXPIRY_WINDOW = 600;
+const MAX_BODY_BYTES = 1024;
 
 const nowSec = () => Math.floor(Date.now() / 1000);
 
-let mf = null; // shared instance for the standard configuration
-let db = null; // its D1 database
+let mf = null;
+let db = null;
 let workerScript = '';
-let vmScript = ''; // the Worker as a classic script, for diagnosticWorker()
+let vmScript = '';
 let ipCounter = 0;
 
-/* ---------------------------------------------------------------- helpers */
-
-// The vote contract needs ideas to vote on, and the real ballot
-// (server/features.json) can be empty between ideas, so the worker under test
-// is bundled with this one instead. The real file's shape has a test of its own.
 const BALLOT = [
   {id: 'test-idea-one', title: 'Test idea one', description: 'A synthetic idea for the contract tests.'},
   {id: 'test-idea-two', title: 'Test idea two', description: 'A second synthetic idea.'},
@@ -169,7 +139,6 @@ async function expectJSON(res, status, label) {
   return body;
 }
 
-/** All application API errors are JSON and must never leak raw driver output. */
 async function expectRejected(res, label) {
   assert.ok(
     res.status >= 400 && res.status < 500,
@@ -221,8 +190,6 @@ async function getFeatures(origin, ip, mfInst = mf) {
   return body.features;
 }
 
-/* ------------------------------------------------------------- lifecycle */
-
 before(async () => {
   assert.ok(
     fs.existsSync(WORKER_PATH),
@@ -249,8 +216,6 @@ beforeEach(async () => {
 after(async () => {
   if (mf) await mf.dispose();
 });
-
-/* ------------------------------------------------------- presence tests */
 
 test('presence: first heartbeat stores exactly one browser row and reports count 1', async () => {
   const origin = originFor('presence-first');
@@ -315,7 +280,6 @@ test('presence: nextHeartbeatIn tracks stored last_seen; early repeats never rew
   );
   assertBetween(first.nextHeartbeatIn, HEARTBEAT_CADENCE - 5, HEARTBEAT_CADENCE, 'fresh schedule');
 
-  // Pretend the stored heartbeat happened two minutes ago.
   const backdated = nowSec() - 120;
   await setLastSeen(browserId, backdated);
 
@@ -332,7 +296,6 @@ test('presence: nextHeartbeatIn tracks stored last_seen; early repeats never rew
     'nextHeartbeatIn must derive from stored last_seen (~180), not a fresh 300',
   );
 
-  // Early repeats (within the cadence) are read-only, even when raced.
   const repeats = await Promise.all(
     Array.from({ length: 4 }, () => heartbeat(browserId, { origin, ip })),
   );
@@ -358,10 +321,9 @@ test('presence: browsers fall out of the count after ten minutes, a just-inside 
   await heartbeat(idStale, { origin, ip: nextIp() });
   await heartbeat(idFresh, { origin, ip: nextIp() });
 
-  await setLastSeen(idStale, nowSec() - (EXPIRY_WINDOW + 1)); // just past ten minutes
-  await setLastSeen(idFresh, nowSec() - (EXPIRY_WINDOW - 1)); // just inside ten minutes
+  await setLastSeen(idStale, nowSec() - (EXPIRY_WINDOW + 1));
+  await setLastSeen(idFresh, nowSec() - (EXPIRY_WINDOW - 1));
 
-  // Fresh origin => cache-free exact read (a duplicate heartbeat does not write).
   const res = await heartbeat(idFresh, { origin: originFor('presence-expiry-fresh'), ip: nextIp() });
   const body = await expectJSON(res, 200, 'readback after expiry');
   assert.equal(
@@ -377,7 +339,7 @@ test('presence: a due heartbeat refreshes the existing row instead of adding one
   const browserId = crypto.randomUUID();
   await heartbeat(browserId, { origin, ip });
 
-  const stale = nowSec() - 400; // well past the cadence -> refresh is due
+  const stale = nowSec() - 400;
   await setLastSeen(browserId, stale);
   const t0 = nowSec();
 
@@ -435,8 +397,6 @@ test('presence: raw connection IPs never reach storage', async () => {
   assert.equal(rows.length, 1);
   assert.equal(rows[0][SCHEMA.presenceBrowserId], browserId, 'only the random browserId is stored');
 });
-
-/* --------------------------------------------- count caching + voting */
 
 test('count: aggregate may lag via a short cache; fresh origins and repeats stay exact', async () => {
   const origin = originFor('count-cache');
@@ -562,7 +522,7 @@ test('votes: one vote per IP is idempotent under duplicates and races, per-IP fl
     200,
     'first vote',
   );
-  const voted = first.feature ?? first; // contract: the selected feature object
+  const voted = first.feature ?? first;
   assert.equal(voted.id, f0);
   assert.equal(voted.voted, true, 'vote response marks voted:true');
   assert.equal(voted.votes, 1, 'first vote counts once');
@@ -590,7 +550,6 @@ test('votes: one vote per IP is idempotent under duplicates and races, per-IP fl
     'duplicates and races must store exactly one vote row',
   );
 
-  // With a second feature on the ballot, one IP may vote for each.
   if (f1) {
     const both = await expectJSON(
       await postJSON(mf, origin, '/api/community/vote', { featureId: f1 }, ip1),
@@ -615,7 +574,6 @@ test('votes: one vote per IP is idempotent under duplicates and races, per-IP fl
     'two rows for the first feature, one for the second (if there is one)',
   );
 
-  // Stored identity must be a hash, never the raw IP.
   const voteRows = (await db.prepare(`SELECT * FROM "${SCHEMA.votesTable}"`).all()).results;
   assert.equal(voteRows.length, rows);
   for (const row of voteRows) {
@@ -629,7 +587,6 @@ test('votes: one vote per IP is idempotent under duplicates and races, per-IP fl
     );
   }
 
-  // Per-IP voted flags must not leak through any shared cache.
   const mine = await getFeatures(origin, ip1);
   assert.equal(mine.find((f) => f.id === f0).voted, true, 'ip1 sees its own vote');
   const theirs = await getFeatures(origin, ip2);
@@ -645,8 +602,6 @@ test('votes: one vote per IP is idempotent under duplicates and races, per-IP fl
   assert.equal(stranger.find((f) => f.id === f0).voted, false, 'an IP that never voted sees no voted flag (no cache leakage)');
   assert.equal(theirs.find((f) => f.id === f0).votes, 2, 'public totals are shared, flags are not');
 });
-
-/* ------------------------------------------- validation + protocol */
 
 test('validation: malformed writes are rejected with 4xx JSON and write nothing', async () => {
   const origin = originFor('validation-writes');
@@ -757,8 +712,6 @@ test('protocol: unsupported methods and unknown paths are JSON errors; static ri
   assert.equal(await staticRes.text(), 'static fixture', 'static requests hit the ASSETS binding');
 });
 
-/* --------------------------------- configuration failure + rate limit */
-
 async function withMiniflare(options, run) {
   const scoped = new Miniflare(convertV4MiniflareOptions(options));
   try {
@@ -782,7 +735,6 @@ test('config: missing IP secret degrades the API to JSON 503 while static still 
       503,
       'features without secret',
     );
-    // Use a genuinely curated id so only the missing secret can cause the failure.
     const [curated] = await getFeatures(originFor('config-no-secret-seed'), nextIp());
     const voteBody = await expectJSON(
       await postJSON(scoped, origin, '/api/community/vote', { featureId: curated.id }, nextIp()),
@@ -799,7 +751,6 @@ test('config: missing IP secret degrades the API to JSON 503 while static still 
 
 test('config: absent D1 tables yield a generic JSON 503 and static keeps working', async () => {
   await withMiniflare(baseOptions(), async (scoped) => {
-    // Deliberately no migration: tables do not exist.
     const origin = originFor('config-no-tables');
 
     const presence = await expectJSON(
@@ -826,18 +777,13 @@ test('config: absent D1 tables yield a generic JSON 503 and static keeps working
 
 test('rate limit: vote hammering eventually returns 429 and stops database writes', async () => {
   const origin = originFor('rate-limit-votes');
-  // Miniflare's simulated limiter counts in fixed windows aligned to the wall
-  // clock (its RateLimiterObject keys a bucket by floor(now / period)), so
-  // every key's budget refills at the same instant. A run that straddles that
-  // instant starts a fresh budget halfway through and proves nothing either
-  // way: it is discarded and run again inside one window, on a fresh IP.
-  const PERIOD_MS = 60 * 1000; // baseOptions(): simple.period is 60 s
+  const PERIOD_MS = 60 * 1000;
   const windowOf = () => Math.floor(Date.now() / PERIOD_MS);
   let run = null;
   for (let tries = 1; !run; tries++) {
     await db.prepare(`DELETE FROM "${SCHEMA.votesTable}"`).run();
     const startWindow = windowOf();
-    const ip = nextIp(); // dedicated IP: the limiter budget is not shared with other tests
+    const ip = nextIp();
     const [feature] = await getFeatures(origin, ip);
     const featureId = feature.id;
     let accepted = 0;
@@ -849,7 +795,6 @@ test('rate limit: vote hammering eventually returns 429 and stops database write
         sawLimited = true;
         break;
       }
-      // Any other answer than 200 is wrong whichever window it fell in.
       await expectJSON(res, 200, `vote #${attempt + 1}`);
       accepted += 1;
     }
@@ -864,8 +809,6 @@ test('rate limit: vote hammering eventually returns 429 and stops database write
     if (windowOf() === startWindow) {
       run = { accepted, sawLimited, rowsAtLimit, after, rowsAfter };
     } else {
-      // A run takes about a second and a window is a minute, so a second
-      // straddle in a row means a run slower than a window: an error, not a retry.
       assert.ok(tries < 3, 'three runs in a row straddled a limiter window');
     }
   }
@@ -873,26 +816,21 @@ test('rate limit: vote hammering eventually returns 429 and stops database write
   assert.ok(run.sawLimited, 'the limiter must eventually answer 429 (no exact attempt asserted)');
   assert.ok(run.accepted > 0, 'limiting kicks in only after real traffic');
 
-  // Same IP + same feature: insert-if-absent means exactly one row, no matter how
-  // many votes were accepted before limiting kicked in.
   assert.equal(run.rowsAtLimit, 1, 'hammering duplicates stores exactly one vote row');
   assert.deepEqual(run.after, [429, 429, 429, 429, 429], 'still limited while the window lasts');
   assert.equal(run.rowsAfter, run.rowsAtLimit, 'limited requests must not write rows (no unlimited writes)');
 });
 
 test('rate limit: presence has its own budget, so a heartbeat loop stops early and voting still works', async () => {
-  // wrangler.jsonc is the source of truth; the Miniflare stubs above mirror it.
   const config = fs.readFileSync(path.join(__dirname, '..', 'wrangler.jsonc'), 'utf8');
   const limiters = Object.fromEntries(
     [...config.matchAll(/"name":\s*"(\w+)",\s*"namespace_id":\s*"(\d+)",\s*"simple":\s*\{\s*"limit":\s*(\d+),\s*"period":\s*(\d+)/g)]
       .map(([, name, ns, limit, period]) => [name, { ns, limit: Number(limit), period: Number(period) }]),
   );
-  // REPORT_LIMITER is the bug report route's; community-report.test.cjs drives it.
   assert.deepEqual(Object.keys(limiters).sort(),
     ['COMMUNITY_LIMITER', 'PRESENCE_LIMITER', 'REPORT_LIMITER', 'SUGGEST_LIMITER', 'TRANSLATION_SUGGEST_LIMITER']);
   assert.equal(new Set(Object.values(limiters).map((l) => l.ns)).size, 5, 'separate namespaces');
   assert.equal(limiters.SUGGEST_LIMITER.limit,3);
-  // community-translations.test.cjs drives the translation suggestion budget.
   assert.equal(limiters.TRANSLATION_SUGGEST_LIMITER.limit, 10);
   delete limiters.REPORT_LIMITER;
   assert.equal(limiters.PRESENCE_LIMITER.period, 60);
@@ -906,9 +844,6 @@ test('rate limit: presence has its own budget, so a heartbeat loop stops early a
 
   const origin = originFor('rate-limit-presence');
   const ip = nextIp();
-  // Miniflare's limiter counts in wall-clock-aligned 60 s windows, so a loop
-  // that straddles a minute boundary could be granted a second budget. Start
-  // the loop early in a window.
   while (Date.now() % 60000 > 50000) await new Promise((resolve) => setTimeout(resolve, 250));
   let accepted = 0;
   let sawLimited = false;
@@ -926,16 +861,11 @@ test('rate limit: presence has its own budget, so a heartbeat loop stops early a
     `fresh ids accepted before limiting (${accepted}) stay within the presence budget`);
   assert.equal(await tableRowCount(SCHEMA.presenceTable), accepted, 'limited heartbeats store no row');
 
-  // The shared budget is untouched: the same IP can still list and vote.
   const [feature] = await getFeatures(origin, ip);
   await expectJSON(await postJSON(mf, origin, '/api/community/vote', { featureId: feature.id }, ip), 200,
     'vote from an IP whose presence budget is spent');
 });
 
-/* ------------------------------------------ privacy-safe failure events */
-
-// Run the bundled Worker source with synthetic Web API bindings so exceptions
-// and console output can be inspected without runtime-generated access logs.
 function diagnosticWorker({ cacheFails = false } = {}) {
   const events = [];
   const context = {
@@ -982,7 +912,6 @@ async function assertDiagnosticFailure(worker, events, request, env, operation, 
   assert.equal(response.headers.get('content-type'), 'application/json; charset=utf-8');
   assert.equal(response.headers.get('cache-control'), 'no-store');
   assert.equal(response.headers.get('x-content-type-options'), 'nosniff');
-  // JSON roundtrip also removes the VM realm's distinct object prototypes.
   assert.deepEqual(JSON.parse(JSON.stringify(events)), [[{
     event: 'community_api_failure', operation, category,
   }]]);
@@ -1014,7 +943,6 @@ test('diagnostics: each route reports one bounded event for configuration, limit
 test('diagnostics: unknown exceptions use unexpected without logging their message or stack', async () => {
   const { worker, events } = diagnosticWorker();
   const request = diagnosticRequest('presence');
-  // A stream/read failure occurs outside limiter and D1 boundaries.
   request.body.getReader = () => { throw new Error(DIAGNOSTIC_SENTINEL); };
   await assertDiagnosticFailure(worker, events, request, diagnosticEnv(), 'presence', 'unexpected');
 });

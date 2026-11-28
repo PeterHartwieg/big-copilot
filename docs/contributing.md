@@ -145,7 +145,8 @@ when it finds neither. The board's scripts share one global scope, so the ESLint
 reads their top-level declarations the way `tests/global_names.test.cjs` does and gives
 each script the names the others declare. That test still catches a name declared in two
 files. Fix a finding in the code. When the linter is wrong about a file, override the rule
-for that file in the config with a comment saying why, rather than an inline disable comment.
+for that file in the config, rather than with an inline disable comment, and open an issue
+that says why.
 
 ## Adding text to the page
 

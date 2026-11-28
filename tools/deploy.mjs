@@ -1,17 +1,4 @@
 #!/usr/bin/env node
-// npm run deploy: assemble web/ from this checkout, then publish it.
-//
-// The code-derived files under web/ are not committed (.gitignore), so the
-// site exists only after `python build_web.py --assemble`. This script refuses
-// to publish anything but a committed HEAD that contains origin/main:
-//   1. the working tree is clean (nothing modified, staged or untracked);
-//   2. origin/main, freshly fetched, is an ancestor of HEAD
-//      (docs/contributing.md, "Deployment baseline");
-//   3. assembling leaves every committed file as it is, and --check agrees.
-// Then it optimizes the generated page and runs `wrangler deploy --config wrangler.jsonc`. Extra arguments go
-// to wrangler, so `npm run deploy -- --dry-run` runs every step but the upload.
-// Once the page is optimized it assembles again whether wrangler succeeds or
-// fails, so web/ ends up holding the readable page that --check compares.
 
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -27,7 +14,6 @@ function stop(message) {
   throw new DeployStop(message);
 }
 
-// Minify web/ in place and check the emitted assets against the raw page.
 async function optimizeHosted(root) {
   const { optimizeWeb, checkOptimized } = await import('./optimize_web.mjs');
   const raw = readFileSync(path.join(root, 'web', 'index.html'), 'utf8');
@@ -42,7 +28,6 @@ export async function deploy(args = [], {
   const run = (cmd, cmdArgs) => {
     const shown = [cmd, ...cmdArgs].join(' ');
     log(`> ${shown}`);
-    // No shell, on Windows too, so a path or an argument with spaces stays one argument.
     const result = spawn(cmd, cmdArgs, { cwd: root, stdio: 'inherit' });
     if (result.error) stop(`${shown}: ${result.error.message}`);
     return result.status;
@@ -54,7 +39,6 @@ export async function deploy(args = [], {
     return result.stdout;
   };
   const dirty = () => output('git', ['status', '--porcelain']).split('\n').filter(Boolean);
-  // The Python that runs build_web.py, chosen as npm run verify chooses it.
   const python = () => {
     try { return selectPython(env, spawn); } catch (err) { stop(err.message); }
   };
@@ -79,12 +63,6 @@ export async function deploy(args = [], {
   let wrangler;
   try { wrangler = wranglerBin(root); } catch (err) { stop(err.message); }
 
-  // Check the reproducible Python output first; minification only changes the
-  // ignored deployment artifact. From here on web/ holds the minified page and
-  // web/assets/board-*, so assemble again however the deploy ends: --check and
-  // the tests compare the readable page. Ctrl-C reaches the whole process
-  // group; with Node's default handler this script would die before the
-  // finally, so a no-op handler lets wrangler stop and the restore run.
   const interrupted = () => {};
   process.on('SIGINT', interrupted);
   try {

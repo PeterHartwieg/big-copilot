@@ -1,8 +1,3 @@
-"""Labels made from a slug, not from game text, carry no markup.
-
-A crafted save can put anything in a slug or a street number; the game's own
-text is left as it is.
-"""
 import unittest
 
 

@@ -1,8 +1,4 @@
 const {boardHtml} = require('./_page.cjs');
-// The import lines on Supply › Warehouses: Smart Delivery levels, the
-// editable Set to box, and how a typed figure reaches the change checklist.
-// Browser regressions: install Playwright and its Chromium browser to run.
-// NODE_PATH may point at an existing Playwright installation.
 const {test, before, after} = require('node:test');
 const assert = require('node:assert/strict');
 const {en, enRe} = require('./_i18n.cjs');
@@ -20,12 +16,8 @@ after(async () => { await browser?.close(); });
 
 const contractOf = (order, importer, smart, amount, active = true) =>
   ({order, id: `c${order}`, importer, smart, amount, lastWeek: 0, active, repeating: true, agent: true});
-/* A depot line's fact, as _supply_facts() writes it for Weekly imports. */
 const depotFact = (st, use, extra = {}) => ({st, why: null, lvl: st === 'covered' ? 'ok' : 'warn', role: 'depot',
   cad: 'weekly', use, need: use, have: use, setTo: null, parts: {lines: 0, sites: use, route: 0}, imp: true, ...extra});
-/* One depot, three materials, all synthetic. Sugar runs on a Smart Delivery
-   level too low for its week and has two contracts; Flour's level is far above
-   its week; Salt is a plain weekly order that covers its week. */
 const fixture = () => ({
   meta: {character: 'set-fixture', save: 'Fixture', day: 10},
   businesses: [
@@ -45,8 +37,6 @@ const fixture = () => ({
           contracts: [contractOf(2, 'Pier 1', false, 700)]},
       }},
       depotOther: {0: {sugar: 1400, flour: 1000, salt: 650}}},
-    /* Python's verdict on each line (supplyFact): the figure to set is the
-       fact's, the board only keeps the book around it. */
     facts: {0: {
       sugar: depotFact('short', 1400, {why: 'order', lvl: 'critical', setTo: 1400}),
       flour: depotFact('covered', 1000),
@@ -74,9 +64,6 @@ async function board({width = 1280, view = 'all', storage = true, page: given, d
   }, [data, view, storage, before]);
   return page;
 }
-/* A Warehouses row: its product, the figure in game and what is said around
-   the box (the Order / top-up cell, less its chips and contract list), the
-   box, and the cell with the row's word. */
 const cells = page => page.$$eval('#secImports tr[data-slug]', rows => rows.map(r => {
   const text = (el, drop = '') => {
     const c = el.cloneNode(true);
@@ -103,24 +90,17 @@ test('the table reads a Smart Delivery level apart from a weekly order', async (
     const heads = await page.$$eval('#secImports thead th', th => th.slice(1).map(x => x.textContent.trim()));
     assert.deepEqual(heads, [en("sb.col.product"), en("sb.col.onHand"), en("sb.col.draw"), en("sb.col.busiest"), en("sb.col.cover"), en("sb.col.order"), en("sb.col.uses"), en("sb.col.status")]);
     const rows = Object.fromEntries((await cells(page)).map(r => [r.item, r]));
-    // The figure in game, the arrow, the box: a level is kept in stock, an order is a week's.
     assert.match(rows.Sugar.inGame, new RegExp("^900 " + enRe("sb.unit.stock").source + "$"));
-    // Nothing to change: the box alone holds the figure in game.
     assert.match(rows.Salt.inGame, enRe("sb.unit.week", {}, {anchor: "full"}));
     assert.equal(rows.Salt.box, '700');
-    // Sugar's level is short of its week: the box holds the suggestion.
     assert.equal(rows.Sugar.box, '1400');
     assert.equal(rows.Sugar.changed, true);
-    // Short: the status says so; the arrow to the box says raise (declutter U12).
     assert.match(rows.Sugar.verdict, enRe("sb.word.short"));
-    // Pins the wording: the old raise label stays absent beside the Set to box.
     assert.doesNotMatch(rows.Sugar.verdict, /raise/);
-    // A high level only holds stock: covered, never "could lower".
     assert.equal(rows.Flour.box, '5000');
     assert.equal(rows.Flour.changed, false);
     assert.match(rows.Flour.verdict, enRe("sb.word.covered"));
     assert.doesNotMatch(await page.locator('#secImports').textContent(), enRe("sb.imp.couldLower"));
-    // Two contracts on one line are listed in plan order under the material.
     const sugar = await page.locator('#secImports tr[data-slug]', {hasText: 'Sugar'}).locator('.imp-contracts').textContent();
     assert.match(sugar, new RegExp("1\\. Pier 1 · " + enRe("sb.imp.keeps", {n: 900}).source + "\\s*2\\. Pier 2 · " + enRe("sb.imp.perWeek", {n: 500}).source + " · " + enRe("sb.imp.paused").source));
     assert.deepEqual(await actions(page), [['Sugar', 900, 1400, 'smart']]);
@@ -140,15 +120,12 @@ for(const storage of [true, false]){
       const flour = (await cells(page)).find(r => r.item === 'Flour');
       assert.deepEqual([flour.box, flour.changed], ['6000', true]);
       assert.deepEqual(await actions(page), [['Sugar', 900, 1400, 'smart'], ['Flour', 5000, 6000, 'smart']]);
-      // The edited row stays in the "Needs a change" view.
       await page.locator('#secImports .sbv-mode').locator('[data-sb-mode="changes"]').click();
       assert.deepEqual((await cells(page)).map(r => r.item), ['Sugar', 'Flour']);
       if(storage){
         const saved = await page.evaluate(() => localStorage.getItem('ba_import_set_v3:set-fixture'));
-        // What was typed, and what the game held when it was.
         assert.deepEqual(JSON.parse(saved), {'["depot#0","flour"]': {value: 6000, inGame: 5000, basis: 'cap'}});
       }
-      // Reset puts the suggestion back and the row leaves the view.
       await page.locator('#secImports .imp-reset').click();
       assert.deepEqual((await cells(page)).map(r => r.item), ['Sugar']);
       assert.deepEqual(await actions(page), [['Sugar', 900, 1400, 'smart']]);
@@ -173,8 +150,6 @@ test('a typed figure survives a reload, and typing the suggestion is no edit', a
   } finally { await page.close(); }
 });
 
-/* The Plan page's ingredient table, from the real _plan() over a synthetic
-   save: water on a Smart Delivery level, a plain order of it for comparison. */
 function planData(smart){
   const code = 'import sys, json; sys.path.insert(0, "tests")\n'
     + 'from test_plan_regressions import PlannerRegressions, contract\n'
@@ -201,22 +176,17 @@ for(const smart of [true, false]){
         return {tip: meta.Water.tip, cell: row ? row.cells[5].textContent.replace(/\s+/g, ' ').trim() : null};
       }, plan);
       if(smart){
-        // Said at its depot, never summed across depots into a level none has.
         assert.match(water.tip, enRe("gr.src.smartFrom", {depots: en("gr.src.keeps", {n: 3000, depot: "1 Depot"})}, {anchor: "start"}));
         assert.doesNotMatch(water.tip, enRe("gr.src.active"));
-        // "A week at most" is the column header's tip; the row keeps a short mark (declutter E9).
         assert.match(water.cell, new RegExp("^3,000 " + enRe("gr.ing.smart.short").source));
       } else {
         assert.match(water.tip, enRe("gr.src.active", {n: 3000}, {anchor: "start"}));
-        // Pins the wording: the plain-order row must not name the game’s Smart Delivery feature.
         assert.doesNotMatch(water.cell, /Smart Delivery/);
       }
     } finally { await page.close(); }
   });
 }
 
-/* Review round 1: mixed lines, a contract at zero, an entered figure, and
-   what the box says it holds. */
 const mixed = () => {
   const data = fixture();
   Object.assign(data.businesses[0].lines, [...data.businesses[0].lines,
@@ -224,28 +194,22 @@ const mixed = () => {
     {slug: 'yeast', item: 'Yeast', units: 0}, {slug: 'rye', item: 'Rye', units: 0},
     {slug: 'oats', item: 'Oats', units: 0}]);
   Object.assign(data.supply.factories.depots[0], {
-    // Level first, then a plain 400 on top: at most 1,400 a week.
     hops: {weekly: 1400, pausedWeekly: 0, smart: true, target: 1000, plain: 400, plainBefore: 0, plainAfter: 400,
       levelImporter: 'Pier 1', levelId: 'c4', levelAt: 0, pass: [{amount: 1000, smart: true}, {amount: 400, smart: false}],
       arrivedLastWeek: 1400, contracts: [contractOf(4, 'Pier 1', true, 1000), contractOf(5, 'Pier 2', false, 400)]},
-    // Plain first: the 400 lands inside the level.
     malt: {weekly: 1000, pausedWeekly: 0, smart: true, target: 1000, plain: 400, plainBefore: 400, plainAfter: 0,
       levelImporter: 'Pier 1', levelAt: 1, pass: [{amount: 400, smart: false}, {amount: 1000, smart: true}],
       arrivedLastWeek: 1000, contracts: [contractOf(6, 'Pier 2', false, 400), contractOf(7, 'Pier 1', true, 1000)]},
-    // Plain 1,400 first already passes the level of 1,000.
     rye: {weekly: 1400, pausedWeekly: 0, smart: true, target: 1000, plain: 1400, plainBefore: 1400, plainAfter: 0,
       levelImporter: 'Pier 1', levelAt: 1, pass: [{amount: 1400, smart: false}, {amount: 1000, smart: true}],
       arrivedLastWeek: 1400, contracts: [contractOf(9, 'Pier 2', false, 1400), contractOf(10, 'Pier 1', true, 1000)]},
-    // Plain 1,000 first exactly reaches the level of 1,000.
     oats: {weekly: 1000, pausedWeekly: 0, smart: true, target: 1000, plain: 1000, plainBefore: 1000, plainAfter: 0,
       levelImporter: 'Pier 1', levelAt: 1, pass: [{amount: 1000, smart: false}, {amount: 1000, smart: true}],
       arrivedLastWeek: 1000, contracts: [contractOf(11, 'Pier 2', false, 1000), contractOf(12, 'Pier 1', true, 1000)]},
-    // Set up at zero, nothing brought.
     yeast: {weekly: 0, pausedWeekly: 0, zeroOnly: true, smart: false, target: null, plain: 0, plainAfter: 0,
       arrivedLastWeek: 0, contracts: [contractOf(8, 'Pier 1', false, 0)]},
   });
   Object.assign(data.supply.factories.depotOther[0], {hops: 1800, malt: 1800, yeast: 300, rye: 2000});
-  // Python replays each pass for the level a week needs; the board shows its figure.
   Object.assign(data.supply.facts[0], {
     hops: depotFact('short', 1800, {why: 'order', setTo: 1400}),
     malt: depotFact('short', 1800, {why: 'order', setTo: 1800}),
@@ -260,21 +224,15 @@ test('a mixed line shows its level, and only a plain amount after it comes on to
   const page = await board({data: mixed()});
   try{
     const rows = Object.fromEntries((await cells(page)).map(r => [r.item, r]));
-    // Plain amounts are placed before or after the level as the game
-    // delivers them; the contract holding it stands out in the list.
     assert.match(rows.Hops.inGame, new RegExp("^1,000 " + enRe("sb.unit.stock").source + "\\s*" + enRe("sb.imp.after", {n: 400}).source + "$"));
     assert.match(rows.Malt.inGame, new RegExp("^1,000 " + enRe("sb.unit.stock").source + "\\s*" + enRe("sb.imp.before.counts", {n: 400}).source + "$"));
     assert.match(await page.locator('#secImports tr[data-slug]', {hasText: 'Hops'}).locator('.imp-lvl').textContent(), new RegExp("^1\\. Pier 1 · " + enRe("sb.imp.keeps", {n: 1000}).source + "$"));
-    // Delivered first and already above the level: the level brings nothing.
     assert.match(rows.Rye.inGame, new RegExp(enRe("sb.imp.before.passes", {n: 1400}).source + "$"));
     assert.doesNotMatch(rows.Rye.inGame, enRe("sb.imp.after"));
-    // Exactly equal: it reaches the level rather than passing it.
     assert.match(rows.Oats.inGame, new RegExp(enRe("sb.imp.before.reaches", {n: 1000}).source + "$"));
-    // The level a week needs is the fact's: Python replays the pass.
     assert.equal(rows.Hops.box, '1400');
     assert.equal(rows.Malt.box, '1800');
     assert.equal(rows.Rye.box, '2000');
-    // A contract set up at zero is a contract, at zero.
     assert.match(rows.Yeast.inGame, enRe("sb.imp.perWeek", {n: 0}, {anchor: "full"}));
     assert.equal(rows.Yeast.box, '300');
     const hops = (await actions(page)).find(a => a[0] === 'Hops');
@@ -288,7 +246,6 @@ test('a mixed line shows its level, and only a plain amount after it comes on to
 const KEY = 'ba_import_set_v3:set-fixture';
 for(const value of [900, 2000]){
   test(`a figure typed before the game moved is forgotten (${value === 900 ? 'moved onto it' : 'moved elsewhere'})`, async () => {
-    // Typed when the game held 700; the game now holds 900.
     const page = await board({before: [KEY, JSON.stringify({'["depot#0","sugar"]': {value, inGame: 700, basis: 'cap'}})]});
     try{
       const sugar = (await cells(page)).find(r => r.item === 'Sugar');
@@ -300,8 +257,6 @@ for(const value of [900, 2000]){
 }
 
 test('a figure typed on a line a route has since covered is forgotten, and the table still draws', async () => {
-  // Typed on "not imported, add N" (no contract, so inGame null); a route
-  // from the company's own site covers the line now: no suggestion either.
   const data = fixture();
   data.businesses[0].lines.push({slug: 'pepper', item: 'Pepper', units: 120});
   data.supply.facts[0].pepper = depotFact('covered', 300, {why: 'route', parts: {lines: 300, sites: 0, route: 300}});
@@ -315,7 +270,6 @@ test('a figure typed on a line a route has since covered is forgotten, and the t
     assert.match(pepper.verdict, enRe("sb.imp.byRoute"));
     assert.equal(await page.locator('#secImports tr[data-slug] .imp-reset').count(), 0);
     assert.equal(await page.evaluate(key => localStorage.getItem(key), KEY), '{}');
-    // Drawn again, Today's card and the tabs still stand.
     await page.evaluate(() => { drawSupplyStrip(); drawChangesView(); drawImportsView(); wireAll(); });
     assert.deepEqual(errors, []);
   } finally { await page.close(); }
@@ -330,7 +284,6 @@ test('typing the figure in game turns the suggestion down and it stays down', as
     let sugar = (await cells(page)).find(r => r.item === 'Sugar');
     assert.deepEqual([sugar.box, sugar.changed], ['900', false]);
     assert.deepEqual(await actions(page), []);
-    // A redraw keeps it: the game has not moved since it was typed.
     await page.evaluate(() => { drawImportsView(); wireAll(); });
     sugar = (await cells(page)).find(r => r.item === 'Sugar');
     assert.equal(sugar.box, '900');
@@ -386,8 +339,6 @@ test('the imports table scrolls inside its box, not the page, on a phone', async
   } finally { await page.close(); }
 });
 
-// Today's Plan imports card is painted by the checklist from the same rows and
-// ticks, so its count is always what the strip has left to type.
 test('the Plan imports card counts what the checklist has to do', async () => {
   const page = await board();
   try{
@@ -415,8 +366,6 @@ test('the Plan imports card counts what the checklist has to do', async () => {
   } finally { await page.close(); }
 });
 
-// A German browser formats toLocaleString() with a full stop. The board pins
-// en-US, so a Supply figure reads the same whatever the player's locale.
 test('a German browser still reads Supply figures with a comma', async () => {
   const context = await browser.newContext({locale: 'de-DE', viewport: {width: 1280, height: 1000}});
   const page = await board({page: await (async () => {

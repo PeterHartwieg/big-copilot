@@ -28,14 +28,10 @@ sys.path.insert(0, os.path.join(ROOT, "tools"))
 sys.path.insert(0, ROOT)
 
 PRESET_RE = re.compile(rb"\x12\x00\x00\x00(.{4})(.{4})\x3c\x00\x00\x00", re.S)
-# The Resale value slider's key, which build 3680 added. At build 3682 no .assets
-# file holds it, so this usually prints nothing; the check for a new slider is a
-# new main_menu_custom_* key in en.json (docs/game-update.md).
 SLIDER_RE = re.compile(rb"main_menu_custom_game_selling_multiplier\x00")
 
 
 def default_data_dir() -> str:
-    """The installed game's Big Ambitions_Data folder, or exit with how to name it."""
     from ba_save import find_game_locale
     from wiki_paths import game_data_dir
 

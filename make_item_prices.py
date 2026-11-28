@@ -1,44 +1,3 @@
-"""Read the game's furniture prices and wall and floor materials out of its bundles.
-
-    py -m pip install --target <scratch folder outside this repo> UnityPy
-    set PYTHONPATH=<that folder>
-    python make_item_prices.py
-
-Writes ba_item_prices.json beside this script. Like ba_demand_curves.json, the
-result is committed and the board ships it: UnityPy and the installed game are
-owner-side only, and nothing ba_dashboard.py imports needs either.
-
-Bundles under StreamingAssets/aa/StandaloneWindows64/ (StandaloneOSX on macOS):
-
-  defaultlocalgroup_assets_items_*.bundle
-      every Item: itemName, defaultMarketPrice (what the game charges for a new
-      piece of furniture, whoever sells it, and what GetWorth falls back to when
-      an ItemInstance's priceOnPurchase is 0), the `type` bit flags (music
-      1024, seating 4096, point of sale 8, sink 16777216, toilet 33554432, ...)
-      and isFurniture
-  defaultlocalgroup_assets_interiormaterialpresets_*.bundle
-      every InteriorMaterialPreset: uuid (the MaterialID a save's
-      interiorDesigns hold), type (1 floor, 2 wall), price and canBePurchased
-  defaultlocalgroup_assets_buildingtypes_*.bundle
-      building types tagged calculateaiownedvaluation, for takeover estimates
-
-StreamingAssets/BusinessLayouts supplies each rival interior's item list. Its
-valuation is the sum of defaultMarketPrice for those items (BusinessLayoutSet
-GetValuation), without stock, wall materials or the player's resale multiplier.
-
-Prices change between game builds, so a game update runs this again
-(docs/game-update.md). The written shape, keys kept short the way
-ba_buildings.json keeps them:
-
-    {"items": {"<item name>": {"p": price, "t": type flags}},
-     "materials": {"<uuid>": {"t": 1 floor | 2 wall, "p": price, "b": 1 if it can be bought}},
-     "takeover": {"types": ["retail", ...],
-                  "layouts": {"<business slug>|<size/version>|<layout name, lower-case>": value}}}
-
-Only furniture is kept (`isFurniture`): products are priced by the market, not
-by this table. A price is written as the designer typed it, rounded to cents.
-"""
-
 from __future__ import annotations
 
 import json
@@ -47,8 +6,8 @@ from pathlib import Path
 import struct
 import sys
 
-try:  # owner-side only: the board never imports this module
-    import UnityPy  # noqa: F401  (make_demand_curves' readers use it)
+try:
+    import UnityPy  # noqa: F401
 except ImportError:  # pragma: no cover - depends on the operator's machine
     raise SystemExit(
         "UnityPy is not installed. It is an owner-side dependency, like the one "
@@ -63,7 +22,6 @@ from ba_save import find_game_locale  # noqa: E402
 
 
 def _price(value) -> float:
-    """A Unity float as the price the designer typed: 899.99994 is 900."""
     price = round(float(value or 0), 2)
     return int(price) if price == int(price) else price
 
@@ -110,8 +68,6 @@ def main() -> None:
         layout = json.loads(path.read_text(encoding="utf-8-sig"))
         size = layout["BuildingSize"].removeprefix("ba:buildingsize_").upper()
         key = f"{layout['BusinessType']}|{size}{layout['BuildingVersion']}|{path.stem.lower()}"
-        # LINQ Sum(float) accumulates in double and returns a float. Missing
-        # item facts must fail the export, not silently undervalue a takeover.
         total = sum(market_prices[item["itemName"]] for item in layout["Items"])
         value = struct.unpack("f", struct.pack("f", total))[0]
         if key in layouts:

@@ -1,56 +1,3 @@
-"""Draw the finder's floor plans out of the game's own building shells.
-
-    py -m pip install --target <scratch folder outside this repo> UnityPy
-    set PYTHONPATH=<that folder>
-    python make_floor_plans.py
-
-Writes web/maps/floor-plans.json, which the Map page's finder fetches the first
-time it shows a plan. Like ba_demand_curves.json, the result is committed and
-the site ships it: UnityPy (with Pillow, which it installs) and the installed
-game are owner-side only, and nothing ba_dashboard.py imports needs either.
-
-Which plans: one for each layout that ba_buildings.json gives a retail, office,
-warehouse, cinema or theatre building (FLOOR_PLAN_KINDS in ba_dashboard.py). A
-layout is size code plus version ("C2"); the game picks the interior by exactly that pair, so
-an office C2 and a shop C2 share one plan. Run make_buildings.py --versions
-first when the table has no versions yet.
-
-Where the shells are: every layout is its own Addressables bundle,
-
-    <game>/.../StreamingAssets/aa/<platform>/
-        buildingstructures_assets_assets/prefabs/buildingstructures/<x>/
-            buildingstructure<size><version>.prefab_<hash>.bundle
-
-with its meshes in the art bundles beside it. The prefab is modular: floor
-tiles, wall, facade and partition modules, doors, windows. This script walks
-the prefab's transform tree, bakes each mesh into place and draws the triangles
-from above at 24 px a metre, one flat class a mesh: floor, wall, window, door,
-or bay. The drawing is then merged into one SVG path of rectangles per class,
-so the page paints the plan in the board's own colours in either theme.
-
-- A door is the wall module with the opening. The door leaves themselves (the
-  panels, drawn standing open) are left out: they are the door meshes lower
-  than DOOR_LEAF_TOP.
-- A bay is where a warehouse's vehicles stand: a hole with no floor tile inside
-  the outline, or the sunken loading dock ("Negative Space Loading Dock").
-- doors counts the door pieces on the outside wall: a shop's or an office's
-  entrances. bays counts the bays.
-
-The plans are in the prefab's own frame (+X right, +Z up), not turned to the
-street; the page shows them as stored.
-
-The written shape, kept short:
-
-    {"schema": 1, "px": 24,
-     "kinds": {"retail": ["A1", ...], "office": [...], "warehouse": [...]},
-     "plans": {"C2": {"w": px, "h": px, "doors": 1, "bays": 0,
-                      "paths": {"f": "M0 0h..", "b": .., "w": .., "n": .., "d": ..}}}}
-
-w and h include half a metre of margin all round. Path classes: f floor (the
-whole inside), b bay, w wall, n window, d door; later classes paint over
-earlier ones, in that order.
-"""
-
 from __future__ import annotations
 
 import glob
@@ -60,7 +7,7 @@ import re
 import sys
 from collections import deque
 
-try:  # owner-side only: the board never imports this module
+try:
     import UnityPy
     from PIL import Image, ImageDraw
 except ImportError:  # pragma: no cover - depends on the operator's machine
@@ -73,13 +20,11 @@ except ImportError:  # pragma: no cover - depends on the operator's machine
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, "web", "maps", "floor-plans.json")
-PX = 24  # pixels a metre
-MARGIN = 0.5  # metres of margin round the outline
-DOOR_LEAF_TOP = 2.8  # metres: a door mesh lower than this is a leaf, not the opening
-# Kept in step with FLOOR_PLAN_KINDS in ba_dashboard.py (a test checks).
+PX = 24
+MARGIN = 0.5
+DOOR_LEAF_TOP = 2.8
 KINDS = ("retail", "office", "warehouse", "cinema", "theater")
 
-# class ids in the drawing, in paint order; 0 is nothing drawn
 FLOOR, BAY, WALL, WINDOW, DOOR = 1, 2, 3, 4, 5
 PATH_CLASS = {FLOOR: "f", BAY: "b", WALL: "w", WINDOW: "n", DOOR: "d"}
 
@@ -101,9 +46,6 @@ def _structures_dir() -> str:
     raise SystemExit(f"no building structure bundles under {aa}")
 
 
-# --------------------------------------------------------------------------
-# the prefab: transforms baked into world triangles
-# --------------------------------------------------------------------------
 def _qmat(q):
     x, y, z, w = q.x, q.y, q.z, q.w
     return [[1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
@@ -131,7 +73,7 @@ def _mesh(mesh, cache):
         for line in mesh.export().splitlines():
             if line.startswith("v "):
                 _, x, y, z = line.split()[:4]
-                verts.append((-float(x), float(y), float(z)))  # the OBJ export mirrors X
+                verts.append((-float(x), float(y), float(z)))
             elif line.startswith("f "):
                 faces.append(tuple(int(p.split("/")[0]) - 1 for p in line.split()[1:4]))
         cache[key] = (verts, faces)
@@ -139,7 +81,6 @@ def _mesh(mesh, cache):
 
 
 def _category(path: str) -> str | None:
-    """What a mesh is, from its place in the prefab's tree."""
     p = path.lower()
     if any(k in p for k in ("roof", "groundplane", "groundgrid", "exitzone", "reflection",
                             "navmesh", "thumbnail", "previewcamera", "decal",
@@ -147,23 +88,19 @@ def _category(path: str) -> str | None:
         return None
     if "loading dock" in p:
         return "bay"
-    # IndoorWalls/OutdoorWalls are grouping names, not door modules.
     if "door" in p.replace("indoor", "").replace("outdoor", "") or "entrance" in p:
         return "door"
     if "window" in p or "glass" in p:
         return "window"
-    # Start with the mesh's own module: a wall below SecondFloor is still
-    # a wall. Dirt/WallGrid child meshes inherit their nearest named module.
     for part in reversed(p.split("/")):
         if "floor" in part:
             return "floor"
         if any(k in part for k in ("wall", "perimeter", "partition", "facade", "corner", "inside")):
             return "wall"
-    return None  # anything unnamed is left out rather than guessed at
+    return None
 
 
 def triangles(env, name: str) -> dict:
-    """{category: [triangle in world metres]} for one BuildingStructure prefab."""
     transforms = [o.read() for o in env.objects if o.type.name == "Transform"]
     roots = [t for t in transforms if (not t.m_Father or t.m_Father.path_id == 0)
              and t.m_GameObject.read().m_Name.lower() == "buildingstructure" + name.lower()]
@@ -190,24 +127,19 @@ def triangles(env, name: str) -> dict:
                 verts, faces = _mesh(mesh, cache)
                 placed = [_apply(world, v) for v in verts]
                 if cat == "door" and placed and max(v[1] for v in placed) < DOOR_LEAF_TOP:
-                    continue  # a door leaf, drawn standing open: the opening is enough
+                    continue
                 out.setdefault(cat, []).extend((placed[a], placed[b], placed[c]) for a, b, c in faces)
         for child in t.m_Children:
             walk(child.read(), world, path)
 
     identity = [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]]
     for root in roots:
-        # The game replaces the root's own transform with the building's; keep identity.
         for child in root.m_Children:
             walk(child.read(), identity, root.m_GameObject.read().m_Name)
     return out
 
 
-# --------------------------------------------------------------------------
-# the drawing: one class a pixel, then rectangles
-# --------------------------------------------------------------------------
 def draw(tris: dict, *, raised_floors: bool = False) -> tuple[list[bytearray], int, int]:
-    """The plan from above as rows of class ids, PX pixels a metre."""
     outline = [p for cat in ("floor", "wall") for tri in tris.get(cat, []) for p in tri]
     if not outline:
         raise SystemExit("a layout with no floor and no walls")
@@ -221,7 +153,7 @@ def draw(tris: dict, *, raised_floors: bool = False) -> tuple[list[bytearray], i
     for cat, cls in (("floor", FLOOR), ("bay", BAY), ("wall", WALL), ("window", WINDOW), ("door", DOOR)):
         for tri in tris.get(cat, []):
             if cat == "floor" and not raised_floors and max(p[1] for p in tri) > 0.5:
-                continue  # a raised tile (a stair, a stage), not the floor
+                continue
             pen.polygon([((p[0] - x0) * PX, (z1 - p[2]) * PX) for p in tri], fill=cls)
     raw = img.tobytes()
     return [bytearray(raw[y * w:(y + 1) * w]) for y in range(h)], w, h
@@ -247,7 +179,6 @@ def components(mask: list[bytearray], w: int, h: int) -> list[list[tuple[int, in
 
 
 def rect_path(mask: list[bytearray], w: int, h: int) -> str:
-    """A mask as one path: runs a row, each extended down while it repeats."""
     rects, live = [], {}
     for y in range(h + 1):
         runs = set()
@@ -278,10 +209,7 @@ def plan(tris: dict, *, vehicle_bays: bool = False, raised_floors: bool = False)
     grid, w, h = draw(tris, raised_floors=raised_floors)
     empty = [bytearray(1 if v == 0 else 0 for v in row) for row in grid]
     masks = {cls: [bytearray(1 if v == cls else 0 for v in row) for row in grid] for cls in PATH_CLASS}
-    # Floor is the whole inside; every other class paints over it.
     masks[FLOOR] = [bytearray(1 if v else 0 for v in row) for row in grid]
-    # Only warehouses have vehicle bays. An enclosed floor gap in another
-    # building (such as an auditorium) is not a place for a vehicle.
     holes = [c for c in components(empty, w, h)
              if vehicle_bays and len(c) > PX * PX and all(0 < x < w - 1 and 0 < y < h - 1 for x, y in c)]
     for c in holes:
@@ -308,9 +236,7 @@ def plan(tris: dict, *, vehicle_bays: bool = False, raised_floors: bool = False)
     return {"w": w, "h": h, "doors": len(doors), "bays": len(holes) + len(docks), "paths": paths}
 
 
-# --------------------------------------------------------------------------
 def layouts_by_kind() -> dict:
-    """The layouts ba_buildings.json gives each kind, in size then version order."""
     with open(os.path.join(HERE, "ba_buildings.json"), encoding="utf-8") as fh:
         rows = json.load(fh)
     kinds = {kind: set() for kind in KINDS}
@@ -339,8 +265,6 @@ def main() -> None:
         if code not in bundles:
             raise SystemExit(f"no building structure bundle for layout {code} under {base}")
         env = UnityPy.load(bundles[code], *art, *shared)
-        # Auditoriums use stepped floors; draw them too, rather than showing
-        # their raised seating areas as holes in the building.
         plans[code] = plan(triangles(env, code), vehicle_bays=code in kinds["warehouse"],
                            raised_floors=code in auditoriums)
         p = plans[code]

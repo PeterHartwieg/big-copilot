@@ -1,18 +1,3 @@
-"""The findings: what the board tells the player to act on.
-
-_alerts() reads the extraction's businesses, supply, trends, hype waves and
-hour grids, and _finding() makes each finding: a level, a site, a group,
-which is the finding kind, a sentence and a worth. _condense() then merges a
-pile of one kind at one site into one counted line from SUMMARIES, and counts
-a finding whose worth is under the materiality gate at the foot of the panel
-instead of reading it out. ba_dashboard calls _alerts() once per build and
-re-exports every name here.
-
-The checklist for a new kind is "A finding kind" under Registries in
-docs/architecture.md. What each kind means to the player is "What counts as a
-finding" in docs/dashboard-reference.md.
-"""
-
 from __future__ import annotations
 
 import collections
@@ -20,17 +5,6 @@ import hashlib
 
 from ba_msg import WEEKDAYS, Msg, _half_away, msg, plain, tok
 
-# --------------------------------------------------------------------- alerts
-# What the number in a finding's "worth" is counted in, for the page to print
-# under the amount. Only groups whose worth carries money get a unit; the rest
-# are left empty because their worth is always None.
-# Registry: "A finding kind" (docs/architecture.md, Registries). Every kind
-# needs: its group, emitted by note() or _finding() in a helper _alerts() runs,
-# such as _idle_notes() (or an AMENITY_DEMANDS row); its FINDING_KINDS record
-# in template/board.js with id, label, note, on, link, route and evidence (or
-# NO_EVIDENCE in tests/alert_kinds.test.cjs); ALERT_UNITS if its worth is money,
-# else NOT_MONEY there; its line under "What counts as a finding" in
-# docs/dashboard-reference.md. The checklist has the only-if fields.
 ALERT_UNITS = {
     "notrading": msg("f.unit.rent", "/day rent"),
     "vacant": msg("f.unit.rent", "/day rent"),
@@ -46,12 +20,6 @@ ALERT_UNITS = {
 
 
 def _amt(n, unit: str, *, of=None, sign: str = "", places: int = 0) -> dict:
-    """The figure a finding with no money worth shows on the right, as data,
-    so the page never reads it back out of the sentence: `n` (and `of`, for
-    "84/168") in `unit`, one of the unit ids the page's amtUnit() words.
-    `sign` is "$", "%" or "x". A number the sentence rounds is rounded the
-    same way here, so the two always agree; `places` is how many decimals
-    the sentence writes ("1.0 days"), sent as `dp` for the page to keep."""
     out = {"n": n, "unit": unit}
     if of is not None:
         out["of"] = of
@@ -64,17 +32,11 @@ def _amt(n, unit: str, *, of=None, sign: str = "", places: int = 0) -> dict:
 
 
 def _shown(v, places: int = 0):
-    """v as a finding's sentence writes it with `places` decimals
-    (_half_away()), as a number: an int when it is whole."""
     r = _half_away(v, places)
     return int(r) if r == r.to_integral_value() else float(r)
 
 
 def _msg_list(items: list):
-    """Several names or phrases as one list, "a, b, c", that stays a message:
-    a nested "{a}, {b}" per comma, the last pair under a key of its own
-    (f.list.last), so a translation can join that one with its "and". One item
-    is itself, none is ""."""
     if not items:
         return ""
     if len(items) == 1:
@@ -85,9 +47,6 @@ def _msg_list(items: list):
 
 
 def _worked_over(d: dict):
-    """Why an hours or days demand fails when the roster itself meets it: the
-    week worked so far has passed its top. The whole row, or how many of it;
-    None when it has not."""
     w = d.get("workedOver")
     if not w:
         return None
@@ -105,8 +64,6 @@ def _worked_over(d: dict):
 
 
 def _demand_priority(priority: int):
-    """A job demand's priority as a finding says it, lowercased: the game's
-    0 Nice to have, 1 Important, 2 Critical."""
     if priority == 2:
         return msg("f.jobdemand.critical", "critical")
     if priority == 1:
@@ -115,8 +72,6 @@ def _demand_priority(priority: int):
 
 
 def _alert_id(*parts: str) -> str:
-    """A stable id for a finding: the same finding keeps it across renders,
-    and it does not depend on where the finding sits in the list."""
     return hashlib.sha1(":".join(parts).encode("utf-8")).hexdigest()[:10]
 
 
@@ -135,26 +90,6 @@ def _finding(
     named: str | None = None,
     amt: dict | None = None,
 ) -> dict:
-    """One row of the list.
-
-    `key` is the business's site key (its address) when the finding is about
-    one business; a synthetic site such as "3 shops" has none. The id hashes
-    the key where there is one, so a renamed business keeps its silences and
-    two shops that share a name never share a finding. The page navigates by
-    the key too, so it never opens a namesake.
-
-    `ev` is what the site panel needs to point at the row this finding is
-    about, once `rank` and `subject` have been dropped by _condense(): the
-    item's `slug`, or a machine's list position as `slot`. It is left off
-    entirely where the panel has a fixed mark to pulse instead, because it
-    travels in every payload.
-
-    `subject` is English, since the id hashes it; `named` is how a summary
-    line of several rows names it (_condense()), with its game names as tokens.
-
-    `amt` is the figure a row with no money worth shows (_amt()), left off
-    where the sentence has none.
-    """
     return {
         "level": level,
         "site": site,
@@ -173,13 +108,6 @@ def _finding(
     }
 
 
-# Registry: "A finding kind" (docs/architecture.md, Registries). Every kind
-# needs: its group, emitted by note() or _finding() in a helper _alerts() runs,
-# such as _idle_notes() (or an AMENITY_DEMANDS row); its FINDING_KINDS record
-# in template/board.js with id, label, note, on, link, route and evidence (or
-# NO_EVIDENCE in tests/alert_kinds.test.cjs); ALERT_UNITS if its worth is money,
-# else NOT_MONEY there; its line under "What counts as a finding" in
-# docs/dashboard-reference.md. The checklist has the only-if fields.
 def _alerts(
     businesses: list,
     supply: dict,
@@ -194,20 +122,6 @@ def _alerts(
     agencies: list = (),
     estate: dict | None = None,
 ) -> dict | list:
-    """Only things worth acting on, with a number and a deadline where one exists.
-
-    Two filters run over everything below. Findings that repeat across many
-    products at one site collapse into a single counted line, and findings that
-    carry a dollar figure have to clear the materiality gate — a fraction of a
-    day's profit — or they are counted at the foot of the panel instead of read
-    out. A site that cannot trade at all is never counted away.
-
-    ``mode`` sizes factory lines on capacity ("cap") or on demand ("dem"). Only
-    the supply helpers read it, so a tuple of modes builds every other finding
-    once and returns one result per mode, in order (extract() asks for both).
-    """
-    # Real estate first (_estate_owned()): the company-wide rent line leads the
-    # opportunities and, on tax eve, the buildings to buy lead the warnings.
     found = _estate_notes(estate)
     trading, silent = _not_trading_notes(businesses, supply, day)
     found += trading
@@ -218,8 +132,6 @@ def _alerts(
     found += _hype_notes(hype, grids)
     found += _trend_notes(businesses, trends, hype, day)
 
-    # The supply findings that depend on the mode go in between these and the
-    # hour grid's below (by_mode()).
     head = found
     middle = _atcap_notes(hours, silent) + _idlestaff_notes(hours, silent)
     factories = supply.get("factories", {})
@@ -228,14 +140,8 @@ def _alerts(
                                          if not site.get("streetFoodRestricted")])
 
     def by_mode(mode: str) -> dict:
-        # _condense() pops fields off the rows it is given, so each mode gets
-        # its own copies of the shared findings.
         rows = [dict(f) for f in head]
-        # A shop only runs dry if a day of selling outruns the morning top-up.
         rows.extend(_shelf_notes(businesses, supply, silent, mode))
-        # A depot only runs dry if it cannot reach the next delivery by more than a
-        # few hours, and an order is only wrong if it cannot cover the week it has to
-        # cover.
         rows.extend(_import_notes(businesses, supply, silent, mode))
         rows.extend(dict(f) for f in middle)
         rows.extend(_idle_notes(businesses, supply["idle"], silent, mode))
@@ -250,8 +156,6 @@ def _alerts(
 
 
 def _notes() -> tuple:
-    """A list of findings, and the note() that adds one to it: _finding() with
-    note()'s defaults, which also takes `rank` and `subject` by position."""
     found = []
 
     def note(level, site, group, text, rank=0.0, subject="", worth=None, always=False,
@@ -265,22 +169,13 @@ def _notes() -> tuple:
 
 
 def _not_trading_notes(businesses: list, supply: dict, day: int) -> tuple:
-    """Each site that opened in the last NEW_SITE_DAYS and has not traded yet,
-    as one finding, and the set of their keys: the findings after this one
-    leave a silent site out. Writes the checks it failed on the business, as
-    `notTrading`, for the site panel."""
     found, note = _notes()
-    # A delivery plan: a route or an import into the site, or a repeating
-    # wholesale contract to it.
     planned = {link["to"] for link in supply["graph"]["links"]}
     planned |= {businesses[s]["key"] for s in supply.get("wholesaleShops", ())
                 if 0 <= s < len(businesses)}
 
-    # --- a site that has not started trading is one finding, not four
     silent = set()
     for b in businesses:
-        # Only a shop or an office can fail to trade. A warehouse, factory or
-        # head office never books a sale, so silence there is its normal state.
         if ((b["status"] == "office" or b.get("typeSlug") == "ba:businesstype_headquarters") and b.get("closed")
                 and b.get("economyExpansion", {}).get("connectivityForcedClosed")):
             silent.add(b["key"])
@@ -294,15 +189,8 @@ def _not_trading_notes(businesses: list, supply: dict, day: int) -> tuple:
         office = b["status"] == "office"
         silent.add(b["key"])
         priced = [l for l in b["lines"] if l["price"] > 0]
-        # A ticket is issued, never shelved, so only the other lines need stock.
         shelved = [l for l in priced if not l.get("issued")]
         stocked = [l for l in shelved if l["units"] > 0]
-        # Which of the six pre-flight checks fail is the finding, so the slugs
-        # are kept on the business beside the words: the site panel reads the
-        # same list and the two cannot drift apart. An office sells hours, not
-        # goods, so it has nothing to stock or deliver. A site shut with the
-        # game's temporarily-closed switch books no day however ready it is,
-        # so that reason comes first.
         failed, reasons = [], []
         if b.get("closed"):
             failed.append("closed")
@@ -344,8 +232,6 @@ def _not_trading_notes(businesses: list, supply: dict, day: int) -> tuple:
 
 
 def _site_notes(businesses: list, silent: set) -> list:
-    """The vacant leases as one line, and each trading site's own findings: a
-    loss, no staff, low satisfaction, uniforms and missing amenities."""
     found, note = _notes()
     vacant = [b for b in businesses if b["status"] == "vacant"]
     if vacant:
@@ -378,8 +264,6 @@ def _site_notes(businesses: list, silent: set) -> list:
             note("warn", b["name"], "satisfaction", msg("f.satisfaction", "Customer satisfaction at {n}%", n=sat),
                  key=b["key"], amt=_amt(sat, "satisfied", sign="%"))
         if b.get("missingUniformLocker"):
-            # Installing the locker is the first action to take, so it stands in
-            # for whichever roles are uncovered behind it.
             note(
                 "warn", b["name"], "uniform",
                 msg("f.uniform.locker", "No uniform locker installed; add one to manage employee uniforms"),
@@ -402,21 +286,13 @@ def _site_notes(businesses: list, silent: set) -> list:
 
 
 def _job_demand_notes(businesses: list) -> list:
-    """The staff demands each site could meet itself and does not, one line
-    per site."""
     found, note = _notes()
-    # --- what staff ask for and do not get. A site that has not started trading
-    # still has staff whose satisfaction is moving, so it is not folded away here.
     for b in businesses:
         if b["status"] == "vacant":
             continue
         demands = b.get("staffDemands", [])
         wants = [d for d in demands if not d["company"]]
         quitting = b.get("quitWarnings", 0)
-        # Every demand the site itself can meet, with the game's priority, headed
-        # by how many people lack one. Once somebody with an unmet demand has
-        # warned they will quit, the line is louder and names everything unmet
-        # here, the company-wide demands too, since those may be all they lack.
         if quitting and demands:
             count, shown = b.get("staffLackingAny", 0), demands
         elif wants:
@@ -449,10 +325,7 @@ def _job_demand_notes(businesses: list) -> list:
 
 
 def _company_demand_notes(businesses: list) -> list:
-    """The staff demands only the company can meet, one line for all sites."""
     found, note = _notes()
-    # --- the staff demands no single site can settle: health insurance comes
-    # through an HR manager's plan, a happy boss is the owner's own happiness.
     company, lacking = collections.OrderedDict(), 0
     for b in businesses:
         if b["status"] == "vacant":
@@ -484,24 +357,7 @@ def _company_demand_notes(businesses: list) -> list:
 
 
 def _promotion_notes(businesses: list, silent: set, agencies) -> list:
-    """The campaign mixes that would raise a site's promotion or save money,
-    and the agency visits a plan waits on."""
     found, note = _notes()
-    # --- the promotion cap, which is reached with campaigns or not at all
-    # Promotion is the foot traffic the address comes with plus whatever the
-    # marketing campaigns add, held at 100. Each shop's and office's plan
-    # (_marketing()) is the cheapest mix that brings it to 100, or marketing
-    # to 100 where 100 is out of reach. The sites whose plan differs from what
-    # they run make up to two lines: those it raises (a warning when one gains
-    # PROMOTION_GAP points or more), and those that pay for campaigns that only
-    # push past the target. A plan that only adds missing switches changes
-    # neither cost nor promotion and is no finding. A site short of 100 whose
-    # plan waits on a first visit to an agency gets a line naming it: one with
-    # no plan at all (no switch, no agency known), and one already on the best
-    # mix its known agencies allow that a visit would raise (a visit that would
-    # only save money is the site panel's hint alone). Each line has its own
-    # subject, so its id is its own. The sites not trading yet are the
-    # not-trading line's.
     raised, saved, unplanned, capped = [], [], [], []
     gain = lambda b: b["marketingPlan"]["promotionPlan"] - b["marketingPlan"]["promotionNow"]  # noqa: E731
     for b in businesses:
@@ -512,8 +368,6 @@ def _promotion_notes(businesses: list, silent: set, agencies) -> list:
             if p["visit"] and p["promotionNow"] < PROMOTION_CAP:
                 unplanned.append(b)
         elif set(p["on"]) != set(p["was"]):
-            # A site whose plan costs more is raising its promotion, even where
-            # the promotion the save stores already reads higher than the model's.
             (raised if gain(b) > 0 or p["costPlan"] > p["costNow"] else saved).append(b)
         elif p.get("visitRaises") and p["promotionPlan"] < PROMOTION_CAP and p["promotionNow"] < PROMOTION_CAP:
             capped.append(b)
@@ -600,13 +454,10 @@ def _promotion_notes(businesses: list, silent: set, agencies) -> list:
 
 
 def _hype_notes(hype: list, grids: list) -> list:
-    """One line per shop a hype wave carries: the revenue that rides on it."""
     found, note = _notes()
-    # --- what a hype wave is carrying, and what the day it ends costs
     grid_of = {g["key"]: g for g in grids}
 
     def full_hours(key: str) -> int:
-        """Hours of a normal week this shop spends within 10% of its ceiling."""
         grid = grid_of.get(key)
         if not grid:
             return 0
@@ -620,9 +471,6 @@ def _hype_notes(hype: list, grids: list) -> list:
             and grid["customers"][wd][hour] >= grid["effective"][wd][hour] * HYPE_TIGHT
         )
 
-    # A shop's takings under hype are one number however many waves carry them,
-    # so the waves are gathered by the shop they land hardest on and each shop
-    # gets one line. The waves come soonest-ending first, which the line keeps.
     by_top = {}
     for wave in hype:
         top = max(wave["sites"], key=lambda s: s["revenue"])
@@ -660,12 +508,7 @@ def _hype_notes(hype: list, grids: list) -> list:
                         n=sum(w["count"] for w in waves), waves=_msg_list(parts))
         one = len(waves) == 1
         hood = tok(waves[0]["hood"], hood_label(waves[0]["hood"]))
-        # Pricing is somebody else's job in this company. When a wave lands on a
-        # shop that is already full, the door turns part of it away — until the
-        # wave's end date.
         full = full_hours(top["key"])
-        # The baseline is the first wave's: the shop's own days before a later
-        # wave already carry the earlier one.
         base = min(waves, key=lambda w: w["startDay"])["baseline"]
         if base:
             drop = max(top["revenue"] - base["revenue"], 0)
@@ -728,9 +571,7 @@ def _hype_notes(hype: list, grids: list) -> list:
 
 
 def _trend_notes(businesses: list, trends: list, hype: list, day: int) -> list:
-    """The shops and offices whose revenue moved TREND_MOVE or more week on week."""
     found, note = _notes()
-    # --- a site whose week moved, against the week before it
     riding = {w["top"] for w in hype}
     for row in trends:
         if not row["ready"] or row["change"] is None:
@@ -738,9 +579,6 @@ def _trend_notes(businesses: list, trends: list, hype: list, day: int) -> list:
         if abs(row["change"]) < TREND_MOVE:
             continue
         b = businesses[row["s"]]
-        # A factory's takings are batch exports on the purchase calendar, not
-        # trading; and a shop up under its own hype wave is the line above this
-        # one said twice. An office's fees are trading like a shop's takings.
         if b["status"] not in ("retail", "office"):
             continue
         if row["change"] > 0 and b["key"] in riding:
@@ -763,16 +601,7 @@ def _trend_notes(businesses: list, trends: list, hype: list, day: int) -> list:
 
 
 def _atcap_notes(hours: list, silent: set) -> list:
-    """The hours a site's stations or staff hold it at their limit, one line
-    for the sites that share the limit and its fix."""
     found, note = _notes()
-    # --- what the hour-by-hour grid says that a daily total cannot
-    # Five shops hitting the same 30/h ceiling in the same hours is one finding
-    # about five shops, not five findings. Offices group only with offices, and
-    # a role's stations only with the same stations: two findings that name two
-    # different answers are two lines, whatever else they share. A site held by
-    # its building's own capacity is no line at all: there is nothing to do
-    # about it, so it stays on the site page's hour grid and chip only.
     same = collections.OrderedDict()
     for finding in hours:
         if (
@@ -807,9 +636,6 @@ def _atcap_notes(hours: list, silent: set) -> list:
             rate=msg("f.atcap.rate", "{n}/h", n=cap) if cap == top
             else msg("f.atcap.range", "{low}-{high}/h", low=cap, high=top),
             noun=group[0].get("noun") or _sp_counters(office),
-            # Only the first character: a tie joins two limits, and
-            # str.capitalize() would lowercase "DJ booths" in the second.
-            # _cap_first() does that and keeps the limit a message.
             limit=_cap_first(limit),
         )
         several = group[0].get("limits", 1) > 1
@@ -842,12 +668,6 @@ def _atcap_notes(hours: list, silent: set) -> list:
                     "other": "{where} fill the {noun} {when}, {n} hours a week at {rate} and "
                              "${worth:,.0f}/day of sales in those hours. {limit} is the limit; the fix is {fix}: {sites}"}, sites=sites, **said)
             )
-        # One site can be at more than one ceiling, and the limit is what keeps
-        # the ids apart: a role short of people says "Gym Trainer staffing" and
-        # the same role short of posts says "fitness planning boards", so
-        # silencing one line never silences the other. The limit alone is
-        # hashed, and it is the string main hashed too, so a shop's and an
-        # office's silences survive this change.
         note(
             "warn", where, "atcap", text, subject=plain(limit), named=limit, worth=worth,
             key=group[0]["key"] if len(group) == 1 else None,
@@ -856,11 +676,7 @@ def _atcap_notes(hours: list, silent: set) -> list:
 
 
 def _idlestaff_notes(hours: list, silent: set) -> list:
-    """The staffed hours a site's customers do not need, one line per site."""
     found, note = _notes()
-    # --- overstaffing: one line per site, the whole week of it. The hour grid
-    # keeps every idle run of the site's roles under "week"; a finding written
-    # before that existed carries its one run and is read as a week of one.
     for finding in hours:
         if finding["key"] in silent or finding["kind"] != "idle":
             continue
@@ -882,8 +698,6 @@ def _idlestaff_notes(hours: list, silent: set) -> list:
             "info",
             site,
             "idlestaff",
-            # The waste leads, so the row's headline is the whole week's figure
-            # and the shape of the hours unfolds as its detail.
             msg("f.idlestaff", {
                 "one": "{site} has {n} staffed hour a week more than its customers need: {runs}, at {seen} customers an hour",
                 "other": "{site} has {n} staffed hours a week more than its customers need: {runs}, at {seen} customers an hour",
@@ -895,8 +709,6 @@ def _idlestaff_notes(hours: list, silent: set) -> list:
 
 
 def _fact_labels(businesses: list, supply: dict) -> dict:
-    """(site index, slug) -> the name a finding gives the goods: the site's own
-    line, else what an import row or a factory line calls it."""
     labels, by_slug = {}, {}
     for i, b in enumerate(businesses):
         for line in b.get("lines", []):
@@ -909,7 +721,6 @@ def _fact_labels(businesses: list, supply: dict) -> dict:
             labels.setdefault((site["s"], row["slug"]), row["item"])
             if row.get("importSite") is not None:
                 labels.setdefault((row["importSite"], row["slug"]), row["item"])
-    # A site the plans ask for goods it has never held: another site's name for them.
     for s, items in supply.get("facts", {}).items():
         for slug in items:
             if slug in by_slug:
@@ -918,12 +729,6 @@ def _fact_labels(businesses: list, supply: dict) -> dict:
 
 
 def _shelf_notes(businesses: list, supply: dict, silent: set, mode: str = "cap") -> list:
-    """A shelf on no plan with little left, or a top-up its busiest day outruns.
-
-    Read off the shelf's fact. A tight top-up (covers the day, not the margin)
-    is for the Checks and Orders pages, never a finding here; a shelf the Not
-    routed finding names (`via`) is said there, once.
-    """
     facts = supply.get("facts", {})
     rows = {(r["s"], r["slug"]): r for r in supply.get("shops", [])}
     labels = _fact_labels(businesses, supply)
@@ -931,13 +736,8 @@ def _shelf_notes(businesses: list, supply: dict, silent: set, mode: str = "cap")
     for s_key in _in_order(facts):
         s = int(s_key)
         b = businesses[s]
-        # A shop shut with the game's temporarily closed switch sells nothing:
-        # its shelves are no finding (the not-trading finding names it).
         if b["key"] in silent or b.get("closed"):
             continue
-        # Nothing upstream supplies it (_supply_facts' shelf()): one finding
-        # per shop, however many of its goods it is (a shop pricing a dozen
-        # things nothing brings is one thing to sort out).
         unsourced = []
         for slug in _in_order(facts[s_key]):
             fact = _supply_fact(facts, s, slug, mode)
@@ -966,7 +766,6 @@ def _shelf_notes(businesses: list, supply: dict, silent: set, mode: str = "cap")
                     key=b["key"], rank=-line["units"], subject=line["item"], named=item, ev={"slug": slug},
                     amt=_amt(rate, "/day")))
             elif fact["st"] == "short" and fact["cad"] == "weekly":
-                # Fed by a weekly wholesale delivery, not a top-up.
                 rate = round(line.get("tradeRate", line["rate"]))
                 row = rows.get((s, slug)) or {}
                 day = fact.get("day") or row.get("wholesaleDay")
@@ -975,8 +774,6 @@ def _shelf_notes(businesses: list, supply: dict, silent: set, mode: str = "cap")
                 also_short = _below(fact["have"], fact["use"])
                 said = dict(item=item, day=day, have=fact["have"], use=fact["use"])
                 if fact["why"] == "shortfall" and also_short:
-                    # Both at once: the stock does not reach the drop, and the
-                    # delivery would not carry the week if it did.
                     text = (msg("f.wholesale.both.raise", "{item} runs out before {day}'s wholesale delivery, and "
                                 "the delivery brings {have:,} a week against the {use:,} it sells; raise the "
                                 "contract to {set:,}", set=fact["setTo"], **said)
@@ -989,8 +786,6 @@ def _shelf_notes(businesses: list, supply: dict, silent: set, mode: str = "cap")
                 else:
                     text = msg("f.wholesale.order", "{item}'s wholesale delivery brings {have:,} a week against "
                                "the {use:,} it sells", **said)
-                # Running out before the delivery ranks ahead of an order
-                # short of the week; the ratio breaks ties among each.
                 ratio = round(fact["have"] / fact["use"], 2) if fact["use"] else 0
                 notes.append(_finding(
                     fact["lvl"], b["name"], "wholesale", text, key=b["key"],
@@ -1015,8 +810,6 @@ def _shelf_notes(businesses: list, supply: dict, silent: set, mode: str = "cap")
 
 
 def _lasts_msg(days):
-    """How long a holding lasts, as a finding says it: "about 18 days", and
-    past LASTS_CAP days "over 60 days", as the cover figures cap it."""
     days = days or 0
     if days > LASTS_CAP:
         return msg("f.lasts.over", "over {n:,} days", n=LASTS_CAP)
@@ -1024,10 +817,6 @@ def _lasts_msg(days):
 
 
 def _unsourced_note(businesses: list, b: dict, s: int, found: list, labels: dict) -> dict:
-    """One shop's goods nothing upstream supplies, as one finding: a top-up
-    from a site that has none coming in, or a price with nothing bringing it.
-    One item is said on its own; several are listed, the ones with a top-up
-    first, and the finding lands on the first."""
     found = sorted(found, key=lambda sf: (sf[1]["why"] != "source", -(sf[1].get("have") or 0), str(sf[0])))
     level = "critical" if any(f["lvl"] == "critical" for _slug, f in found) else "warn"
     slug, fact = found[0]
@@ -1053,16 +842,7 @@ def _unsourced_note(businesses: list, b: dict, s: int, found: list, labels: dict
 
 
 def _import_notes(businesses: list, supply: dict, silent: set, mode: str = "cap") -> list:
-    """A line an import brings, when its week or its stock falls short.
-
-    One finding per (site, item), read off the fact: a depot's, or a factory's
-    own import. An import the factory lines draw on is said in their words
-    (kind feed), one only other sites draw on in the order's (order, paused);
-    stock that will not reach the drop is a shortfall either way. Tight is
-    never a finding here.
-    """
     facts = supply.get("facts", {})
-    # The rows walked in the sizing asked for: Demand's own where it was sent.
     rows = {(r["s"], r["slug"]): r
             for r in (supply.get("importsDem", supply.get("imports", [])) if mode == "dem"
                       else supply.get("imports", []))}
@@ -1076,10 +856,7 @@ def _import_notes(businesses: list, supply: dict, silent: set, mode: str = "cap"
             continue
         for slug in _in_order(facts[s_key]):
             whole = _supply_fact(facts, s, slug, mode)
-            # A factory's own contract beside a daily top-up is its `import`.
             fact = whole.get("import") or whole
-            # A depot only a route from your own site feeds: its daily top-up
-            # against its busiest day, as a shelf's (tight is no finding).
             if fact["role"] == "depot" and fact["cad"] == "daily":
                 if fact["st"] == "short" and fact["why"] == "target":
                     item = labels.get((s, slug), slug)
@@ -1101,8 +878,6 @@ def _import_notes(businesses: list, supply: dict, silent: set, mode: str = "cap"
             if fact["cad"] != "weekly" or fact["role"] not in ("depot", "input"):
                 continue
             st, why = fact["st"], fact["why"]
-            # A factory's own paused contract beside a top-up is said with the
-            # input (_feed_notes), once; one the top-up covers is no finding.
             if st == "paused" and whole is not fact:
                 continue
             if not (st == "paused" or (st == "short" and why in ("order", "shortfall"))
@@ -1119,8 +894,6 @@ def _import_notes(businesses: list, supply: dict, silent: set, mode: str = "cap"
                 notes.append(_shortfall_note(row, item, site, key, businesses))
                 continue
             if st == "short" and fact["role"] == "depot" and fact.get("wholesale"):
-                # A depot a wholesale store delivers to: its contract, said on
-                # the depot's own page (Weekly imports does not list it).
                 said = dict(item=named, have=fact["have"], use=fact["use"], route=parts.get("route"),
                             set=fact.get("setTo"))
                 if parts.get("route") and fact.get("setTo"):
@@ -1153,8 +926,6 @@ def _import_notes(businesses: list, supply: dict, silent: set, mode: str = "cap"
                     said = dict(item=named, site=site, stock=stock, use=fact["use"], route=parts.get("route"),
                                 weeks=stock / fact["use"] if fact["use"] else 0)
                     amt = _amt(said["weeks"], "weeks", places=1)
-                    # The factories alone, or other sites drawing on it too;
-                    # and a route bringing part of the week, or not.
                     if not parts.get("sites") and parts.get("route"):
                         text = msg("f.import.noplan.route", "{item} has no standing import; {site} holds {stock:,}, "
                                    "{weeks:.1f} weeks of the {use:,} a week the factories eat beyond the {route:,} a "
@@ -1196,18 +967,11 @@ def _import_notes(businesses: list, supply: dict, silent: set, mode: str = "cap"
                                       rank=-round(fact["use"] / 7), subject=item, named=named, ev=ev, amt=amt))
                 continue
             if st == "noplan":
-                # A depot only shops draw on, with no standing import: nothing
-                # brings it, or the routes into it cannot bring what it sends
-                # on (_supply_facts' route_fed()). Nothing upstream supplies
-                # it, as a shelf's unsourced finding says of a shelf.
                 passes = fact.get("passes")
                 said = dict(item=named, site=site, use=fact["use"], route=parts.get("route", 0),
                             total=fact["use"] + parts.get("route", 0), set=fact.get("setTo") or 0,
                             lasts=_lasts_msg(fact.get("lasts")),
                             sender=businesses[passes]["name"] if passes is not None else "")
-                # Nothing brings it, or only what a sender holds: nothing
-                # upstream supplies it (unsourced). Routes that bring part of
-                # it leave an import to add (order).
                 group = "unsourced"
                 if passes is not None:
                     text = msg("f.depot.noplan.passes", "{item}: no standing supply brings it to {site}; the route "
@@ -1228,8 +992,6 @@ def _import_notes(businesses: list, supply: dict, silent: set, mode: str = "cap"
                 continue
             cover = row["cover"] if row else 0
             if st == "paused":
-                # round() is what {cover:.0f} printed, and a whole number
-                # picks the plural a translation needs.
                 text = (msg("f.paused", {"one": "{item} import is paused: {n} day left at {rate:,}/day",
                                          "other": "{item} import is paused: {n} days left at {rate:,}/day"},
                             item=named, n=round(cover), rate=row.get("importPerDay", row["perDay"]))
@@ -1246,9 +1008,6 @@ def _import_notes(businesses: list, supply: dict, silent: set, mode: str = "cap"
 
 
 def _order_text(businesses: list, fact: dict, entry: dict, row: dict | None, named) -> "Msg":
-    """An import order short of its week, as its finding says it: how soon
-    it bites (the stock runs dry before the drop, the route that only passes
-    on what its sender holds, or what is held here), or the order alone."""
     smart = _smart_words(entry.get("target") or 0, entry.get("plainAfter", 0),
                          entry.get("plainBefore", 0)) if entry.get("smart") else ""
     brought = entry.get("weekly", 0)
@@ -1263,8 +1022,6 @@ def _order_text(businesses: list, fact: dict, entry: dict, row: dict | None, nam
                     "{short:,} short; already runs dry {when}, {by:.1f} days before {arrives:day}'s import",
                     **said))
     elif fact.get("passes") is not None:
-        # The route into the depot only passes on what its sender
-        # holds: how long that lasts is how soon the order bites.
         said.update(sender=businesses[fact["passes"]]["name"], lasts=_lasts_msg(fact.get("lasts")))
         text = (msg("f.order.smart.passes", "{item}: {smart} against a {use:,} week of use, {short:,} "
                     "short; the route from {sender} only passes on what it holds, {lasts} of it",
@@ -1274,7 +1031,6 @@ def _order_text(businesses: list, fact: dict, entry: dict, row: dict | None, nam
                     "{short:,} short; the route from {sender} only passes on what it holds, {lasts} "
                     "of it", **said))
     elif fact["lvl"] == "warn" and fact.get("lasts") is not None:
-        # Short of its week, but what is held here lasts beyond it.
         said.update(lasts=_lasts_msg(fact["lasts"]))
         text = (msg("f.order.smart.lasts", "{item}: {smart} against a {use:,} week of use, {short:,} "
                     "short; what is held here lasts {lasts}", **said)
@@ -1290,11 +1046,6 @@ def _order_text(businesses: list, fact: dict, entry: dict, row: dict | None, nam
 
 
 def _order_says(businesses: list, supply: dict) -> None:
-    """The order finding's sentence on each short import line whose finding
-    says how long its stock lasts or which route only passes on what it
-    holds (fact `says`, and under `dem` where Demand sizing says it
-    differently): the Supply table's status tip gives it for every line,
-    where the findings list gives one line of a site. In place."""
     facts = supply.get("facts", {})
     depots = supply.get("factories", {}).get("depots", {})
     labels = _fact_labels(businesses, supply)
@@ -1325,22 +1076,13 @@ def _order_says(businesses: list, supply: dict) -> None:
 
 
 def _runs_dry_when(row: dict):
-    """When an import row's stock runs dry, as the findings say it: on its
-    weekday, or in so many days."""
     if row["runsOut"]:
         return msg("f.dry.on", "on {d:day}", d=WEEKDAYS.index(row["runsOut"]))
-    # cover is a float, printed "1.0": English keeps "days" for it.
     return msg("f.dry.in", {"one": "in {n} days", "other": "in {n} days"}, n=row["cover"])
 
 
 def _shortfall_note(row: dict, item: str, site: str, key: str, businesses: list | None = None) -> dict:
-    """A depot's stock that will not reach its next drop, or, where a route
-    brings the week, a busy day the shelf cannot carry to the next round.
-    Where the morning rounds to a depot beside it are what runs it dry
-    before that depot's own import lands (`topsUp`), the finding names that
-    depot and the target the rounds fill it to."""
     named = tok(row["slug"], item)
-    # The draw the import answers for; a route's share is named, not hidden.
     said = dict(item=named, when=_runs_dry_when(row), routed=row.get("routed"),
                 rate=row.get("importPerDay", row["perDay"]))
     if row.get("covered"):
@@ -1362,8 +1104,6 @@ def _shortfall_note(row: dict, item: str, site: str, key: str, businesses: list 
                 if row.get("routed") else
                 msg("f.shortfall", "{item} runs dry {when}, {by:.1f} days before {arrives:day}'s import ({rate:,}/day, "
                     "{peak:,} at peak)", peak=row["peakPerDay"], **said))
-    # How many days early it runs dry, or, where a route brings the week, the
-    # route's draw.
     amt = (_amt(said["routed"], "/day") if row.get("covered")
            else _amt(said["by"], "days early", places=1))
     return _finding("critical", site, "shortfall", text,
@@ -1371,14 +1111,6 @@ def _shortfall_note(row: dict, item: str, site: str, key: str, businesses: list 
 
 
 def _unnamed_notes(businesses: list, factories: dict, silent: set) -> list:
-    """A machine whose recipe the board cannot read, and the needs it hides.
-
-    Two different things wear the same badge on the lines table. A machine with
-    no recipe selected at all is standing still and costing rent; one that is
-    running a recipe the board cannot identify may be working, but
-    every input need at that site is short by whatever it eats — which is worth
-    saying out loud, because nothing else on the board looks wrong.
-    """
     notes = []
     for site in factories.get("sites", []):
         business = businesses[site["s"]]
@@ -1392,7 +1124,6 @@ def _unnamed_notes(businesses: list, factories: dict, silent: set) -> list:
             where = ", ".join(
                 sorted({f"{u['workstation']} #{s}" for u in rows for s in u["slots"]})
             )
-            # The same places in the same order, their workstation a token.
             spots = {f"{u['workstation']} #{s}": msg("f.unnamed.spot", "{station} #{slot}",
                                                        station=tok(u.get("workstationKey"), u["workstation"]),
                                                        slot=s)
@@ -1421,12 +1152,6 @@ def _unnamed_notes(businesses: list, factories: dict, silent: set) -> list:
 
 
 def _staff_notes(businesses: list, factories: dict, silent: set, mode: str = "cap") -> list:
-    """A factory machine nobody is posted to for part of the week stands still.
-
-    Sized 24/7 a machine needs all STAFF_HOURS of the week; sized for demand a
-    named line's machine needs only its `needHours.dem` a day, so it is a gap
-    only below that week. The finding's id does not change with the mode.
-    """
     notes = []
     for site in factories.get("sites", []):
         business = businesses[site["s"]]
@@ -1482,13 +1207,6 @@ def _staff_notes(businesses: list, factories: dict, silent: set, mode: str = "ca
 
 
 def _feed_notes(businesses: list, factories: dict, silent: set, mode: str = "cap") -> list:
-    """A factory input its top-up does not cover, with the number to change.
-
-    Read off the input's verdict (its fact, mirrored on the row, with what
-    Demand sizing changes under `dem`). An input an import brings straight to
-    the factory is judged on its week by _import_notes(), and a depot's import
-    there too, once however many factories draw on it.
-    """
     notes = []
     for site in factories.get("sites", []):
         business = businesses[site["s"]]
@@ -1506,9 +1224,7 @@ def _feed_notes(businesses: list, factories: dict, silent: set, mode: str = "cap
             lines = [tok(slugs[i] if i < len(slugs) else None, line) for i, line in enumerate(row["lines"][:3])]
             item = tok(row.get("slug"), row["item"])
             if status == "noplan" and row.get("via") is not None:
-                continue  # said once, by the depot's Not routed finding
-            # The paused own import is offered as the other way out, after
-            # whatever the sentence says first.
+                continue
             own = bool(row.get("ownPaused"))
             said = dict(item=item, per=per_day, depot=depot, site=business["name"])
             amt = _amt(per_day, "/day needed")
@@ -1521,8 +1237,6 @@ def _feed_notes(businesses: list, factories: dict, silent: set, mode: str = "cap
                         msg("f.feed.noplan", "{item} feeds {lines} at {per:,}/day but no depot tops it up", **said))
             elif status == "short" and why == "target":
                 raise_to = row.get("setTo", base.get("raiseTarget"))
-                # round() is what {hours:.0f} printed, and a whole number
-                # picks the plural a translation needs.
                 said.update(target=row["target"], n=round(row["target"] / per_day * 24 if per_day else 0),
                             set=raise_to)
                 if row.get("stalled"):
@@ -1558,10 +1272,6 @@ def _feed_notes(businesses: list, factories: dict, silent: set, mode: str = "cap
 
 
 def _feed_target_text(raise_it: bool, stalled: bool, own: bool, said: dict):
-    """_feed_notes()'s sentence for a top-up short of the line: the number to
-    raise it to, the week nothing arrived and the paused own import, each
-    where it applies. `said` holds item, target, n (the hours covered), per,
-    set, depot, stock and site."""
     if raise_it and stalled and own:
         return msg("f.feed.target.raise.stalled.resume", {
             "one": "{item} top-up of {target:,} covers {n} hour of a {per:,}/day line; raise it to {set:,}; and none "
@@ -1610,10 +1320,6 @@ def _feed_target_text(raise_it: bool, stalled: bool, own: bool, said: dict):
 
 
 def _notrouted_text(one: bool, needs: bool, held: bool, said: dict):
-    """_idle_notes()'s Not routed sentence: one site or several (`who`), that
-    sell it or, with no shop among them, need it, and how long what they hold
-    lasts where that is known. `said` holds site, stock, item, who, per and
-    days."""
     if one and needs and held:
         return msg("f.notrouted.one.needs.held", "{site} holds {stock:,} {item} no plan sends on; {who} needs "
                    "{per:,}/day and holds {days}", **said)
@@ -1639,18 +1345,6 @@ def _notrouted_text(one: bool, needs: bool, held: bool, said: dict):
 
 
 def _idle_notes(businesses: list, idle: list, silent: set, mode: str = "cap") -> list:
-    """Stock standing still, said once per cause rather than once per shelf.
-
-    Six shops holding a thousand cupcakes each is not six findings; it is one
-    top-up target set too high (targetHigh), grouped by the target. Stock with
-    nothing moving out stays one line per holding (notMoving), and so does
-    stock a Smart Delivery level or a weekly order keeps too high (importHigh)
-    or stock that is simply weeks of what leaves (overstock); all three are
-    Idle stock. Stock no plan sends on while the company's own sites sell or
-    need it is Not routed (notrouted), one finding that names those sites,
-    whose own no-plan findings then give way to it. `idle` rows carry the
-    sizing modes they hold in (`modes`) and what Demand sizing changes (`dem`).
-    """
     rows = []
     for row in idle:
         if mode not in row.get("modes", ("cap",)):
@@ -1660,8 +1354,6 @@ def _idle_notes(businesses: list, idle: list, silent: set, mode: str = "cap") ->
     notes = []
 
     def worth_of(row):
-        # Raw materials carry no retail price, so there is no honest dollar
-        # figure to gate them by: the units are the finding.
         weeks = row["weeks"] if row["weeks"] else row["stock"] / max(row["perWeek"], 1)
         return row["value"] / max(1.0, weeks * 7) if row["price"] else None
 
@@ -1679,8 +1371,6 @@ def _idle_notes(businesses: list, idle: list, silent: set, mode: str = "cap") ->
             if len(sites) == 1:
                 who = sites[0]["name"]
             elif len(types) == 1:
-                # Several of one type: the count and the type's name, which a
-                # translation writes its own way ("Geschenkladen × 3").
                 who = msg("f.notrouted.type", {"one": "{n} {type}", "other": "{n} {type}"}, n=len(sites),
                           type=tok(sites[0].get("typeSlug"), _plural(types.pop()).lower()))
             else:
@@ -1696,10 +1386,6 @@ def _idle_notes(businesses: list, idle: list, silent: set, mode: str = "cap") ->
                 key=key, rank=-row["stock"], subject=row["item"], named=item, ev=ev,
                 amt=_amt(said["per"], "/day")))
         elif why == "notMoving":
-            # Brought here by a top-up target, with no shelf, onward route or
-            # line here to use it: most likely a target set on the wrong route.
-            # The stock may be meant for sites no plan reaches yet, so the
-            # finding offers both ways out.
             text = (
                 msg("f.dead.route", "{stock:,} {item} held with nothing moving out; {src} tops it up to {target:,} "
                     "here and no plan sends it on: add a plan to the shops that should get it, or stop the top-up",
@@ -1711,8 +1397,6 @@ def _idle_notes(businesses: list, idle: list, silent: set, mode: str = "cap") ->
                 "info", name, "dead", text,
                 key=key, rank=-row["stock"], subject=row["item"], named=item, worth=worth_of(row), ev=ev))
         elif why == "importHigh":
-            # Idle stock is IDLE_WEEKS or more of what draws on it, so neither
-            # count of weeks is ever one.
             said = dict(stock=row["stock"], item=item, weeks=row["weeks"], level=row.get("importLevel") or 0,
                         of=(row.get("importLevel") or 0) / max(row["perWeek"], 1))
             text = (
@@ -1734,8 +1418,6 @@ def _idle_notes(businesses: list, idle: list, silent: set, mode: str = "cap") ->
                 key=key, rank=-row["stock"], subject=row["item"], named=item, worth=worth_of(row), ev=ev,
                 amt=_amt(_shown(row["weeks"]), "weeks")))
 
-    # A top-up target set too high groups by the target behind it: the same
-    # number in the same plan, repeated across shops, is one setting to change.
     by_target = collections.OrderedDict()
     for row in live:
         why = row.get("why") or ("notMoving" if row["dead"] else None)
@@ -1748,8 +1430,6 @@ def _idle_notes(businesses: list, idle: list, silent: set, mode: str = "cap") ->
         sites = len({r["s"] for r in rows})
         daily = sum(r["perWeek"] for r in rows) / 7 / len(rows)
         stock = sum(r["stock"] for r in rows)
-        # Value the excess at what it sells for, spread over how long it takes to
-        # sell — a rate, so it can be read against a day's profit.
         worth = sum(
             r["value"] / max(1.0, r["weeks"] * 7) for r in rows if r["price"]
         ) or None
@@ -1760,7 +1440,6 @@ def _idle_notes(businesses: list, idle: list, silent: set, mode: str = "cap") ->
                 "other": "{items} top-up target of {target:,} is {x:.0f}x daily sales in {n} shops; lower the target",
             }, items=shown, target=target, x=target / daily, n=sites)
         else:
-            # Idle stock is IDLE_WEEKS or more of what draws on it: never one week.
             text = msg("f.target.units", {
                 "one": "{units:,} units of {items} across {n} site is {weeks:.0f} weeks of supply",
                 "other": "{units:,} units of {items} across {n} sites is {weeks:.0f} weeks of supply",
@@ -1773,11 +1452,6 @@ def _idle_notes(businesses: list, idle: list, silent: set, mode: str = "cap") ->
                 "info", site, "target", text,
                 key=one["key"] if one else None, rank=-stock, subject=items[0],
                 named=tok(slug_of[items[0]], items[0]), worth=worth, amt=amt,
-                # One target set too high can span several shops; the panel can
-                # only point at a row when a single site owns the finding, and
-                # the row it points at is the one the sentence names. Across
-                # several shops Supply still lands on a row: the named item's
-                # biggest holding (`s`, the shop's index).
                 ev={"slug": next(r["slug"] for r in rows if r["item"] == items[0])}
                 if one else {"slug": slug_of[items[0]], "s": max(
                     (r for r in rows if r["item"] == items[0]), key=lambda r: (r["stock"], -r["s"]))["s"]},
@@ -1786,10 +1460,6 @@ def _idle_notes(businesses: list, idle: list, silent: set, mode: str = "cap") ->
     return notes
 
 
-# How a pile of same-shaped findings at one site reads as a single line: n
-# findings, and the one named first. A line stands for CONDENSE_AT or more, so
-# the "one" forms are there for a translation's plural rules, not the English.
-# Registry: "A finding kind" (only if: see the checklist).
 SUMMARIES = {
     "shortfall": lambda n, subject: msg("f.sum.shortfall", {
         "one": "{n} item runs dry before its next delivery; soonest {subject}",
@@ -1839,13 +1509,11 @@ SUMMARIES = {
         "one": "{n} top-up target is set far above what sells; {subject} the deepest",
         "other": "{n} top-up targets are set far above what sells; {subject} the deepest"}, n=n, subject=subject),
 }
-CONDENSE_AT = 3  # three or more of a kind at one site becomes one line
-# Registry: "A finding kind" (only if: see the checklist).
-WORST_FIRST = {"wholesale"}  # condensed by severity first, then rank
+CONDENSE_AT = 3
+WORST_FIRST = {"wholesale"}
 
 
 def _condense(found: list, gate: float) -> dict:
-    # One site is one key; a synthetic site ("3 shops") has none and is its name.
     buckets = collections.OrderedDict()
     for item in found:
         buckets.setdefault((item["siteKey"] or item["site"], item["group"]), []).append(item)
@@ -1855,8 +1523,6 @@ def _condense(found: list, gate: float) -> dict:
         if len(rows) < CONDENSE_AT or group not in SUMMARIES:
             out.extend(rows)
             continue
-        # A kind whose rows mix severities reads out its worst severity first,
-        # the rank breaking ties within it.
         if group in WORST_FIRST:
             rows.sort(key=lambda r: ({"critical": 0, "warn": 1, "info": 2}.get(r["level"], 3), r["rank"]))
         else:
@@ -1873,14 +1539,9 @@ def _condense(found: list, gate: float) -> dict:
                 "detail": worst["text"],
                 "worth": sum(worths) if worths else None,
                 "unit": ALERT_UNITS.get(group, ""),
-                # How many findings the line stands for, where it has no money.
                 "amt": _amt(len(rows), "orders" if group == "order" else "findings"),
-                # The subject is dropped here, so the merged row is keyed on
-                # where it is alone.
                 "id": _alert_id("summary", group, where),
                 "always": any(r["always"] for r in rows),
-                # A merged line reads out the worst of its rows, so it points
-                # at that row's evidence.
                 **({"ev": worst["ev"]} if worst.get("ev") else {}),
             }
         )

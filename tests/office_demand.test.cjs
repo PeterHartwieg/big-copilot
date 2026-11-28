@@ -40,7 +40,6 @@ test('Crew marks only current people with unmet demands and names each demand on
   assert.match(await page.locator('#tip').textContent(), /Silver Health Insurance/);
   assert.doesNotMatch(await page.locator('#tip').textContent(), /Water Cooler/);
   assert.equal(await crew.locator('.sp-dem').count(), 2, 'the site summary remains');
-  // Small Crew lists use the same per-person marks without the folded role.
   await page.evaluate(() => { D.businesses[0].people = D.businesses[0].people.slice(0, 3); drawSite(); });
   assert.equal(await crew.locator('.person.sp-demand-warn').count(), 2);
 });

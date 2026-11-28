@@ -3,7 +3,6 @@ using System.Collections.Generic;
 
 namespace BigCopilotLink
 {
-    /// <summary>Optional route adapter. The Street Food provider owns validation and mutation.</summary>
     public static class StreetFoodRouteWrite
     {
         public sealed class Request { public string Json, Character, Company; }
@@ -48,7 +47,6 @@ namespace BigCopilotLink
             {
                 var stamp = ws.Applied("bigcopilotlink_notify_street_food_route", game.SaveGameName);
                 var w = new JsonWriter(); w.BeginObject(); w.Prop("stamp", stamp); w.EndObject();
-                // Both are validated objects. Preserve the provider's reviewed route rows.
                 answer = answer.TrimEnd();
                 answer = answer.Substring(0, answer.Length - 1) + "," + w.ToString().Substring(1);
             }

@@ -1,4 +1,3 @@
-"""Malformed ES3 lengths and truncated streams fail at the parser boundary."""
 import gc
 import gzip
 import os
@@ -15,7 +14,6 @@ from tests.test_es3_tags import every_tag
 
 
 def nested_instances(levels):
-    """A root struct holding `levels` nested 0x03 structs, each under the key n."""
     body = b"\x05"
     key = b"\x01" + struct.pack("<i", 1) + "n".encode("utf-16-le")
     for _ in range(levels):
@@ -24,7 +22,6 @@ def nested_instances(levels):
 
 
 def nested_items(levels):
-    """A root list holding `levels` nested one-element lists, the innermost empty."""
     body = b"\x06" + struct.pack("<q", 0) + b"\x07\x05"
     for _ in range(levels):
         body = b"\x06" + struct.pack("<q", 1) + b"\x04\x2e" + body + b"\x07\x05"
@@ -32,12 +29,10 @@ def nested_items(levels):
 
 
 def _instance_levels(limit):
-    """Nested 0x03 structs that open exactly `limit` instance/body levels, with the root."""
     return (limit - 2) // 2
 
 
 def _item_levels(limit):
-    """Nested lists that stay within `limit` instance/body/items levels, with the root."""
     return max(0, (limit - 3) // 3)
 
 
@@ -68,13 +63,10 @@ class SaveBoundaries(unittest.TestCase):
                 _Reader(raw).string()
 
     def test_cached_property_keys_cannot_bypass_length_checks(self):
-        # Empty keys are valid and cached. A negative length slices to the
-        # same empty bytes but must not send the cursor back into the header.
         reader = _Reader(b"\x17\x01" + struct.pack("<i", -1) + b"\x00" * 4 + b"\x05")
         reader._strings[b""] = ""
         with self.assertRaises(SaveFormatError):
             reader.body(None, None)
-        # A truncated key can also hit a cached string because slices clamp.
         reader = _Reader(b"\x17\x01" + struct.pack("<i", 4) + b"A\x00")
         reader._strings[b"A\x00"] = "A"
         with self.assertRaises(SaveFormatError):
@@ -109,8 +101,6 @@ class SaveBoundaries(unittest.TestCase):
         self.assertEqual(self.load(gzip.decompress(encode(root))).root, root)
 
     def test_nested_instances_past_the_limit_are_a_format_error(self):
-        # The root and each 0x03 struct open an instance and a body. One more
-        # than the ceiling is a bad save; the ceiling itself still parses.
         allowed = _instance_levels(MAX_DEPTH)
         leaf = self.load(nested_instances(allowed)).root
         for _ in range(allowed):
@@ -120,7 +110,6 @@ class SaveBoundaries(unittest.TestCase):
             self.load(nested_instances(allowed + 1))
 
     def test_nested_items_past_the_limit_are_a_format_error(self):
-        # Each list opens an instance, a body and an items frame.
         allowed = _item_levels(MAX_DEPTH)
         node = self.load(nested_items(allowed)).root
         for _ in range(allowed):
@@ -142,9 +131,6 @@ class SaveBoundaries(unittest.TestCase):
                 self.assertEqual(gc.isenabled(), enabled)
 
     def test_a_recursion_error_stays_a_format_error(self):
-        # The counter is the guard. With it lifted, a ceiling only a few dozen
-        # frames above this test still comes back as the same format error,
-        # and gc is put back. The handler runs after the stack unwinds.
         frame, resting = sys._getframe(), 0
         while frame is not None:
             resting += 1

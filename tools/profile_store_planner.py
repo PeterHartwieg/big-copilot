@@ -17,7 +17,7 @@ import time
 
 
 def measure(fn, iterations):
-    fn()  # warm lazy catalogue files, as in the original audit
+    fn()
     start = time.perf_counter()
     for _ in range(iterations):
         fn()
