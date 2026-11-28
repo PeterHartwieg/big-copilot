@@ -108,6 +108,17 @@ test('a rename of a grandfathered markdown file passes', async t => {
   assert.equal((await run(root)).status, 0);
 });
 
+test('a rename of a grandfathered markdown file with edits fails', async t => {
+  const root = repo(t);
+  commit(root, root => {
+    git(root, 'mv', 'docs/old.md', 'docs/renamed.md');
+    fs.writeFileSync(path.join(root, 'docs', 'renamed.md'), BODY.replace('line 3 of', 'edited line 3 of'));
+  });
+  const { status, out } = await run(root);
+  assert.equal(status, 1);
+  assert.match(out, /docs\/renamed\.md/);
+});
+
 test('the docs-approved label on the pull-request event lets new markdown through', async t => {
   const root = repo(t);
   commit(root, write('docs/plan.md'));

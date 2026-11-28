@@ -49,7 +49,7 @@ function git(root, args) {
 }
 
 export function changes(root, base, head = 'HEAD') {
-  const result = git(root, ['diff', '--name-status', '-z', '-M', '--no-ext-diff', base, head, '--']);
+  const result = git(root, ['diff', '--name-status', '-z', '-M100%', '--no-ext-diff', base, head, '--']);
   if (result.error || result.status !== 0) throw new Error(`git diff ${base} ${head} failed: ${result.error?.message || result.stderr.trim()}`);
   return parseNameStatus(result.stdout);
 }
