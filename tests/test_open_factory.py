@@ -1,14 +1,3 @@
-"""Expansion › Plan a factory: the facts a factory plan is priced from
-(_open_factory(), issue #172).
-
-What the board prices with: each recipe product's and ingredient's wholesale
-price, import price index, box size and importer cap; each workstation's kit at
-list price; the pallet shelf; the factory's truck and a new depot's van; what
-each warehouse and factory the player runs holds; and headquarters' purchasing
-agents and logistics managers against what they manage. The fixtures are
-synthetic: tests/save_fixtures.py's trading company (a liquor store, a gift
-shop, a depot and a brewery) and small hand-made tables. Never a real save.
-"""
 import os
 import tempfile
 import unittest
@@ -43,7 +32,6 @@ class KitTests(unittest.TestCase):
 
 
 class StubSave:
-    """Just what _factory_days() reads: the day and plain lists."""
     def __init__(self, day):
         self.root = {"Day": day}
 
@@ -56,15 +44,10 @@ def pickup(day, *amounts):
 
 
 class FactoryDaysTests(unittest.TestCase):
-    """What left a factory a day, per item: the delivery log's pickups, exports
-    included, and the exports alone from its sales; never what it made and
-    still holds."""
-
     def test_each_finished_day_is_the_log_out_with_the_exports_beside_it(self):
         reg = {"deliveryTransactions": [pickup(10, -500, -300), pickup(10, -200), pickup(11, -900, 400), pickup(12, -50)],
                "orderHistory": [{"dayNumber": 10, "itemSales": [{"itemName": BEER, "amountSold": 200}]},
                                 {"dayNumber": 11, "itemSales": [{"itemName": BEER, "amountSold": 0}]}]}
-        # Arrivals (positive) are not output; day 12 is today and still running.
         self.assertEqual(ba_dashboard._factory_days(StubSave(12), reg),
                          {"first": 10, "covered": [1, 1], "out": {BEER: [1000, 900]}, "sold": {BEER: [200, 0]}})
 
@@ -89,8 +72,6 @@ class FactoryDaysTests(unittest.TestCase):
 
 
 class PayloadTests(unittest.TestCase):
-    """_open_factory() end to end on the synthetic trading company."""
-
     @classmethod
     def setUpClass(cls):
         with tempfile.TemporaryDirectory() as tmp:
@@ -133,7 +114,6 @@ class PayloadTests(unittest.TestCase):
         truck = self.facts["vehicles"]["truck"]
         self.assertEqual((truck["type"], truck["p"], truck["dealer"]), ("ba:vehicletype_freighttruckt1", 98000.0, "General US Trucks"))
         self.assertEqual(self.facts["vehicles"]["van"]["p"], 72500.0)
-        # Who sells the machines: the Factory Supply Depot.
         self.assertIn("ba:street_twentyfifthstreet#2", self.facts["items"]["ba:itemname_foodassemblymachine"]["v"])
         self.assertIn("ba:street_twentyfifthstreet#2", self.facts["vendors"])
 
@@ -141,7 +121,6 @@ class PayloadTests(unittest.TestCase):
         sites = self.facts["sites"]
         self.assertEqual(sites[FACTORY]["kind"], "factory")
         self.assertEqual(sites[DEPOT]["kind"], "depot")
-        # The depot imports water on an active contract and parks a truck nobody drives.
         self.assertEqual(sites[DEPOT]["imports"], [[WATER, True]])
         self.assertEqual(sites[DEPOT]["vehicles"], [["ba:vehicletype_freighttruckt1", False]])
         self.assertEqual(sites[FACTORY]["vehicles"], [])
@@ -152,7 +131,6 @@ class PayloadTests(unittest.TestCase):
         self.assertEqual(self.facts["hq"], {"agents": 0, "contracts": 1, "managers": 0, "managed": 2})
 
     def test_an_ingredient_the_help_names_another_way_is_read_under_the_rules_name(self):
-        """rawtomato on the recipe page, tomato in the store rules: matched by label."""
         recipes = {"ba:itemname_salad": {"slug": "ba:itemname_salad", "item": "Salad", "out": 50, "workstation": "food",
                                          "ingredients": [{"slug": "ba:itemname_rawtomato", "item": "Bag of Tomatoes", "per": 20}]}}
         names = Names({**save_fixtures.data_names(), "ba:itemname_tomato": "Bag of Tomatoes",
@@ -164,8 +142,6 @@ class PayloadTests(unittest.TestCase):
             out = ba_dashboard._open_factory(self.save, names, self.save.items(self.save.root["BuildingRegistrations"]),
                                              self.payload["businesses"], recipes, [])
         self.assertEqual(out["products"]["ba:itemname_rawtomato"], {"w": 0.29, "i": 1.0, "bx": 500, "mo": 25000})
-        # Runtime catalogue IDs use tomato, never the help-page alias. Missing
-        # identities must map back to the recipe key only when truly absent.
         for present in (True, False):
             def missing(_save, ids):
                 self.assertNotIn("ba:itemname_rawtomato", ids)

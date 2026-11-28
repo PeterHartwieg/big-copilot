@@ -1,11 +1,3 @@
-"""web/_headers: the security headers every response carries, and the caching rules.
-
-Cloudflare applies web/_headers to the static assets (wrangler dev does too).
-The CSP backs the privacy notice (tests/test_privacy_promises.py): nothing
-the site loads or fetches may come from another host, except the game link on
-the player's own loopback. tests/csp.test.cjs boots Pyodide and the link under
-the same policy in a browser; this file only reads the text.
-"""
 from fnmatch import fnmatch
 from pathlib import Path
 import re
@@ -14,43 +6,25 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 WEB = ROOT / "web"
 
-# Cached immutable only because every request names the release: the files are
-# stamp inputs, and every fetch carries ?v=<build stamp> (the map background
-# ?v=<its SHA-256>). _headers cannot see the query string.
 STAMPED_RULES = ("/app.js", "/community.js", "/community.css", "/report.js", "/report.css",
                  "/i18n/*", "/names/*", "/maps/*", "/wiki-data.min.json")
 STAMPED_PATH = r"(?:app\.js|community\.(?:js|css)|report\.(?:js|css)|i18n/|names/|maps/|wiki-data\.min\.json)"
-# A string or template literal that starts with one of those paths, after an
-# optional leading slash or ${...} prefix.
 STAMPED_LITERAL = re.compile(r"""[`'"](?:\$\{[^}]*\})?/?""" + STAMPED_PATH)
-# The scripts that can request them, and how many requests each makes at least,
-# so a pattern that stopped matching cannot pass the check vacuously.
 STAMPED_FETCHERS = {
-    "web/app.js": 2,          # report.css and report.js, on demand
-    "web/i18n.js": 1,         # ttLoad(): i18n/<lang>.json
-    "web/map.js": 3,          # locations.json, the background, floor-plans.json
-    "web/wiki.js": 1,         # WIKI_URL
-    "template/board.js": 1,   # gnLoad(): names/<lang>.json
+    "web/app.js": 2,
+    "web/i18n.js": 1,
+    "web/map.js": 3,
+    "web/wiki.js": 1,
+    "template/board.js": 1,
     "web/community.js": 0,
     "web/report.js": 0,
     "web/update.js": 0,
 }
-# The board script's other parts (template/board-*.js, spliced into board.js)
-# request none today, but a request moved into one is checked all the same.
 STAMPED_FETCHERS.update({path.relative_to(ROOT).as_posix(): 0
                          for path in sorted((ROOT / "template").glob("board-*.js"))})
 
 
 def js_code(source: str) -> str:
-    """The source with comments and string contents blanked to spaces.
-
-    Newlines and offsets stay, so line n of the result is line n of the
-    source, holding only code: an identifier inside quotes or a comment
-    (block comments across lines too) is gone. A template literal's ${...}
-    expressions are code and stay. Good enough for the board's own scripts,
-    not a full JavaScript lexer: a regex literal is told from division by the
-    character before it.
-    """
     out, i, n, depth = list(source), 0, len(source), []
 
     def blank(start, end):
@@ -58,7 +32,7 @@ def js_code(source: str) -> str:
             if out[k] != "\n":
                 out[k] = " "
 
-    def template(start):  # from just after ` or }, to the closing ` or the next ${
+    def template(start):
         j = start
         while j < n and source[j] != "`" and not source.startswith("${", j):
             j += 2 if source[j] == "\\" else 1
@@ -81,7 +55,6 @@ def js_code(source: str) -> str:
             blank(i, end)
             i = end
         elif c == "/" and re.search(r"(?:^|[(,=:\[!&|?{};+\-*%<>~^]|\breturn|\btypeof)\s*$", "".join(out[max(0, i - 40):i])):
-            # A regex literal: its quotes and slashes are not code.
             j, in_class = i + 1, False
             while j < n and source[j] != "\n" and (in_class or source[j] != "/"):
                 if source[j] == "\\":
@@ -112,7 +85,6 @@ def js_code(source: str) -> str:
 
 
 def rules() -> dict[str, dict[str, str]]:
-    """{path pattern: {header name (lower case): value}} in file order."""
     out: dict[str, dict[str, str]] = {}
     current = None
     for line in (WEB / "_headers").read_text(encoding="utf-8").splitlines():
@@ -143,7 +115,6 @@ class Headers(unittest.TestCase):
 
     def test_every_response_carries_the_security_headers(self):
         self.assertEqual(self.all.get("x-content-type-options"), "nosniff")
-        # frame-ancestors decides framing; X-Frame-Options cannot allow another host.
         self.assertNotIn("x-frame-options", self.all)
         self.assertEqual(self.all.get("referrer-policy"), "strict-origin-when-cross-origin")
         hsts = self.all.get("strict-transport-security", "")
@@ -154,21 +125,18 @@ class Headers(unittest.TestCase):
     def test_the_csp_allows_this_site_and_loopback_only(self):
         csp = csp_directives(self.all["content-security-policy"])
         self.assertEqual(csp.get("default-src"), ["'self'"])
-        # Framed by this site and the owner's landing page only.
         self.assertEqual(csp.get("frame-ancestors"),
                          ["'self'", "https://hartwieg.com", "https://www.hartwieg.com"])
         self.assertEqual(csp.get("object-src"), ["'none'"])
         self.assertEqual(csp.get("base-uri"), ["'self'"])
-        # Pyodide compiles WebAssembly; it needs no JavaScript eval.
         self.assertIn("'wasm-unsafe-eval'", csp["script-src"])
         self.assertNotIn("'unsafe-eval'", csp["script-src"])
-        # The game link: the mod on this machine, at any port (#link= moves it).
         self.assertIn("http://127.0.0.1:*", csp["connect-src"])
         allowed = {"'self'", "'none'", "'unsafe-inline'", "'wasm-unsafe-eval'", "data:", "blob:",
                    "http://127.0.0.1:*", "http://localhost:*"}
         for directive, sources in csp.items():
             if directive == "frame-ancestors":
-                continue  # who may frame the page, held exactly above
+                continue
             with self.subTest(directive=directive):
                 self.assertLessEqual(set(sources), allowed, f"{directive} names another host")
         self.assertLessEqual(set(csp["connect-src"]) - {"'self'"}, {"http://127.0.0.1:*", "http://localhost:*"})
@@ -191,8 +159,7 @@ class Headers(unittest.TestCase):
         self.assertEqual(self.rules["/translations/*"].get("cache-control"), "no-cache")
 
     def test_every_stamped_file_is_a_stamp_input(self):
-        # New bytes must mean a new stamp, or a year-long cache serves the old ones.
-        import build_web  # noqa: E402  (the repo root is on sys.path under unittest discover)
+        import build_web  # noqa: E402
         ignored = [line.strip() for line in (WEB / ".assetsignore").read_text(encoding="utf-8").splitlines()
                    if line.strip() and not line.startswith("#")]
         files = [WEB / rule.strip("/") for rule in STAMPED_RULES if not rule.endswith("*")]
@@ -203,13 +170,11 @@ class Headers(unittest.TestCase):
         langs = [lang for lang in build_web.ui_text.languages() if lang != "en"]
         self.assertTrue(langs and any(p.parent.name == "i18n" for p in files),
                         "web/i18n/ is missing: run python3 build_web.py --assemble")
-        # A copy assembly writes from one stamp input moves with it: the wiki's
-        # compact copy (build_web.served_wiki()) is the committed catalogue.
         derived = {"wiki-data.min.json": "wiki-data.json"}
         for path in files:
             served = path.relative_to(WEB).as_posix()
             if any(fnmatch(served, pattern) for pattern in ignored):
-                continue  # never deployed (maps/full-map.*)
+                continue
             with self.subTest(file=served):
                 self.assertIn(f"web/{derived.get(served, served)}", build_web.STAMP_INPUTS,
                               f"/{served} is cached immutable but is not a stamp input")
@@ -219,17 +184,15 @@ class Headers(unittest.TestCase):
             text = (ROOT / name).read_text(encoding="utf-8")
             lines = text.splitlines()
             code = js_code(text).splitlines()
-            requests = []  # (where, the text from the path on, the lines before it)
+            requests = []
             for at, line in enumerate(lines):
                 if line.lstrip().startswith(("//", "/*", "*")):
                     continue
                 for match in STAMPED_LITERAL.finditer(line):
-                    # An error message names the file; it requests nothing.
                     if line[:match.start()].endswith("Error("):
                         continue
                     const = re.match(r"\s*const (\w+) = [`'\"][^`'\"]*[`'\"];\s*$", line)
                     if const:
-                        # A path kept in a constant: every use takes the stamp.
                         uses = [(n, use) for n, use in enumerate(lines) if "${" + const.group(1) + "}" in use]
                         self.assertTrue(uses, f"{name}: {const.group(1)} is never requested")
                         requests += [(use.strip(), use[use.index("${" + const.group(1) + "}"):], code[:n])
@@ -241,9 +204,6 @@ class Headers(unittest.TestCase):
                 with self.subTest(script=name, request=where):
                     self.assertTrue(self.names_the_release(rest, before),
                                     "a stamped path requested without ?v=<build stamp> or ?v=<content hash>")
-        # Each hosted page sets the stamp before any of its scripts fetches, and
-        # loads app.js and community.js with that same stamp. community.css is
-        # inlined into web/index.html (issue #323), so it is not requested.
         pages = [WEB / "index.html", WEB / "translate" / "index.html"]
         for page in pages:
             with self.subTest(page=page.relative_to(WEB).as_posix()):
@@ -263,14 +223,6 @@ class Headers(unittest.TestCase):
 
     @staticmethod
     def names_the_release(rest: str, code_before: list[str]) -> bool:
-        """Whether the ?v= in a request comes from the build stamp or the file's hash.
-
-        rest is the request's source text from its path on; code_before is
-        js_code() of the lines above it. The value must be window.LEDGER_BUILD
-        itself, a variable whose nearest assignment above reads it as code, or
-        the map's imageHash. A constant such as ${"1"} survives a release, so a
-        year-long cache would keep old bytes.
-        """
         query = re.search(r"\?v=\$\{([^}]*)\}", rest)
         if not query:
             return False
@@ -291,8 +243,6 @@ class Headers(unittest.TestCase):
             ("const stamp = window.LEDGER_BUILD;", True),
             ('const stamp = encodeURIComponent(window.LEDGER_BUILD || "dev");', True),
             ('const stamp = encodeURIComponent((typeof window !== "undefined" && window.LEDGER_BUILD) || "");', True),
-            # A quote inside a regex literal in a template expression (wiki.js) must not
-            # swallow the code after it.
             ('const wikiSelValue = v => `"${String(v ?? "").replace(/["\\\\]/g, "\\\\$&")}"`;\nconst stamp = window.LEDGER_BUILD;', True),
             ("const stamp = `${window.LEDGER_BUILD}`;", True),
             ('const stamp = "dev";', False),

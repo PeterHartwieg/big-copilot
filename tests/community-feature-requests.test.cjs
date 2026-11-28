@@ -23,7 +23,6 @@ before(async () => {
   mf = new Miniflare(convertV4MiniflareOptions({modules:true,script:built.outputFiles[0].text,
     compatibilityDate:'2026-09-01',d1Databases:['COMMUNITY_DB'],
     bindings:{COMMUNITY_IP_SECRET:'synthetic-request-secret'},
-    // Database concurrency tests isolate SQL behavior; rate limiting has its own worker below.
     ratelimits:{COMMUNITY_LIMITER:{namespace_id:'1001',simple:{limit:120,period:60}},SUGGEST_LIMITER:{namespace_id:'1004',simple:{limit:10000,period:60}}}}));
   await mf.ready; db = await mf.getD1Database('COMMUNITY_DB'); await migrate(db);
 });
@@ -127,7 +126,6 @@ test('requests: operator commands stay local by default and reject curated merge
     assert.throws(()=>moderationCommand(args));
   const a=await suggest('A','Example.'),b=await suggest('B','Example.');
   await moderate('hide',a.id);
-  // Guard applies even to direct operator SQL, not only the CLI.
   await assert.rejects(db.prepare('UPDATE feature_requests SET state=\'merged\',canonical_id=?1 WHERE id=?2').bind(b.id.slice(8),a.id.slice(8)).run(),/merge requires/);
 });
 
@@ -138,7 +136,6 @@ test('requests: operator keyset pages reach older active and hidden requests bey
     .bind(row.id,'Synthetic '+row.id,'Example.',row.created,row.state)));
   const first=await all(moderationCommand(['list','--limit','100']).sql);
   assert.equal(first.length,100);
-  // A new arrival must not move an older record between continuation pages.
   await db.prepare('INSERT INTO feature_requests(id,title,description,created_at) VALUES(?1,?2,?3,?4)')
     .bind('f'.repeat(64),'New arrival','Example.',99).run();
   const second=await all(moderationCommand(['list','--before',first.at(-1).list_cursor,'--limit','100']).sql);
@@ -173,8 +170,6 @@ test('requests: CLI captures Wrangler JSON and exits nonzero with unmatched stat
   const os=require('node:os'), {spawnSync}=require('node:child_process');
   const directory=fs.mkdtempSync(path.join(os.tmpdir(),'synthetic-feature-moderation-'));
   const fixture=path.join(directory,'wrangler-fixture.mjs'),id='a'.repeat(64);
-  // Only the Wrangler subprocess is stubbed. The real CLI parses the JSON,
-  // builds its inspection query, prints requested IDs/states and chooses exit status.
   fs.writeFileSync(fixture,`import childProcess from 'node:child_process';
     import {syncBuiltinESMExports} from 'node:module';
     let calls=0;

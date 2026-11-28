@@ -88,7 +88,6 @@ test('alternatives are independently discoverable without editing or voting, and
   await page.locator('textarea').fill('Bozza conservata');
   await row.getByRole('button',{name:'View alternatives (1)',exact:true}).click();
   assert.equal(await page.locator('textarea').count(),0);
-  // Escape from inside the alternatives panel restores focus to its opener.
   await row.locator('.tr-alt .tr-vote').press('Escape');
   assert.equal(await row.locator('.tr-alternatives').getAttribute('aria-expanded'),'false');
   assert.equal(await row.locator('.tr-alternatives').evaluate(e=>document.activeElement===e),true);
@@ -156,7 +155,6 @@ test('mobile keyboard editing stays in bounds and hostile wording creates no ele
   const {page,state}=await setup(t,{width:375,query:'?lang=it&key=nav.staffing'});await page.locator('.tr-primary:not(:disabled)').waitFor();
   const d=state.data['itnav.staffing'];d.candidates.push({id:'hostile',text:'<img src=x onerror="window.pwned=1">',votes:0,voted:false});
   await page.getByRole('button',{name:'Cancel',exact:true}).click();await open(page,'nav.staffing');
-  // Reopening uses the cached detail; inject through a successful API mutation response.
   await page.locator('textarea').fill('Personale');await page.getByRole('button',{name:'Submit',exact:true}).click();await page.getByText('Suggestion saved with your vote.',{exact:true}).waitFor();
   assert.equal(await page.locator('.tr-alt img').count(),0);assert.equal(await page.evaluate(()=>window.pwned),undefined);
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
@@ -328,8 +326,6 @@ test('delayed actual community summaries cannot undo closing, search, or filter 
     else await page.locator('#trFilter').selectOption('draft');
     assert.equal(await page.locator('textarea').count(),0,action+' closes the editor');
     const response=page.waitForResponse(r=>new URL(r.url()).pathname==='/api/translations');release();await response;
-    // A subsequent task flushes the response handler and any optional entry
-    // fetch that an unwanted reopen would initiate, without relying on sleeps.
     await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
     assert.equal(await page.locator('textarea').count(),0,action+' remains authoritative after summary delivery');
     assert.equal(await page.locator('[data-key="sp.pull.traffic"]').count(),1);

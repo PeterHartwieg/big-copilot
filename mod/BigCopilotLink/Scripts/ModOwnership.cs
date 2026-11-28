@@ -5,7 +5,6 @@ using System.Text;
 
 namespace BigCopilotLink
 {
-    /// <summary>Fresh main-thread owner query. Only explicit allowed can cross the mutation boundary.</summary>
     internal static class ModOwnership
     {
         internal static Dictionary<string, object> Target(WireAddress address)
@@ -16,15 +15,13 @@ namespace BigCopilotLink
         internal static WriteAnswer? Check(string operation, string phase, IEnumerable<Dictionary<string, object>> targets)
         {
             var game = SaveGameManager.Current;
-            // Saved reports alone cannot establish a loaded competing owner. An assembly
-            // without a public API does: it must use the fresh, conservative fallback.
             var present = AppDomain.CurrentDomain.GetAssemblies().Any(a => a.GetName().Name == "RealLifeOverhaul"
                 || a.GetType("RealLifeOverhaul.Companion", false) != null);
             if (!present) return null;
             try
             {
                 var currentTargets = targets.ToArray();
-                if (currentTargets.Length == 0) return null; // No mutation to authorize.
+                if (currentTargets.Length == 0) return null;
                 if ((operation == "schedule" || operation == "hire") && currentTargets.Any(target =>
                     (operation == "schedule" || !Equals(JsonReader.Get(target, "scheduling"), false)) && !CompleteWeek(target)))
                     return Unknown("ownership-week-incomplete");
@@ -39,7 +36,6 @@ namespace BigCopilotLink
                 if (JsonReader.Num(result, "schemaVersion", "ownership") != 1) return Unknown("unsupported-owner-response");
                 var decision = JsonReader.Str(result, "decision", "ownership", true);
                 if (decision != "allowed" && decision != "conditional" && decision != "refused" && decision != "unknown") return Unknown("invalid-owner-decision");
-                // Validate the entire response even for allowed; malformed responses are never permission.
                 var owner = JsonReader.Str(result, "owner", "ownership", true);
                 var task = JsonReader.Str(result, "task", "ownership", true);
                 var reasons = Strings(result, "reasons");
@@ -70,7 +66,6 @@ namespace BigCopilotLink
             var rows = JsonReader.Arr(JsonReader.Get(features, "data"), "features.data");
             var feature = operation == "rent" ? "estate" : "managers";
             var matches = rows.Select(row => JsonReader.Obj(row, "feature")).Where(row => JsonReader.Str(row, "id", "feature", true) == feature).ToArray();
-            // enabled=true/running=false is not off: the director may start or recover.
             if (matches.Length == 1 && JsonReader.Get(matches[0], "enabled") is bool && !(bool)JsonReader.Get(matches[0], "enabled"))
             {
                 if (operation == "rent" || operation == "wholesale") return null;
@@ -131,7 +126,6 @@ namespace BigCopilotLink
         private static double WeekNumber(Dictionary<string, object> row, string key)
         {
             var value = JsonReader.Get(row, key);
-            // Builders hold native integers; parsed wire fixtures hold doubles.
             if (!(value is int) && !(value is double)) throw new ArgumentException("Invalid week number");
             return Convert.ToDouble(value);
         }

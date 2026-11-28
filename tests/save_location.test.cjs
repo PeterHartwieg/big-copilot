@@ -1,6 +1,5 @@
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
-// web/app.js run whole, its helpers called through window.BigCopilotShell.
 const {loadShell} = require('./_shell.cjs');
 
 function setup(nav, remembered = '', missing = false, blockedStorage = false) {

@@ -27,7 +27,7 @@ the numbers drift.
 | The board's HTML and CSS | `template/board.html`, read on the first `render()` by `load_template()` |
 | The board script | `template/board.js`, which `load_template()` splices into `/*__BOARD_SCRIPT__*/`, the body of the page's last `<script>` block, before any other placeholder is filled. Parts of it live in files of their own and go back in at a placeholder line where they were taken out (below). A branch from before the split (1 Oct 2026), with the script still inline in `board.html`, needs the retired tool and its `--resolve` from history: `git show ecabe57c:tools/split_board_script.py` |
 | Company › Staff (the `hr*` names: hiring for every site, Quick hire, Change picks, the hire review, Payroll) | `template/board-staff.js`, a part of the board script that `load_template()` splices back into `template/board.js` at its `/*__BOARD_STAFF__*/` line, where the block was |
-| Writing to the game (the `gw*` names: each write's dialog, imports, schedules, the checks a week passes) | `template/board-write.js`, a part of the board script that `load_template()` splices back into `template/board.js` at its `/*__BOARD_WRITE__*/` line, where the block was. A new part is a block between two `/* --- ` banners moved whole, with its own placeholder line, a row in `load_template()` and in `BOARD_PARTS` in `tests/_board.cjs`, and the lists in docs/architecture.md, "Template placeholders" |
+| Writing to the game (the `gw*` names: each write's dialog, imports, schedules, the checks a week passes) | `template/board-write.js`, a part of the board script that `load_template()` splices back into `template/board.js` at its `/*__BOARD_WRITE__*/` line, where the block was. A new part is a run of whole top-level declarations moved as one block, with its own placeholder line, a row in `load_template()` and in `BOARD_PARTS` in `tests/_board.cjs`, and the lists in docs/architecture.md, "Template placeholders" |
 | Open a store calculations | `template/open-store-model.js`: an explicit-input calculation module, embedded before the board script by `load_template()` and imported directly by its arithmetic tests and `check_profit_model.py` |
 | Plan a factory calculations | `template/open-factory-model.js`: explicit-input prices, storage, investment and running costs; the board owns plan selection and persistence |
 | Where `web/map.js` and `web/wiki.js` are spliced in | `/*__MAP_SCRIPT__*/`, `/*__WIKI_SCRIPT__*/` in `template/board.js` |
@@ -49,7 +49,8 @@ Everything else:
   answer goes there, not into a planner
 - linters: `ruff.toml` (Ruff, pyflakes rules only) and `eslint.config.mjs` (ESLint, with
   the page scripts' shared global scope built from their top-level declarations); the
-  `lint` stage of `tools/verify.mjs` runs both
+  `lint` stage of `tools/verify.mjs` runs both, then `tools/comment_check.mjs` (no code
+  comments; the excuses it still allows are `tools/comment_excuses.tsv`)
 - remembered records (the Open a store, Plan a factory and Street Food plans, the finder's
   filters): `keptRecord()`, `rememberedRecord()` and the `KEEP` rules beside the storage
   functions at the top of `template/board.js`; each reader's field table sits beside it
@@ -124,10 +125,10 @@ Searching:
 - A root `.ignore` hides the generated copies (`web/py/`, `web/index.html`, `web/wiki/`,
   `web/wiki-data.json`) and the 8 MB `web/maps/full-map.svg` from `rg`; `.gitignore` hides
   the design canvases. `rg -uu` searches them too.
-- `rg -n --sort path "^# ---|^/\* (---|=====)|^</?style>" ba_dashboard.py template/` lists
-  the section banners and sub-banners, a table of contents: the Python, then the board's
-  CSS between `<style>` and `</style>`, then the board script. `template/board-write.js`
-  sorts ahead of `board.html` and `board.js`, so its banners print first; they run at the
+- `rg -n --sort path "^(def|class) |^(async )?function |^</?style>" ba_dashboard.py ba_alerts.py template/`
+  lists the top-level definitions in file order, a table of contents: the Python, then the
+  board's CSS between `<style>` and `</style>`, then the board script. `template/board-write.js`
+  sorts ahead of `board.html` and `board.js`, so its functions print first; they run at the
   `/*__BOARD_WRITE__*/` line of `board.js`.
 
 ## Names on screen and in code
@@ -210,7 +211,7 @@ checks in the table (`tools/payload_diff.py`, `check_profit_model.py`,
 CI, so run them locally when a row asks for them.
 
 To reproduce a CI failure, `npm run verify` runs the same gate locally through
-`tools/verify.mjs` after dependency and browser setup: assembly, lint (Ruff, then ESLint), Python, Node (concurrency 2),
+`tools/verify.mjs` after dependency and browser setup: assembly, lint (Ruff, ESLint, then the comment check), Python, Node (concurrency 2),
 optimized hosted-page tests, the Worker dry run and the freshness check. It needs no
 installed game, production credentials or clean working tree.
 `npm test` runs the assembled Node suite; `npm test -- tests/name.test.cjs` selects a suite
@@ -236,7 +237,7 @@ stale one fails them.
 | `ba_msg.py` (the message layer) | `python -m unittest discover -s tests -p "test_i18n*.py"` and `node --test tests/i18n_*.test.cjs` |
 | `class ModRules` in `ba_dashboard.py` (what the planners ask the mod adapters) | `python -m unittest tests.test_mods tests.test_open_store tests.test_payback tests.test_marketing_plan tests.test_street_food tests.test_mod_staffing tests.test_open_factory` |
 | `keptRecord()`, `KEEP`, or a reader's field table (`OS_RECORD`, `OF_RECORD`, `SF_RECORD`, `FINDER_KEPT`) | `node --test tests/remembered.test.cjs`, then the reader's own suites: `tests/open_store*.test.cjs`, `tests/open_factory.test.cjs`, `tests/street_food*.test.cjs` or `tests/finder*.test.cjs` |
-| Any `.py`, `.js`, `.mjs` or `.cjs` file, `ruff.toml` or `eslint.config.mjs` | `npm run lint` (`node tools/verify.mjs lint`: Ruff, then ESLint). Fix a finding in the code. When the linter is wrong about a file, override the rule for that file in the config with a comment saying why, never with an inline disable comment |
+| Any `.py`, `.js`, `.mjs` or `.cjs` file, `ruff.toml` or `eslint.config.mjs`, or any other tracked source file (`tools/comment_check.mjs` lists the kinds) | `npm run lint` (`node tools/verify.mjs lint`: Ruff, ESLint, then `tools/comment_check.mjs`). Fix a finding in the code. When the linter is wrong about a file, override the rule for that file in the config, never with an inline disable comment, and open an issue that says why |
 | `template/open-store-model.js` (Open a store arithmetic) | `npm run verify`; its direct arithmetic tests are `tests/open_store_model.test.cjs`, and its board integration uses `tests/open_store.test.cjs`, `tests/open_store_checklist.test.cjs`, `tests/open_store_opened.test.cjs` and `tests/finder_plan.test.cjs`. Compare `python check_profit_model.py <save-root>` before and after locally when owner saves are available; never commit its private outputs |
 | `template/open-factory-model.js` (Plan a factory arithmetic) | `npm run verify`; direct arithmetic: `tests/open_factory_model.test.cjs`, browser flow and persistence: `tests/open_factory.test.cjs` |
 | `tools/verify.mjs`, its sharding helpers, npm verification scripts or the CI stage wiring | `npm test -- tests/verify.test.cjs`, then `npm run verify` |
@@ -332,8 +333,8 @@ and never attach one to an issue.
   (`tests/global_names.test.cjs`, `tests/number_locale.test.cjs`, `tests/feature_badges.test.cjs`),
   `tests/test_doc_registries.py` over `ba_dashboard.py` and `ba_alerts.py`, and slices between
   anchors through `between()`/`at()` in `tests/_slice.cjs` or a bare `indexOf`
-  (`template/board.html`'s markup, `web/worker.js`, `web/wiki.js`). When you change a comment
-  or declaration in a source file, update the tests that read it:
+  (`template/board.html`'s markup, `web/worker.js`, `web/wiki.js`). When you change a
+  declaration in a source file, update the tests that read it:
   `rg -l "board\.js|board-staff\.js|board-write\.js|_board\.cjs" tests` lists them (put the file's name in the
   pattern: `board\.html`, `app\.js`, `map\.js`, `worker\.js`, `ba_dashboard\.py`, `ba_alerts\.py`);
   a name a test reaches through `BigCopilotShell.scope` is renamed there too.
@@ -390,6 +391,12 @@ Finished scopes and plans are in `docs/archive/`, for history only.
 <!-- Planned, not yet written: docs/domain-notes.md (Big Ambitions game rules the board
      relies on), docs/agent-workflow.md (the coordinator's worktree and review loop).
      Link them here when they land. -->
+
+## No code comments
+
+Write no comments or docstrings in code: fix the problem, or open an issue, instead of
+leaving an explanation or an excuse in the source. `tools/comment_check.mjs` fails on any
+comment except tooling directives and the excuses `tools/comment_excuses.tsv` already lists.
 
 ## Working alongside other agents
 

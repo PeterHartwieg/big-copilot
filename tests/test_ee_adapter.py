@@ -1,4 +1,3 @@
-"""EE Workshop 2026-10-14 adapter: synthetic saves, no mod execution."""
 import copy
 import json
 import unittest
@@ -112,7 +111,7 @@ class FactorTests(unittest.TestCase):
         zero = fixture(table, [(address(1), 0)])
         inputs = self.inputs(zero, table)
         self.assertEqual(inputs["rent"]["factor"], 0)
-        self.assertEqual(d._rent_estimate(row(), inputs), 1)  # EE RoundMoney's minimum.
+        self.assertEqual(d._rent_estimate(row(), inputs), 1)
         for value in ([], [{"$k": m.ECONOMY_KEY, "$v": '{"LastSettlementDay":1}'}]):
             root = copy.deepcopy(save.root)
             root["modData"]["$items"] = value
@@ -189,7 +188,6 @@ class QuotesTests(unittest.TestCase):
     def test_sections_get_inputs_only_for_detected_ee(self):
         root = data_company()
         original = Save(copy.deepcopy(root), {}, __file__)
-        # Section integration uses the same synthetic fixture as payload snapshots.
         root["modData"] = {"$items": [{"$k": m.ECONOMY_KEY, "$v": json.dumps({"LastSettlementDay": root["Day"]})}]}
         modded = Save(root, {}, __file__)
         for save, expected in ((original, False), (modded, True)):

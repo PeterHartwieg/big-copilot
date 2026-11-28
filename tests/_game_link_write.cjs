@@ -1,9 +1,3 @@
-// Shared setup for tests/game_link_write*.test.cjs: the built page served
-// beside the real mock (tools/game_link_mock.py) over a synthetic company from
-// tests/es3_fixture.py, a stub worker, the browser, and the helpers the write
-// tests use. Each suite that requires it starts its own mock and browser. Not
-// a test file itself: the leading underscore keeps it out of the
-// tests/*.test.cjs glob.
 const {before, beforeEach, after} = require('node:test');
 const assert = require('node:assert/strict');
 const {en, enRe, enText: textEn, textRe} = require('./_i18n.cjs');
@@ -17,8 +11,6 @@ const H = require('./_page.cjs');
 const root = path.join(__dirname, '..');
 const web = path.join(root, 'web');
 const PYTHON = process.env.PYTHON || 'python';
-// The approval the game gave this page's origin, as the tests hand it to the
-// mock; the page keeps it in localStorage with the mod address it came from.
 const TOKEN = 'approvedTokenForThePageAAAAAAAAAAAAAAAAAAAA';
 const APPROVAL = 'ledger_link_approval';
 const ORIGIN = 'http://localhost:9321';
@@ -27,10 +19,6 @@ const BARE = 'ba:street_fifthavenue#4';
 const TYPES = {'.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml'};
 
 let browser, mock, mockUrl, payload, dir;
-/* The board's Weekly imports are Python's import facts (supplyFact), sized
-   with the chain's margin. These tests are about writing the Set to figure,
-   whatever it is, so each depot line the payload imports is laid in as a
-   covered import fact: nothing to change until a test types a figure. */
 function withImportFacts(text) {
   const d = JSON.parse(text);
   const facts = d.supply.facts = d.supply.facts || {};
@@ -60,9 +48,6 @@ before(async () => {
     mock.stderr.on('data', (chunk) => { out += chunk; });
     mock.on('exit', (code) => reject(new Error(`the mock exited (${code}): ${out}`)));
   });
-  // The page is served by the test on a made-up origin, which Chrome places
-  // in no address space it would prompt for; the permission prompt itself is
-  // tests/game_link.test.cjs's.
   browser = await H.launch({args: ['--disable-features=LocalNetworkAccessChecks']});
 });
 after(async () => {
@@ -78,9 +63,6 @@ async function configure(body) {
 }
 const applied = async () => (await (await fetch(mockUrl + '/debug/writes')).json()).writes;
 
-// Every scenario starts from the mock as it was launched, whatever the one
-// before it switched on (rejectTokens, a refused write, a slow player) or
-// left behind when it failed half way: one failure cannot cascade.
 beforeEach(async () => {
   const state = await configure({reset: true, refuseWrite: null, busyWrites: 0,
     writes: ['uniforms', 'imports', 'schedule'], pair: 'approve', pairDelay: 1.0, pairCooldowns: [10, 30, 120],
@@ -88,20 +70,12 @@ beforeEach(async () => {
   assert.equal(state.applied, 0, 'the mock starts each scenario with nothing applied');
 });
 
-// The page, linked to the mock. `writes` is what /health lists (null: the key
-// is left out, as a 0.1.0 mod does); `approved`: the game approved this
-// browser before, so its token is kept; `stored` is an approval kept as it
-// is, for the tests of a stale one; `data` is the payload every build answers,
-// the fixture's by default. The mock's player answers a new request after a
-// quarter of a second.
 async function linked(t, {writes = ['uniforms', 'imports', 'schedule'], approved = false, stored = null, link = true,
                           data = payload, viewport = {width: 1280, height: 1000}, clock = false} = {}) {
   await configure({reset: true, refuseWrite: null, busyWrites: 0, writes, pairDelay: 0.25, pairCooldowns: [0],
                    tokens: approved ? {[TOKEN]: ORIGIN} : {}});
   const code = approved ? {link: mockUrl, token: TOKEN} : stored;
   const context = await browser.newContext({viewport, reducedMotion: 'reduce'});
-  // A route handler still waiting on route.fetch() when the scenario ends
-  // would reject into the next test; drop every handler before closing.
   t.after(async () => {
     for (const p of context.pages()) await p.unrouteAll({behavior: 'ignoreErrors'});
     await context.unrouteAll({behavior: 'ignoreErrors'});
@@ -109,15 +83,12 @@ async function linked(t, {writes = ['uniforms', 'imports', 'schedule'], approved
   });
   await context.addInitScript(({data, code}) => {
     window.builds = 0;
-    // What the fake worker builds: the test's payload, or what a test says
-    // the game holds after a write (window.buildData).
     window.baseData = data;
     window.buildData = null;
     window.Worker = class {
       postMessage(msg) {
         if (msg.kind !== 'build') return;
         window.builds++;
-        // window.holdBuilds: the build is left unanswered, as a slow one is.
         if (window.holdBuilds) return;
         queueMicrotask(() => this.onmessage({data: {id: msg.id, kind: 'built', history: '{}', data: window.buildData || data}}));
       }
@@ -146,12 +117,9 @@ async function linked(t, {writes = ['uniforms', 'imports', 'schedule'], approved
 
 const button = (page, key, label = en('sp.gw.uni.button')) =>
   page.locator(`#alerts [data-gw="uniforms"][data-gw-sites*='${JSON.stringify(key).slice(1, -1)}']`, {hasText: label}).first();
-// A held answer let go once its page is gone (the scenario ended first, and
-// its context closed) has nowhere to go; that is no failure of the next one.
 const passOn = (route, res) => route.fulfill({response: res}).catch((err) => {
   if (!/disposed|closed/i.test(err.message)) throw err;
 });
-// Holds the board's next read of the save until the test lets it go.
 async function holdSave(page) {
   let release;
   const held = new Promise((resolve) => { release = resolve; });
@@ -162,9 +130,6 @@ async function holdSave(page) {
   });
   return release;
 }
-// Holds the board's refresh requests until the test lets them go. The mock takes a
-// request 3 s after the last refresh, as the mod from 0.4.0 does, and answers at
-// once, so a reread could replace what the dialog says before the test has seen it.
 async function holdRefresh(page) {
   let release;
   const held = new Promise((resolve) => { release = resolve; });
@@ -178,17 +143,12 @@ async function holdRefresh(page) {
   return async () => { release(); await page.unroute(`${mockUrl}/refresh`, handler); };
 }
 const dialog = (page) => page.locator('dialog.gw-dlg');
-// The game's approval is asked inside the write's own dialog, while it waits.
 const pair = (page) => page.locator('dialog.gw-dlg[data-phase="approval"]');
 const WAITING = en('nav.dlg.say.waiting');
-// The game's answer to the dry run, drawn: the dialog offers Apply.
 const ready = (page, timeout) => page.locator('dialog.gw-dlg[data-phase="ready"]').waitFor(timeout ? {timeout} : undefined);
-// Apply names what it does and counts it.
-// The approval kept for the mock's address: one entry per mod address.
 const kept = (page) => page.evaluate(({key, link}) => (JSON.parse(localStorage.getItem(key) || '{}') || {})[link] || null,
   {key: APPROVAL, link: mockUrl});
 
-/* --- the gate after an undo: Set again once a board has been built since -- */
 const until = async (test, ms) => {
   const end = Date.now() + ms;
   while (!(await test()) && Date.now() < end) await new Promise((resolve) => setTimeout(resolve, 50));
@@ -198,12 +158,9 @@ const setAgainOn = (page, timeout) => page.waitForFunction(() => {
   const b = document.querySelector('dialog.gw-dlg .gw-foot [data-gw-b="again"]');
   return b && !b.disabled;
 }, null, timeout ? {timeout} : undefined);
-// The watcher's check, now rather than in thirty seconds.
 const watchNow = (page) => page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
 const mockStamp = async () => (await (await fetch(mockUrl + '/health')).json()).stamp;
 
-// The game loads another of the character's saves: /health and /save both
-// name another company and a stamp of their own. Returns the way back.
 async function otherCompany(page) {
   const health = async (route) => {
     const res = await route.fetch();
@@ -222,7 +179,6 @@ async function otherCompany(page) {
   return async () => { await page.unroute(`${mockUrl}/health`, health); await page.unroute(`${mockUrl}/save`, save); };
 }
 const NOT_LINKED = en('nav.dlg.undone.unlinked');
-// Apply the uniform, undo it, and wait for Set again.
 async function undoneAndOpen(page) {
   await button(page, GIFTS).click();
   await dialog(page).locator('[data-gw-b="apply"]').click();
@@ -232,7 +188,6 @@ async function undoneAndOpen(page) {
   await setAgainOn(page, 20000);
 }
 
-/* --- imports -------------------------------------------------------------- */
 const DEPOT_ADDRESS = {street: 'ba:street_pier', number: 9};
 async function supply(page) {
   await page.evaluate(() => { showPage('supply'); showSub('supply', 'imports'); sbWhich = 'all'; sbMode.imports = 'all'; sbSelOff = true; sbSel = null;
@@ -250,8 +205,6 @@ async function setTo(page, text, value) {
 }
 const applyImports = (page) => page.locator('#secImports > .gw-acts [data-gw="imports"]');
 
-/* The fixture's company with a week of rounds leaving the depot, built and
-   extracted by Python: the one payload here whose facts nobody laid in. */
 function drawnPayload() {
   const file = path.join(dir, 'drawn.hsg');
   const code = [
@@ -260,8 +213,6 @@ function drawnPayload() {
     'import es3_fixture as f, ba_dashboard',
     'from ba_save import Names, load_save',
     'c = f.link_company()',
-    // The depot's draw comes from the sources, not the delivery log: HART.
-    // Gifts sells 800 paper bags a day and the depot tops it up each morning.
     'gifts = next(b for b in c["BuildingRegistrations"] if b["BusinessName"] == "HART. Gifts")',
     'gifts["orderHistory"] = [{"dayNumber": d, "totalCustomers": 400, "itemSales": [',
     '    {"itemName": "ba:itemname_paperbag", "amountSold": 800, "totalPrice": 800.0}]} for d in range(27, 34)]',
@@ -276,18 +227,12 @@ function drawnPayload() {
   return JSON.parse(out.stdout.toString());
 }
 
-// The foot, every button in it, is on screen.
 const footOnScreen = (page) => dialog(page).evaluate((d) => [...d.querySelectorAll('.gw-foot, .gw-foot button')]
   .every((e) => { const r = e.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight + 0.5; }));
-/* --- the schedule --------------------------------------------------------- */
 const ANA = 'AAAAemployeeAAAAAAAAAAAA', BEN = 'BBBBemployeeBBBBBBBBBBBB', DEE = 'DDDDemployeeDDDDDDDDDDDD';
 const REGISTER = 'REGISTERaaaaaaaaaaaaaa==ue', CLEAN = 'CLEANcccccccccccccccccc==ue';
 const CORNER = 'ba:street_broadway#2';
 const GIFTS_ADDRESS = {street: 'ba:street_secondavenue', number: 10};
-/* The fixture's shops have no measured week, so the plans are laid in here:
-   at the Gifts shop Ben on the register on Monday, Dee from the bench on
-   Tuesday and a cleaning hire; its full cover Ana and Ben on the register all
-   Monday. At the Corner, Cy on Wednesday. */
 function withRosters({hq = false} = {}) {
   const d = JSON.parse(payload);
   const gifts = d.staffing.find((r) => r.key === GIFTS);
@@ -311,9 +256,6 @@ function withRosters({hq = false} = {}) {
   if (hq) d.businesses.find((b) => b.key === GIFTS).typeSlug = 'ba:businesstype_headquarters';
   return JSON.stringify(d);
 }
-// The board's own read after a schedule write (and, unless `undo` is false,
-// its undo): from then on the fake worker builds the payload with the shop's
-// print as the game answered it.
 async function followPrints(page, key, {undo = true} = {}) {
   const follow = async (route) => {
     const req = route.request();
@@ -325,7 +267,6 @@ async function followPrints(page, key, {undo = true} = {}) {
       await page.evaluate(({key, print, undo, opened}) => {
         const d = JSON.parse(window.buildData || window.baseData);
         d.businesses.find((b) => b.key === key).shiftPrint = print;
-        // The opening hours a full-cover write opens, and its undo closes again.
         const full = (d.staffing.find((r) => r.key === key) || {}).fullCover;
         if (full && (undo || opened)) full.openNow = !undo;
         window.buildData = JSON.stringify(d);
@@ -339,16 +280,10 @@ async function followPrints(page, key, {undo = true} = {}) {
 const dryRunOf = (page, kind) => page.waitForRequest((req) => req.url().endsWith(`/write/${kind}`) && req.method() === 'POST'
   && JSON.parse(req.postData() || '{}').dryRun === true);
 async function roster(page, key, plan = 'demand') {
-  /* The one planner is Staffing › Schedules' (a business's page summarises it). */
   await page.evaluate(({key, plan}) => { spPlanWrite(key, plan); openRoute('staffing/schedules', {pick: key}); }, {key, plan});
   return page.locator('#sp-roster');
 }
 
-/* --- hire (POST /write/hire, mod 0.3.0) ------------------------------------
-   The page's generic write path (LEDGER_SOURCE.write) against the mock's hire.
-   The Staff page (issue #89) builds these bodies from its plan; until it lands
-   the tests send them by hand. hireBody() and HIRE are the hooks its tests
-   can reuse: the fixture's candidates (tests/es3_fixture.py) and addresses. */
 const HIRE = {
   ida: 'IIIIcandidateIIIIIIIIIII', oskar: 'OOOOcandidateOOOOOOOOOOO', ben: 'BBBBemployeeBBBBBBBBBBBB',
   ana: 'AAAAemployeeAAAAAAAAAAAA', cy: 'CCCCemployeeCCCCCCCCCCCC',
@@ -356,11 +291,8 @@ const HIRE = {
   giftsRegister: 'REGISTERaaaaaaaaaaaaaa==ue', cornerRegister: 'REGISTERaaaaaaaaaaaaaa==ay',
 };
 const WRITES_WITH_HIRE = ['uniforms', 'imports', 'schedule', 'hire'];
-// The shift print of a business as the payload has it (businesses[].shiftPrint).
 const printOf = (key) => JSON.parse(payload).businesses.find((b) => b.key === key).shiftPrint;
 
-// Ida and Oskar hired into Gifts with a day each, Ben moved from Gifts (no
-// hours there) to Corner with a day, both weeks written.
 function hireBody() {
   const at = (who, post, d) => ({d, shifts: [{f: 8, t: 20, employeeId: who, itemInstanceId: post}]});
   return {
@@ -376,11 +308,6 @@ function hireBody() {
 const sourceWrite = (page, kind, body, dryRun) =>
   page.evaluate(({kind, body, dryRun}) => window.LEDGER_SOURCE.write(kind, body, {dryRun}), {kind, body, dryRun});
 
-/* --- rent (POST /write/rent, mod 0.6.0) ------------------------------------
-   The Real estate page's writes go through the same generic path
-   (LEDGER_SOURCE.write("rent", {items}) and write("undo", {kind: "rent"})). The
-   page sends the save it planned from as the same-save guard, as uniforms and
-   marketing do; the fixture owns no building, so every item is not_owned. */
 const RENT_ITEM = {address: {street: 'ba:street_secondavenue', number: 10}, pricePerSqm: 3.73,
                    expect: {pricePerSqm: 3.74, pendingPricePerSqm: 0}};
 

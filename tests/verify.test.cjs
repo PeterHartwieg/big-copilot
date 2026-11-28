@@ -16,7 +16,6 @@ test('LPT assigns every suite exactly once, spreads heavy files and is determini
   assert.deepEqual(assignShards(files.slice().reverse(),weights,3),lanes);
   for (const heavy of ['a','b','c']) assert.equal(lanes.filter(lane => lane.some(file => file === heavy)).length,1);
   assert.ok(lanes.every(lane => lane.filter(file => ['a','b','c'].includes(file)).length === 1));
-  // The unknown suite gets the median (80), and stale entries are ignored.
   assert.deepEqual(lanes,assignShards(files,{...weights,new:80},3));
   assert.deepEqual(lanes,assignShards(files,{a:100,b:90,c:80,d:2,e:1},3));
   assert.deepEqual(assignShards(['d','c','b','a'],{},2),[['a','c'],['b','d']]);
@@ -25,23 +24,17 @@ test('LPT assigns every suite exactly once, spreads heavy files and is determini
 
 test('Node lanes are balanced on the schedule node --test really runs', async () => {
   const {assignShards, laneSeconds} = await runner;
-  // node --test sorts a lane's files by name and starts each on the first free
-  // of two workers: z (100 s) waits behind a and b, then runs on worker one.
   const w = {z:100, a:30, b:30, c:30, d:30, e:30, f:30, g:30, h:30};
   const weight = file => w[file];
   assert.equal(laneSeconds(['z','a','b'], weight, 2), 130);
   assert.equal(laneSeconds(['z','a','b'], weight, 1), 160);
   const files = Object.keys(w);
-  // Balancing plain sums gives z two lighter neighbours that start first:
-  // lanes of 130 s and 90 s. Balancing the schedule gives 100 s and 120 s.
   const lanes = assignShards(files, w, 2, 2);
   assert.deepEqual(lanes, [['g','z'], ['a','b','c','d','e','f','h']]);
   assert.deepEqual(lanes.map(lane => laneSeconds(lane, weight, 2)), [100, 120]);
   assert.ok(Math.max(...assignShards(files, w, 2, 1).map(lane => laneSeconds(lane, weight, 2))) > 120);
   assert.throws(() => assignShards(files, w, 2, 0), /invalid shard slots/);
   assert.throws(() => assignShards(files, w, 0, 2), /invalid shard total/);
-  // Two equal files on two workers cost one file's time on either lane; they
-  // still spread instead of both landing on the first.
   assert.deepEqual(assignShards(['a','b'], {a:5, b:5}, 2, 2), [['a'], ['b']]);
 });
 
@@ -53,13 +46,11 @@ test('a Node lane is chosen with the real worker count, a Python lane with one',
   fs.writeFileSync(path.join(root,'tests','shard-weights.json'),JSON.stringify({node, python:w}));
   const calls=[];
   assert.equal(verify(['node','--shard=1/2'],{root,spawn:fakeSpawn(calls),log:()=>{}}),0);
-  // Two workers: z gets one light neighbour (100 s), not two (130 s).
   assert.deepEqual(calls[1].args.filter(arg => arg.endsWith('.test.cjs')),['tests/g.test.cjs','tests/z.test.cjs']);
   const python=[];
   const spawn=(command,args,options)=> args[0] === 'tools/python_shard.py' && args[1] === '--list'
     ? {status:0,stdout:JSON.stringify(Object.keys(w))} : fakeSpawn(python)(command,args,options);
   assert.equal(verify(['python','--shard=1/2'],{root,spawn,log:()=>{}}),0);
-  // One module at a time: plain sums.
   assert.deepEqual(python[1].args,['tools/python_shard.py','e','g','z']);
 });
 
@@ -109,7 +100,6 @@ test('Python runner preserves discovery names/sys.path and rejects unknown or em
   const selected=run(['tools/python_shard.py','test_a','test_c']);
   assert.equal(selected.status,0,selected.stderr);
   assert.match(selected.stderr,/Ran 2 tests/);
-  // Each selected module reports its seconds for tools/shard_weights.mjs.
   assert.deepEqual([...selected.stderr.matchAll(/^shard-weight python (\w+) \d+\.\d\r?$/gm)].map(m => m[1]),['test_a','test_c']);
   const full=run(['-m','unittest','discover','-s','tests']);
   assert.equal(full.status,0,full.stderr);
@@ -158,7 +148,6 @@ function fixture(t) {
   fs.writeFileSync(path.join(root, 'unrelated.txt'), 'preserve this dirty file');
   return root;
 }
-// Python and Ruff probes answer without being recorded: Ruff is on PATH.
 function fakeSpawn(calls, failAt = -1, result = {status: 7}) {
   return (command, args, options) => {
     if (args[0] === '-c') return {status: 0, stdout: '/Python path/python3\n'};
@@ -190,6 +179,7 @@ test('full gate order, bounded portable enumeration and child environment', asyn
     ['build_web.py', '--assemble'],
     ['check', '.'],
     [path.join(root,'node_modules','eslint','bin','eslint.js'), '.', '--max-warnings=0'],
+    [path.join(root,'tools','comment_check.mjs')],
     ['-m', 'unittest', 'discover', '-s', 'tests'],
     ['--test', '--test-concurrency=2', 'tests/a.test.cjs', 'tests/z.test.cjs'],
     [path.join(root,'tools','optimize_web.mjs')],
@@ -206,19 +196,18 @@ test('full gate order, bounded portable enumeration and child environment', asyn
     assert.equal(call.options.env.PLAYWRIGHT_CHANNEL, 'chrome');
     assert.equal(call.options.cwd, root); assert.equal(call.options.shell, undefined);
   }
-  assert.equal(calls[7].options.env.BOARD_TARGET,'web');
-  assert.equal(calls[4].options.env.BOARD_TARGET,undefined);
-  assert.equal(calls[8].options.env.BOARD_TARGET,undefined);
+  assert.equal(calls[8].options.env.BOARD_TARGET,'web');
+  assert.equal(calls[5].options.env.BOARD_TARGET,undefined);
+  assert.equal(calls[9].options.env.BOARD_TARGET,undefined);
   assert.equal(fs.readFileSync(path.join(root,'unrelated.txt'),'utf8'), 'preserve this dirty file');
 });
 
 test('each failure stops later stages; spawn errors and signals fail safely', async t => {
   const {verify} = await runner; const root = fixture(t);
-  for (let stage = 1; stage <= 11; stage++) {
+  for (let stage = 1; stage <= 12; stage++) {
     const calls = [];
     assert.equal(verify([], {root, spawn: fakeSpawn(calls,stage), log: () => {}}), 7);
-    // Stages 6-8 leave the minified page behind, so the readable assembly still runs.
-    const restores = stage >= 6 && stage <= 8;
+    const restores = stage >= 7 && stage <= 9;
     assert.equal(calls.length, restores ? stage + 1 : stage);
     if (restores) assert.deepEqual(calls.at(-1).args, ['build_web.py', '--assemble']);
   }
@@ -262,7 +251,6 @@ test('Node shards preserve assembly and concurrency, passing only chosen files',
     ['build_web.py','--assemble'],
     ['--test','--test-concurrency=2',...SHARD_REPORTERS,'tests/z.test.cjs'],
   ]);
-  // The spec output stays, and each lane also reports its files' seconds.
   assert.deepEqual(SHARD_REPORTERS.filter(a => a.startsWith('--test-reporter=')).map(a => a.endsWith('/tools/shard_times.mjs') ? 'times' : a),
     ['--test-reporter=spec', 'times']);
   for (const args of [
@@ -290,9 +278,7 @@ test('the CI matrix shards execute every discovered file once and propagate a re
   for (const name of names) fs.writeFileSync(path.join(root,'tests',`${name}.test.cjs`),
     `require('node:test')('${name}', () => {\n` +
     `require('node:fs').appendFileSync('executed.txt', '${name}\\n');\n` +
-    // One real failure must fail exactly the shard that contains this file.
     (name === 'c' ? `throw new Error('intentional shard failure');\n` : '') + '});\n' +
-    // A test a helper defines is timed under the file that runs it.
     (name === 'h' ? `require('./_defines.cjs')();\n` : ''));
   fs.writeFileSync(path.join(root,'tests','_defines.cjs'),`module.exports = () => require('node:test')('from a helper', () => {});\n`);
   const workflow = fs.readFileSync(path.join(__dirname,'../.github/workflows/tests.yml'),'utf8').replace(/\r\n/g, '\n');
@@ -301,7 +287,6 @@ test('the CI matrix shards execute every discovered file once and propagate a re
   const shards = [...matrix[1].matchAll(/'(\d+\/\d+)'/g)].map(match=>match[1]);
   assert.deepEqual(shards,['1/6','2/6','3/6','4/6','5/6','6/6']);
   const statuses=[], timed=[];
-  // Exercise a fresh CLI invocation; Node suppresses --test inside a test child.
   const env={...process.env};
   delete env.NODE_TEST_CONTEXT;
   for (const shard of shards) {
@@ -312,7 +297,6 @@ test('the CI matrix shards execute every discovered file once and propagate a re
     timed.push(...[...result.stdout.matchAll(/^shard-weight node (\S+) \d+\.\d\r?$/gm)].map(m => m[1]));
   }
   assert.deepEqual(statuses.slice().sort(),[0,0,0,0,0,1]);
-  // Every file reports its seconds once, one with a failing test included.
   assert.deepEqual(timed.sort(),names.map(name => `tests/${name}.test.cjs`));
   assert.deepEqual(fs.readFileSync(path.join(root,'executed.txt'),'utf8').trim().split(/\r?\n/).sort(),names);
 });
@@ -333,8 +317,6 @@ test('two CI runs fit within eighteen runner slots, including the aggregate chec
   const workflow = fs.readFileSync(path.join(__dirname,'../.github/workflows/tests.yml'),'utf8').replace(/\r\n/g, '\n');
   const source = workflow.split(/^jobs:\n/m)[1];
   assert.ok(source, 'the workflow has jobs');
-  // Read this workflow's static jobs, scalar/list dependencies and flat suite
-  // matrix. Reject an unfamiliar matrix instead of undercounting its runners.
   const jobs = [...source.matchAll(/^ {2}([\w-]+):\n([\s\S]*?)(?=^ {2}[\w-]+:\n|(?![\s\S]))/gm)].map(([,id,body]) => {
     assert.match(body, /^ {4}runs-on:/m, `${id}: reusable workflows need their own runner accounting`);
     const block = /^ {6}matrix:\n((?: {8,}.+\n)+)/m.exec(body);
@@ -347,7 +329,6 @@ test('two CI runs fit within eighteen runner slots, including the aggregate chec
   assert.ok(jobs.length);
   for(const job of jobs) for(const need of job.needs) assert.ok(jobs.some(j => j.id === need), need);
   let peak = 0;
-  // Enumerate dependency-valid completion states; every ready job may run.
   for(let mask = 0; mask < 2 ** jobs.length; mask++){
     const done = new Set(jobs.filter((_,i) => mask & (1 << i)).map(j => j.id));
     if(jobs.some(j => done.has(j.id) && j.needs.some(n => !done.has(n)))) continue;
@@ -362,7 +343,6 @@ test('two CI runs fit within eighteen runner slots, including the aggregate chec
   assert.doesNotMatch(python, /freshness|verify:check/);
   for(const stage of ['verify:assemble', 'verify:check']) assert.ok(freshness.includes(`npm run ${stage}`), stage);
   assert.deepEqual(jobs.find(j => j.id === 'web-fresh').needs,[]);
-  // Lint takes the freshness runner's slot once it is free, whatever its result.
   const lint = jobs.find(j => j.id === 'lint');
   assert.ok(lint, 'the workflow has a lint job');
   assert.deepEqual(lint.needs,['web-fresh']);
@@ -385,7 +365,6 @@ test('two CI runs fit within eighteen runner slots, including the aggregate chec
 test('wranglerBin resolves the package entry point and names the fix when it is missing', async t => {
   const {wranglerBin} = await runner; const root = fixture(t);
   assert.equal(wranglerBin(root), path.join(root,'node_modules','wrangler','bin','wrangler.js'));
-  // NODE_PATH would find the runner's own Wrangler, so the missing case needs it unset.
   if (process.env.NODE_PATH) return;
   fs.rmSync(path.join(root,'node_modules'),{recursive:true});
   assert.throws(()=>wranglerBin(root),/Wrangler is missing; run npm ci or point NODE_PATH/);
@@ -402,7 +381,7 @@ test('standalone Worker check needs no Python and preserves the environment', as
   assert.deepEqual(calls[0].args.slice(1),['deploy','--dry-run']);
 });
 
-test('lint runs Ruff then ESLint, and needs no Python while Ruff is on PATH', async t => {
+test('lint runs Ruff, ESLint, then the comment check, and probes no Python while Ruff is on PATH', async t => {
   const {verify} = await runner; const root = fixture(t);
   const eslint = path.join(root,'node_modules','eslint','bin','eslint.js');
   const seen = [], notes = [];
@@ -413,12 +392,12 @@ test('lint runs Ruff then ESLint, and needs no Python while Ruff is on PATH', as
   assert.equal(verify(['lint'], {root, env: {PYTHON: 'invalid Python override'}, spawn, log: line => notes.push(line)}), 0);
   assert.deepEqual(seen.map(call => call.line), [
     ['ruff', '--version'], ['ruff', 'check', '.'], [process.execPath, eslint, '.', '--max-warnings=0'],
+    [process.execPath, path.join(root, 'tools', 'comment_check.mjs')],
   ]);
   for (const call of seen) {
     assert.equal(call.options.cwd, root); assert.equal(call.options.shell, undefined);
     assert.equal(call.options.env.PYTHON, 'invalid Python override');
   }
-  // Another Ruff still runs, with a note naming the version CI pins.
   assert.ok(notes.some(line => /ruff 0\.0\.1 found; CI runs ruff \d/.test(line)), notes.join('\n'));
   assert.throws(() => verify(['lint', 'tools/verify.mjs'], {root, spawn}), /lint does not accept extra arguments/);
   const failed = [];
@@ -440,16 +419,15 @@ test('lint falls back to python -m ruff, and names the install when neither runs
   assert.deepEqual(seen.filter(line => line[1] !== '-c'), [
     ['ruff', '--version'], ['/Python path/python3', '-m', 'ruff', '--version'], ['/Python path/python3', '-m', 'ruff', 'check', '.'],
     [process.execPath, path.join(root,'node_modules','eslint','bin','eslint.js'), '.', '--max-warnings=0'],
+    [process.execPath, path.join(root,'tools','comment_check.mjs')],
   ]);
   assert.ok(!notes.some(line => line.startsWith('note:')), 'the pinned version needs no note');
   seen.length = 0;
   assert.throws(() => verify(['lint'], {root, env: {}, spawn: spawn(false), log: () => {}}), new RegExp(`install ruff: pip install ruff==${RUFF_VERSION.replace(/\./g, '\\.')}`));
   assert.ok(seen.every(line => line.includes('--version') || line[1] === '-c'), 'nothing ran');
-  // In the full gate the missing Ruff fails its own stage, after assembly.
   seen.length = 0;
   assert.throws(() => verify([], {root, env: {}, spawn: spawn(false), log: () => {}}), /install ruff/);
   assert.deepEqual(seen.filter(line => !line.includes('--version') && line[1] !== '-c'), [['/Python path/python3', 'build_web.py', '--assemble']]);
-  // Without ESLint nothing runs; NODE_PATH would find the runner's own.
   if (process.env.NODE_PATH) return;
   fs.rmSync(path.join(root,'node_modules','eslint'), {recursive: true});
   seen.length = 0;
@@ -466,7 +444,6 @@ test('the pinned Ruff is the one CI installs and the docs name, and npm run lint
   assert.deepEqual([...new Set(pins(read('docs/contributing.md')))], [RUFF_VERSION]);
   const {scripts, devDependencies} = JSON.parse(read('package.json'));
   assert.equal(scripts.lint, 'node tools/verify.mjs lint');
-  // ESLint and its config's packages are pinned exactly, like the Ruff.
   for (const name of ['eslint', '@eslint/js', 'globals']) assert.match(devDependencies[name] || '', /^\d+\.\d+\.\d+$/, name);
 });
 
@@ -503,11 +480,9 @@ test('optimized stage shares hosted coverage and restores readable assembly', as
   const failed=[];
   assert.equal(verify(['optimized'],{root,spawn:fakeSpawn(failed,3),log:()=>{}}),7);
   assert.deepEqual(failed.map(call=>call.args.at(-1)),['--assemble',path.join(root,'tools','optimize_web.mjs'),'--check','--assemble']);
-  // A spawn error in the optimized stage restores too, then reports the error.
   const thrown=[];
   assert.throws(()=>verify(['optimized'],{root,spawn:fakeSpawn(thrown,4,{error:new Error('cannot spawn')}),log:()=>{}}),/cannot spawn/);
   assert.deepEqual(thrown.map(call=>call.args.at(-1)),['--assemble',path.join(root,'tools','optimize_web.mjs'),'--check',OPTIMIZED_NODE_SUITES.at(-1),'--assemble']);
-  // A failed restore keeps the stage's own status.
   const notes=[];
   const twice=[]; let n=0;
   const spawn=(command,args,options)=>{ if(args[0]==='-c') return {status:0,stdout:'/Python path/python3'}; twice.push(args); n++; return n===2||n===3?{status:9}:{status:0}; };

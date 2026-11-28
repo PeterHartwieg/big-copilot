@@ -82,27 +82,16 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
-# Beside the <lang>.json translations: every language's English and draft
-# marks, per key (the module docstring).
 BASE_FILE = "base.json"
-# The files base.json replaced, one pair per language; `fold` takes them in.
 LEGACY_SUFFIXES = (".base.json", ".ai.json")
-# The scripts a page runs, beside the board script in template/board.js.
 JS_FILES = ("web/i18n.js", "web/app.js", "web/update.js", "web/community.js", "web/report.js", "web/map.js", "web/wiki.js", "web/translate.js")
-# A key is <area>.<thing>[.<part>]; the area names the page, and the pull
-# request that owns it (docs/architecture.md, "UI text").
 AREAS = ("nav", "land", "app", "foot", "today", "f", "co", "sp", "sb", "gr", "map", "wiki", "comm",
          "upd", "br", "day", "re")
 KEY = re.compile(r"[a-z]+(\.[A-Za-z0-9_-]+)+")
 PLURAL_CATEGORIES = ("zero", "one", "two", "few", "many", "other")
 PLURAL_SUFFIX = re.compile(r"_(" + "|".join(PLURAL_CATEGORIES) + r")$")
-# The placeholder syntax tt() and msg() share, and the specs both implement.
 FIELD = re.compile(r"\{(\w+)(?::([^{}]+))?\}")
 SPECS = re.compile(r",|\$|\$c|day|,?\.\df")
-# CLDR plural categories of the languages Big Copilot is translated into:
-# UI_LANGUAGES in ba_dashboard.py, the one table of them. Imported at module
-# level on purpose (about 0.4 s): PLURALS is a module constant that
-# tools/translation_catalogue.py and the tests read and extend.
 from ba_dashboard import UI_LANGUAGES  # noqa: E402
 PLURALS = {code: lang["plurals"] for code, lang in UI_LANGUAGES.items()}
 ATTRS = ("data-tt-title", "data-tt-aria-label", "data-tt-placeholder", "data-tt-tip")
@@ -110,10 +99,9 @@ VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "met
 
 
 class CatalogueError(Exception):
-    """Something at a call site the catalogue cannot hold."""
+    pass
 
 
-# ------------------------------------------------------------------ scripts
 _JS_TOKEN = re.compile(r"""
     (?P<ws>\s+)
   | (?P<lc>//[^\n]*)
@@ -129,12 +117,9 @@ _REGEX_AFTER = set("(,=:[!&|?{};+-*%<>~^") | {"return", "typeof", "case", "do", 
 
 
 def _js_tokens(src: str):
-    """(kind, value, offset) for the code of one script: strings, template
-    literals (value is their text, None when they hold ${}), identifiers and
-    punctuation. Comments and regex literals are skipped."""
     i, n = 0, len(src)
-    prev = None  # the last significant token's value, for regex-or-divide
-    stack = []   # brace depth of each ${ ... } we are inside
+    prev = None
+    stack = []
     while i < n:
         c = src[i]
         if c == "`":
@@ -159,7 +144,6 @@ def _js_tokens(src: str):
             i, prev = j, "("
             continue
         if c == "}" and stack and stack[-1] == 0:
-            # the end of a ${ ... }: the template goes on to its next ${ or `
             stack.pop()
             j = i + 1
             while j < n and src[j] != "`":
@@ -233,9 +217,6 @@ def _unescape(s: str) -> str:
 
 
 def js_calls(src: str, where: str, first_line: int = 1) -> list[dict]:
-    """Every tt() call of one script: {key, en, where}. A call whose key or
-    English is not a literal, or holds ${}, is an error: the catalogue could
-    not read it."""
     toks = list(_js_tokens(src))
     out = []
     line_at = _line_counter(src, first_line)
@@ -279,10 +260,6 @@ def js_calls(src: str, where: str, first_line: int = 1) -> list[dict]:
 
 
 def _js_params(after: list):
-    """The names a tt() call passes as its params, read off the tokens after
-    its English: the keys of a plain object literal, or none when the call
-    ends there. None when they cannot be read (a variable, a spread, a
-    computed key): a translation is then held to its English's own."""
     if after[0][1] == ")":
         return set()
     if len(after) < 2 or after[1][1] != "{":
@@ -293,7 +270,7 @@ def _js_params(after: list):
             return names
         if value in ("{", "[", "("):
             if depth == 0 and expect_key:
-                return None  # a computed key
+                return None
             depth += 1
             continue
         if value in ("}", "]", ")"):
@@ -303,7 +280,7 @@ def _js_params(after: list):
             continue
         if expect_key:
             if kind not in ("id", "str"):
-                return None  # a spread, or something the catalogue cannot read
+                return None
             names.add(value)
             expect_key = False
         elif value == ",":
@@ -320,10 +297,7 @@ def _line_counter(src: str, first_line: int):
     return line_at
 
 
-# ------------------------------------------------------------------- markup
 class _Markup(html.parser.HTMLParser):
-    """data-tt* attributes, and the scripts inside a piece of markup."""
-
     def __init__(self, where, first_line):
         super().__init__(convert_charrefs=True)
         self.where, self.first_line = where, first_line
@@ -379,9 +353,7 @@ def markup_calls(text: str, where: str, first_line: int = 1) -> list[dict]:
     return found
 
 
-# ------------------------------------------------------------------- Python
 def python_calls(path: str) -> list[dict]:
-    """Every msg() call in one Python file, by ast."""
     rel = os.path.relpath(path, ROOT).replace(os.sep, "/")
     with open(path, encoding="utf-8") as fh:
         tree = ast.parse(fh.read(), path)
@@ -408,19 +380,16 @@ def python_calls(path: str) -> list[dict]:
             if used - given:
                 raise CatalogueError(f"{place}: msg({node.args[0].value!r}) has no param for "
                                      + ", ".join(sorted(used - given)))
-        # The names it passes, where they can be read: a **spread hides them.
         out.append({"key": node.args[0].value, "en": en, "where": place,
                     "params": None if None in given else given})
     return out
 
 
-# ---------------------------------------------------------------- catalogue
 def _forms(en) -> list[str]:
     return list(en.values()) if isinstance(en, dict) else [en]
 
 
 def _file_line(rel: str, needle: str) -> int:
-    """The line of `needle` in a repository file, 1 when it is not there."""
     with open(os.path.join(ROOT, rel), encoding="utf-8") as fh:
         text = fh.read()
     at = text.find(needle)
@@ -428,12 +397,9 @@ def _file_line(rel: str, needle: str) -> int:
 
 
 def calls() -> list[dict]:
-    """Every call site of the page's text, from every source."""
     import ba_dashboard
     import build_web
     found = []
-    # The page, then its board script, in the order the page runs them, each
-    # with its own file's line numbers.
     with open(os.path.join(ROOT, "template", "board.html"), encoding="utf-8") as fh:
         found += markup_calls(fh.read(), "template/board.html")
     translate = os.path.join(ROOT, "template", "translate.html")
@@ -462,16 +428,6 @@ GUIDE_UI = "tools/wiki_sample.json"
 
 
 def guide_ui_calls(path: str | None = None) -> list[dict]:
-    """The Wiki guides' interface labels: one key per entry of `guideUi` in
-    tools/wiki_sample.json, `wiki.ui.<name>`, whose English is the entry.
-
-    The one exception to the literal-key rule. The labels travel in the wiki
-    payload (each guide's COPY), so web/wiki.js cannot name them as literals:
-    wikiCopy() looks each up with ttText(`wiki.ui.${name}`, <the payload's
-    English>). The key set is read here, from the same JSON the payload is
-    built from, so the catalogue checks hold for these keys as for any other.
-    Article prose, topic texts and the gap and source notes are not labels
-    and stay English."""
     rel = GUIDE_UI if path is None else os.path.relpath(path, ROOT).replace(os.sep, "/")
     full = os.path.join(ROOT, GUIDE_UI) if path is None else path
     if not os.path.isfile(full):
@@ -495,9 +451,6 @@ def check_call(c: dict) -> None:
         raise CatalogueError(f"{c['where']}: key {key!r} ends in a plural suffix, which the catalogue reserves")
     if isinstance(en, dict) and set(en) != set(PLURALS["en"]):
         raise CatalogueError(f"{c['where']}: {key!r}: plural English takes one and other")
-    # A template literal with ${} never gets this far: js_calls() refuses it.
-    # A plain "${x:,.0f}" is a literal dollar before a placeholder, which is
-    # how Python's f"${x:,.0f}" converts (docs/architecture.md, "UI text").
     for text in _forms(en):
         for m in FIELD.finditer(text):
             if m.group(2) and not SPECS.fullmatch(m.group(2)):
@@ -505,9 +458,6 @@ def check_call(c: dict) -> None:
 
 
 def catalogue(found: list[dict] | None = None, where: bool = False) -> dict:
-    """The English catalogue: {key: English} with a plural as key_one and
-    key_other, in key order. Raises CatalogueError on a key with two different
-    English defaults, or a call site the catalogue cannot read."""
     found = calls() if found is None else found
     seen = {}
     for c in found:
@@ -532,10 +482,6 @@ def catalogue(found: list[dict] | None = None, where: bool = False) -> dict:
 
 
 def passed(found: list[dict] | None = None) -> dict:
-    """{key: the param names every call site of the key passes}, or None for
-    a key where one call site's cannot be read. A translation may use any of
-    them, not only those its English prints: "{station_name}", a game name's
-    token passed beside the English plural "{stations}" (fits())."""
     found = calls() if found is None else found
     out = {}
     for c in found:
@@ -547,9 +493,7 @@ def passed(found: list[dict] | None = None) -> dict:
     return out
 
 
-# ------------------------------------------------------------- translations
 def fields(text: str) -> set[str]:
-    """A text's placeholders, name and spec."""
     return {f"{m.group(1)}:{m.group(2) or ''}" for m in FIELD.finditer(text)}
 
 
@@ -558,12 +502,7 @@ def _base_key(key: str) -> str:
 
 
 def _english_for(key: str, english: dict) -> tuple[str | None, set | None]:
-    """What a translated key stands for in the English: the English text of
-    the key (or of its plural's `other`), and the placeholders a translation
-    may use (every form's, for a plural)."""
     base = _base_key(key)
-    # Only these six keys can be forms of this plural. Scanning the whole
-    # catalogue here made shipping translations quadratic in catalogue size.
     forms = {k: english[k] for category in PLURAL_CATEGORIES
              if (k := f"{base}_{category}") in english} if base != key else {}
     if forms:
@@ -571,8 +510,6 @@ def _english_for(key: str, english: dict) -> tuple[str | None, set | None]:
         other = f"{base}_other"
         if other in forms:
             return forms[other], names
-        # catalogue() requires `other`; callers supplying a partial catalogue
-        # still get the last form in their original insertion order.
         return next(english[k] for k in reversed(english) if k in forms), names
     if key in english:
         return english[key], fields(english[key])
@@ -580,27 +517,10 @@ def _english_for(key: str, english: dict) -> tuple[str | None, set | None]:
 
 
 def _names_it(token: str, param: str) -> bool:
-    """Whether a game name's token param stands in for an English param: X_name
-    for X, and station_name for stations, as the pattern passes them."""
     return token.endswith("_name") and token[:-5] in (param, param[:-1] if param.endswith("s") else param)
 
 
 def fits(key: str, text: str, english: dict, lang: str, params: dict | None = None) -> bool:
-    """Whether a translation can stand in for its English.
-
-    Where every call site's params are known (`params`, from passed()), it
-    may use any param the calls pass, whether the English prints it or not;
-    a param the English prints keeps the English's spec, and is used, except
-    that a passed token param stands in for its English word (X_name for X,
-    station_name for stations: _names_it()) and a `one` or `zero` plural
-    form may leave out {n} ("ein Laden"); `few`, `many` and `other` may not.
-    Otherwise every placeholder of a plain key, no more and no fewer, and a
-    plural form uses no placeholder its family's English lacks (`other` all of
-    its own). A plural form only has to keep the placeholders of its own
-    English (its category's form, else `other`): "{n} {kind}" beside "{n}
-    {kinds}" needs a kind, not a kinds. Either way a plural form names a
-    category the language has; translation_catalogue.validation() compiles
-    the same rule for the community API."""
     en, names = _english_for(key, english)
     if en is None:
         return False
@@ -634,7 +554,6 @@ def fits(key: str, text: str, english: dict, lang: str, params: dict | None = No
 
 
 def _flat(root: str, name: str) -> dict:
-    """i18n/<name>, a flat object of strings; {} when it is not there."""
     path = os.path.join(root, "i18n", name)
     if not os.path.isfile(path):
         return {}
@@ -646,7 +565,6 @@ def _flat(root: str, name: str) -> dict:
 
 
 def _legacy(root: str = ROOT) -> list[str]:
-    """The per-language files base.json replaced that are still under i18n/."""
     folder = os.path.join(root, "i18n")
     if not os.path.isdir(folder):
         return []
@@ -654,8 +572,6 @@ def _legacy(root: str = ROOT) -> list[str]:
 
 
 def _current(root: str) -> None:
-    """Refuse to read the translations while an old per-language file is
-    there: base.json alone would leave out what it holds."""
     left = _legacy(root)
     if left:
         raise CatalogueError(f"i18n/{left[0]} is from before i18n/{BASE_FILE}; "
@@ -663,8 +579,6 @@ def _current(root: str) -> None:
 
 
 def _entry_ok(entry) -> bool:
-    """One line of base.json: `en` with the languages made from it (`of`),
-    and `was` and `ai`, each {lang: string}."""
     if not isinstance(entry, dict) or not entry or not set(entry) <= {"en", "of", "was", "ai"}:
         return False
     of, was, ai = entry.get("of", []), entry.get("was", {}), entry.get("ai", {})
@@ -675,7 +589,6 @@ def _entry_ok(entry) -> bool:
 
 
 def _store(root: str = ROOT) -> dict:
-    """i18n/base.json as it stands: {key: {"en": ..., "of": [...], "was": {...}, "ai": {...}}}."""
     path = os.path.join(root, "i18n", BASE_FILE)
     if not os.path.isfile(path):
         return {}
@@ -687,8 +600,6 @@ def _store(root: str = ROOT) -> dict:
 
 
 def _base_of(entry: dict, lang: str) -> str | None:
-    """The English `lang` made its translation of a key from, as the key's
-    entry records it: its own under `was`, or `en` when `of` names it."""
     was = entry.get("was", {})
     if lang in was:
         return was[lang]
@@ -696,7 +607,6 @@ def _base_of(entry: dict, lang: str) -> str | None:
 
 
 def _shares(store: dict, lang: str) -> tuple[dict, dict]:
-    """One language's share of base.json: {key: English} and {key: model}."""
     base, marks = {}, {}
     for key, entry in store.items():
         text = _base_of(entry, lang)
@@ -708,33 +618,21 @@ def _shares(store: dict, lang: str) -> tuple[dict, dict]:
 
 
 def load(lang: str, root: str = ROOT) -> tuple[dict, dict]:
-    """i18n/<lang>.json, and {key: the English it was made from} out of
-    i18n/base.json. A base for a key the language does not translate is a
-    leftover, which prune drops."""
     _current(root)
     return _flat(root, f"{lang}.json"), _shares(_store(root), lang)[0]
 
 
 def drafted(lang: str, root: str = ROOT) -> dict:
-    """{key: model} for every key of `lang` a machine drafted and nobody has
-    reviewed yet: its `ai` marks in i18n/base.json."""
     _current(root)
     return _shares(_store(root), lang)[1]
 
 
 def save(lang: str, table: dict | None = None, base: dict | None = None, marks: dict | None = None,
          root: str = ROOT) -> None:
-    """Write one language's share: its translation (i18n/<lang>.json), the
-    English each key was made from ({key: English}, the shape load() gives)
-    and its draft marks ({key: model}, as drafted() gives them). What is None
-    stays as it was, and so does every other language's share of base.json."""
     _rewrite(root, {lang: (table, base, marks)})
 
 
 def _rewrite(root: str, changes: dict) -> None:
-    """Write i18n/base.json afresh from every language's share, with
-    `changes` ({lang: (table, base, marks)}, None for what stays) put in,
-    and the tables `changes` gives."""
     store = _store(root)
     langs = sorted({lang for entry in store.values() for part in ("of", "was", "ai") for lang in entry.get(part, ())}
                    | set(changes))
@@ -750,8 +648,6 @@ def _rewrite(root: str, changes: dict) -> None:
             drafts[lang] = dict(marks)
     out = {}
     for key in sorted(set().union(*bases.values(), *drafts.values())):
-        # `en` is the English most languages were made from; on a tie, the
-        # first language's (alphabetically). The others keep theirs under `was`.
         made = {lang: bases[lang][key] for lang in langs if key in bases[lang]}
         votes = collections.Counter(made.values())
         top = max(votes.values(), default=0)
@@ -772,21 +668,18 @@ def _rewrite(root: str, changes: dict) -> None:
 
 
 def _dump_store(store: dict) -> str:
-    """base.json's text: sorted, one key a line, so a key's change is one line of a diff."""
     lines = (f" {json.dumps(key, ensure_ascii=False)}: {json.dumps(entry, ensure_ascii=False)}"
              for key, entry in sorted(store.items()))
     return "{\n" + ",\n".join(lines) + "\n}\n"
 
 
 def _write_table(root: str, lang: str, table: dict) -> None:
-    """i18n/<lang>.json, sorted, one key a line."""
     with open(os.path.join(root, "i18n", f"{lang}.json"), "w", encoding="utf-8", newline="\n") as fh:
         json.dump(dict(sorted(table.items())), fh, ensure_ascii=False, indent=1)
         fh.write("\n")
 
 
 def languages(root: str = ROOT) -> list[str]:
-    """The languages with a translation under i18n/."""
     folder = os.path.join(root, "i18n")
     if not os.path.isdir(folder):
         return []
@@ -800,15 +693,11 @@ def _git(root: str, *args: str):
 
 
 def _at(root: str, ref: str, name: str) -> dict:
-    """i18n/<name> as commit `ref` has it; {} when it has none."""
     got = _git(root, "show", f"{ref}:i18n/{name}")
     return json.loads(got.stdout) if got.returncode == 0 else {}
 
 
 def merge_sides(root: str = ROOT) -> tuple[str, str] | None:
-    """(the branch's commit, main's): HEAD and MERGE_HEAD during a merge,
-    REBASE_HEAD and the rebase's onto during a rebase, HEAD^1 and HEAD^2 on a
-    merge commit; None when git shows none of those."""
     def has(ref):
         return _git(root, "rev-parse", "-q", "--verify", ref).returncode == 0
     if has("MERGE_HEAD"):
@@ -825,30 +714,6 @@ def merge_sides(root: str = ROOT) -> tuple[str, str] | None:
 
 
 def fold(english: dict | None = None, root: str = ROOT, branch: str | None = None, main: str | None = None) -> dict:
-    """Take a branch's files from before base.json (i18n/<lang>.base.json and
-    <lang>.ai.json) into base.json after it merged main, and delete any left
-    in the work tree. They and the branch's own <lang>.json are read from the
-    branch's commit, and main's <lang>.json from main's (merge_sides(), or
-    `branch` and `main` as given), because a merge deletes the old files it
-    sees no change in. Returns, per language, {"bases": keys whose English
-    came from the branch, "marked": keys whose draft mark did, "unmarked":
-    keys whose base.json mark went}, so the author can check what changed.
-
-    Where the merged <lang>.json holds the branch's words for a key, the
-    branch's English wins when those words differ from main's (they were
-    made from it), fills the key when base.json records none in that
-    language, and replaces base.json's where only the branch's is today's
-    English; such a key takes the branch's draft mark, or loses base.json's.
-    Where the merge kept other words, main's English and mark stay. For every
-    other key both sides record the same English for (or none), a
-    mark follows the wording <lang>.json kept: the branch's when it kept the
-    branch's words and they differ from main's (a redraft or a review on the
-    branch), and no mark when all three wordings agree and the branch has
-    none (only a review takes a mark off and keeps the words). Otherwise
-    main's mark stays, so a reviewer's mark is never reversed by a guess.
-
-    <lang>.json must be resolved first: fold() stops on one that still holds
-    conflict markers."""
     sides = None if branch and main else merge_sides(root)
     if not (branch and main) and sides is None:
         raise CatalogueError("no merge, rebase or merge commit shows which side is the branch; "
@@ -883,8 +748,6 @@ def fold(english: dict | None = None, root: str = ROOT, branch: str | None = Non
 
         for key, text in sorted(old.items()):
             now = _english_text(key, english)
-            # Only where the merge kept the branch's words: main's words keep main's base and mark.
-            # The branch's own words, unlike main's, keep the English they were made from.
             kept = words.get(key) == ours.get(key)
             if kept and (ours.get(key) != theirs.get(key) or key not in base or (text == now and base[key] != now)):
                 if base.get(key) != text:
@@ -902,15 +765,12 @@ def fold(english: dict | None = None, root: str = ROOT, branch: str | None = Non
         changes[lang] = (None, base, marks)
         report[lang] = {kind: sorted(keys) for kind, keys in got.items()}
     _rewrite(root, changes)
-    # Only the old files read from the branch go; any other stays for _current() to name.
     for name in set(_legacy(root)) & set(names):
         os.remove(os.path.join(root, "i18n", name))
     return report
 
 
 def status(lang: str, english: dict | None = None, params: dict | None = None) -> dict:
-    """{missing, stale, orphan, mismatch}: lists of keys. `params` is
-    passed()'s; with neither given, both are read off the sources."""
     if english is None:
         found = calls()
         english, params = catalogue(found), passed(found)
@@ -924,18 +784,11 @@ def status(lang: str, english: dict | None = None, params: dict | None = None) -
     return {"missing": missing, "stale": stale, "orphan": orphan, "mismatch": mismatch}
 
 
-# What prune() drops from, by the name its result gives each.
 PRUNED = {"table": "i18n/{lang}.json", "base": "{lang}'s English in i18n/base.json",
           "marks": "{lang}'s draft marks in i18n/base.json"}
 
 
 def prune(lang: str, english: dict | None = None, write: bool = True) -> dict:
-    """Drop from i18n/<lang>.json every key no source names any more
-    (status()'s orphans), and from the language's share of i18n/base.json
-    the English of those and of every key it does not translate, and their
-    draft marks. Returns {"table" | "base" | "marks": [dropped keys]} for what
-    changes (PRUNED names each); with write=False it writes nothing, which is
-    how `status --strict` asks."""
     english = catalogue() if english is None else english
     table, base = load(lang)
     marks = drafted(lang)
@@ -952,8 +805,6 @@ def prune(lang: str, english: dict | None = None, write: bool = True) -> dict:
 
 
 def _english_text(key: str, english: dict) -> str | None:
-    """The English a translated key was made from: its own, or for a plural
-    form the English form of that category, else `other`."""
     if key in english:
         return english[key]
     base = _base_key(key)
@@ -961,10 +812,6 @@ def _english_text(key: str, english: dict) -> str | None:
 
 
 def shipped(lang: str, english: dict, root: str = ROOT, params: dict | None = None) -> dict:
-    """The table the page gets: the translation minus orphans, mismatches and
-    stale keys (whose English changed since, or which have no recorded
-    English in i18n/base.json). Those show their English until the
-    translation is redone and `accept`ed."""
     table, base = load(lang, root)
     return {k: v for k, v in sorted(table.items())
             if _english_for(k, english)[0] is not None and fits(k, v, english, lang, params)
@@ -977,15 +824,6 @@ def _dump(table: dict) -> str:
 
 def ship(check: bool = False, root: str = ROOT, english: dict | None = None,
          params: dict | None = None) -> list[str]:
-    """Write web/i18n/<lang>.json for every translation under i18n/, and drop
-    any for a language no longer there. With check=True write nothing and
-    return the paths that differ, forward-slashed and relative to root.
-
-    The English and the translations are always this checkout's (catalogue()
-    reads the imported sources, and i18n/ sits beside them); root redirects
-    only the tables compared or written, as build_web.check() redirects the
-    page it compares while render() reads this checkout's board. `params` is
-    passed()'s; with neither given, both are read off the sources."""
     if english is None:
         found = calls()
         english, params = catalogue(found), passed(found)
@@ -1019,10 +857,6 @@ def ship(check: bool = False, root: str = ROOT, english: dict | None = None,
 
 
 def accept(lang: str, keys: list[str], english: dict | None = None) -> list[str]:
-    """Record the current English as what each key was translated from. With
-    no keys, every translated key that has no base yet. A person accepting a
-    key has checked it, so any machine-draft mark on it goes too, and so do
-    the marks of keys no longer translated or no longer in the English."""
     english = catalogue() if english is None else english
     table, base = load(lang)
     marks = drafted(lang)
@@ -1042,19 +876,12 @@ def accept(lang: str, keys: list[str], english: dict | None = None) -> list[str]
 
 
 def live_marks(lang: str, english: dict) -> dict:
-    """drafted() minus the marks of keys no longer translated or no longer in
-    the English: the drafts a native speaker still has to check."""
     table, _ = load(lang)
     return {k: m for k, m in drafted(lang).items() if k in table and _english_for(k, english)[0] is not None}
 
 
 def import_draft(lang: str, draft: dict, model: str, english: dict | None = None,
                  params: dict | None = None) -> dict:
-    """Take a machine draft ({key: text}) into i18n/<lang>.json, record its
-    English and mark each key as drafted by `model`. A current translation a
-    person wrote or reviewed is never replaced: a draft only fills keys that
-    are missing, stale, mismatched or still unreviewed drafts. Returns
-    {"taken": [...], "kept": [...], "refused": {key: why}}."""
     if english is None:
         found = calls()
         english, params = catalogue(found), passed(found)
@@ -1064,8 +891,6 @@ def import_draft(lang: str, draft: dict, model: str, english: dict | None = None
     redo = set(st["stale"]) | set(st["mismatch"]) | set(marks)
     forms = PLURALS.get(lang, ("one", "other"))
     kept, refused, good = [], {}, {}
-    # A plural comes whole: every form the language has, from the draft or
-    # already translated and current (a changed English may leave one form to redo).
     given = collections.defaultdict(set)
     current = [k for k in table if k not in st["stale"] and k not in st["mismatch"]]
     for k in [*draft, *current]:
@@ -1088,7 +913,6 @@ def import_draft(lang: str, draft: dict, model: str, english: dict | None = None
             kept.append(k)
         else:
             good[k] = text
-    # A form the language lacks is refused alone; any other refused form takes its group with it.
     broken = {_base_key(k) for k in refused if PLURAL_SUFFIX.search(k) and PLURAL_SUFFIX.search(k).group(1) in forms}
     taken = []
     for k, text in good.items():
@@ -1102,18 +926,12 @@ def import_draft(lang: str, draft: dict, model: str, english: dict | None = None
 
 
 def reviewed(lang: str, keys: list[str], english: dict | None = None) -> list[str]:
-    """A native speaker has checked these keys against today's English: accept
-    them, which drops their machine-draft marks. With no keys, every drafted
-    key still translated and still in the English."""
     english = catalogue() if english is None else english
     keys = keys or sorted(live_marks(lang, english))
     return accept(lang, keys, english) if keys else []
 
 
-# -------------------------------------------------------- the game's words
 def work_tree(path: str) -> str | None:
-    """The git work tree a path lies in (a folder holding .git, a directory
-    or a worktree's file), resolving links; None outside any."""
     here = os.path.realpath(os.path.abspath(path))
     while True:
         if os.path.exists(os.path.join(here, ".git")):
@@ -1125,11 +943,8 @@ def work_tree(path: str) -> str | None:
 
 
 def _outside_repo(path: str) -> str:
-    """The path, refused when it is inside any git work tree: the game's text
-    is not ours to commit, in this checkout or any other."""
     full = os.path.normcase(os.path.realpath(os.path.abspath(path)))
     root = os.path.normcase(os.path.realpath(ROOT))
-    # This checkout is refused even without a .git (a copy unpacked from a zip).
     tree = root if full == root or full.startswith(root + os.sep) else work_tree(path)
     if tree is not None:
         raise SystemExit(f"{path} is inside the git work tree {tree}; the game's text is not ours to "
@@ -1138,9 +953,6 @@ def _outside_repo(path: str) -> str:
 
 
 def glossary(lang: str, english: dict | None = None) -> dict:
-    """The game's own word in `lang` for every game term our English uses:
-    its display names (items, business types, neighbourhoods, stations,
-    skills) and its other short phrases of up to four words."""
     from ba_save import load_game_locale, load_locale
     english = catalogue() if english is None else english
     path, en = load_game_locale()
@@ -1161,11 +973,6 @@ def glossary(lang: str, english: dict | None = None) -> dict:
 
 def draft_sheet(lang: str, english: dict | None = None, terms: dict | None = None,
                 review: bool = False) -> list[dict]:
-    """The keys a translator has to do (missing and stale), with the context
-    a good translation needs: the English, what it was before, the page, the
-    call sites, a length budget, and the game's words in it. With review=True,
-    instead the machine drafts a native speaker has to check, each with its
-    text and the model that wrote it."""
     full = catalogue(where=True)
     english = {k: v["en"] for k, v in full.items()} if english is None else english
     table, base = load(lang)
@@ -1193,7 +1000,6 @@ def draft_sheet(lang: str, english: dict | None = None, terms: dict | None = Non
     return rows
 
 
-# ---------------------------------------------------------------------- CLI
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)

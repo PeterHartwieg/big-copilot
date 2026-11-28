@@ -12,12 +12,6 @@ using Helpers;
 
 namespace BigCopilotLink
 {
-    /// <summary>
-    /// WholesaleStoreManagerDialog creates one contract per destination/wholesaler;
-    /// BizManContractSettings cancels, edits and starts it for the next Monday 08:00.
-    /// Read from installed build 3682. Never rushes an order or charges money itself.
-    /// Both quote and apply check the live contact, opening, storage, products and caps.
-    /// </summary>
     public static class WholesaleWrite
     {
         public sealed class Request
@@ -92,7 +86,6 @@ namespace BigCopilotLink
             if (p.Existing == null) SaveGameManager.Current.DeliveryContracts.Add(target);
             else Copy(p.After, target);
             ws.WholesaleUndo = new UndoState { Target = target, Before = before, Day = TimeHelper.CurrentDay, After = State(target) };
-            // The game's dialog and StartOrder events, without adding phone messages.
             foreach (var name in before == null ? new[] { "ba:gameevent_newdeliverycontract", "ba:gameevent_updateddeliverycontract" }
                 : new[] { "ba:gameevent_updateddeliverycontract" })
             {
@@ -117,7 +110,6 @@ namespace BigCopilotLink
             if (settings == null) return "supplier_missing";
             if (game.Contacts == null || !game.Contacts.Exists(c => c != null && req.Supplier.Is(c.streetName, c.streetNumber))) return "no_contact";
             if (!BusinessHelper.IsBusinessOpen(p.Supplier, -1)) return "supplier_closed";
-            // Refuse while the game's own contract editor could retain stale controls.
             if (UnityEngine.Object.FindObjectsOfType<UI.Smartphone.Apps.BizMan.BizManDeliveries>().Any(x => x.isActiveAndEnabled)) return "screen_open";
             if (p.Shop.itemInstances == null || !p.Shop.itemInstances.Values.Any(x => x != null && x.ItemCached.HasTag(TagRef.Itemtag.isbusinessstorage))) return "no_storage";
             var matches = game.DeliveryContracts.Where(c => c.businessAddress == p.Shop.Address && c.wholesaleAddress == p.Supplier.Address).ToList();
@@ -125,8 +117,6 @@ namespace BigCopilotLink
             p.Existing = matches.FirstOrDefault();
             if (p.Existing != null && p.Existing.enabled && (req.Mode == "once" || !p.Existing.repeatingOrder || p.Existing.isUrgentOrder)) return "active_order";
             if (p.Existing != null && !DeliveryHelper.CanModifyContract(p.Existing.nextDeliveryDay)) return "locked";
-            // Restarting a weekly contract must not silently order products the
-            // board did not list (for example a product without measured sales).
             if (req.Mode == "weekly" && p.Existing != null && p.Existing.items.Any(i => i.amount > 0 && !req.Items.ContainsKey(i.itemName))) return "other_products";
             var alreadySet = req.Mode == "weekly" && p.Existing != null && p.Existing.enabled && p.Existing.repeatingOrder
                 && !p.Existing.isUrgentOrder && req.Items.All(e => p.Existing.items.Any(i => i.itemName == e.Key && i.amount == e.Value));
@@ -139,7 +129,6 @@ namespace BigCopilotLink
                 var name = entry.Key;
                 if (!sale.Contains(name) || !(offered.Contains(name) || primary.Contains(name)
                     || (name == "ba:itemname_paperbag" && type.HasTag(TagRef.Businesstag.customersneedpaperbags)))) return "product_unavailable";
-                // A weekly figure is the total for the shop, not an additional order.
                 if (req.Mode == "weekly" && game.DeliveryContracts.Any(c => c != p.Existing && c.businessAddress == p.Shop.Address
                     && c.enabled && c.repeatingOrder && c.items.Any(i => i.itemName == name && i.amount > 0))) return "other_contract";
                 var item = ItemsGetter.GetByName(name);
@@ -152,7 +141,6 @@ namespace BigCopilotLink
             }
             p.After = p.Existing == null ? new DeliveryContract { businessAddress = p.Shop.Address, wholesaleAddress = p.Supplier.Address,
                 deliveryFee = settings.deliveryFee, items = new List<DeliveryContractItem>() } : Clone(p.Existing);
-            // A fresh one-off contains only the requested products.
             if (req.Mode == "once") foreach (var item in p.After.items) item.amount = 0;
             foreach (var entry in req.Items)
             {
@@ -163,7 +151,6 @@ namespace BigCopilotLink
             p.After.enabled = true;
             p.After.repeatingOrder = req.Mode == "weekly";
             p.After.isUrgentOrder = false;
-            // Unchanged standing orders keep their next delivery exactly where it was.
             p.Changed = p.Existing == null || State(p.Existing) != State(p.After);
             if (p.Changed) p.After.nextDeliveryDay = DeliveryHelper.GetNextDeliveryDay();
             p.Cost = p.After.TotalPricePerDelivery;
@@ -196,7 +183,6 @@ namespace BigCopilotLink
             target["contractId"] = plan.Request.Address.Street + "#" + plan.Request.Address.Number + "|"
                 + plan.Request.Supplier.Street + "#" + plan.Request.Supplier.Number;
             target["action"] = plan.After == null ? "remove" : "set";
-            // Includes removed lines: changing a contract cannot bypass Stock by omitting its products.
             target["itemIds"] = new[] { plan.Existing, plan.After }.Where(c => c != null)
                 .SelectMany(c => c.items).Where(i => i != null).Select(i => i.itemName)
                 .Where(id => !string.IsNullOrEmpty(id)).Distinct().OrderBy(id => id, StringComparer.Ordinal).ToArray();

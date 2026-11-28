@@ -7,7 +7,6 @@ using UnityEngine;
 
 namespace BigCopilotLink
 {
-    /// <summary>Fixed internal producers; HTTP callers cannot consume these slots.</summary>
     public enum InternalWork { SaveCompletion, PostWriteRefresh, ListenerRestart }
 
     public sealed class DispatcherBusyException : InvalidOperationException
@@ -15,7 +14,6 @@ namespace BigCopilotLink
         public DispatcherBusyException() : base("main thread queue is full") { }
     }
 
-    /// <summary>The only crossing from HTTP/background threads into the current city.</summary>
     public sealed class MainThreadDispatcher : MonoBehaviour
     {
         public const int ExternalCapacity = 32;
@@ -39,7 +37,7 @@ namespace BigCopilotLink
         {
             public Action Action;
             public Action OnCancel;
-            private int _state; // pending, running, cancelled; running work keeps its true result
+            private int _state;
             private CancellationTokenRegistration _registration;
             public void Bind(CancellationToken token) { _registration = token.Register(Cancel); }
             public void Cancel()
@@ -94,7 +92,6 @@ namespace BigCopilotLink
         }
         public void StartEachFrame(Action tick) { _frameCallback = tick; }
 
-        /// <summary>Best-effort external work: false when unloaded or the bounded queue is full.</summary>
         public static bool Enqueue(Action action)
         {
             lock (Gate)
@@ -105,7 +102,6 @@ namespace BigCopilotLink
             }
         }
 
-        /// <summary>One coalesced slot per internal producer; refuse only a stale/unloaded city.</summary>
         public static bool EnqueueInternal(InternalWork key, Action action, int session)
         {
             if (!Enum.IsDefined(typeof(InternalWork), key)) throw new ArgumentOutOfRangeException("key");
@@ -120,7 +116,6 @@ namespace BigCopilotLink
             }
         }
 
-        /// <summary>Pending requests are faulted on unload/stop; running functions finish normally.</summary>
         public static Task<T> RunOnMainThread<T>(Func<T> func, CancellationToken cancellation = default(CancellationToken))
         {
             var tcs = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -168,8 +163,6 @@ namespace BigCopilotLink
                 try { item.Run(); }
                 catch (Exception e) { UnityEngine.Debug.LogError("[BigCopilotLink] queued action failed: " + e); }
             }
-            // A game operation cannot be interrupted mid-write; the budget is checked
-            // between actions. The callbacks still run even when the queue stays full.
             if (_frameCallback != null)
             {
                 try { _frameCallback(); }

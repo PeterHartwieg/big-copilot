@@ -1,10 +1,3 @@
-"""The ES3 tags real saves use and the plain fixture never wrote, round-tripped.
-
-tests/es3_fixture.py writes Python ints as int32 and floats as doubles, so
-ba_save's byte, enum, float, packed-array and type-slot branches ran only on
-real saves. One synthetic tree uses every one of them; load_save() must hand
-it back as the reader documents. Synthetic only: never a real save.
-"""
 from __future__ import annotations
 
 import gzip
@@ -21,20 +14,20 @@ from tests.es3_fixture import (  # noqa: E402
 )
 from ba_save import PROP_TAGS, STRING_CACHE_CHARS, SaveFormatError, load_save  # noqa: E402
 
-BIG_ENUM = 2**40 + 3  # needs all eight bytes of the int64
+BIG_ENUM = 2**40 + 3
 
 
 def every_tag() -> dict:
     return {
-        "Money": 12.5,                      # 0x21 double (the plain path)
-        "Day": 34,                          # 0x17 int32
-        "Name": "Tag Co",                   # 0x27 string
-        "Nothing": None,                    # 0x2d null
-        "Open": True,                       # 0x2b bool
-        "level": Byte(200),                 # 0x11 byte
-        "kind": Enum(BIG_ENUM),             # 0x1d enum
-        "rate": Float32(1.25),              # 0x1f float
-        "levels": [Byte(1), Byte(255)],     # 0x12 / 0x1e / 0x20 unnamed in a collection
+        "Money": 12.5,
+        "Day": 34,
+        "Name": "Tag Co",
+        "Nothing": None,
+        "Open": True,
+        "level": Byte(200),
+        "kind": Enum(BIG_ENUM),
+        "rate": Float32(1.25),
+        "levels": [Byte(1), Byte(255)],
         "kinds": [Enum(0), Enum(-1)],
         "rates": [Float32(0.5), Float32(-2.0)],
         "color": {"rgba": Unnamed(Byte(10), Byte(20), Byte(30), Byte(255))},
@@ -45,10 +38,7 @@ def every_tag() -> dict:
         "doubles": Packed("System.Double[]", [0.1, -3.5], slot=5),
         "bytes": Packed("System.Byte[]", raw=b"\x01\x02\x03", size=1, slot=6),
         "empty": Packed("System.Int32[]", [], slot=7),
-        # A second array of an already-seen type reuses slot 2: header 30.
         "moreCounts": Packed("System.Int32[]", [9], slot=2, reuse=True),
-        # A typed class instance defines slot 8; a struct and a second class
-        # instance of the same type reuse it, and a Ref points at the latter.
         "home": Instance("Address", {"streetName": "ba:street_a", "streetNumber": 1}, slot=8, ref_id=40),
         "work": Instance("Address", {"streetName": "ba:street_b", "streetNumber": 2}, slot=8, reuse=True),
         "depot": Instance("Address", {"streetName": "ba:street_c", "streetNumber": 3}, slot=8,
@@ -131,7 +121,6 @@ class EveryTagRoundTrip(unittest.TestCase):
         self.assertIsNone(self.root["none2d"])
 
     def test_the_wire_bytes_are_the_documented_ones(self):
-        """Spot-check a few encodings against ba_save's module docstring."""
         stream = gzip.decompress(encode({"b": Byte(7), "e": Enum(1), "f": Float32(1.0),
                                          "p": Packed("System.Int32[]", [5], slot=3, reuse=True)}))
         key = lambda k: b"\x01\x01\x00\x00\x00" + k.encode("utf-16-le")  # noqa: E731
@@ -164,7 +153,6 @@ class RemainingOdinTags(unittest.TestCase):
             (UShort(65535), 65535), (UInt(2**32 - 1), 2**32 - 1),
             (Long(-2**63), -2**63), (Long(2**63 - 1), 2**63 - 1),
             (Decimal(12345, 3), 12.345), (Decimal(-98765, 4), -9.8765),
-            # Exercise every coefficient word, including their high bits.
             (Decimal(2**96 - 1, 28), (2**96 - 1) / 10**28),
             (Char("界"), "界"), (Char("\ud800"), "\ud800"),
             (Guid(self.GUID), self.GUID),
@@ -217,8 +205,6 @@ class RemainingOdinTags(unittest.TestCase):
         )
         self.assertEqual(Decimal(0x112233445566778899AABBCC, 2).encode(),
                          bytes.fromhex("00000200 44332211 ccbbaa99 88776655"))
-        # 1.5m as .NET lays it out in memory (flags, hi, lo, mid), written by hand
-        # rather than through the fixture.
         with tempfile.TemporaryDirectory() as tmp:
             path = os.path.join(tmp, "decimal.hsg")
             with open(path, "wb") as fh:
@@ -229,7 +215,6 @@ class RemainingOdinTags(unittest.TestCase):
     def test_non_value_markers_do_not_become_properties(self):
         markers = {0x05, 0x06, 0x07, 0x08, 0x2E, 0x2F, 0x30, 0x31}
         self.assertTrue(PROP_TAGS.isdisjoint(markers))
-        # 0x2e is also the unnamed null (0x2d + 1), which it has always been.
         self.assertTrue({tag + 1 for tag in PROP_TAGS}.isdisjoint(markers - {0x2E}))
         with tempfile.TemporaryDirectory() as tmp:
             path = os.path.join(tmp, "end.hsg")
@@ -240,12 +225,8 @@ class RemainingOdinTags(unittest.TestCase):
 
 
 class PropertyKeys(unittest.TestCase):
-    """The body loop reads a key it has already decoded, and the int32 or float
-    after it, in place; a new key, and one too long to keep, go through
-    string(). Every path has to give the same object, in the same key order."""
-
     def test_repeated_new_and_long_keys_read_alike(self):
-        long_key = "k" * (STRING_CACHE_CHARS + 16)  # never kept, always decoded
+        long_key = "k" * (STRING_CACHE_CHARS + 16)
         rows = [
             {"id": n, "rate": Float32(n / 2), "name": f"row {n}", long_key: n * 10,
              "": n, "money": n + 0.25, "ok": bool(n % 2)}

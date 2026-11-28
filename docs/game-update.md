@@ -1,8 +1,7 @@
 # Supporting a new game build
 
 What to check, change and rebuild when Big Ambitions ships a new build, so the board can
-say it was checked against it. This is the game-update checklist that comments in
-`ba_dashboard.py` refer to.
+say it was checked against it.
 
 Status: current. Written from the build 3680 and 3682 bumps (commits c286408 and
 92c3ef8, described at the end). The scripts live in `tools/game_update/`; its README has
@@ -165,8 +164,7 @@ A non-zero exit says why:
   of letters, spaces and slashes, widen `_CAP_SECTION_RE` so the capture is still the key;
   if the heading still captures the key and the count is zero, fix `_CAP_SIZE_RE`.
 - The table differs: compare the printed row counts with the page. Fewer rows than the
-  page lists means `_CAP_SIZE_RE` lost rows; otherwise update `FALLBACK_CAPS` and its
-  comment, and check `CAPS_HELP` in `tests/test_premises.py`.
+  page lists means `_CAP_SIZE_RE` lost rows; otherwise update `FALLBACK_CAPS`, and check `CAPS_HELP` in `tests/test_premises.py`.
 
 A new heading under `other headings` may be a new building class; see the classification
 rule under The game tables.
@@ -242,7 +240,7 @@ changes, read the rest of its fields (`betweenHours`, `shiftPeriod`, `daysWorkin
 `freeDays`, `minimumCleanlinessPercentage`, `minimumPlayerHappiness`,
 `healthInsurancePlan`) by eye.
 
-When a table changes, update it, the build number its comment cites, and its pinned test
+When a table changes, update it and its pinned test
 (see [Pinned tests](#pinned-tests)).
 
 Check factory recipe identities separately, with the same UnityPy setup:
@@ -318,7 +316,7 @@ game, so a patch can change any of them without anything failing.
   ("test_accepts_follows_the_game_s_assign_check" and
   "test_every_assign_table_type_is_one_the_board_knows"), pin three sites' results and that
   each type is one the board knows, not the game's values.
-- Under the "roster building" banner, re-check `SHIFT_CAP` against `BigAmbitions.dll`
+- In `ba_dashboard.py`, re-check `SHIFT_CAP` against `BigAmbitions.dll`
   (`ScheduleHelper.ShiftLengthCap`, `ScheduleAutoFiller.MaxEmployeeHoursPerDay`), `FULL_TIME`
   against the fulltime demand in `JOB_DEMANDS`, and `WEEKEND_WEEKDAYS` against the game's day
   numbering and its freeweekends demand. `docs/dashboard-reference.md`, "The rules every
@@ -327,11 +325,10 @@ game, so a patch can change any of them without anything failing.
   `SLACK_SHARE`, `MIN_SPLIT` and `COVER_STATIONS` are the board's own planning choices, not
   the game's: `COVER_STATIONS` gives the cleaning and security stations one person for every
   open hour because the game stores no need for them (`docs/dashboard-reference.md`, "The
-  week the board would copy into BizMan"). The banner says these rules were read "at
-  VERIFIED_BUILD", so re-check them before bumping it in "5. Bump the build" below.
+  week the board would copy into BizMan"). These rules were read at `VERIFIED_BUILD`, so re-check them before bumping it in
+  "5. Bump the build" below.
 - The planners' constants (Expansion › Open a store and Plan a factory, the payback and the
-  supply rules). Re-read each against the game class named here; the comment above each
-  constant says more.
+  supply rules). Re-read each against the game class named here.
 
   | Constant | Read from |
   | --- | --- |
@@ -364,7 +361,7 @@ them without any file saying so:
 - the rent formula (`RENT_RATES`, `RENT_TRAFFIC_OFFSET`, `RENT_OFFICE_FACTOR`) and the
   deposit factors (`DEPOSIT_FACTORS`), fitted at build 3675. Check them in section 4.
 - `OFFICE_POST_RATE`, one office customer per professional per hour, measured on a law
-  firm at build 3680. Re-check it after every update, as its comment asks: on a real
+  firm at build 3680. Re-check it after every update: on a real
   save from the new build (section 4), an office's hour reports should still match the
   professionals at computers one for one.
 
@@ -470,11 +467,9 @@ together, retaining explicit support for older schemas where possible.
   landing page footer states it as "Game build N", `check_saves.py` prints it, and the
   CLI prints "board checked on N".
 - The README line `Checked against game build **N**.`
-- Comments and docs that cite a build for something you re-read, where the fact still
-  holds. For 3680 that was the `PRESETS` comment in `tests/test_house_rules.py`, then the
-  `FALLBACK_CAPS` comment and the building capacity table in `docs/dashboard-reference.md`.
-  Leave a comment that cites the build a fact was measured on (the rent fit at 3675) until
-  it is measured again. The 3682 bump moved no comment at all, which is also fine.
+- Docs that cite a build for something you re-read, where the fact still holds, such as
+  the building capacity table in `docs/dashboard-reference.md`. Code carries no comments,
+  so a build a fact was measured on (the rent fit at 3675) goes in the docs or an issue.
 - `MIN_BUILD` stays. It moves only when the board starts relying on a field older saves
   lack.
 - No `web/changelog.json` entry. A compatibility bump is neither a feature nor a new

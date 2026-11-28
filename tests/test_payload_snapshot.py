@@ -1,18 +1,3 @@
-"""extract() payload snapshots; after an intended change run `python tests/test_payload_snapshot.py --update`, review the diff and commit tests/fixtures/payload_snapshot/.
-
-Three cases, each extract() end to end on a synthetic ES3 save, compared with
-json.dumps(payload, sort_keys=True, indent=1) as committed:
-
-- link: tests/es3_fixture.py's skeleton company, with no game text.
-- data_day40: tests/save_fixtures.py's trading company on its day N (40),
-  with its own game text and a fresh history file.
-- data_day47_history: the same company a week later (day N + 7), extracted
-  against the history file the day-40 run wrote, so the ledger, cash flow, net
-  worth carried forward and demand trend have two readings behind them.
-
-The payload's wall-clock fields (WALL_CLOCK) are replaced with a placeholder;
-everything else must be byte-identical across runs and hash seeds.
-"""
 from __future__ import annotations
 
 import hashlib
@@ -24,7 +9,7 @@ import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
-sys.path.insert(0, ROOT)  # for `python tests/test_payload_snapshot.py --update`
+sys.path.insert(0, ROOT)
 
 import ba_dashboard  # noqa: E402
 from tests import es3_fixture  # noqa: E402
@@ -37,10 +22,9 @@ UPDATE = os.environ.get("UPDATE_SNAPSHOTS") == "1"
 UPDATE_HINT = ("If the change is intended, regenerate the snapshots with "
                "`python tests/test_payload_snapshot.py --update`, review the diff and commit "
                "tests/fixtures/payload_snapshot/.")
-# Fields that hold the time of the run or of the save file, never the save's content.
 WALL_CLOCK = (("meta", "generated"), ("meta", "saved"))
 PLACEHOLDER = "<wall clock>"
-SAVE_NAME = "payload.hsg"  # meta.source is the save's file name, so it is fixed
+SAVE_NAME = "payload.hsg"
 MAX_DIFFS = 15
 
 
@@ -59,7 +43,6 @@ def dump(payload: dict) -> str:
 
 
 def snapshots() -> dict:
-    """{case name: the snapshot text} for every case, freshly extracted."""
     out = {}
     with tempfile.TemporaryDirectory() as tmp:
         path = os.path.join(tmp, SAVE_NAME)
@@ -98,10 +81,6 @@ def _top(path: str) -> str:
 
 
 def diff(expected: str, actual: str) -> str:
-    """The differing paths between two snapshot texts: a count per top-level
-    key, then a sample that takes from every top-level key in turn, so one
-    inserted row cannot hide a change elsewhere. Within a key the sample runs
-    in the old snapshot's order, with paths only the new one has after them."""
     old, new = _flatten(json.loads(expected)), _flatten(json.loads(actual))
     by_top = {}
     for path in list(old) + [p for p in new if p not in old]:
@@ -118,7 +97,6 @@ def diff(expected: str, actual: str) -> str:
         return "  (same values; only the text differs, e.g. key order or float format)"
     total = sum(len(lines) for lines in by_top.values())
     head = f"  {total} differing paths: " + ", ".join(f"{k}: {len(v)}" for k, v in by_top.items())
-    # Round robin over the top-level keys, then shown key by key.
     taken = [0] * len(by_top)
     queues = list(by_top.values())
     while sum(taken) < min(MAX_DIFFS, total):
@@ -134,15 +112,12 @@ def diff(expected: str, actual: str) -> str:
 def read(case: str) -> str | None:
     try:
         with open(os.path.join(SNAPSHOTS, case + ".json"), encoding="utf-8") as fh:
-            # A checkout with core.autocrlf may hand the file back with CRLF.
             return fh.read().replace("\r\n", "\n")
     except FileNotFoundError:
         return None
 
 
 def write_all(texts: dict) -> None:
-    """Write every case, drop a snapshot no case makes any more, and name on
-    stderr each file that changed."""
     os.makedirs(SNAPSHOTS, exist_ok=True)
     for name in sorted(os.listdir(SNAPSHOTS)):
         if name.endswith(".json") and name[:-5] not in texts:
@@ -182,21 +157,15 @@ class PayloadSnapshotTests(unittest.TestCase):
         self.check("data_day47_history")
 
     def test_the_data_company_reaches_the_producers_it_is_for(self):
-        """Guard the fixture itself: a later edit that empties a producer would
-        still pass the snapshot once regenerated, so name what it must reach."""
         day40 = json.loads(self.texts["data_day40"])
         later = json.loads(self.texts["data_day47_history"])
         self.assertTrue(day40["daily"] and day40["loans"] and day40["homes"] and day40["ownedBuildings"])
         self.assertTrue(day40["hypeExposure"] and day40["market"]["rows"] and day40["market"]["shortages"])
-        # A supplier event at an address carries the map's key beside its words;
-        # at a pier the words are the importer's own name, as a token.
         self.assertIn(("⟦ba:importertypename_jetcargo|Jet Cargo Imports⟧", "ba:street_pier#1"),
                       [(s["where"], s["siteKey"]) for s in day40["market"]["shortages"]])
         self.assertTrue(day40["supply"]["factories"]["sites"] and day40["supply"]["imports"])
         self.assertTrue(day40["alerts"] and day40["staffing"])
-        # Imported reports cannot diagnose historical staffing constraints.
         self.assertEqual(day40["hourFindings"], [])
-        # Shops plan from those reports as they are, with no measurement.
         self.assertFalse(any(r.get("demandEvidence") for r in day40["staffing"]))
         self.assertIn("measured", json.dumps([r.get("basis") for r in day40["staffing"]]))
         self.assertTrue(day40["factoryStaffing"]["cap"] and day40["factoryStaffing"]["dem"])
@@ -206,7 +175,7 @@ class PayloadSnapshotTests(unittest.TestCase):
         self.assertEqual((later["ledgerDays"], later["cashFlow"]["days"]), (2, 7))
         self.assertEqual(later["kpi"]["netWorthAsOf"], save_fixtures.DAY)
         self.assertEqual(later["market"]["trendDays"], 7)
-        self.assertTrue(later["hypeExposure"])  # the wave runs over both saves
+        self.assertTrue(later["hypeExposure"])
 
     def test_no_machine_or_run_specific_values(self):
         for case, text in self.texts.items():

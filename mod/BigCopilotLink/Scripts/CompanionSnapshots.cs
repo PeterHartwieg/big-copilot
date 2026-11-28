@@ -7,7 +7,6 @@ using System.Text;
 
 namespace BigCopilotLink
 {
-    /// <summary>Pure optional providers overlaid on one private save root. Never bless retained saved output.</summary>
     public static class CompanionSnapshots
     {
         internal const int MaxBytes = 4 * 1024 * 1024;
@@ -22,8 +21,6 @@ namespace BigCopilotLink
 
         internal static Type UniqueType(string name)
         {
-            // Two mod instances in one assembly share the same owner; distinct assembly
-            // objects with the same name are ambiguous even if their versions match.
             var types = AppDomain.CurrentDomain.GetAssemblies().Select(a => a.GetType(name, false))
                 .Where(t => t != null).ToArray();
             return types.Length == 1 ? types[0] : null;
@@ -99,7 +96,7 @@ namespace BigCopilotLink
                 var report = ReadReport(instance, spec.Type, spec.Id, out raw);
                 var identity = assemblies.Select(a => a.FullName + ":" + a.ManifestModule.ModuleVersionId + ":" + RuntimeHelpers.GetHashCode(a))
                     .OrderBy(s => s, StringComparer.Ordinal).ToArray();
-                if (report != null) report.Remove("captured"); // Only the clock may progress during the asynchronous walk.
+                if (report != null) report.Remove("captured");
                 summaries.Add(new Dictionary<string, object> { { "provider", spec.Id }, { "assemblies", identity }, { "report", report } });
                 if (destination == null) continue;
                 var evidence = assemblies.Length > 0 || destination.Keys.Any(k => k.StartsWith(spec.Prefix, StringComparison.Ordinal) || k == spec.MarkerKey);

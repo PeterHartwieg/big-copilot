@@ -1,10 +1,3 @@
-"""Read Street Food schemas 1 and 2 and public route-planning facts.
-
-The accounting contract is FoodTrucks.Core.Saves.SalesLedger and
-StreetFoodStatement (0.10.0). Money stays in cents until it reaches the board.
-Presence in a save is not proof that a mod is running. Link snapshots explicitly
-mark whether the live provider supplied the state captured with the save.
-"""
 from __future__ import annotations
 
 import json
@@ -16,8 +9,6 @@ from functools import lru_cache
 KEY = "foodtrucks:state"
 SNAPSHOT_KEY = "bigcopilot:street-food-snapshot.v1"
 VEHICLES = {"foodtrucks:vehicletype_foodcart", "foodtrucks:vehicletype_foodtruck"}
-# Source: Street Food 0.10.0 CartAssets/TruckAssets. Runtime prices, when
-# supplied by the snapshot provider, take precedence over these defaults.
 PRICES = {"foodtrucks:vehicletype_foodcart": 1200, "foodtrucks:vehicletype_foodtruck": 15000}
 PARKING_STREET = "ba:street_parking"
 COMMISSARY_EXPENSE = "foodtrucks:transaction_commissary_label"
@@ -54,7 +45,6 @@ def _object(raw):
 
 
 def read(save):
-    """One immutable parsed view per Save; None for a save with no evidence."""
     if hasattr(save, "_street_food"):
         return save._street_food
     data = {p.get("$k"): save.deref(p.get("$v")) for p in save.items(save.root.get("modData"))
@@ -69,8 +59,6 @@ def read(save):
               "state": None, "crew": set(), "commissaries": {}, "prices": dict(PRICES)}
     try:
         snapshot = _object(data[SNAPSHOT_KEY]) if SNAPSHOT_KEY in data else None
-        # Portable exports retain validated Link facts after the live-source
-        # flag is lost on reopening. Older links cannot attest to mod freshness.
         if snapshot is None and (getattr(save, "live_source", False)
                                  or getattr(save, "facts", None) is not None):
             snapshot = {"status": "unavailable"}
@@ -123,7 +111,6 @@ def read(save):
             if any(not key or len(key) > 512 for key in table):
                 raise ValueError("Invalid commissary identity")
             sites.update(table)
-        # Names are mod data, never markup. The page escapes them normally.
         mapped = {address_number(i): i for i in sorted(sites)}
         if len(mapped) != len(sites):
             raise ValueError("Commissary address collision")
@@ -144,14 +131,12 @@ def read(save):
 
 @lru_cache(maxsize=1)
 def planning_rules():
-    # Loaded only by the on-demand section; the worker fetches this public file.
     folder = Path("/data") if sys.platform == "emscripten" else Path(__file__).parent
     return json.loads((folder / "ba_street_food_rules.json").read_text(encoding="utf-8"))
 
 
 @lru_cache(maxsize=1)
 def stop_locations():
-    """Public map facts exported through the native Street Food stop picker."""
     folder = Path("/data") if sys.platform == "emscripten" else Path(__file__).parent
     try:
         data = json.loads((folder / "ba_street_food_stops.json").read_text(encoding="utf-8"))
@@ -171,8 +156,6 @@ def _point(value):
 
 
 def _week(value):
-    # SaveCodec writes DayOfWeek as a number (Sunday zero); older hand-made
-    # data may name it. Do not silently interpret unknown values as Monday.
     days = ("sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday")
     if isinstance(value, str) and value.lower() in days:
         value = days.index(value.lower())
@@ -206,7 +189,6 @@ def _schedule(value):
 
 
 def planner(save, names, buildings, open_hours):
-    """Map evidence and the player's routes, without hidden scoring inputs."""
     data, published = read(save), planning_rules()
     state = data.get("state") if data else None
     snapshot = (data.get("snapshot") or {}) if data else {}
@@ -223,7 +205,6 @@ def planner(save, names, buildings, open_hours):
     by_address = {}
     for reg in save.items(save.root.get("BuildingRegistrations")):
         address = save.address(reg.get("address"))
-        # Registrations flatten their address in ordinary ES3 saves.
         if not address and reg.get("StreetName") is not None and reg.get("StreetNumber") is not None:
             address = (reg["StreetName"], reg["StreetNumber"])
         if address not in buildings:
@@ -291,8 +272,6 @@ def planner(save, names, buildings, open_hours):
             except (ValueError, TypeError, KeyError):
                 schedule, route_status = None, "unavailable"
             label = names.label(physical["vehicleTypeName"], kind.title())
-            # Match the mod's stable displayed numbers; never use an opaque ID
-            # suffix as a vehicle name. Old saves may not have numbers yet.
             number = next((n["number"] for n in numbers if isinstance(n, dict) and n.get("id") == ident
                            and n.get("kind") == physical["vehicleTypeName"]
                            and type(n.get("number")) is int and n["number"] > 0), None)
@@ -317,7 +296,6 @@ def metadata(save):
 
 
 def reserved(save, employee):
-    """Never offer a vehicle's crew to a building. Unknown state is conservative."""
     data = read(save)
     if data is None:
         return False
@@ -327,7 +305,6 @@ def reserved(save, employee):
 
 
 def address_number(identity):
-    """CommissaryLogistics.AddressNumber: FNV-1a over C# UTF-16 characters."""
     value = 2166136261
     raw = identity.encode("utf-16-le", errors="surrogatepass")
     for at in range(0, len(raw), 2):
@@ -351,15 +328,12 @@ def days(save):
 
 
 def statement(save, summary):
-    """Fleet contribution reconciled to the stored total, with no second booking."""
     day = next((d for d in days(save) if d["day"] == summary.get("dayNumber") and d.get("inSummary")), None)
     if day is None:
         return None
     entries = day.get("byVehicle", [])
     wages = sum(v.get("wagesCents", 0) for v in entries)
     parking = sum(v.get("parkingCents", 0) for v in entries)
-    # These costs are already included in totalProfit by the game. Move only
-    # the portion its saved rows actually hold (StreetFoodStatement's 5c slack).
     game_wages = round(abs(summary.get("totalUnassignedStaffWages", 0)) * 100)
     game_parking = round(abs(summary.get("parkingFees", 0)) * 100)
     wages = wages if game_wages > 0 and wages <= game_wages + 5 else 0
@@ -377,11 +351,6 @@ def statement(save, summary):
 
 
 def protected_sites(save):
-    """Upstream sites whose sizing is incomplete until commissary demand exists.
-
-    Follow whole sites, including factory transformations, rather than treating
-    a factory input as unrelated to the food it makes. Other networks stay usable.
-    """
     plans = save.items(save.root.get("logisticsManagerPlans"))
     edges = []
     protected = set()
@@ -404,7 +373,6 @@ def protected_sites(save):
 
 
 def restrict_supply(save, businesses, supply):
-    """Keep recorded routes, but withhold advice sized without fleet demand."""
     keys = {f"{street}#{number}" for street, number in protected_sites(save)}
     affected = {i for i, business in enumerate(businesses) if business["key"] in keys}
     if not affected:

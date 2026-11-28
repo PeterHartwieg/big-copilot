@@ -1,4 +1,3 @@
-// Register independent language groups with the same fixtures and assertions.
 const {test, before} = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -12,8 +11,6 @@ function expansionTests(languages){
   let TABLE, PAYLOAD;
   before(async () => { ({TABLE, PAYLOAD} = await fixture.start()); });
 
-  /* Long saved names must fit even in English; the pseudo-locale sweep only compares
-     the extra space pseudo text takes. Use synthetic fixtures only. */
   function expansionStress({long = true} = {}){
     const payload = structuredClone(PAYLOAD);
     const address = long ? '123 International Manufacturing ' + 'Supercalifragilisticexpialidociousboulevard'.repeat(4) : '12 Road';
@@ -22,14 +19,11 @@ function expansionTests(languages){
     const business = payload.businesses.find(b => b.key === shop.key);
     business.address = shop.address;
     business.opened = 12;
-    // The fixture has recipes and store rules but no trading catalogue. Build
-    // just this shop's main factory products from those facts, not a snapshot.
     const recipes = new Set(payload.plan.recipes.map(r => r.slug));
     const products = payload.openStore.types[business.typeSlug].products
       .filter(([slug, weight]) => weight === 1 && recipes.has(slug)).map(([slug]) => slug);
     assert.ok(products.length, 'the synthetic retail shop must have a main product with a factory recipe');
     payload.plan.catalogue = {[business.typeSlug]: {type: business.type, products, extra: []}};
-    // An unowned type keeps the Shops select present alongside the For row.
     const other = Object.entries(payload.openStore.types).find(([type, facts]) =>
       type !== business.typeSlug && facts.products.some(([slug, weight]) => weight === 1 && recipes.has(slug)));
     assert.ok(other, 'the synthetic store rules must have another factory-supplied type for the Shops select');
@@ -80,8 +74,6 @@ function expansionTests(languages){
   }
 
   async function expansionWidth(page, label, failures){
-    // Measure the whole page, including controls hoisted outside the section.
-    // Move off controls so a transient hover tip is not part of the view.
     await page.mouse.move(0, 0);
     await page.evaluate(async () => {
       document.querySelectorAll('section').forEach(s => s.classList.add('measured'));
@@ -90,16 +82,10 @@ function expansionTests(languages){
       await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     });
     const got = await page.evaluate(() => {
-      // District names extend beyond the map on purpose. Hide only these
-      // while measuring, so clipped finder headers and filters still fail.
       const labels = [...document.querySelectorAll('.os-finder .dlabel')];
       const displays = labels.map(el => el.style.display);
       labels.forEach(el => { el.style.display = 'none'; });
       const root = document.documentElement, width = root.clientWidth, scroll = root.scrollWidth;
-      // Hidden/clip containers must not conceal content even when the whole
-      // page fits. Map viewports intentionally crop geometry and labels;
-      // progress/meter tracks intentionally crop their proportional fill.
-      // Hoisted headings remain as visually hidden screen-reader labels.
       const deliberateClip = '#secOpen > .nx-sr, #secPlanFlow > .nx-sr, #viewCtl [data-view-ctl] .nx-sr, '
         + '.os-finder .map-canvas, .os-mini, .os-meter, .os-prog .m, .ff-meter';
       const clipped = [...document.querySelectorAll(
@@ -112,14 +98,6 @@ function expansionTests(languages){
         if(style.textOverflow === 'ellipsis' && style.whiteSpace === 'nowrap') return false;
         return el.scrollWidth > el.clientWidth + 1;
       }).map(el => `${el.tagName.toLowerCase()}${el.id ? '#' + el.id : '.' + (el.getAttribute('class') || '').split(' ').join('.')} scrollWidth=${el.scrollWidth} > clientWidth=${el.clientWidth} "${el.textContent.trim().slice(0, 70)}"`);
-      // Check local content boxes even when the page itself does not scroll.
-      // Exclusions: the map/finder (its filters still have the clipping check),
-      // SVG geometry, proportional meters, hoisted
-      // screen-reader labels, native select/input internals, intentional
-      // one-line ellipsis, and descendants of horizontal scrolling tables.
-      // Only elements with text of their own are measured, and only their
-      // right edge: a text-less wrapper counts through page scroll and the
-      // clip check.
       const planner = '#viewCtl [data-view-ctl]:not([hidden]), #viewCtl [data-view-ctl]:not([hidden]) *, '
         + '#secOpen, #secOpen *, #secPlan, #secPlan *, #secPlanFlow, #secPlanFlow *';
       const local = [];
@@ -149,8 +127,6 @@ function expansionTests(languages){
         const edges = [el.getBoundingClientRect().right - box(host)];
         const textHost = cell(el) ? el : host;
         for(const node of nodes){
-          // Collapsible spaces at a wrapped line's end can hang beyond the
-          // content box. Measure visible runs, including unbroken tokens.
           const range = document.createRange();
           for(const run of node.textContent.matchAll(/\S+/g)){
             range.setStart(node, run.index); range.setEnd(node, run.index + run[0].length);
@@ -165,7 +141,6 @@ function expansionTests(languages){
       const right = el => {
         const edges = [el.getBoundingClientRect().right];
         if(getComputedStyle(el).overflowX !== 'visible') return edges[0];
-        // A long word can extend beyond its parent's otherwise fitting box.
         for(const node of el.childNodes) if(node.nodeType === Node.TEXT_NODE){
           const range = document.createRange(); range.selectNodeContents(node);
           edges.push(range.getBoundingClientRect().right);
@@ -198,15 +173,10 @@ function expansionTests(languages){
         assert.equal(await page.evaluate(() => tt('gr.os.step.what', 'What')), expected['gr.os.step.what']);
       }
       await expansionSeed(page);
-      // Cover both sides of the phone breakpoint and the narrow desktop
-      // checklist. Four repeats make the unbroken tokens wider than any phone
-      // under either platform's fonts; local-box checks also catch overlap.
       const widths = lang === 'en' ? [360, 620, 621, 790, 1101, 1280]
         : lang === 'pseudo' ? [360, 790, 1280] : lang === 'ru' ? [360, 1101] : [360];
       for(const width of widths) await t.test(`${width}px`, async () => {
         await page.setViewportSize({width, height: 900});
-        // Let the board's resize handlers reposition the sidebar and hoisted
-        // controls before changing views. Both planners redraw on openRoute().
         await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
         const failures = [];
         await page.evaluate(() => openRoute('expansion/open'));
@@ -238,7 +208,7 @@ function expansionTests(languages){
           await page.locator('[data-of-plan]').selectOption(id);
           assert.equal(await page.evaluate(() => ofTarget()), id === 'mobile-new' ? 'new' : 'mobile-factory');
           for(const step of ['what', 'where', 'investment', 'until', 'running']){
-            if(id === 'mobile-owned' && step === 'where') continue; // Already rented.
+            if(id === 'mobile-owned' && step === 'where') continue;
             assert.equal(await page.evaluate(step => ofStepReady(step), step), true, `${id}/${step} is reachable`);
             await page.locator(`#ofCtl [data-of-step="${step}"]`).click();
             assert.equal(await page.evaluate(() => ofStep), step);

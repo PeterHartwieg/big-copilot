@@ -33,52 +33,31 @@ from collections import Counter
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-import wiki_paths  # noqa: E402  (path normalisation and Steam manifest lookup)
+import wiki_paths  # noqa: E402
 import wiki_data  # noqa: E402
 
 SCHEMA = "ba-wiki-public"
 SCHEMA_VERSION = 1
-# Where the authored wording lives, beside this file.
 WORDING_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "wiki_sample.json")
-# Hand-authored articles, beside this file. Everything else in the payload is
-# read from the game; these are written by hand and say so on the page.
 TOPICS_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "wiki_topics.json")
 DEFAULT_OUT = os.path.join("web", "wiki-data.json")
 
 RETAIL_SIZES_PAGE = "building_types"
 WHOLESALER_PAGE = "wholesalers_locations"
 
-# The businesses that keep their reference pages instead of a guide. Every other
-# business type the help describes gets one, so a build that adds a shop adds
-# its guide without a list here being edited.
 GUIDE_EXCLUDED = ("factory", "headquarters", "warehouse")
 
-# The keys each business guide carries once its shared tables are put back
-# (wiki_data.expand_guides()), including compatibility fields. As written, a
-# guide's SUPPLIERS is the list of site keys it names, and SOURCES is left out
-# when it is the shared provenance.guideSources (share_guide_tables()).
 GUIDE_FIELDS = ("BUSINESS", "PRODUCTS", "RECIPES", "WORKSTATIONS", "WORKSTATION",
                 "FIXTURES", "SUPPLIERS", "WHOLESALERS", "RETAIL_SIZES",
                 "SOURCES", "GAPS")
 
-# A fee the help says is collected by itself. Only those words make a fee
-# automatic: a ticket page that lists what collecting it requires is not.
 _AUTOMATIC_FEE_RE = re.compile(r"happens automatically when customers enter", re.I)
 
-# A fixture page that states any of these is a piece a shop buys, so its
-# furniture links are where it stands and what it consumes - never a group's
-# membership. A page that states none of them is a requirement the help names
-# without selling it ("Point of Sales", "Workout Machines").
 _GROUP_PAGE_MARKERS = ("purchased from the following locations", "customer capacity",
                        "employee station")
 
-# Section labels whose furniture links never read as a group's membership: they
-# say where a piece goes or what it consumes.
 _NON_MEMBER_SECTIONS = ("must be placed", "requires")
 
-# UI strings the guides are drawn with: the keys `wording()['guideUi']` has to
-# carry. A missing one ships as an empty string and is reported, which stops the
-# build until it is passed `--allow-fewer-guides`.
 GUIDE_UI_KEYS = (
     "primaryTitle", "secondaryTitle", "primaryRecipesTitle", "secondaryRecipesTitle",
     "servicesTitle", "dependenciesTitle", "automaticFee", "noRecipe", "missingRecipe",
@@ -87,18 +66,12 @@ GUIDE_UI_KEYS = (
     "suppliersTitle", "staffTitle", "fixturesTitle",
 )
 
-# Shipped layouts the placement counts come from: (label, path under
-# StreamingAssets). A layout shows where the game's own shop puts things; it
-# says nothing about what a layout must contain, and the wording keeps to that.
 SHIPPED_LAYOUTS = (
     ("GiftShopRivals", "BusinessLayouts/GiftShop/M1/GiftShopRivals.json"),
     ("GolfAreaGiftShop", "BusinessLayouts/GiftShop/D3/GolfAreaGiftShop.json"),
     ("TennisAreaGiftShop", "BusinessLayouts/GiftShop/D3/TennisAreaGiftShop.json"),
 )
 
-# Help addresses are written `<number> <street><suffix>` - `13 5a` is 13 Fifth
-# Avenue, `8 pier` is Pier 8. The suffix letters are the game's own shorthand,
-# and the street slugs are the building table's.
 _ADDRESS_RE = re.compile(r"^(\d+)\s+(\d*)([a-z]+)$")
 _ORDINALS = {
     1: "first", 2: "second", 3: "third", 4: "fourth", 5: "fifth", 6: "sixth",
@@ -116,14 +89,9 @@ _SUFFIXES = {
     "tur": "hamptonsturnpike",
 }
 
-# The links the help uses, as wiki_data parses them; sharing its
-# pattern keeps a link the game rewrites a miss in both places, not one.
 _LINK_RE = wiki_data._LINK_RE
 _ADDRESS_KINDS = ("address", "location")
 
-# A place on this machine must never reach the payload, in any string. A drive
-# letter counts only where no URL scheme letter comes before it, so the `s:/`
-# in `https://` is not a drive.
 _PRIVATE_PATH_RE = re.compile(r"(?i)((?<![a-z0-9+.-])[a-z]:[\\/]|/users/|\\users\\|/home/|file://)")
 
 _INLINE_CAPACITY_RE = re.compile(r"^\*\*Product Capacity:\*\*\s*([\d,]+)\s*([A-Za-z]*)\s*$", re.M)
@@ -138,22 +106,11 @@ _PLACEHOLDER_RE = re.compile(r"\{[a-zA-Z][a-zA-Z0-9]*\}")
 
 
 def wording() -> dict:
-    """The authored sentences, read from `WORDING_PATH`.
-
-    `build_public_wiki()` reads it once and hands the dict down as `words`;
-    nothing below it opens the file again.
-    """
     with open(WORDING_PATH, encoding="utf-8") as fh:
         return json.load(fh)
 
 
 def topics(path: str | None = None) -> list[dict]:
-    """The hand-authored articles, read per build and sorted by slug.
-
-    These are the one part of the payload the game does not write. Nothing is
-    derived here: the file is carried through as it stands, and every article
-    keeps the provenance line its author wrote for it.
-    """
     with open(path or TOPICS_PATH, encoding="utf-8") as fh:
         data = json.load(fh)
     if not isinstance(data, dict):
@@ -167,18 +124,9 @@ def topics(path: str | None = None) -> list[dict]:
     return sorted(rows, key=lambda row: str(row.get("slug", "")))
 
 
-# --- sources -------------------------------------------------------------
-
 
 def load_buildings(repo_root: str | None = None,
                    buildings_path: str | None = None) -> tuple[dict, dict | None, str | None]:
-    """ba_buildings.json as {(street slug, number): row}, plus how it was read.
-
-    The table is Big Copilot's own file, not a game asset, so it is optional
-    here in a way the locale is not. A missing or unreadable table costs the
-    suppliers their neighbourhood, size, area and traffic; that loss comes back
-    as a reason string the payload records, never a default and never a path.
-    """
     path = buildings_path or os.path.join(
         repo_root or os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
         "ba_buildings.json",
@@ -196,14 +144,13 @@ def load_buildings(repo_root: str | None = None,
         "path": "ba_buildings.json",
         "bytes": len(raw),
         "sha256": wiki_data.sha256_hex(raw),
-        "mtime": None,  # a checkout refreshes it without the content changing
+        "mtime": None,
         "count": len(rows),
     }
     return table, meta, None
 
 
 def parse_address(raw: str) -> tuple[str, int] | None:
-    """`13 5a` as the building table's (street slug, number), or None."""
     match = _ADDRESS_RE.match((raw or "").strip())
     if not match:
         return None
@@ -216,23 +163,16 @@ def parse_address(raw: str) -> tuple[str, int] | None:
 
 
 def site_key(address: tuple[str, int]) -> str:
-    """The canonical key the board and the map page use for a building."""
     return "%s#%d" % address
 
 
 def street_label(address: tuple[str, int]) -> str:
-    """`13 5th Avenue`, from the street slugs the save reader already splits."""
-    from ba_save import Names  # re-splitting street slugs is the save reader's job
+    from ba_save import Names
 
     return "%d %s" % (address[1], Names(locale={}).street(address[0]))
 
 
 def source_meta(relative: str, path: str) -> dict:
-    """One source file as the payload records it: game-relative path and hash.
-
-    The mtime is left null, as for ba_buildings.json: Steam and a reinstall
-    touch unchanged files, and the hash already says whether the bytes moved.
-    """
     data = wiki_data.read_source(path)
     return {
         "path": relative,
@@ -243,9 +183,8 @@ def source_meta(relative: str, path: str) -> dict:
 
 
 def app_identity(data_dir: str) -> tuple[str | None, str | None]:
-    """(product, unity version) as the install states them, or nulls."""
     try:
-        company, _, product = open(  # app.info is two lines: company, then product
+        company, _, product = open(
             os.path.join(data_dir, "app.info"), encoding="utf-8-sig"
         ).read().strip().partition("\n")
     except (OSError, ValueError):
@@ -266,18 +205,8 @@ def app_identity(data_dir: str) -> tuple[str | None, str | None]:
     return product, unity
 
 
-# --- the help, as pages --------------------------------------------------
-
 
 def build_pages(help_pages: list[dict], locale: dict[str, str]) -> tuple[list[dict], list[dict], list[dict]]:
-    """The help menu as page records: one per unique slug, in menu order.
-
-    A slug listed twice keeps its first entry - the shipped file carries one
-    such double entry, whose second `pageLocalizorKeyPrefix` is unreachable
-    through that slug, so it is reported rather than quietly dropped. A page
-    whose text the locale does not carry is left out and reported too: a page
-    record with no body would be an empty page, not a fact.
-    """
     pages: list[dict] = []
     duplicates: list[dict] = []
     without_content: list[dict] = []
@@ -300,8 +229,6 @@ def build_pages(help_pages: list[dict], locale: dict[str, str]) -> tuple[list[di
             "title": locale.get(prefix) or slug,
             "body": body,
         }
-        # The game key the page documents (an item, a business type), which
-        # the board matches a save against; its title is only words.
         if prefix.startswith("ba:"):
             record["key"] = prefix
         pages.append(record)
@@ -309,7 +236,6 @@ def build_pages(help_pages: list[dict], locale: dict[str, str]) -> tuple[list[di
 
 
 def build_categories(help_pages: list[dict], locale: dict[str, str], pages: list[dict]) -> list[dict]:
-    """The menu's categories in file order, counting the pages that survived."""
     counts = Counter(page["categoryId"] for page in pages)
     order: list[str] = []
     for entry in help_pages:
@@ -328,7 +254,6 @@ def build_categories(help_pages: list[dict], locale: dict[str, str], pages: list
 
 
 def page_slug_by_prefix(help_pages: list[dict]) -> dict[str, str]:
-    """`ba:businesstype_giftshop` -> the page slug it is listed under."""
     mapping: dict[str, str] = {}
     for entry in help_pages:
         if entry.get("slug") and entry.get("prefix"):
@@ -336,16 +261,8 @@ def page_slug_by_prefix(help_pages: list[dict]) -> dict[str, str]:
     return mapping
 
 
-# --- suppliers -----------------------------------------------------------
-
 
 def canonical_importer_names(help_pages: list[dict], locale: dict[str, str]) -> dict[str, str]:
-    """Each importer's own name for itself, keyed by its building.
-
-    The help links one pier under more than one spelling (`JetCargo Imports`,
-    `Jet Cargo Imports`). The importer's own page, and the `importertypename_*`
-    key beside it, carry the game's spelling; link text is only evidence.
-    """
     canonical: dict[str, str] = {}
     for entry in help_pages:
         prefix = entry.get("prefix") or ""
@@ -364,7 +281,6 @@ def canonical_importer_names(help_pages: list[dict], locale: dict[str, str]) -> 
 
 
 def importer_page_by_key(help_pages: list[dict], locale: dict[str, str]) -> dict[str, str]:
-    """The importer page each building is written up on, keyed by building."""
     pages: dict[str, str] = {}
     for entry in help_pages:
         prefix = entry.get("prefix") or ""
@@ -380,7 +296,6 @@ def importer_page_by_key(help_pages: list[dict], locale: dict[str, str]) -> dict
 
 
 def context_label(sections: list[dict], match: re.Match) -> str:
-    """The heading the link sits under, or 'prose' when it sits in a sentence."""
     for section in sections:
         if any(match.group(0) in bullet for bullet in section["bullets"]):
             return wiki_data.key_of(section["label"])
@@ -394,14 +309,6 @@ def collect_suppliers(
     importer_names: dict[str, str],
     words: dict,
 ) -> tuple[dict, list[dict]]:
-    """Every address the help links, as one supplier per building.
-
-    Mentions count distinct help pages, and a supplier's kind is the kind of
-    section it was linked in: a furniture vendor is an address the help sends
-    you to for furniture, not a role anyone assigned it. An address the
-    building table does not know still gets an entry, with the fields the table
-    would have filled left `null` and the miss reported.
-    """
     kinds = words["supplierKinds"]
     seen: dict[str, dict] = {}
 
@@ -420,7 +327,7 @@ def collect_suppliers(
         text = locale[key]
         if not (key.endswith("_content") and isinstance(text, str)):
             continue
-        sections = None  # parsed on the page's first address link; most pages have none
+        sections = None
         for match in _LINK_RE.finditer(text):
             if match.group(2) not in _ADDRESS_KINDS:
                 continue
@@ -433,8 +340,6 @@ def collect_suppliers(
             entry["contexts"][context_label(sections, match)] += 1
             entry["pages"].add(key)
 
-    # What each importer imports, so a raw-goods pier reads differently from a
-    # retail one: the item pages that link it say what kind of item it carries.
     imported: dict[str, Counter] = {}
     for record in records:
         if record.get("type") != "item":
@@ -448,7 +353,6 @@ def collect_suppliers(
     for key, entry in sorted(seen.items()):
         address = entry["address"]
         if importer_names.get(key):
-            # The game's own spelling wins over how a help page happened to link it.
             name = importer_names[key]
         else:
             name = sorted(entry["names"].items(), key=lambda item: (-item[1], item[0]))[0][0]
@@ -479,22 +383,11 @@ def collect_suppliers(
 
 
 def hood_key(row: dict | None) -> str | None:
-    """A building row's neighbourhood as the game's key (ba:neighborhood_<id>).
-
-    The payload names neighbourhoods by key, as the board does; the page
-    looks the words up.
-    """
     hood = row.get("h") if row else None
     return "ba:neighborhood_" + hood if hood else None
 
 
 def pier_flag(suppliers: dict, words: dict, locale: dict[str, str] | None = None) -> dict[str, str]:
-    """A note for the piers, whose neighbourhoods the building table splits.
-
-    The help treats the import piers alike; the table puts them in three
-    neighbourhoods. That disagreement is worth a sentence, and only while it
-    is true - when the table ever settles on one neighbourhood, no note ships.
-    """
     names = locale or {}
     hoods = sorted({names.get(s["hood"]) or s["hood"] for key, s in suppliers.items()
                     if key.startswith("ba:street_pier#") and s["hood"]})
@@ -505,7 +398,6 @@ def pier_flag(suppliers: dict, words: dict, locale: dict[str, str] | None = None
 
 
 def collect_wholesalers(locale: dict[str, str], buildings: dict) -> list[dict]:
-    """The wholesalers the help's own locations page lists, in page order."""
     text = locale.get("help_%s_content" % WHOLESALER_PAGE, "")
     out = []
     for match in _LINK_RE.finditer(text):
@@ -526,7 +418,6 @@ def collect_wholesalers(locale: dict[str, str], buildings: dict) -> list[dict]:
 
 
 def wholesaler_products(locale: dict[str, str]) -> list[str]:
-    """The item slugs the wholesaler page says it carries."""
     _, sections = wiki_data.sections(locale.get("help_%s_content" % WHOLESALER_PAGE, ""))
     bullets = wiki_data.bullets_of(sections, "wholesaler products")
     slugs = []
@@ -537,16 +428,8 @@ def wholesaler_products(locale: dict[str, str]) -> list[str]:
     return slugs
 
 
-# --- layout placement ----------------------------------------------------
-
 
 def layout_counts(streaming_dir: str | None) -> tuple[list[dict], list[dict]]:
-    """Placed-item counts per shipped layout, with the layout's own build number.
-
-    A layout is evidence of placement only, which is the only claim the guide
-    makes from it. A layout that is missing or unreadable is recorded as a gap;
-    the counts the other layouts still support are kept.
-    """
     counted, issues = [], []
     for label, relative in SHIPPED_LAYOUTS:
         path = os.path.join(streaming_dir, relative.replace("/", os.sep)) if streaming_dir else None
@@ -573,22 +456,13 @@ def layout_counts(streaming_dir: str | None) -> tuple[list[dict], list[dict]]:
 
 
 def observed_text(layouts: list[dict], slug: str) -> str | None:
-    """`10 in GiftShopRivals (M1), 4 in GolfAreaGiftShop (D3)` for one fixture."""
     parts = ["%d in %s (%s)" % (layout["counts"].get("ba:itemname_" + slug, 0),
                                 layout["label"], layout["size"]) for layout in layouts]
     return ", ".join(parts) + "." if parts else None
 
 
-# --- what one fixture page states ----------------------------------------
-
 
 def fixture_capacity(prefix: str, record: dict | None, locale: dict[str, str]) -> list[dict]:
-    """The capacity rows a fixture's page gives, labelled as the page labels them.
-
-    A page that lists its capacities as bullets carries one row per kind of
-    goods; a page that states a single number carries that one. A page that
-    states neither stays empty rather than borrowing a number.
-    """
     capacity = [
         {"label": row["label"], "value": row["value"], "unit": "units"}
         for row in ((record or {}).get("capacities") or {}).get("product") or []
@@ -607,13 +481,11 @@ def fixture_capacity(prefix: str, record: dict | None, locale: dict[str, str]) -
 
 
 def fixture_station(text: str) -> str | None:
-    """The skill a fixture's page says employees there need, or None."""
     match = re.search(r"requires employees with \[([^\]]+)\]\(skill-", text)
     return match.group(1) if match else None
 
 
 def fixture_needs_mounts(text: str, touch=None) -> tuple[list[dict], list[dict]]:
-    """What a fixture consumes and what it stands on, as its own page lists them."""
     _, sections = wiki_data.sections(text)
     needs, _ = wiki_data.parse_bullets(
         wiki_data.bullets_of(sections, "requires the following products"),
@@ -628,13 +500,6 @@ def fixture_needs_mounts(text: str, touch=None) -> tuple[list[dict], list[dict]]
 
 
 def furniture_tails_in(text: str) -> list[str]:
-    """Furniture pages a piece of wording links, alternatives included.
-
-    `parse_bullets` keeps an "A or B" bullet out of the parsed facts, so the
-    reader is never told both are required. Resolving equipment wants the
-    opposite - every page the wording names, alternatives and all - while the
-    bullet itself travels beside them as the requirement's raw text.
-    """
     tails = []
     for match in _LINK_RE.finditer(text):
         if match.group(2) != "furniture":
@@ -645,19 +510,12 @@ def furniture_tails_in(text: str) -> list[str]:
 
 
 def _and_list(names: list[str]) -> str:
-    """`A and B`, `A, B and C`: names joined the way the help's sentences join them."""
     if len(names) == 2:
         return " and ".join(names)
     return ", ".join(names[:-1]) + " and " + names[-1]
 
 
 def fixture_crosscheck(named: list[str], holders: list[str], name_of, on_list: bool) -> str:
-    """What the two help directions say about where a product sits.
-
-    The product's own page names the furniture it goes in; each furniture page
-    lists what it sells. The two are reported side by side, and where they do
-    not return each other that is stated rather than smoothed into agreement.
-    """
     holder_names = list(filter(None, (name_of("ba:itemname_" + slug) for slug in holders)))
     if len(holder_names) == 1:
         furniture_side = "1 furniture page lists it for sale: %s." % holder_names[0]
@@ -693,11 +551,8 @@ def fixture_crosscheck(named: list[str], holders: list[str], name_of, on_list: b
     return " ".join(sentences) + disagreement
 
 
-# --- list wording --------------------------------------------------------
-
 
 def _join_or(names: list[str]) -> str | None:
-    """`Cabinets, Cocktail Bar, or Cocktail Bar (Wooden)`, as the help lists them."""
     if not names:
         return None
     if len(names) == 1:
@@ -705,16 +560,8 @@ def _join_or(names: list[str]) -> str | None:
     return "%s or %s" % (", ".join(names[:-1]), names[-1])
 
 
-# --- guides ---------------------------------------------------------------
-
 
 def holders_by_product(records: list[dict]) -> dict[str, list[str]]:
-    """Which furniture lists an item for sale, keyed by the item's slug.
-
-    The product page names furniture one way; this is the other direction, read
-    off the furniture pages. Both are kept, and a page that does not answer back
-    is visible in the product's crosscheck rather than lost.
-    """
     out: dict[str, list[str]] = {}
     for record in sorted(records, key=lambda row: row["slug"]):
         if record.get("type") != "item":
@@ -727,12 +574,6 @@ def holders_by_product(records: list[dict]) -> dict[str, list[str]]:
 
 
 def guide_ui(wording_data: dict) -> tuple[dict, list[dict]]:
-    """The guide strings all guides share, and what the wording does not carry yet.
-
-    Every key `wording()['guideUi']` supplies travels as written; a contract key
-    it does not supply ships as an empty string. The misses are returned so the
-    build reports them instead of shipping a guess.
-    """
     ui = dict((wording_data or {}).get("guideUi") or {})
     missing = [{"key": key, "reason": "not in wording()['guideUi']; no string is shipped"}
                for key in GUIDE_UI_KEYS if key not in ui]
@@ -742,12 +583,6 @@ def guide_ui(wording_data: dict) -> tuple[dict, list[dict]]:
 
 
 def guide_copy(wording_data: dict, locale: dict[str, str], short: str) -> tuple[str | None, list[dict]]:
-    """The authored lede and notes for one business, each only while it holds.
-
-    Every clause in a `when` list has to be a literal substring of the help page
-    it names, so a sentence the game rewrites drops out of the payload instead
-    of lingering as advice about a page that no longer says it.
-    """
     entry = ((wording_data or {}).get("guides") or {}).get(short)
     if not entry:
         return None, []
@@ -766,7 +601,6 @@ def guide_copy(wording_data: dict, locale: dict[str, str], short: str) -> tuple[
 
 
 def _copy_misses(clauses, locale: dict[str, str]) -> list[dict]:
-    """The clauses of a `when` list whose phrase is not on the page it names."""
     return [
         clause for clause in clauses or []
         if not clause.get("includes")
@@ -775,13 +609,6 @@ def _copy_misses(clauses, locale: dict[str, str]) -> list[dict]:
 
 
 def dropped_copy(wording_data: dict, locale: dict[str, str], shorts) -> list[dict]:
-    """The authored ledes and notes `guide_copy()` leaves out, for the build to report.
-
-    A game patch that rewords a phrase a `when` clause quotes drops that copy
-    from the payload; each drop is named here so it is seen, not silent. Only
-    the guides that were built (`shorts`) are checked: a business with no guide
-    has no copy to lose.
-    """
     rows = []
     for short, entry in sorted(((wording_data or {}).get("guides") or {}).items()):
         if short not in shorts:
@@ -803,26 +630,15 @@ def dropped_copy(wording_data: dict, locale: dict[str, str], shorts) -> list[dic
 
 
 class Guide:
-    """One business type's guide, read from its own help pages.
-
-    A guide is built from the business's own help page and the pages that page
-    names - nothing is carried over from another business's guide. Its range is
-    the page's primary and additional items; its fixtures are what the page
-    requires to function, what its fees need, and what its range sits on, read
-    from both help directions; its recipes are every recipe behind a physical
-    product in the range. A service carries the fee pages' own requirement
-    wording instead of recipes, and a mixed business carries both.
-    """
-
     def __init__(self, short, locale, records, suppliers, holders, layouts, wholesale_slugs,
                  wholesaler_list, slugs_by_prefix, importer_pages, sources_for, words):
         self.short = short
-        self.words = words  # the authored wording, read once per build
+        self.words = words
         self.locale = locale
         self.records = {record["slug"]: record for record in records}
         self.supplier_table = suppliers
         self.holders = holders
-        self.layouts = layouts  # only the shipped layouts of this business type
+        self.layouts = layouts
         self.wholesale_slugs = set(wholesale_slugs)
         self.wholesaler_list = wholesaler_list
         self.slugs_by_prefix = slugs_by_prefix
@@ -830,15 +646,14 @@ class Guide:
         self.sources_for = sources_for
         self.prefix = "ba:businesstype_" + short
         self.record = self.records.get(self.prefix) or {}
-        self.touched: set[str] = set()    # help prefixes this guide reads
-        self.used: list[str] = []         # supplier keys this guide names, in order
-        self.evidence: dict[str, list[str]] = {}  # fixture slug -> requirement bullets
-        self.groups: dict[str, list[str]] = {}    # fixture slug -> groups that name it
+        self.touched: set[str] = set()
+        self.used: list[str] = []
+        self.evidence: dict[str, list[str]] = {}
+        self.groups: dict[str, list[str]] = {}
         self.noted: dict[str, list[str]] = {}
         self.range = self._range()
         self.building = self._building()
 
-    # -- keys, names and the pages this guide reads
     def touch(self, prefix: str) -> None:
         if prefix:
             self.touched.add(prefix)
@@ -851,13 +666,12 @@ class Guide:
         return self.slugs_by_prefix.get(prefix)
 
     def supplier_key(self, raw: str | None) -> str | None:
-        """A help address as a supplier key this guide carries, or None."""
         address = parse_address(raw or "")
         if not address:
             return None
         key = site_key(address)
         prefix = self.importer_pages.get(key)
-        if prefix:  # the importer's own page is part of what this guide leans on
+        if prefix:
             self.touch(prefix)
         if key not in self.supplier_table:
             return None
@@ -866,12 +680,10 @@ class Guide:
         return key
 
     def note(self, kind: str, name: str) -> None:
-        """Something this guide cannot say, remembered for its gap list."""
         rows = self.noted.setdefault(kind, [])
         if name not in rows:
             rows.append(name)
 
-    # -- the range, as the business's own page lists it
     def _range(self) -> dict[str, list[str]]:
         out = {}
         for rank in ("primary", "additional"):
@@ -893,28 +705,18 @@ class Guide:
                      if needle in blob.lower()), None)
 
     def retail_sizes(self) -> list[dict]:
-        """The retail size rows, for a retail business only."""
         if self.building != self.words["buildingWords"].get("retail buildings"):
             return []
         return retail_rows(self.locale, self.touch)
 
-    # -- requirements, kept as the page words them
     def requirement_bullets(self) -> list[str]:
         return wiki_data.business_requirement_lines(self.locale.get("help_%s_content" % self.prefix, ""))
 
     def fee_bullets(self, slug: str) -> list[str]:
-        """A fee page's own requirement bullets, as written."""
         _, sections = wiki_data.sections(self.locale.get("help_ba:itemname_%s_content" % slug, ""))
         return wiki_data.bullets_of(sections, "to collect this fee")
 
     def group_members(self, slug: str) -> list[str]:
-        """The fixtures a group requirement stands for, from the group's own page.
-
-        A group is a requirement the help names without selling it: its page
-        states no purchase location, no capacity and no employee station. A page
-        that states any of those is a piece itself, so its furniture links stay
-        where they belong - in what it consumes and what it stands on.
-        """
         text = self.locale.get("help_ba:itemname_%s_content" % slug, "")
         if not text:
             return []
@@ -935,21 +737,17 @@ class Guide:
                       for match in _LINK_RE.finditer(section["label"])
                       if match.group(2) == "businesstypes"}
             if not scopes:
-                # Some headings name the business without linking it, such as
-                # "Cinemas and Theaters can also use". Neutral sections (Toilet
-                # Options, Sink Options) all belong to the same group.
                 scopes = {record["slug"] for record in self.records.values()
                           if record.get("type") == "businesstype" and record.get("name")
                           and re.search(r"\b" + re.escape(wiki_data.key_of(record["name"])) + r"s?\b", key)}
             if scopes and self.prefix not in scopes:
                 continue
             if not scopes and "can also use" in key:
-                continue  # an unrecognised business-specific extension
+                continue
             members.extend(ref["slug"].removeprefix("ba:itemname_") for ref in refs)
         return list(dict.fromkeys(members))
 
     def product_fixtures(self, record: dict) -> list[str]:
-        """Use explicit store scopes before reverse furniture-page evidence."""
         named = [ref["slug"] for ref in record.get("furniture") or []]
         scopes = record.get("furnitureByBusiness") or {}
         if scopes:
@@ -961,14 +759,6 @@ class Guide:
         return list(dict.fromkeys(slug.removeprefix("ba:itemname_") for slug in allowed))
 
     def fixture_slugs(self) -> list[str]:
-        """This guide's fixtures, in the order the help names them.
-
-        A requirement that names a group of furniture (point of sale, workout
-        machines, bathrooms) stands for the pieces that group's page lists, and
-        each member remembers which group let it in. A fixture whose own page
-        states what it requires in a sentence ("It requires a Desk and a
-        Chair...") pulls those in the same way.
-        """
         out, seen = [], set()
         self.groups = {}
 
@@ -1009,8 +799,6 @@ class Guide:
             record = self.records.get("ba:itemname_" + slug) or {}
             for fixture in self.product_fixtures(record):
                 add(fixture, [])
-        # what a fixture's own page says it requires, in a sentence rather than
-        # a list: the computer workstation's desk, chair and computer
         index = 0
         while index < len(out):
             fixture = out[index]
@@ -1024,7 +812,6 @@ class Guide:
                     add_requirement(tail, [line.strip()])
         return out
 
-    # -- sections
     def business(self) -> dict:
         text = self.locale.get("help_%s_content" % self.prefix, "")
         blob = wiki_data.prose_text(wiki_data.sections(text)[0])
@@ -1037,8 +824,6 @@ class Guide:
         by_skill = self.recruiters()
         found = [key for key in dict.fromkeys(
             key for keys in by_skill.values() for key in keys)]
-        # one agency stays a string for the guide's shape; several become the
-        # list the reader needs, with the per-skill split kept beside it
         hiring = found[0] if len(found) == 1 else (found or None)
         business = {
             "slug": self.page_id(self.prefix),
@@ -1076,7 +861,6 @@ class Guide:
         }
 
     def recruiters(self) -> dict[str, list[str]]:
-        """The recruitment addresses each of this business's skill pages sends you to."""
         found: dict[str, list[str]] = {}
         for ref in self.record.get("skills") or []:
             name = ref.get("name") or ""
@@ -1103,8 +887,6 @@ class Guide:
             text = self.locale.get("help_%s_content" % prefix, "")
             rank = "primary" if slug in primary else "additional"
             if record is None:
-                # The page is gone from the help: an entry of nulls, not a
-                # narrower range than the business's page names.
                 self.note("rangeItems", self.name_of(prefix) or slug)
                 out[slug] = {
                     "name": self.name_of(prefix), "slug": prefix, "src": "help_%s_content" % prefix,
@@ -1135,8 +917,6 @@ class Guide:
             for ref in sellers.values():
                 self.touch(ref.get("slug") or "")
             self.page_id(prefix)
-            # The capacities travel only for the fixtures this guide lists for
-            # the product: a holder scoped to another business stays behind.
             carried = set(fixtures) | set(fee_fixtures)
             out[slug] = {
                 "name": record["name"],
@@ -1165,13 +945,6 @@ class Guide:
         return out
 
     def fixture_capacities(self, name: str, fixtures: list[str]) -> dict:
-        """What each fixture's page says this product fits, where it says it once.
-
-        A fixture that lists several rows labels each with the goods it is for,
-        so a row is only carried when it names this product and no other row
-        does. The rest stay on the fixture's own labelled rows - a maximum of
-        two numbers is not a capacity for either.
-        """
         words = [word for word in re.split(r"[^a-z0-9]+", name.lower()) if len(word) >= 4]
         out: dict[str, list[dict]] = {}
         for fixture in fixtures:
@@ -1185,7 +958,6 @@ class Guide:
         return out
 
     def recipes(self) -> dict:
-        """Every recipe behind this guide's range, primary and secondary alike."""
         out: dict[str, str] = {}
         for slug in self.product_slugs():
             prefix = "ba:itemname_" + slug
@@ -1196,12 +968,6 @@ class Guide:
         return {key: self.recipe(key, product_name) for key, product_name in out.items()}
 
     def recipe(self, key: str, product_name: str | None) -> dict:
-        """One recipe as this guide states it, with the gaps left open.
-
-        A recipe the product page names but this build does not describe is a
-        record of unknowns, not an absence: the link the help draws is kept, and
-        what the missing page would have said stays null.
-        """
         prefix = "recipes_" + key
         record = self.records.get(key)
         entry = {
@@ -1214,8 +980,6 @@ class Guide:
             "pageId": self.page_id(prefix),
         }
         if record is None:
-            # A page the help no longer carries, or one that states no rate -
-            # both stay nulls here, and the guide says which of the two it was.
             self.note("recipeRates" if self.locale.get(entry["src"]) else "recipePages",
                       entry["name"] or key)
             return entry
@@ -1247,7 +1011,6 @@ class Guide:
         return entry
 
     def station_keys(self) -> list[str]:
-        """The workstations this guide's recipes run on, in recipe order."""
         keys = []
         for entry in self.recipe_entries.values():
             key = entry["workstationKey"]
@@ -1256,14 +1019,11 @@ class Guide:
         return keys
 
     def workstations(self) -> dict:
-        """The stations this guide's recipes run on, with their machines."""
         out = {}
         for key in self.station_keys():
             record = self.records.get(key) or {}
             name = self.locale.get("factory_workstation_" + key) or record.get("name")
             if record.get("type") != "workstation":
-                # the recipe names a station this build does not describe: an
-                # entry of unknowns, so the recipe still names where it runs
                 self.note("workstations", name or key)
                 self.page_id("factory_workstation_" + key)
                 out[key] = {
@@ -1292,8 +1052,6 @@ class Guide:
                 "name": name,
                 "src": "help_factory_workstation_%s_content" % key,
                 "assembly": next((ref["name"] for ref in record.get("assemblyMachines") or []), None),
-                # The machines' game keys, so the page can name them in the
-                # language picked.
                 "assemblyKey": next((ref.get("slug") for ref in record.get("assemblyMachines") or []), None),
                 "production": [ref["name"] for ref in record.get("machines") or []],
                 "productionKeys": [ref.get("slug") for ref in record.get("machines") or []],
@@ -1306,7 +1064,6 @@ class Guide:
         return out
 
     def legacy_workstation(self, stations: dict) -> dict:
-        """The guide's single-workstation shape, only where one station is true."""
         if len(stations) != 1:
             return {}
         only = next(iter(stations.values()))
@@ -1335,8 +1092,6 @@ class Guide:
                 "observed": observed_text(self.layouts, slug),
                 "station": fixture_station(text),
                 "needs": [ref["name"] for ref in needs] or None,
-                # Their game keys, index for index, so the page can name them in
-                # the language picked.
                 "needKeys": [ref.get("slug") for ref in needs] or None,
                 "mount": _join_or([ref["name"] for ref in mounts]),
                 "groups": sorted(set(self.groups.get(slug) or [])),
@@ -1346,11 +1101,9 @@ class Guide:
         return out
 
     def suppliers(self) -> dict:
-        """The suppliers this guide names, and no others."""
         return {key: self.supplier_table[key] for key in sorted(self.used)}
 
     def wholesalers(self) -> list[dict]:
-        """The wholesaler list, for a business whose range is on it."""
         ordering = self.locale.get("help_%s_content" % self.prefix, "")
         relevant = any(product["wholesale"] for product in self.product_entries.values()) \
             or "ordered from [wholesalers]" in ordering.lower()
@@ -1358,11 +1111,6 @@ class Guide:
         return list(self.wholesaler_list) if relevant else []
 
     def gaps(self) -> list[dict]:
-        """What this guide's own pages leave unstated, each while it is true.
-
-        The sentences are the authored wording's `guideGaps`; this only decides,
-        from the build's own evidence, whether a row is true of this business.
-        """
         templates = self.words["guideGaps"]
         gaps = []
         for kind, rows in sorted(self.noted.items()):
@@ -1385,7 +1133,6 @@ class Guide:
             })
         return gaps
 
-    # -- the whole guide
     def build(self) -> dict:
         self.recipe_entries = self.recipes()
         stations = self.workstations()
@@ -1407,17 +1154,6 @@ class Guide:
 
 
 def share_guide_tables(guides: dict, guide_sources: dict) -> dict:
-    """Write once what the guides share, in place; return the supplier table.
-
-    Every guide used to carry its own copy of the same supplier rows, the same
-    labels (COPY) and, all but the Gift Shop, the same SOURCES block: about a
-    sixth of the file. Now a guide's SUPPLIERS is the sorted list of the site
-    keys it names, the rows sit once in the returned table (the payload's
-    top-level SUPPLIERS), and a guide's SOURCES is left out when it is
-    `guide_sources` (provenance.guideSources). The labels are the payload's
-    top-level COPY. wiki_data.expand_guides() and wikiExpandGuides() in
-    web/wiki.js put each guide back the way it reads.
-    """
     table: dict = {}
     for page_id, guide in guides.items():
         for key, row in guide["SUPPLIERS"].items():
@@ -1431,7 +1167,6 @@ def share_guide_tables(guides: dict, guide_sources: dict) -> dict:
 
 
 def retail_rows(locale: dict[str, str], touch=None) -> list[dict]:
-    """The retail rows of the building-type page: code, area, door limit."""
     if touch:
         touch(RETAIL_SIZES_PAGE)
     _, sections = wiki_data.sections(locale.get("help_%s_content" % RETAIL_SIZES_PAGE, ""))
@@ -1453,7 +1188,6 @@ def retail_rows(locale: dict[str, str], touch=None) -> list[dict]:
 def build_guides(locale, records, suppliers, holders, layouts, wholesalers, wholesale_slugs,
                  slugs_by_prefix, importer_pages, sources_for, words,
                  common_gaps=None) -> dict:
-    """A guide per customer-facing business type, keyed by its help page's id."""
     owners: dict[str, list[dict]] = {}
     for layout in layouts:
         owner = layout["path"].split("BusinessLayouts/")[1].split("/")[0].lower()
@@ -1468,8 +1202,6 @@ def build_guides(locale, records, suppliers, holders, layouts, wholesalers, whol
     for short in shorts:
         page_id = slugs_by_prefix.get("ba:businesstype_" + short)
         if not page_id:
-            # no help page, no guide; refuse_losses() stops the build that
-            # loses one the standing payload had
             continue
         builder = Guide(
             short, locale, records, suppliers, holders, owners.get(short, []),
@@ -1483,17 +1215,8 @@ def build_guides(locale, records, suppliers, holders, layouts, wholesalers, whol
     return guides
 
 
-# --- gaps ----------------------------------------------------------------
-
 
 def locale_tables(locale: dict[str, str]) -> dict:
-    """The locale-wide facts every guide's gaps compare against, computed once.
-
-    None of these depends on the guide: the help pages with content, how many
-    of them carry a money figure, every size code the building-type page lists,
-    and each page's address links (for the spelled-more-than-one-way check,
-    which `build_gaps()` narrows to the pages a guide reads).
-    """
     content = [(key, text) for key, text in locale.items()
                if isinstance(text, str) and key.endswith("_content")]
     address_links: dict[str, list[tuple[str, str]]] = {}
@@ -1513,14 +1236,6 @@ def locale_tables(locale: dict[str, str]) -> dict:
 def build_gaps(locale: dict[str, str], help_pages: list[dict],
                records: list[dict], guide: dict, layouts: list[dict],
                steam: dict, touched: set[str], words: dict, tables: dict) -> list[dict]:
-    """What this payload cannot say, each kept only while its check still holds.
-
-    A gap is a claim about a limit, so it is verified the same way a fact is:
-    the price gap is only written while the guide's own pages really carry no
-    money figure, the size-code gap only while a code really is listed twice.
-    A limit the game lifts disappears from this list rather than lingering as
-    stale honesty. `tables` is `locale_tables(locale)`, built once per build.
-    """
     templates, gaps = words["gaps"], []
 
     def add(key: str, **slots) -> None:
@@ -1531,11 +1246,6 @@ def build_gaps(locale: dict[str, str], help_pages: list[dict],
     touched_keys = {"help_%s_content" % prefix for prefix in touched}
     scoped_locale = {key: text for key, text in tables["content"] if key in touched_keys}
 
-    # The gap is about this guide, not about the whole locale: the pages the
-    # guide reads carry no money figure, which is why it can state no price.
-    # A page that only mentions the word price does not close it - the claim is
-    # about figures - and what the rest of the locale holds is reported as
-    # measured, not as a claim about every file the game ships.
     guide_pages = [text for prefix, text in (
         (prefix, locale.get("help_%s_content" % prefix, "")) for prefix in sorted(touched)
     ) if text]
@@ -1581,8 +1291,6 @@ def build_gaps(locale: dict[str, str], help_pages: list[dict],
     if odd_bold or spelled:
         add("sourceQuirks", oddBoldClause=_bold_clause(odd_bold), spelled=spelled)
 
-    # Three build numbers, only two of them visible from an install. The gap
-    # stands whichever of the two are known, because the third never is.
     layout_builds = sorted({str(layout["build"]) for layout in layouts if layout["build"]})
     layout_clause = templates["guideBuildLayouts"].format(layouts=", ".join(layout_builds)) \
         if layout_builds else templates["guideBuildNoLayouts"]
@@ -1592,19 +1300,16 @@ def build_gaps(locale: dict[str, str], help_pages: list[dict],
 
 
 def _bold_clause(count: int) -> str:
-    """`1 help page opens a bold marker and never closes it`, pluralised."""
     if count == 1:
         return "1 help page opens a bold marker and never closes it."
     return "%d help pages open a bold marker and never close one." % count
 
 
 def _list_clause(names: list[str], singular: str, plural: str) -> str:
-    """`Gift (Expensive) states no wholesale purchase...`, with the right verb."""
     return "%s %s" % (", ".join(names), singular if len(names) == 1 else plural)
 
 
 def _sizes_by_section(locale: dict[str, str]) -> dict[str, list[tuple[str, str]]]:
-    """Every size code the building-type page lists, with the section and count."""
     _, sections = wiki_data.sections(locale.get("help_%s_content" % RETAIL_SIZES_PAGE, ""))
     sizes: dict[str, list[tuple[str, str]]] = {}
     for section in sections:
@@ -1618,7 +1323,6 @@ def _sizes_by_section(locale: dict[str, str]) -> dict[str, list[tuple[str, str]]
 
 
 def _dangling_links(locale: dict[str, str], help_pages: list[dict]) -> Counter:
-    """Count the full link targets the reader cannot resolve to menu pages."""
     slugs = {entry.get("slug") for entry in help_pages if entry.get("slug")}
     dangling: Counter = Counter()
     for key, text in locale.items():
@@ -1634,10 +1338,6 @@ def _dangling_links(locale: dict[str, str], help_pages: list[dict]) -> Counter:
 
 
 def _multi_spelled(address_links: dict[str, list[tuple[str, str]]], pages) -> str:
-    """Addresses `pages` name more than one way, as a short list.
-
-    `address_links` is `locale_tables()`'s page key -> (address, link label) list.
-    """
     spelled: dict[str, set[str]] = {}
     for key in pages:
         for raw, name in address_links.get(key, ()):
@@ -1649,14 +1349,11 @@ def _multi_spelled(address_links: dict[str, list[tuple[str, str]]], pages) -> st
     return "; ".join(rows[:4]) + ("; %d more" % (len(rows) - 4) if len(rows) > 4 else "")
 
 
-# --- provenance, privacy, validation ------------------------------------
-
 
 def build_provenance(structure_info, pages, help_pages, duplicates, without_content,
                      buildings_meta, suppliers, supplier_issues, layout_metas, layout_issues,
                      records, unparsed, steam, extracted, building_rows, words,
                      buildings_issue=None) -> dict:
-    """Where every number came from, and what was not available."""
     notes = dict(words["provenanceNotes"])
     notes["unparsed"] = notes["unparsed"].format(count=len(unparsed))
     issues = {"suppliers": supplier_issues, "layouts": layout_issues}
@@ -1665,18 +1362,17 @@ def build_provenance(structure_info, pages, help_pages, duplicates, without_cont
     return {
         "schema": SCHEMA,
         "builtBy": "tools/build_wiki_data.py",
-        # the sources' own newest mtime, not the moment this ran: see notes
         "sourceDate": extracted,
         "sources": {
-            "locale": None,  # filled in by the caller, which has the paths
+            "locale": None,
             "helpStructure": None,
             "buildings": buildings_meta,
             "layouts": layout_metas,
         },
         "steam": steam,
-        "saveBuildNumber": None,  # a save's build number is a save fact, not an install fact
+        "saveBuildNumber": None,
         "counts": {
-            "categories": None,  # filled by the caller once the payload is assembled
+            "categories": None,
             "pages": len(pages),
             "records": len(records),
             "suppliers": len(suppliers),
@@ -1695,13 +1391,6 @@ def build_provenance(structure_info, pages, help_pages, duplicates, without_cont
 
 
 def check_privacy(payload, source_paths: list[str]) -> None:
-    """Refuse to write a payload that names a place on this machine.
-
-    Game text is public - the site already ships some of it - but a build that
-    runs on one machine must not leak that machine's paths into a file the
-    world can fetch. The source paths themselves are checked too, so a relative
-    path that quietly resolved to an absolute one is caught here.
-    """
     def walk(node):
         if isinstance(node, str):
             if _PRIVATE_PATH_RE.search(node):
@@ -1739,7 +1428,6 @@ def _strings(node) -> list[str]:
 
 
 def validate_public(payload: dict) -> None:
-    """The promises the contract makes, checked before anything is written."""
     if payload.get("schemaVersion") != SCHEMA_VERSION:
         raise wiki_data.SourceError("schemaVersion is %r, expected %r"
                                     % (payload.get("schemaVersion"), SCHEMA_VERSION))
@@ -1785,9 +1473,6 @@ def validate_public(payload: dict) -> None:
     if "saveBuildNumber" not in provenance:
         raise wiki_data.SourceError("provenance does not state the save build number")
 
-    # Authored wording is filled from the sources at build time; a slot the
-    # builder never filled would ship as a literal "{count}" for the UI to
-    # render. Page bodies are excluded: game text may carry braces of its own.
     authored = []
     for key, note in (provenance.get("notes") or {}).items():
         authored.append(("note %s" % key, note))
@@ -1799,8 +1484,6 @@ def validate_public(payload: dict) -> None:
     guides = payload.get("guides")
     if not isinstance(guides, dict) or not guides:
         raise wiki_data.SourceError("payload has no guides")
-    # What the guides share is written once (share_guide_tables()); check that
-    # part as written, then every guide as it reads once expanded.
     copy = payload.get("COPY")
     if not isinstance(copy, dict):
         raise wiki_data.SourceError("payload has no shared COPY")
@@ -1850,7 +1533,6 @@ def validate_public(payload: dict) -> None:
                             ("SUPPLIERS", guide["SUPPLIERS"])):
             if not isinstance(group, dict):
                 raise wiki_data.SourceError("guide %s %s is not an object" % (key, name))
-        # the range the business states is the range the guide carries
         for rank, field in (("primary", "primary"), ("additional", "secondary")):
             if list(guide_business.get(field) or []) != [
                     slug for slug, product in products.items() if product["rank"] == rank]:
@@ -1936,12 +1618,6 @@ def validate_public(payload: dict) -> None:
 
 
 def validate_topics(rows) -> None:
-    """The hand-authored articles, checked the way the authored wording is.
-
-    An article is prose, so the check is about shape and honesty rather than
-    facts: it must be readable, it must say where it came from, and a table
-    must be square.
-    """
     if not isinstance(rows, list):
         raise wiki_data.SourceError("payload has no topics")
     slugs = set()
@@ -1977,16 +1653,8 @@ def validate_topics(rows) -> None:
                     raise wiki_data.SourceError("topic %s table row does not fit its columns" % slug)
 
 
-# --- build and write ----------------------------------------------------
-
 
 def build_public_wiki(data_dir: str | None = None, buildings_path: str | None = None) -> dict:
-    """The public payload: pages, categories, guides, topics and provenance.
-
-    `data_dir` is the Big Ambitions_Data directory. `buildings_path` points at
-    a ba_buildings.json other than the checkout's, which is how the tests feed
-    in a table of their own.
-    """
     paths = wiki_paths.default_paths(data_dir)
     streaming_dir = paths["streaming_dir"]
 
@@ -1995,7 +1663,6 @@ def build_public_wiki(data_dir: str | None = None, buildings_path: str | None = 
     if not help_pages:
         raise wiki_data.SourceError("helpstructure.json lists no pages; the menu cannot be built")
 
-    # The authored wording, read once and handed to every stage that fills it.
     words = wording()
     buildings, buildings_meta, buildings_issue = load_buildings(buildings_path=buildings_path)
     catalogue = wiki_data.build_catalogue(locale, help_pages=help_pages)
@@ -2020,7 +1687,6 @@ def build_public_wiki(data_dir: str | None = None, buildings_path: str | None = 
     layout_metas = [_layout_meta(streaming_dir, layout) for layout in layouts]
     locale_meta, structure_meta = _locale_meta(paths), _structure_meta(paths)
     def sources_for(short: str) -> dict:
-        """A guide's sources: the shared files, plus only its own layouts."""
         owned = [meta for meta in layout_metas
                  if meta["path"].split("BusinessLayouts/")[1].split("/")[0].lower() == short]
         return _sources(locale_meta, structure_meta, locale, structure_info, help_pages, owned,
@@ -2035,7 +1701,6 @@ def build_public_wiki(data_dir: str | None = None, buildings_path: str | None = 
     guides = build_guides(locale, records, suppliers, holders_by_product(records), layouts,
                           wholesalers, wholesale_slugs, slugs_by_prefix, importer_pages,
                           sources_for, words, common_gaps)
-    # What every guide shares is written once (share_guide_tables()).
     guide_sources = sources_for("")
     supplier_table = share_guide_tables(guides, guide_sources)
 
@@ -2060,7 +1725,6 @@ def build_public_wiki(data_dir: str | None = None, buildings_path: str | None = 
         "categories": categories,
         "pages": pages,
         "guides": guides,
-        # the guides' shared labels and supplier rows (share_guide_tables())
         "COPY": dict(ui),
         "SUPPLIERS": supplier_table,
         "topics": topics(),
@@ -2073,11 +1737,6 @@ def build_public_wiki(data_dir: str | None = None, buildings_path: str | None = 
 
 
 def _steam_and_date(paths, layouts) -> tuple[dict, str | None]:
-    """The build metadata that was actually observed, and the sources' own date.
-
-    The date is the sources' newest modification time, not the moment this ran:
-    a payload rebuilt from an unchanged install must not differ from the last.
-    """
     steam = {
         "appId": None,
         "buildId": None,
@@ -2105,7 +1764,6 @@ def _steam_and_date(paths, layouts) -> tuple[dict, str | None]:
 
 
 def _source_date(paths, layouts=()) -> str | None:
-    """Newest modification date among the game help and counted layouts."""
     mtimes = []
     sources = [paths["locale"], paths["help_structure"]]
     sources.extend(os.path.join(paths["data_dir"], row["path"].split("Big Ambitions_Data/", 1)[1])
@@ -2124,11 +1782,6 @@ def _source_date(paths, layouts=()) -> str | None:
 
 def _sources(locale_meta, structure_meta, locale, structure_info, help_pages, layout_metas,
              buildings_meta, steam, words) -> dict:
-    """The guide's SOURCES block, in the shape the wiki page renders.
-
-    `locale_meta` and `structure_meta` are the two help files' rows, hashed once
-    per build by the caller.
-    """
     notes = words["sourceNotes"]
     files = [
         dict(
@@ -2147,8 +1800,6 @@ def _sources(locale_meta, structure_meta, locale, structure_info, help_pages, la
         ),
     ]
     for meta in layout_metas:
-        # the guide's file rows keep the five keys the wiki page renders; the
-        # layout's build and item count travel in the note and in provenance
         files.append({
             "path": meta["path"],
             "bytes": meta["bytes"],
@@ -2165,7 +1816,6 @@ def _sources(locale_meta, structure_meta, locale, structure_info, help_pages, la
             "note": notes["buildings"].format(count=buildings_meta["count"]),
         })
     return {
-        # `extracted` is the mockup's key; `sourceDate` says what the date is
         "extracted": steam["extracted"],
         "sourceDate": steam["extracted"],
         "files": files,
@@ -2174,7 +1824,6 @@ def _sources(locale_meta, structure_meta, locale, structure_info, help_pages, la
 
 
 def _build_rows(steam: dict, words: dict) -> list[dict]:
-    """The build rows a guide states, each only what was observed."""
     rows = []
     for key, value in (
         ("product", steam.get("product")),
@@ -2214,7 +1863,6 @@ def _layout_meta(streaming_dir, layout) -> dict:
 
 
 def serialise(payload: dict) -> str:
-    """The payload as it is written: valid JSON, validated, no trailing newline games."""
     return json.dumps(payload, ensure_ascii=False, indent=2) + "\n"
 
 
@@ -2222,7 +1870,6 @@ _DATE_KEYS = ("sourceDate", "extracted")
 
 
 def _same_but_the_date(payload: dict, existing: str) -> bool:
-    """Whether `payload` is the standing file's text but for its source date."""
     try:
         before = json.loads(existing)
         date = before["provenance"]["sourceDate"]
@@ -2247,15 +1894,6 @@ ALLOW_FEWER_GUIDES = "--allow-fewer-guides"
 
 
 def refuse_losses(payload: dict, existing: str | None) -> None:
-    """Stop a build that loses a guide or authored copy without saying so.
-
-    A business type whose help page drops out of helpstructure.json loses its
-    guide, and an authored lede or note whose `when` clause no longer matches
-    the game's text is left out (`provenance.issues.copy`). Both are right to
-    happen after a game patch, and both are easy to miss in a build log, so
-    either one stops the build until it is passed `--allow-fewer-guides`.
-    `existing` is the standing payload's text; without one, no guide can be lost.
-    """
     problems = []
     try:
         before = set((json.loads(existing) or {}).get("guides") or {}) if existing else set()
@@ -2269,7 +1907,7 @@ def refuse_losses(payload: dict, existing: str | None) -> None:
         key = row.get("key") or ""
         if key.startswith("guides."):
             problems.append("authored copy %s is left out: %s" % (key, row.get("reason")))
-        else:  # guide_ui(): a guide string the wording does not carry
+        else:
             problems.append("UI string %s: %s" % (key, row.get("reason")))
     if problems:
         raise wiki_data.SourceError(
@@ -2280,14 +1918,6 @@ def refuse_losses(payload: dict, existing: str | None) -> None:
 def write_public_wiki(path: str, data_dir: str | None = None,
                       buildings_path: str | None = None,
                       allow_fewer_guides: bool = False) -> str:
-    """Build, validate, then replace the payload; skip the write when unchanged.
-
-    The temporary file lives beside the target so the swap is a rename, and a
-    payload that fails validation leaves the previous one standing. When the
-    bytes did not move, the existing file is left alone, so a rebuild does not
-    touch a file it did not change. A build that loses a guide or authored copy
-    is refused (`refuse_losses`) unless `allow_fewer_guides` is set.
-    """
     payload = build_public_wiki(data_dir, buildings_path=buildings_path)
     text = serialise(payload)
     validate_public(json.loads(text))
@@ -2305,9 +1935,6 @@ def write_public_wiki(path: str, data_dir: str | None = None,
     if os.path.exists(path):
         if existing == text:
             return text
-        # Steam touches files it did not change, which moves sourceDate to
-        # the day it did so. When the date is all that differs, the sources
-        # are the ones the standing payload was built from: keep it and its date.
         if existing is not None and _same_but_the_date(payload, existing):
             return existing
     import tempfile

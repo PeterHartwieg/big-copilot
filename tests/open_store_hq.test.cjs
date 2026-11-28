@@ -1,5 +1,3 @@
-// HQ planning through the board's renderers and real extracted synthetic facts.
-// No browser: finder interactions remain covered by open_store.test.cjs.
 const {test, before} = require('node:test');
 const assert = require('node:assert/strict');
 const vm = require('node:vm');

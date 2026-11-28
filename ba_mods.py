@@ -1,23 +1,3 @@
-"""Mod adapters: which mods a save carries, read from the save alone.
-
-The ba_facts.py rule holds here too: parse the data a mod left in the save,
-never execute a mod. Every adapter switches on only when the save carries
-that mod's own data, so a vanilla save comes out exactly as it did before
-(tools/payload_diff.py is the check). No file reads, no dashboard imports:
-the same module runs in CPython and Pyodide.
-
-What each mod leaves behind (the evaluation of 7 October 2026, issue #421):
-
-- Economy Expansion keeps its state as JSON in modData["OcupancyCosts.State"].
-  A removed mod leaves the key behind, so the signal is its
-  LastSettlementDay: it settles on every new day, so a running mod has
-  settled today or within the last two days.
-- Alcware Seasons keeps its calendar in modData["AlcwareSeasons.calendar.v1"].
-- Dynamic Rivals adds rival companies: more than the game's 19 rows in
-  rivalStates says the save was expanded, not that the mod still runs.
-- Retail Expansion keeps its renovations in
-  modData["RetailCapacityUpgrades.renovations.v2"] (ba_facts._alcware()).
-"""
 from __future__ import annotations
 
 import json
@@ -41,18 +21,8 @@ VANILLA_RIVALS = 19
 # the day's settlement still holds yesterday's, and one more day of slack
 # covers a save written around midnight.
 SETTLEMENT_SLACK = 2
-# Economy Expansion pays the player's real estate five times the game's rent
-# (its RealEstate.get_DailyIncome detour, below 2.25 x market rent, which the
-# game's price slider never reaches). The board measures the factor from the
-# save's rent statements and falls back on this one only without a statement
-# (EconomyExpansion.dll read 12 Oct 2026).
 ECONOMY_RENT_FACTOR = 5
 
-# EE Workshop 2026-10-14, DLL sha256 4b29fe1d3e293d06. OcupancyCostsMod:
-# *Multiplier, DistrictMultipliers, SecurityDepositDays, SetRuntimeBalanceOptions,
-# EstimateVariableCostsForQuote/LerpRate, CalculateInternetContractCostForDemand,
-# GetInternetInstallationFee, CalculateDataCenterCostForDemand and
-# BuildSoftwareProviderDefinitions. Re-read these when EE updates.
 EE_TYPES = {"retail": 59.85, "office": 22.4, "warehouse": 39.7,
             "residential": 25.3, "cinema": 14.5, "theater": 15.5}
 EE_DISTRICTS = {
@@ -65,40 +35,28 @@ EE_DISTRICTS = {
     "industrialdistrict": {"residential": .382353, "retail": .666667},
 }
 EE_DEPOSIT_DAYS = 15
-EE_DEFAULT_RENT = .3  # Copilot fallback requested by Peter; EE's DefaultRentCostIndex is 10 (1x).
-EE_DEFAULT_UTILITY = 1  # DefaultUtilityCostIndex = 4, times .25.
+EE_DEFAULT_RENT = .3
+EE_DEFAULT_UTILITY = 1
 EE_QUOTES = {"retail": [[75, 10.18], [225, 8.27], [285, 7.63], [1000, 6.14]],
              "office": [[75, 20.37], [225, 14.41], [285, 12.03], [660, 14.92]],
              "warehouse": [[690, 101.35], [1292, 116.82], [2184, 133.47], [2610, 142.91]],
              "cinema": [[1, 9.68]], "theater": [[1, 5.57]]}
-# Base/day, included connectivity demand, overage/unit/day, installation.
 EE_INTERNET = {"business": [120, 8, 12, 2000], "fast": [220, 20, 7, 5000],
                "fiber": [380, 45, 4, 20000]}
-# Core only: restores baseline capacity without Vault/Apex's office bonuses.
 EE_CLOUD = [183.5, 40, 8.4, 485]
-# GetBusinessDataMultiplier's office identity tokens and office fallback;
-# GetWorkspaceDataMultiplier for the Voogle plan the forecast purchases.
-# Same EE Workshop 2026-10-14, DLL sha256 4b29fe1d3e293d06 as above.
 EE_CLOUD_DEMAND = {"business": {"lawfirm": 5, "webdevelopment": 2, "headquarter": 3,
                                 "graphicdesigner": 1.25, "marketingagency": 1.25,
                                 "eventplanning": 1.15, "travel": 1.15},
                    "office": 1, "voogle": .9}
-# Cheapest workspace and required specialist tier, setup/assigned employee, daily/employee.
 EE_SOFTWARE = {"workspace": [97, 18], "lawfirm": [1197, 113],
                "webdevelopmentagency": [719, 63], "graphicdesigner": [379, 23],
                "eventplanningagency": [379, 23], "marketingagency": [379, 23]}
 
-# Same EE Workshop 2026-10-14, DLL sha256 4b29fe1d3e293d06.
-# CreatePreparedTransactionInfo/ChargeOccupancyComponent: occupancyComponent.
-# ChargeOneTimeServiceFee, ChargeSoftwareCashOnlyFee, ChargeDataCenterSetupFee:
-# setup transactions carry no occupancyComponent. Only serviceOneTimeFee is
-# subtracted from TotalProfit by ApplyRecordedOccupancyToFinancialSummaries.
 EE_COMPONENTS = ("electricity", "water", "waste", "utilities", "internet",
                  "datacenter", "software", "maintenance")
 EE_SETUP = {"oc:tx_internet_installation": "serviceOneTimeFee",
             "oc:tx_software_setup": "softwareSetupPurchase",
             "oc:tx_datacenter_setup": "datacenterSetupPurchase"}
-# GetSoftwarePlanTier, GetWorkspacePlanTier, GetRequiredOperationalSoftwareProvider.
 EE_PLAN_TIERS = {"multisoft": {"essentials": 1, "business": 2, "enterprise": 3},
                  "voogle": {"starter": 1, "teams": 2, "complete": 3},
                  "natodesk": {"essential": 1, "custom": 3, "ultimate": 3},
@@ -109,7 +67,6 @@ EE_PLAN_TIERS = {"multisoft": {"essentials": 1, "business": 2, "enterprise": 3},
 
 
 def ee_records(save):
-    """Saved EE plans and observed bills; private, cached for this immutable Save."""
     if hasattr(save, "_ee_records"):
         return save._ee_records
     if "economyExpansion" not in detect(save):
@@ -118,7 +75,6 @@ def ee_records(save):
     state = json.loads(mod_data(save)[ECONOMY_KEY])
 
     def address(key):
-        # GetKey uses Address.ToString(), retaining the native street slug.
         if not isinstance(key, str):
             return None
         match = re.fullmatch(r"(ba:street_[a-z0-9]+)[\s_#,:;-]+([0-9]+)", key, re.I)
@@ -150,8 +106,6 @@ def ee_records(save):
             setup[addr].append((day, -amount, kind == "oc:tx_internet_installation"))
         elif data.get("occupancyComponent") in EE_COMPONENTS:
             charges[addr, day][data["occupancyComponent"]] += -amount
-    # ApplyRecordedOccupancyToFinancialSummaries deducts serviceOneTimeFee
-    # only inside its branch for a day carrying recurring occupancy/software.
     setup = {addr: [(day, amount, deducted and bool(charges.get((addr, day))))
                     for day, amount, deducted in rows] for addr, rows in setup.items()}
     save._ee_records = {"locations": locations, "contracts": dict(contracts),
@@ -160,7 +114,6 @@ def ee_records(save):
 
 
 def ee_technology(slug):
-    """BuildTechnologyDemandName/EnsureTechnologyDemandRegistry: tier sets priority."""
     if not isinstance(slug, str):
         return None
     match = re.fullmatch(r"oc:jobdemand_technology_(internet|workspace|software)_t([1-3])", slug, re.I)
@@ -168,13 +121,11 @@ def ee_technology(slug):
 
 
 def ee_office(save, addr, business_type):
-    """Active plans only, as IsTechnologyDemandFulfilled reads them (pending is not active)."""
     records = ee_records(save)
     if records is None:
         return None
     location = records["locations"].get(addr)
     if location is None:
-        # An absent/unreadable AddressKey is unknown, not proof of no plan.
         return None
     plans = records["contracts"].get(addr, {})
     tier = lambda provider: EE_PLAN_TIERS.get(provider, {}).get(plans.get(provider), 0)
@@ -185,7 +136,6 @@ def ee_office(save, addr, business_type):
         (("architecture", "architect", "interiordesign"), ("natodesk",)),
         (("graphicdesigner", "graphicdesign"), ("natodesk", "sanvas")))
         if any(t in identity for t in tokens)), ())
-    # NormalizeInternetPlan accepts "basic" as Business, ignoring case.
     internet = location.get("InternetPlan")
     internet = internet.lower() if isinstance(internet, str) else "none"
     return {"internet": {"business": 1, "basic": 1, "fast": 2, "fiber": 3}.get(internet, 0),
@@ -196,12 +146,6 @@ def ee_office(save, addr, business_type):
 
 
 def ee_office_capacity(save, addr, business_type, capacity):
-    """RefreshOfficeCapabilityCache, using layout capacity, never its patched registration.
-
-    Missing CloudHarbor/workspace/specialist: -.50/-.15/-.10, floor .25.
-    GetCloudHarborOfficeBonusCoefficient/GetSpecializedSoftwareOfficePoints and
-    GetOfficeStructureFactorForVanillaCapacity supply the fully equipped bonus.
-    """
     office = ee_office(save, addr, business_type)
     if office is None:
         return capacity
@@ -229,19 +173,10 @@ def ee_rent(vanilla, row, inputs, owned=False):
         return None
     if not inputs["rent"]["rebalance"]:
         return vanilla
-    # RoundMoney clamps even Rent Costs 0x to $1, then rounds away from zero.
     return math.floor(max(1, vanilla * ee_multiplier(row) * inputs["rent"]["factor"]) + .5)
 
 
 def ee_inputs(save, table, vanilla_rent):
-    """EE planning inputs only for a currently detected EE save.
-
-    Modal (rebalance, factor) wins; ties prefer rebalance off, then the lower
-    factor. Counts include only eligible leases, and support names the winner.
-    Utility observations pool the last seven completed charged days per type,
-    weighted by area/site-day, so neither large sites nor many saved days win
-    by accident. These are estimates, not recovered PlayerPrefs.
-    """
     if "economyExpansion" not in detect(save):
         return None
     owned = {save.address(x.get("address")) for x in save.items(save.root.get("realEstate"))}
@@ -249,7 +184,7 @@ def ee_inputs(save, table, vanilla_rent):
     try:
         renovated = {r[:2] for r in ba_facts._alcware(data[RETAIL_KEY])} if RETAIL_KEY in data else set()
     except (ValueError, struct.error, UnicodeError):
-        renovated = set(table)  # Unreadable renovation records cannot supply a baseline.
+        renovated = set(table)
     regs = {(r.get("StreetName"), r.get("StreetNumber")): r
             for r in save.items(save.root.get("BuildingRegistrations"))}
     votes = Counter()
@@ -273,7 +208,7 @@ def ee_inputs(save, table, vanilla_rent):
             if 0 <= factor <= 2:
                 estimate = math.floor(max(1, scaled * factor) + .5)
                 if abs(paid - estimate) > max(1, paid * .01):
-                    continue  # A rounded option alone is not evidence that EE set this lease.
+                    continue
                 votes[(True, factor)] += 1
                 lease_keys.append(addr)
     winner = min(votes, key=lambda k: (-votes[k], k)) if votes else (True, EE_DEFAULT_RENT)
@@ -310,24 +245,13 @@ def ee_inputs(save, table, vanilla_rent):
             "quotes": EE_QUOTES, "depositDays": EE_DEPOSIT_DAYS, "internet": EE_INTERNET,
             "cloud": EE_CLOUD, "cloudDemand": EE_CLOUD_DEMAND, "software": EE_SOFTWARE}
 
-# --- Alcware Seasons -------------------------------------------------------
-# Copied from Alcware Seasons 0.4.1 (Workshop item 3803289067, its own notes
-# say tested with build 3680), AlcwareSeasons.dll read on 8 Oct 2026:
-# SeasonState.Decode/Phase/CurrentSeason/DayOfSeason for the calendar and
-# SeasonalProducts.Multiplier/SalesRatio for the factors. A newer mod
-# version may change them; re-read the DLL when it updates.
 SEASONS_MOD_VERSION = "0.4.1"
 SEASONS = ("spring", "summer", "autumn", "winter")
-# Fields per calendar version, the version tag included (SeasonState.Decode).
 _CALENDAR_FIELDS = {"ACS1": 6, "ACS2": 7, "ACS3": 8, "ACS4": 11, "ACS5": 14}
-# The on/off fields Decode insists are "0" or "1" where the version has them.
 _CALENDAR_FLAGS = (2, 3, 6, 7, 8, 9, 11, 12)
-# Storm frequency and drying time, 0 to 2 (SeasonState.Validate).
 _CALENDAR_LEVELS = (10, 13)
-# What Int32.Parse with the invariant culture takes (Python's int() also takes "1_5").
 _INT = re.compile(r"[\t-\r ]*[+-]?[0-9]+[\t-\r ]*")
 _ITEM = "ba:itemname_"
-# Spring, Summer, Autumn, Winter.
 _FACTOR_ROWS = {
     (1.0, 0.85, 1.05, 1.1): ("cupofcoffee", "cupoftea"),
     (1.0, 1.25, 0.95, 0.8): ("icecream",),
@@ -336,12 +260,10 @@ _FACTOR_ROWS = {
     (1.2, 1.0, 0.95, 0.85): ("cheapflower", "expensiveflower"),
     (1.0, 1.0, 1.0, 1.15): ("cheapjewelry", "expensivejewelry", "bottleofwine"),
     (1.0, 1.15, 1.0, 1.0): ("beer",),
-    # Clothing, all eight variants, in autumn.
     (1.0, 1.0, 1.1, 1.0): ("classiccheapfemaleclothing", "classiccheapmaleclothing",
                            "classicexpensivefemaleclothing", "classicexpensivemaleclothing",
                            "moderncheapfemaleclothing", "moderncheapmaleclothing",
                            "modernexpensivefemaleclothing", "modernexpensivemaleclothing"),
-    # Electronics in spring.
     (1.1, 1.0, 1.0, 1.0): ("smartphone1", "smartphone2", "smartwatch1", "smartwatch2",
                            "headphones01", "earbuds01"),
 }
@@ -349,14 +271,10 @@ SEASON_FACTORS = {_ITEM + name: factors for factors, names in _FACTOR_ROWS.items
 
 
 def mod_data(save) -> dict:
-    """modData as {key: value}; an empty dict where the save has none."""
     return ba_companion.mod_data(save)
 
 
 def calendar(value) -> dict | None:
-    """The Seasons calendar string as {length, demand, anchorDay, anchorPhase},
-    or None where SeasonState.Decode would refuse it (the mod then keeps the
-    data and changes nothing we could model)."""
     if not isinstance(value, str) or len(value) > 1000:
         return None
     parts = value.split("|")
@@ -379,24 +297,19 @@ def calendar(value) -> dict | None:
 
 
 def phase(cal: dict, day: int) -> float:
-    """SeasonState.Phase: 0 to 4, its whole part the season. C#'s % is fmod."""
     p = cal["anchorPhase"] + (day - cal["anchorDay"]) / cal["length"]
     return math.fmod(math.fmod(p, 4.0) + 4.0, 4.0)
 
 
 def season_of(cal: dict, day: int) -> int:
-    """SeasonState.CurrentSeason: 0 spring, 1 summer, 2 autumn, 3 winter."""
     return min(3, int(phase(cal, day)))
 
 
 def day_of_season(cal: dict, day: int) -> int:
-    """SeasonState.DayOfSeason: 1 to the season's length."""
     return min(cal["length"], math.floor(math.fmod(phase(cal, day), 1.0) * cal["length"] + 1e-5) + 1)
 
 
 def factor(item: str, cal: dict | None, day: int) -> float:
-    """SeasonalProducts.Multiplier for `item` on `day`: 1 with no calendar,
-    with the seasonal-demand switch off, or for a product the mod leaves alone."""
     if not cal or not cal["demand"]:
         return 1.0
     row = SEASON_FACTORS.get(item)
@@ -404,9 +317,6 @@ def factor(item: str, cal: dict | None, day: int) -> float:
 
 
 def sales_ratio(base: float, item: str, cal: dict | None, day: int) -> float:
-    """Item.productSalesRatio as the mod sets it on `day` (SeasonController.
-    ApplyDemand): unchanged where the factor is 1, else the original ratio,
-    a 0 counted as 1, times the factor."""
     f = factor(item, cal, day)
     if f == 1.0:
         return base
@@ -414,19 +324,10 @@ def sales_ratio(base: float, item: str, cal: dict | None, day: int) -> float:
 
 
 def seasons(save) -> dict | None:
-    """The save's Seasons calendar, or None for a save without (a readable) one."""
     return calendar(mod_data(save).get(SEASONS_KEY))
 
 
 def detect(save) -> dict:
-    """The adapters this save needs and their inputs; {} for a vanilla save.
-
-    Keys only where the mod's data says it is in use:
-    `economyExpansion` {settled: the last day it settled},
-    `seasons` {season, day, length, left, demand},
-    `rivals` the rival companies when more than the game's 19,
-    `retailExpansion` {renovated: buildings in its records, None if unreadable}.
-    """
     data = mod_data(save)
     day = save.root.get("Day") or 0
     out = {}
@@ -465,10 +366,6 @@ def detect(save) -> dict:
     return out
 
 
-# --- Planner capabilities --------------------------------------------------
-# Runtime facts are hash-bound to the save by ba_facts. A provider's selected
-# flags establish possible missing rules, never their cost or readiness. Keep
-# these decisions here rather than scattering mod names through the planners.
 ECONOMY_MODEL = "economy-capabilities-v1"
 ECONOMY_CAPABILITIES = ("storeProfit", "officeProfit", "factoryRunning", "factoryOpening")
 ECONOMY_RULES = {
@@ -477,22 +374,11 @@ ECONOMY_RULES = {
     "factoryDiplomas": ("factoryOpening",),
     "operatingCosts": ("storeProfit", "officeProfit", "factoryRunning"),
 }
-# Presence says only that effective settings need checking. Retained state from
-# a removed mod must never be described as proof that the mod is active.
-# HMP Core/DiplomaHold.cs (CareersKey/HoldKey), Core/IndebtedStart.cs
-# and Core/HardcoreStart.cs, reviewed 23 Oct 2026.
 ECONOMY_SAVE_KEYS = frozenset({"reallife:careers", "hardmodepatch:factory_diplomas_held",
                                "HardModePatch.IndebtedStart", "HardModePatch.HardcoreNoFunds"})
 
 
 def capabilities(save) -> dict:
-    """Unavailable model capabilities as {capability: [reason code, ...]}.
-
-    Missing runtime metadata retains baseline behavior for ordinary saves;
-    recognized retained economy state explicitly requires a fresh snapshot.
-    An observed empty provider list proves the captured runtime had none.
-    Unsupported optional models affect forecasts, not recorded accounting.
-    """
     facts = getattr(save, "facts", None) or {}
     out = {}
 
@@ -523,9 +409,6 @@ def capabilities(save) -> dict:
             if identity not in ("hard-mode-patch", "hart-mod-pack", "real-life-overhaul"):
                 disable(ECONOMY_CAPABILITIES, "economyUnknown")
                 continue
-            # A fresh public report delegates each affected surface to its owner
-            # modules. Missing or failed optional modules are handled there;
-            # they must not erase independent supported planning surfaces.
             if scoped("rlo" if identity == "real-life-overhaul" else "hart"):
                 continue
             expected = ("operatingCosts",) if identity == "real-life-overhaul" else ("equipmentUtilities", "officeIt", "factoryDiplomas")
@@ -543,18 +426,10 @@ def capabilities(save) -> dict:
 
 
 def vehicle_prices(save, baseline, non_motor=()) -> tuple[dict, bool]:
-    """Effective runtime vehicle wealth values, else reviewed offline defaults; unsupported
-    present models must not silently fall back to vanilla valuations.
-
-    Only finance combines known non-motor zeros with motor purchase prices;
-    payback must retain its distinct purchase-price table.
-    """
     facts = getattr(save, "facts", None) or {}
     runtime = ba_facts.vehicle_prices(facts)
     if "vehiclePrices" in facts:
         return (runtime or {}), runtime is not None
-    # Roadster's registered asset price, reviewed in ModAssets.cs on 23 Oct
-    # 2026. Runtime catalogues override this baseline (including changed prices).
     prices = {**dict.fromkeys(non_motor, 0), **baseline, "roadster:vehicletype_roadster": 250000}
     street_food = ba_street_food.read(save)
     if street_food:

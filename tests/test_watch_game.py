@@ -1,8 +1,3 @@
-"""GameLink against the mock: the watcher's side of docs/game-link-api.md.
-
-The bytes are dummy ones -- the mock never parses them and neither does
-GameLink; the board's parsing is the folder path's and is covered elsewhere.
-"""
 import contextlib
 import io
 import os
@@ -73,7 +68,6 @@ class GameLinkAgainstMock(unittest.TestCase):
         self.assertEqual(self.game.stamp, self.mock.stamp)
 
     def test_a_health_object_with_no_version_counts_as_not_ready(self):
-        """A foreign JSON object is the same recoverable outage as a non-object: never version None."""
         real = self.game._call
         self.game._call = lambda route, method="GET", headers=None: (200, {}, b'{"status":"ok"}')
         try:
@@ -87,7 +81,6 @@ class GameLinkAgainstMock(unittest.TestCase):
             self.game._call = real
 
     def test_a_200_that_is_no_health_object_counts_as_not_ready(self):
-        """One stray 200 from whatever held the port must not stop the watcher for good."""
         real = self.game._call
         for body in (b"<html>hi</html>", b"", b"null", b"[1]"):
             self.game.not_ready = 0
@@ -103,11 +96,6 @@ class GameLinkAgainstMock(unittest.TestCase):
         self.assertEqual(self.game.not_ready, 0)
 
     def test_a_health_that_is_not_200_is_not_a_schema_mismatch(self):
-        """Some other status on /health means not ready, never a version refusal.
-
-        Ten of them in a row is another program on the port, and is said so
-        as an outage the watch loop prints once, not as a version mismatch.
-        """
         real = self.game._call
         self.game._call = lambda route, method="GET", headers=None: (503, {}, b'{"error":"x"}')
         try:
@@ -117,7 +105,7 @@ class GameLinkAgainstMock(unittest.TestCase):
                 self.game.poll()
             self.assertIn("not as the Big Copilot Link mod", str(caught.exception))
             with self.assertRaises(ba_cli.LinkUnavailable):
-                self.game.poll()  # still the same outage, not a quiet None
+                self.game.poll()
         finally:
             self.game._call = real
         self.assertIsNotNone(self.game.poll(), "a real answer after that is read as ever")
@@ -128,7 +116,6 @@ class GameLinkAgainstMock(unittest.TestCase):
         self.assertIsNone(self.game.poll())
 
     def test_schema_mismatch_names_the_version_needed_and_passes(self):
-        """GL-7 in #110: an outage the next poll can end, as the contract's step 5 has it."""
         self.mock.schema = 99
         with self.assertRaises(ba_cli.LinkMismatch) as caught:
             self.game.poll()
@@ -144,7 +131,6 @@ class GameLinkAgainstMock(unittest.TestCase):
             self.game.wait_for_save(seconds=5)
 
     def test_localhost_and_ipv6_loopback_are_spelt_127_0_0_1(self):
-        """GL-1 in #110: the mod listens on 127.0.0.1 and turns away any other Host."""
         port = self.server.url.rsplit(":", 1)[1]
         for given in (f"http://localhost:{port}", f"http://LOCALHOST:{port}/", f"http://[::1]:{port}"):
             game = ba_cli.GameLink(given, self.out)
@@ -155,7 +141,6 @@ class GameLinkAgainstMock(unittest.TestCase):
                          "another address is left as given")
 
     def test_a_proxy_in_the_environment_is_never_used(self):
-        """GL-3 in #110: HTTP_PROXY would send even 127.0.0.1 through the proxy."""
         from unittest import mock
         with socket.socket() as probe:
             probe.bind(("127.0.0.1", 0))
@@ -168,7 +153,6 @@ class GameLinkAgainstMock(unittest.TestCase):
             self.assertEqual(game.poll(), game.path)
 
     def test_the_board_only_builds_from_bytes_its_own_link_downloaded(self):
-        """Board._refresh in link mode: a stale file, the first stamp, a rename."""
         seen = []
         real = (ba_cli.load_save, ba_cli.safe_extract, ba_cli.render)
         ba_cli.load_save = lambda path: SimpleNamespace(path=path)
@@ -177,22 +161,17 @@ class GameLinkAgainstMock(unittest.TestCase):
         ba_cli.render = lambda data, live=False: "<html>"
         try:
             out = os.path.join(self.out, "board.html")
-            # A game-link.hsg left behind by an earlier session, and a mod that
-            # has not produced a stamp yet: nothing builds.
             with open(os.path.join(self.out, "game-link.hsg"), "wb") as fh:
                 fh.write(b"stale")
-            self.mock.stamp = ""  # the mock's state before its first refresh
+            self.mock.stamp = ""
             board = ba_cli.Board(None, out, link=ba_cli.GameLink(self.server.url, self.out))
             self.assertFalse(board.refresh(settle=False))
             self.assertEqual(seen, [])
-            # The mock's first stamp: one build, from the downloaded bytes.
             self.mock.refresh(force=True)
             self.assertTrue(board.refresh(settle=False))
             self.assertEqual(len(seen), 1)
             self.assertEqual(seen[0], board.link.path)
-            # Nothing new from the mod: no rebuild.
             self.assertFalse(board.refresh(settle=False))
-            # A renamed line rebuilds from the same bytes without a new stamp.
             board.name_line("rid", "beer")
             self.assertEqual(len(seen), 2)
             self.assertEqual(seen[1], board.link.path)
@@ -200,7 +179,6 @@ class GameLinkAgainstMock(unittest.TestCase):
             ba_cli.load_save, ba_cli.safe_extract, ba_cli.render = real
 
     def test_a_line_named_while_the_game_is_closed_rebuilds_from_the_downloaded_bytes(self):
-        """EX-7 in #109: the name reaches the board without waiting for the game."""
         seen = []
         real = (ba_cli.load_save, ba_cli.safe_extract, ba_cli.render)
         ba_cli.load_save = lambda path: SimpleNamespace(path=path)
@@ -221,14 +199,12 @@ class GameLinkAgainstMock(unittest.TestCase):
             self.assertEqual(seen, [board.link.path, board.link.path])
             self.assertEqual(board.revision, revision + 1)
             self.assertIn(f"#{revision + 1}", board.stamp.decode())
-            # With nothing to rebuild the closed game is still reported.
             with self.assertRaises(ba_cli.LinkUnavailable):
                 board.refresh(settle=False)
         finally:
             ba_cli.load_save, ba_cli.safe_extract, ba_cli.render = real
 
     def test_a_name_the_history_cannot_keep_is_said_and_the_board_still_rebuilds(self):
-        """#109: a damaged market_history.json loses the name, and says so."""
         seen = []
         real = (ba_cli.load_save, ba_cli.safe_extract, ba_cli.render)
         ba_cli.load_save = lambda path: SimpleNamespace(path=path)
@@ -241,7 +217,7 @@ class GameLinkAgainstMock(unittest.TestCase):
             self.mock.refresh(force=True)
             self.assertTrue(board.refresh(settle=False))
             with open(board.history, "w", encoding="utf-8") as fh:
-                fh.write('{"characters": {"abc"')  # cut off mid-write
+                fh.write('{"characters": {"abc"')
             revision = board.revision
             said = io.StringIO()
             with contextlib.redirect_stdout(said):
@@ -271,8 +247,6 @@ class GameLinkAgainstMock(unittest.TestCase):
         self.assertEqual(self.game.stamp, self.mock.stamp)
 
     def test_wait_for_save_falls_through_on_a_throttle(self):
-        """Inside the window the mod refuses; the bytes it serves are read as they are."""
-        # Pinned to setUp's read, so a slow setUp cannot let the window lift.
         self.mock.clock = lambda: self.mock.last_refresh
         self.assertEqual(self.game.refresh()[0], 429, "setUp's read left the mock inside its window")
         path = self.game.wait_for_save(seconds=5)
@@ -281,21 +255,16 @@ class GameLinkAgainstMock(unittest.TestCase):
         self.assertFalse(self.game.stale)
 
     def test_wait_for_save_keeps_the_bytes_it_has_when_the_game_goes_away(self):
-        """A 202 whose refresh never lands, then the listener stops: the older bytes, marked stale."""
         before = self.mock.stamp
         self.game.refresh = lambda: (202, {"accepted": True, "stamp": before})
         import threading
-        # Three seconds: the first poll inside wait_for_save() must download
-        # before the listener goes, even on a loaded machine.
         threading.Timer(3.0, self.server.stop).start()
         path = self.game.wait_for_save(seconds=10)
         self.assertIsNotNone(path)
         self.assertEqual(self.game.stamp, before)
         self.assertIn("did not answer", self.game.stale)
-        # tearDown's stop() on the already stopped server returns at once.
 
     def test_wait_for_save_names_a_port_that_stopped_answering_as_the_mod(self):
-        """Bytes in hand, then ten non-health answers: the stale reason is the port, not the game."""
         before = self.mock.stamp
         self.game.refresh = lambda: (202, {"accepted": True, "stamp": before})
         real = self.game._call
@@ -303,7 +272,7 @@ class GameLinkAgainstMock(unittest.TestCase):
 
         def flaky(route, method="GET", headers=None):
             calls["n"] += 1
-            if calls["n"] <= 2:  # the first /health and /save succeed
+            if calls["n"] <= 2:
                 return real(route, method, headers)
             return (503, {}, b'{"error":"x"}')
 
@@ -329,15 +298,13 @@ class GameLinkAgainstMock(unittest.TestCase):
             game.poll()
 
     def test_refresh_returns_the_status_and_body(self):
-        self.mock.last_refresh = 0  # outside the mock's throttle window
+        self.mock.last_refresh = 0
         status, body = self.game.refresh()
         self.assertEqual(status, 202)
         self.assertTrue(body["accepted"])
 
 
 class WatchSurvivesAFailingFirstBuild(unittest.TestCase):
-    """watch() keeps serving and polling when the first save will not build."""
-
     def test_the_poll_loop_starts_after_a_failing_first_build(self):
         from unittest import mock
 
@@ -377,13 +344,11 @@ class WatchSurvivesAFailingFirstBuild(unittest.TestCase):
                 mock.patch("sys.stdout"), mock.patch("sys.stderr"):
             ba_cli.watch("saves", "out.html", 0, 30, open_browser=False)
         self.assertEqual(len(started), 1, "the poll loop runs, to retry on the next save")
-        # The page served meanwhile is the live shell, which loads the first good build.
         page = ba_cli.BoardHandler.board.html.decode("utf-8")
         self.assertIn("const LIVE = true", page)
         self.assertIn("let D = null", page)
 
     def test_the_poll_loop_says_a_mismatch_once_and_keeps_polling(self):
-        """GL-7 in #110: said once under the board it keeps, over when the version returns."""
         from unittest import mock
 
         mismatch = ba_cli.LinkMismatch("the Big Copilot Link mod speaks schema version 2")

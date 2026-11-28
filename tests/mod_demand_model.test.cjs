@@ -126,7 +126,6 @@ test('basket additions use eligible product mix and service exclusions, never en
 
 test('adapters index captured catalogs once, preserving captures and repeated results',()=>{
   const c=report(),p=plan(),before=JSON.stringify(c),adapter=model.create(c),expected=adapter.planning(p);
-  // An accidental repeated array join would call this; indexed maps need none.
   for(const rows of [c.rlo.modules.interiors.data.items,c.rlo.modules.interiors.data.districts,c.rlo.modules.footfall.data.priceTolerance.items])
     Object.defineProperty(rows,'find',{value:()=>{throw new Error('repeated catalogue scan');}});
   for(let i=0;i<20;i++)assert.deepEqual(adapter.planning(p),expected);
@@ -158,7 +157,6 @@ test('aggregate basket refuses unknown bounds and the cap-binding counterexample
   const input={baselineUnits:[{itemId:'a',units:3,service:false,ticket:false,stocked:true},
     {itemId:'b',units:0,service:false,ticket:false,stocked:true}],eligibleProducts:['a','b'],shareThousandths:1000,maxLinesPerOrder:3};
   assert.deepEqual(model.aggregateBasket(input).reasons,['basket-per-order-cap-may-bind']);
-  // Naive equal additions would be 1.5 each; the actual per-order cap permits one each.
   assert.deepEqual(model.expectedBasket({terms:vectors.interiorTerms,orderItems:['a','a','a'],eligibleProducts:['a','b'],shareThousandths:1000}),{a:1,b:1});
   delete input.maxLinesPerOrder;
   assert.deepEqual(model.aggregateBasket(input).reasons,['basket-order-bound-unknown']);

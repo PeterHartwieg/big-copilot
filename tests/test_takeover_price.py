@@ -1,4 +1,3 @@
-"""The finder uses BizMan's valuation, never the lease or building price."""
 import copy
 import math
 import unittest
@@ -26,10 +25,8 @@ class TakeoverPriceTests(unittest.TestCase):
 
     def test_three_years_of_average_income_plus_furnished_layout(self):
         self.assertEqual(self.estimate(), 48345)
-        # Difficulty's tax-year length is part of the game calculation.
         self.save.root["gameVariables"]["daysPerYear"] = 30
         self.assertEqual(self.estimate(), 30345)
-        # Rent, deposits and a previous offer acceptance field do not price it.
         self.reg.update(RentPerDay=9999, takeoverOfferAcceptRate=0.8)
         self.assertEqual(self.estimate(), 30345)
 
@@ -83,7 +80,6 @@ class ShippedTakeoverFactsTests(unittest.TestCase):
         save = Save({"gameVariables": {"daysPerYear": 60},
                      "BuildingRegistrations": {"$items": [registration]}}, {}, "")
         with patch("ba_dashboard.load_buildings", return_value=BUILDINGS):
-            # The shipped C2 SupermarketRivals furniture is $54,745.
             self.assertEqual(_premises(save, NAMES, {})["buildings"][0]["takeoverPrice"], 90745)
 
     def test_the_shipped_table_has_layout_values_and_supported_building_types(self):

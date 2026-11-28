@@ -1,4 +1,3 @@
-"""Offices trade like shops: their own status, the hour grid, its findings and alerts."""
 import unittest
 
 from tests.i18n_check import MsgAsserts, find_msg, list_items, msg_param
@@ -28,16 +27,13 @@ SERVICE = "ba:skill_customerservice"
 COMPUTER = "ba:itemname_computer"
 LAPTOP = "ba:itemname_laptop"
 REGISTER = "ba:itemname_cashregister"
-MONDAY = 1  # day % 7; days 1 and 8 give Monday two weeks of reports
+MONDAY = 1
 SECOND = "ba:street_secondavenue"
 
 
 def person(addr, skill, wage):
-    """One employee as extraction holds them: an address, a skill, a wage."""
     return {"addr": addr, "skill": skill, "wage": wage}
 
-# The Computer Options page as the game writes it: the workstation it serves is
-# linked before the options and is not itself a computer.
 COMPUTER_GROUP = (
     "A **Computer** is required to set up a [Computer Workstation](furniture-computerworkstation).\n\n"
     "Options include:\n"
@@ -54,7 +50,6 @@ def shift(employee, post, start, end, kind=1):
 
 
 def building(btype, items, shifts, hourly, door, number=10, name="HART. &Partners"):
-    """A rented site with Monday's roster and the same Monday reported twice."""
     reports = {"$items": [{"hour": h, "customers": c} for h, c in hourly.items()]}
     return {
         "BusinessName": name,
@@ -93,8 +88,6 @@ class OfficePostTests(unittest.TestCase):
 
 
 class OfficeGridTests(MsgAsserts, unittest.TestCase):
-    """Four computers, a door cap of 3, lawyers by day and one or two at night."""
-
     CREW = {"a": LAWYER, "b": LAWYER, "c": LAWYER, "d": LAWYER, "e": LAWYER,
             "f": LAWYER, "cl": CLEANING}
 
@@ -104,7 +97,6 @@ class OfficeGridTests(MsgAsserts, unittest.TestCase):
         shifts = [
             shift("a", 1, 9, 17), shift("b", 2, 9, 17), shift("c", 3, 9, 17), shift("e", 4, 9, 17),
             shift("d", 1, 0, 9), shift("f", 2, 4, 9),
-            # A cleaner posted at a computer serves nobody; the roaming duty never counts.
             shift("cl", 3, 0, 9), shift("cl", 9, 0, 24, kind=0),
         ]
         hourly = {h: (1 if h < 4 else 2 if h < 9 else 3 if h < 17 else 0) for h in range(24)}
@@ -120,7 +112,7 @@ class OfficeGridTests(MsgAsserts, unittest.TestCase):
         self.assertEqual((grid["counters"], grid["stationCount"]), (4 * OFFICE_POST_RATE, 4))
         monday = grid["staffed"][MONDAY]
         self.assertEqual((monday[0], monday[5], monday[10], monday[20]), (1, 2, 4, 0))
-        self.assertEqual(grid["effective"][MONDAY][10], 3)  # the door cap holds the day
+        self.assertEqual(grid["effective"][MONDAY][10], 3)
         self.assertEqual(grid["onShift"][MONDAY][5], 2)
 
     def test_each_capped_hour_is_held_by_its_own_limit(self):
@@ -136,10 +128,7 @@ class OfficeGridTests(MsgAsserts, unittest.TestCase):
         self.assertMsg(staff["when"], "sp.py.when.part", days=msg_param("sp.py.wd.1"),
                        hours=msg_param("sp.py.when.hours", a=0, b=9))
         self.assertMsg(staff["fix"], "sp.py.fix.office.staff")
-        # The building's own capacity comes with no advice.
         self.assertEqual(door["fix"], "")
-        # Throughput adds up the customers of each capped hour, not the thinnest
-        # hour's ceiling times every hour.
         self.assertEqual(door["throughput"], money(8 * 3 * 388 / 7))
         self.assertEqual(staff["throughput"], money((4 * 1 + 5 * 2) * 388 / 7))
         self.assertTrue(all(f["office"] for f in by_limit.values()))
@@ -161,9 +150,6 @@ class OfficeGridTests(MsgAsserts, unittest.TestCase):
         hourly = {h: 2 if 9 <= h < 13 else 0 for h in range(24)}
         b = building(LAW, items, shifts, hourly, door=50)
         [grid] = _hourly(Save({}, {}, ""), [b], [site("office")], {}, {COMPUTER}, crew)
-        # The wages come the way extraction builds them: the office's
-        # professionals under the key its one role looks up, the cleaner's
-        # under her own.
         wages = _service_wages([person((SECOND, 10), LAWYER, 146.0),
                                 person((SECOND, 10), CLEANING, 90.0)],
                                {grid["key"]: "office"})
@@ -189,7 +175,6 @@ class ShopGridTests(MsgAsserts, unittest.TestCase):
         self.assertMsg(finding["limit"], "sp.py.limit.registers")
         self.assertMsg(finding["fix"], "sp.py.fix.service.post")
         self.assertEqual(finding["hours"], 8)
-        # With the customers at the ceiling every hour, the sum is the old figure.
         self.assertEqual(finding["throughput"], money(8 * 20 * 12.0 / 7))
 
 
@@ -211,7 +196,6 @@ EMPTY_SUPPLY = {"graph": {"links": []}, "shops": [], "idle": [], "nextImportWeek
 
 
 def alerts(businesses, hours=(), day=3):
-    # The city's marketing agencies as an empty save has them: by name, none a contact.
     agencies = _marketing_agencies(Save({}, {}, ""))
     result = _alerts(list(businesses), EMPTY_SUPPLY, [], [], [], list(hours), [], day, 0.0, agencies=agencies)
     return result["lines"] + result["minor"]["rows"]
@@ -232,8 +216,6 @@ class OfficeBusinessTests(MsgAsserts, unittest.TestCase):
                                    "toiletprivacy", "unplanned", "unsourced", "outruns"})
 
     def test_an_office_short_of_promotion_is_told_which_agency_to_visit(self):
-        # Offices run campaigns too (docs/dashboard-reference.md, Campaign mix): with no
-        # switch and no agency known, the line names the agencies by name.
         rows = [a for a in alerts([business()]) if a["group"] == "promotion"]
         self.assertEqual([a["level"] for a in rows], ["info"])
         self.assertMsg(rows[0]["text"], "f.promotion.visit", sites="HART. &Partners")
@@ -297,9 +279,6 @@ class OfficeAlertTextTests(MsgAsserts, unittest.TestCase):
         self.assertMsg(mart["text"], "f.atcap", noun=msg_param("sp.py.counters"))
 
     def test_the_building_capacity_raises_no_line(self):
-        # Sitting at the building's capacity is normal for a good site and
-        # there is nothing to fix, so it is no finding, for an office or a
-        # shop, on the list or under it. The site's staffing ceiling still is.
         firm = business(staff=[LAWYER_PERSON])
         shop = business(btype=SHOP, number=14, name="Mart", staff=[LAWYER_PERSON])
         hours = [self.cap(firm["key"], firm["name"], True),
@@ -318,7 +297,6 @@ class OfficeAlertTextTests(MsgAsserts, unittest.TestCase):
                 "day": "Monday", "from": 9, "to": 13, "staff": 6, "seen": 2, "spare": 16,
                 "worth": 332.57}
         [line] = [a for a in alerts([firm], [idle]) if a["group"] == "idlestaff"]
-        # A finding with no week of runs is read as a week of one.
         self.assertMsg(line["text"], "f.idlestaff", n=16,
                        runs=msg_param("sp.py.idle.part", n=6, noun=msg_param("sp.py.workstations"),
                                       when=msg_param("sp.py.when.part", days=msg_param("sp.py.wd.1"),

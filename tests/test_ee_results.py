@@ -1,8 +1,3 @@
-"""Existing-site EE adapter, synthetic ES3-shaped data only.
-
-Source: EE Workshop 2026-10-14, DLL sha256 4b29fe1d3e293d06.
-Real EconoView and office connectivity checks remain an owner gate.
-"""
 import json
 import tempfile
 from pathlib import Path
@@ -123,7 +118,6 @@ class ResultsTests(unittest.TestCase):
         self.assertEqual(result["kpi"]["economyExpansionBill"], 0)
         self.assertEqual(result["daily"][-1]["economyExpansionBill"], 0)
         self.assertEqual(result["daily"][-2]["economyExpansionBill"], 125)
-        # Historical business bills still count after the lease is given up.
         for reg in save.items(save.root["BuildingRegistrations"]):
             if (reg.get("StreetName"), reg.get("StreetNumber")) == SHOP:
                 reg["RentedByPlayer"] = False
@@ -165,7 +159,7 @@ class PaybackTests(unittest.TestCase):
         self.assertEqual(row, again)
         self.assertEqual(row, rolled)
         self.assertEqual(row["cost"]["economyExpansion"], 2985)
-        self.assertEqual(row["profit"], 10000)  # only internet added back
+        self.assertEqual(row["profit"], 10000)
         self.assertEqual(d.setup_cost([], [], 0, 100, PRICES, occupancy_setup=2985)["self"], 3085)
 
     def test_installation_without_a_recurring_bill_is_not_added_back(self):
@@ -286,7 +280,7 @@ class OfficeTests(unittest.TestCase):
             state = json.loads(save.root["modData"]["$items"][0]["$v"])
             state["Locations"] = locations
             save.root["modData"]["$items"][0]["$v"] = json.dumps(state)
-            save = Save(save.root, save.refs, __file__)  # fresh immutable read
+            save = Save(save.root, save.refs, __file__)
             self.assertIsNone(m.ee_office(save, (STREET, 10), LAW))
             self.assertEqual(m.ee_office_capacity(save, (STREET, 10), LAW, 8), 8)
             save.root["EmployeeInstances"] = {"$items": [employee([

@@ -1,4 +1,3 @@
-"""Mod adapters and payload integration, using synthetic saves only."""
 import json
 from pathlib import Path
 import tempfile
@@ -32,7 +31,6 @@ def save_with(data=None, day=40, rivals=19):
 class CalendarTests(unittest.TestCase):
     def test_default_boundaries_and_wrap(self):
         cal = mods.calendar(DEFAULT)
-        # The supplied Phase rule makes day 31 autumn and day 46 winter.
         for day, season, at in ((1, 0, 1), (15, 0, 15), (16, 1, 1), (30, 1, 15),
                                 (31, 2, 1), (45, 2, 15), (46, 3, 1), (60, 3, 15),
                                 (61, 0, 1), (6001, 0, 1)):
@@ -99,7 +97,6 @@ class CalendarTests(unittest.TestCase):
         for value in invalid:
             with self.subTest(value=value):
                 self.assertIsNone(mods.calendar(value))
-        # Int32.Parse takes surrounding ASCII white space and a sign.
         for value in (" 15 ", "+15"):
             fields = DEFAULT.split("|")
             fields[1] = value
@@ -224,8 +221,6 @@ class IntegrationTests(unittest.TestCase):
             payload = dashboard.materialize_all(build)
             self.assertEqual(list(payload), list(dashboard.PAYLOAD_KEYS))
             self.assertEqual(list(payload)[:2], ["meta", "mods"])
-            # openStore.market covers all plannable products, including ice cream,
-            # even though link_company's own shops are gift shops.
             self.assertAlmostEqual(vanilla["openStore"]["market"][ITEM + "icecream"]["r"], .35)
             self.assertAlmostEqual(payload["openStore"]["market"][ITEM + "icecream"]["r"], .35 * 1.25)
             unaffected = [k for k in vanilla["openStore"]["market"] if k not in mods.SEASON_FACTORS]
@@ -238,7 +233,6 @@ class IntegrationTests(unittest.TestCase):
     def test_seasonal_window_averages_finished_days_across_boundary(self):
         market = {ITEM + "icecream": {"r": .4375, "p": 7}, ITEM + "paperbag": {"r": .123}}
         cal = mods.calendar(DEFAULT)
-        # Day 20 uses finished days 6..19: ten spring, four summer.
         self.assertEqual(dashboard.OWN_PROFIT_DAYS, 14)
         seasonal_window({"market": market}, cal, 20)
         self.assertEqual(market[ITEM + "icecream"]["r"], round((10 * .35 + 4 * .4375) / 14, 6))
@@ -286,8 +280,6 @@ class CapabilityTests(unittest.TestCase):
         save = save_with({"reallife:careers": "old retained state"})
         self.assertEqual(set(mods.capabilities(save)), set(mods.ECONOMY_CAPABILITIES))
         self.assertEqual(mods.detect(save)["rlo"]["status"], "legacy")
-        # Save instances are immutable captures: create a fresh one for newer
-        # runtime facts instead of mutating an already cached report.
         absent = save_with({"reallife:careers": "old retained state"})
         absent.facts = self.with_economy([]).facts
         self.assertEqual(mods.capabilities(absent), {})

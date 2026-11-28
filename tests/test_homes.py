@@ -4,7 +4,6 @@ from unittest.mock import patch
 from ba_dashboard import _homes
 from ba_save import Names
 
-# Two rows of the static building table, keyed the way load_buildings() keys it.
 TABLE = {
     ('ba:street_tenthstreet', 2): {'s': 'ba:street_tenthstreet', 'n': 2, 'h': 'greenwichvillage',
                                    't': 'residential', 'z': 'A1', 'm': 204, 'x': 3},
@@ -41,7 +40,6 @@ class HomesTests(unittest.TestCase):
         self.assertEqual(result[0]['rent'], 453.0)
 
     def test_the_table_is_read_inside_the_call(self):
-        """Pyodide opens no file at import time: the lookup happens per call."""
         with patch('ba_dashboard.load_buildings', return_value={}) as lookup:
             _homes([{'StreetName': 'ba:street_tenthstreet', 'StreetNumber': 2}],
                    {('ba:street_tenthstreet', 2)}, Names({}))

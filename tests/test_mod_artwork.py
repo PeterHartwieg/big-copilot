@@ -1,4 +1,3 @@
-"""Workshop covers remain local on the site and portable in CLI exports."""
 import base64
 import json
 from pathlib import Path

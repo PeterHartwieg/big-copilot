@@ -1,10 +1,3 @@
-// Big Copilot's own text in the UI language: web/i18n.js, run in a vm.
-// tt() with plurals, placeholder specs, nested messages and game-name tokens;
-// the fallback to English per key; numbers in both locales (and the same
-// English as Python's msg() and the board's fmt()/compact()); ttPayload() and
-// enOf() over Python's messages; tApply() over markup; and the boot: the ?ui=de
-// switch, the table a --lang page carries, and the html.tt-wait guard.
-// docs/architecture.md, "UI text".
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const {spawnSync} = require('node:child_process');
@@ -17,7 +10,6 @@ const SOURCE = fs.readFileSync(path.join(ROOT, 'web', 'i18n.js'), 'utf8');
 const {loadBoard} = require('./_board.cjs');
 const COFFEE = '⟦ba:itemname_coffee|Coffee⟧';
 
-/* A minimal element: attributes, text, element children, matches(). */
 function element(attrs = {}, text = '', children = 0){
   const a = {...attrs};
   return {
@@ -41,7 +33,6 @@ function fakeDocument(els = [], readyState = 'complete'){
     classes,
   };
 }
-/* web/i18n.js in its own global scope. `extra` lands in that scope. */
 function load({source = SOURCE, extra = {}} = {}){
   const context = vm.createContext({Intl, Symbol, WeakMap, Map, Set, URLSearchParams, console,
     setTimeout, clearTimeout, ...extra});
@@ -85,7 +76,6 @@ test('English with no table: the English given, placeholders filled, plural by n
   assert.equal(run(`tt("f.m", ${en}, {n: 1})`), '1 machine');
   assert.equal(run(`tt("f.m", ${en}, {n: 0})`), '0 machines');
   assert.equal(run(`tt("f.m", ${en}, {n: 2})`), '2 machines');
-  // A placeholder with no param is left as written, rather than guessed.
   assert.equal(run('tt("f.x", "{n} left")'), '{n} left');
 });
 
@@ -128,10 +118,8 @@ test("the board's num() does the formatting once it exists", () => {
 });
 
 test("in English every spec writes what the board code it replaces wrote", () => {
-  // The board's own num(), fmt() and compact(), from the whole board script.
   const loaded = loadBoard();
   const board = Object.fromEntries(['num', 'fmt', 'compact'].map(name => [name, vm.runInContext(name, loaded)]));
-  // tt() in the vm formats through this num(), as it does on the page.
   const {run} = load({extra: {num: board.num}});
   const values = [0, 0.4, -0.4, 2.5, -2.5, 98, 999.5, 1000, 1234.5, -1234.5, 1234.5678, -0.04, 0.1 + 0.2,
     99999, 999999, 1000000, 1125000, 3574000, 9999999, 12345678, -2500, -3574000];
@@ -150,9 +138,6 @@ test("in English every spec writes what the board code it replaces wrote", () =>
 });
 
 test("in English every spec writes what Python's msg() writes", () => {
-  // Values where Python's repr and JS agree; each side is held to its own old
-  // code above and in tests/test_i18n_msg.py. Ties at an exact half round away
-  // from zero on both sides (_half_away() in Python).
   const cases = [['{n}', 7], ['{n}', 2.5], ['{n}', -1234.5], ['{n:,}', 1234567], ['{n:,}', 1234.4],
     ['{n:,}', -1234.5], ['{n:,}', 0.25], ['{x:,.0f}', 1234.4], ['{x:,.0f}', -1234.4], ['${x:,.0f}', -1234.4],
     ['{x:.1f}', -0.04], ['{x:.1f}', -3.14159], ['{w:$}', -1234.4], ['{x:.1f}', 3.14159],
@@ -184,10 +169,8 @@ test('a game name travels as a token; the template decides where it stands', () 
   const table = {'f.dry': '{item}: läuft {days:.1f} Tage vor der Lieferung leer'};
   const params = `{item: ${JSON.stringify(COFFEE)}, days: 3.5}`;
   const en = '"{item} runs dry {days:.1f} days before its next delivery"';
-  // No board loaded: the token reads as the English it carries.
   assert.equal(german(table).run(`tt("f.dry", ${en}, ${params})`),
     'Coffee: läuft 3,5 Tage vor der Lieferung leer');
-  // The board's gnString() writes it in the names language, German or English.
   const board = names => ({gnTable: names, dataEn: () => ({names: {'ba:itemname_coffee': 'Coffee'}}),
     gnString: (s, T, EN) => s.replace(/⟦(ba:[^⟧|\s]+)(?:\|([^⟧]*))?⟧/g,
       (m, key, english) => (T && T[key]) || english || EN[key])});
@@ -216,13 +199,11 @@ test('ttPayload() swaps the fields Python sent as messages, and enOf() gives bac
     {group: 'staff', text: 'No staff assigned', detail: 'x', i18n: {text: ['f.staff.none', {}]}},
     {group: 'hype', text: 'Plain English'},
   ], hours: [{limit: 'the building', i18n: {limit: ['sp.limit.building', {}]}}]});
-  // English: nothing moves, and enOf() is the field itself.
   const en = load();
   en.context.__p = payload();
   en.run('ttPayload(__p)');
   assert.deepEqual(JSON.parse(JSON.stringify(en.context.__p)), payload());
   assert.equal(en.run('enOf(__p.alerts[0], "text")'), 'Lost $1,234 yesterday');
-  // German: the rows with a translation change, the rest stay English.
   const de = german({'f.loss': 'Gestern {w:$} Verlust', 'sp.limit.building': 'das Gebäude'});
   de.context.__p = payload();
   de.run('ttPayload(__p)');
@@ -235,9 +216,7 @@ test('ttPayload() swaps the fields Python sent as messages, and enOf() gives bac
   assert.equal(de.run('enOf(__p.hours[0], "limit")'), 'the building');
   assert.equal(de.run('enOf(__p.alerts[1], "text")'), 'No staff assigned');
   assert.equal(de.run('enOf(__p.alerts[0], "group")'), 'loss');
-  // The English rides along unenumerated: keys and JSON are the row's own.
   assert.deepEqual(Object.keys(p.alerts[0]), ['group', 'text', 'i18n']);
-  // A copied row keeps it: idleRows() and the supply rows spread theirs.
   de.context.__copy = {...p.alerts[0], worth: 1};
   assert.equal(de.run('enOf(__copy, "text")'), 'Lost $1,234 yesterday');
   assert.equal(de.run('enOf({...__p.hours[0], ...{extra: 1}}, "limit")'), 'the building');
@@ -264,7 +243,6 @@ test('tApply() fills the markup from the table, and a switch back to English res
   assert.equal(document.documentElement.lang, 'en');
 });
 
-/* The boot, with a fake fetch and timers. */
 function boot(search, {table = {'nav.today': 'Heute'}, hang = false, source = SOURCE} = {}){
   const fetched = [], timers = [];
   const today = element({'data-tt': 'nav.today'}, 'Today');
@@ -300,7 +278,6 @@ test('?ui=de fetches the table with the build stamp, hides the page until it is 
   await tick(); await tick();
   assert.equal(b.run('ttLang'), 'de');
   assert.equal(b.document.documentElement.lang, 'de');
-  // The markup waits for the DOM, and so does the reveal.
   assert.ok(b.document.classes.has('tt-wait'));
   b.document.fire('DOMContentLoaded');
   assert.equal(b.today.textContent, 'Heute');
@@ -335,7 +312,6 @@ test('a page built with --lang carries its table and needs no fetch', async () =
   assert.equal(b.run('ttLang'), 'de');
   assert.equal(b.run('tt("nav.today", "Today")'), 'Heute');
   assert.equal(b.document.classes.size, 0);
-  // ?ui=en still shows the English.
   const en = boot('?ui=en', {source});
   assert.equal(en.run('ttLang'), 'en');
 });
@@ -349,10 +325,8 @@ test('a language switch tells the board, which redraws', async () => {
   b.run('ttSetTable("de", __t)');
   b.run('ttSetTable("en", null)');
   assert.deepEqual(seen, ['de', 'en']);
-  // The board listens: its numbers follow the language, then it redraws.
   const board = loadBoard();
   const num = () => vm.runInContext('num(1234.5)', board);
-  // What a redraw would write: the numbers have followed before it runs.
   const redraws = [];
   board.gnRedraw = () => { redraws.push(num()); };
   assert.equal(num(), '1,234.5');

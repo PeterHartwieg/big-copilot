@@ -1,7 +1,3 @@
-"""render() inlines the payload in a <script>: a save's names cannot break out.
-
-Synthetic payloads only; the page as a whole is tests/hostile_names.test.cjs.
-"""
 import json
 import os
 import unittest
@@ -44,5 +40,4 @@ class RenderPayload(unittest.TestCase):
         self.assertEqual(inlined(page)["businesses"][0]["name"], NAME)
         start = page.index("let D = ")
         self.assertNotIn("<", page[start:page.index(";", page.index("]}", start))])
-        # No placeholder was filled inside the save's text.
         self.assertEqual(page.count("\x00"), 0)

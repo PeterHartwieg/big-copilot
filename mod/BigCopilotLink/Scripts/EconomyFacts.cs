@@ -4,9 +4,6 @@ using System.Linq;
 
 namespace BigCopilotLink
 {
-    /// <summary>Read-only capability observations, not a replacement economy model.
-    /// Unknown settings remain unknown. Never call HMP's private Ready method: it
-    /// can warn, mutate failure state and touch the careers director.</summary>
     internal static class EconomyFacts
     {
         internal static void Write(JsonWriter w)
@@ -31,8 +28,6 @@ namespace BigCopilotLink
                 w.Prop("version", string.Join(", ", versions));
                 if (provider.Key == "HardModePatch")
                 {
-                    // Duplicate assemblies do not establish which instance's
-                    // options are effective. Do not invoke either one's readers.
                     bool? equipment = ambiguous ? null : Rule(assemblies[0], "EquipmentUtilities");
                     bool? office = ambiguous ? null : Rule(assemblies[0], "OfficeIt");
                     bool? diplomas = ambiguous ? null : Rule(assemblies[0], "FactoryDiplomas");
@@ -49,8 +44,6 @@ namespace BigCopilotLink
                 }
                 else if (provider.Key == "HARTModPack")
                 {
-                    // Current pack effective state belongs to its pure companion runtime
-                    // module. Options (or a blocked pack) never prove legacy behaviour.
                     w.Prop("status", "unavailable");
                     w.Prop("source", "hartmodpack:companion");
                     w.Prop("ambiguous", ambiguous);
@@ -60,8 +53,6 @@ namespace BigCopilotLink
                 }
                 else
                 {
-                    // Assembly presence proves neither utilities nor internet are on.
-                    // No reviewed public provider exposes their effective state yet.
                     w.Prop("status", "unavailable");
                     w.BeginObject("rules");
                     w.PropNull("operatingCosts");

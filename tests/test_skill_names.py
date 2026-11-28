@@ -1,5 +1,3 @@
-"""skillNames: the game's own name for every skill a station can ask for, so the
-write dialogs never spell a role from its slug."""
 import os
 import tempfile
 import unittest
@@ -18,5 +16,4 @@ class SkillNames(unittest.TestCase):
         skills = {s for kinds in ba_dashboard.STATION_SKILLS.values() for s in kinds}
         self.assertEqual(list(data["skillNames"]), sorted(skills), "every skill, in a stable order")
         self.assertEqual(data["skillNames"]["ba:skill_securityguard"], "Security Guard")
-        # A skill the text does not name falls back as names.label() does.
         self.assertEqual(data["skillNames"]["ba:skill_cleaning"], "Cleaning")

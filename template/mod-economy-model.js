@@ -1,6 +1,3 @@
-/* Portable companion models. Inputs are validated provider terms and explicit
-   plan choices. Integer intermediates preserve the producers' rounding order;
-   these functions never read the board, persistence or a live game. */
 const ModEconomyModel = (() => {
   "use strict";
 
@@ -35,8 +32,6 @@ const ModEconomyModel = (() => {
     return season;
   }
 
-  // RLO UtilitiesRules.Use: units are watt-hours and litres. A business's
-  // closed share precedes its seasonal factor, so truncation happens twice.
   function utilityUse({terms, service, kind, area, open, season, people = 1}){
     const i = serviceIndex(service);
     const floors = i === 0 ? terms.powerPerSqm : terms.waterPerSqm;
@@ -57,8 +52,6 @@ const ModEconomyModel = (() => {
     return number(use * positive(seasons[season]) / 1000n);
   }
 
-  // HART RunningCosts.DayUse. Plumbing replaces the open floor allowance;
-  // refrigeration replaces standby only when it consumes more.
   function equipmentUse({terms, service, use, hours, equipment}){
     serviceIndex(service);
     const u = whole(use);
@@ -74,8 +67,6 @@ const ModEconomyModel = (() => {
       : standby + max(active, positive(equipment.litresPerOpenHour) * h));
   }
 
-  // RLO UtilitiesRules.DayCents. This is accrual, not an additional payment
-  // to add to an account's reported accrued balance or monthly bill.
   function utilityDayCents({terms, service, use, temporary = false}){
     const i = serviceIndex(service);
     if(typeof temporary !== "boolean") throw new TypeError("Invalid supply state");
@@ -124,8 +115,6 @@ const ModEconomyModel = (() => {
   const components = ['power','water','internet','officeIt','company','licences'];
   const reasonCode=(error,allowed,fallback)=>allowed.includes(error?.message)?error.message:fallback;
   const sumKnown = values => values.every(Number.isFinite) ? values.reduce((sum,n)=>sum+n,0) : null;
-  // Identical owner commitments cancel even when their future renewal quote is unknown.
-  // Identity includes capture day and every effective input to that component.
   function deltaCosts(before, after){
     const subtract=(a,b)=>Number.isFinite(a)&&Number.isFinite(b)?a-b:null;
     const difference=(a,b)=>a&&b?Object.fromEntries(components.map(key=>[key,
@@ -280,7 +269,6 @@ const ModEconomyModel = (() => {
           }
         }
       }else if(u.status === 'disabled' && (equipmentOn || officeOn)){
-        // An effective HART cost hook with a disabled owner is inconsistent, never a zero quote.
         reasons.push('hart-utility-owner-disabled');
       }
       if(req.status === 'ready' && licenceState==='ready'){
@@ -349,7 +337,7 @@ const ModEconomyModel = (() => {
             parts.company += site.overtime.dailyCents;
           for(const policy of company.data.partStates?.cover==='ready'?site.cover:[]){
             if(!policy.active) continue;
-            if(actualDay>policy.untilDay){parts.company=null;break;} // Renewal premium depends on future takings/claims.
+            if(actualDay>policy.untilDay){parts.company=null;break;}
             if(actualDay>=policy.fromDay) parts.company += policy.dailyCents;
           }
         }
@@ -361,7 +349,6 @@ const ModEconomyModel = (() => {
         return componentCache.get(offset);
       };
       const dayCost = offset => { const parts=componentCost(offset); return parts ? sumKnown(Object.values(parts)) : null; };
-      // Copilot schedules are Sunday..Saturday; native day 1 is Monday.
       const byDayCents = Array.from({length:7},(_,weekday)=>dayCost((weekday-(day%7)+7)%7));
       const licenceAccrualCents=termsRenewals.reduce((sum,r)=>sum+r.cents/r.termDays,0);
       const accrualComponentsByDay=Array.from({length:7},(_,weekday)=>{
@@ -427,10 +414,6 @@ const ModEconomyModel = (() => {
     return {operating,factoryRequirements};
   }
 
-  /* EE Workshop 2026-10-14, DLL sha256 4b29fe1d3e293d06.
-     Quote constants/plan prices arrive as explicit Python adapter inputs.
-     ConnectivityUnitsForItem and DataUnitsForItem classify the new outfit;
-     this is a forecast with purchased plans, never a claim about a live office. */
   function eeCosts({rules, building, typeId = '', lines = [], seats = 0} = {}){
     if(!rules || !building || building.ee?.owned || building.owner === 'you') return null;
     const kind = building.type, area = building.m2 || 0, observed = rules.utilities?.[kind];
@@ -460,7 +443,6 @@ const ModEconomyModel = (() => {
           has('kiosk')?.35:has('scanner')?.2:has('machinechair','workoutmachine')?0:has('machine','appliance')?.75:0;
         connectivity+=net*n;data+=storage*n;
       }
-      // The lowest daily-price internet plan, ties by lower installation fee.
       const plans=Object.entries(rules.internet).map(([plan,[base,cap,extra,install]])=>
         ({plan,cost:even(base+Math.max(0,connectivity-cap)*extra),install})).sort((a,b)=>a.cost-b.cost || a.install-b.install);
       internetPlan=plans[0].plan;internet=plans[0].cost;startup+=plans[0].install;

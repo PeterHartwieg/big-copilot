@@ -8,7 +8,6 @@ const browser = suiteBrowser();
 async function shop(t, {viewport = {width: 1280, height: 900}, sales = null} = {}){
   const {page} = await openPage(t, await browser(), {html: boardHtml(), viewport});
   const data = structuredClone(payload), f = fixture();
-  // Both of the payload's shops become the synthetic one, each in its own building.
   const shops = data.businesses.filter(b => b.status === 'retail');
   data.premises.buildings = [];
   f.facts.built = {};
@@ -42,7 +41,6 @@ test('shop details compare additions, open a shopping list and update payback wi
   await row.locator('.spx-name').click();
   assert.equal(await row.locator('.spx-name').getAttribute('aria-expanded'), 'true');
   const text = await detail.innerText();
-  // Two displays and two supports cover building capacity 20; one vendor, one delivery.
   assert.match(text, /Synthetic Fittings/);
   assert.match(text, /2 × .*\n?\$100\.00 each\s+\$200/);
   assert.match(text, /\$20\.00 each\s+\$40/);
@@ -55,15 +53,12 @@ test('shop details compare additions, open a shopping list and update payback wi
   await input.press('Tab');
   assert.match(await row.innerText(), /Never/);
   assert.match(await detail.innerText(), /Extra staffing and other costs\s+-\$100/);
-  // Only the rows repaint: the block stays revealed and the open row stays open.
   await settled(page);
   assert.equal(await detail.isVisible(), true);
   assert.equal(await input.inputValue(), '100');
-  // Save refresh: same-shop controls survive, but newly offered products vanish.
   await page.evaluate(key => {D.openStore.built[key].sells.push('P'); drawSite();}, key);
   assert.match(await body.innerText(), /already offers every physical product/);
   await page.evaluate(() => {D.meta.character = 'another-company'; drawSite();});
-  // An open site is dismissed on company change; the comparison cannot leak.
   assert.equal(await page.locator('#spExpansionCost').count(), 0);
 });
 
@@ -111,23 +106,19 @@ test('a focused cost draft survives a live redraw and commits when the field is 
   await page.locator('#spExpansionToggle').click();
   const input = page.locator('#spExpansionCost');
   await input.fill('100');
-  // Two refreshes land while the reader is still typing: nothing commits yet.
   await page.evaluate(() => {drawSite(); drawSite();});
   assert.equal(await input.inputValue(), '100');
   assert.equal(await input.evaluate(el => el === document.activeElement), true);
   assert.equal(await costOf(page), 0);
   assert.doesNotMatch(await page.locator('.spx-row').first().innerText(), /Never/);
-  // Leaving the replacement field without another keystroke commits the draft.
   await input.press('Tab');
   assert.equal(await costOf(page), 100);
   assert.match(await page.locator('.spx-row').first().innerText(), /Never/);
-  // A later edit on the replacement still commits through change.
   await input.fill('0');
   await page.evaluate(() => drawSite());
   await input.fill('5');
   await input.press('Tab');
   assert.equal(await costOf(page), 5);
-  // Unfocused, a redraw shows the committed cost.
   await page.evaluate(() => drawSite());
   assert.equal(await input.inputValue(), '5');
   assert.equal(await input.evaluate(el => el === document.activeElement), false);
@@ -149,16 +140,12 @@ test('a focused invalid draft survives a redraw, is reported and never committed
   await input.evaluate(el => el.blur());
   assert.equal(await page.evaluate(() => window.__reported), 1);
   assert.equal(await costOf(page), 25);
-  // Out of focus (reporting may have pulled focus back), a redraw returns the
-  // field to the committed cost, and the second blur reports nothing more.
   await input.evaluate(el => el.blur());
   assert.equal(await page.evaluate(() => window.__reported), 1);
   await page.evaluate(() => drawSite());
   assert.equal(await input.inputValue(), '25');
 });
 
-// A save refresh drops the on-demand facts and redraws while they load, then
-// they arrive and the page redraws again.
 const waitFacts = page => page.evaluate(() => {
   window.__facts = D.openStore;
   delete D.openStore;
@@ -186,7 +173,6 @@ test('a focused draft is held through a wait for the facts and restored when the
   await input.press('Tab');
   assert.equal(await costOf(page), 100);
   assert.match(await page.locator('.spx-row').first().innerText(), /Never/);
-  // Committed, the draft is gone: a later wait and return show the cost, unfocused.
   await waitFacts(page);
   await factsBack(page);
   assert.equal(await input.inputValue(), '100');
@@ -203,26 +189,21 @@ test('a held draft is dropped when focus moves, the comparison closes, the outco
     assert.equal(await focused(input), false);
     assert.equal(await costOf(page), 0);
   };
-  // The reader moves to another control while the facts load: the field does
-  // not take focus back when they arrive.
   await typeThenWait();
   await toggle.focus();
   await factsBack(page);
   await dropped();
-  // The comparison is closed during the wait, without focus moving.
   await typeThenWait();
   await page.evaluate(() => document.querySelector('#spExpansionToggle').click());
   await factsBack(page);
   assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
   await page.evaluate(() => document.querySelector('#spExpansionToggle').click());
   await dropped();
-  // The facts arrive with every product offered, then the range reopens.
   await typeThenWait();
   await factsBack(page, () => {D.openStore.built[siteKey].sells.push('P'); drawSite();});
   assert.match(await page.locator('#spExpansionBody').innerText(), /already offers every physical product/);
   await page.evaluate(() => {D.openStore.built[siteKey].sells.pop(); drawSite();});
   await dropped();
-  // Another shop is opened during the wait.
   await typeThenWait();
   await factsBack(page, `() => openSite(${JSON.stringify(other)}, false)`);
   await page.evaluate(k => openSite(k, false), key);

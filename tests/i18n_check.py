@@ -1,29 +1,7 @@
-"""Assert on which message, not on its English (issue #173).
-
-msg() in ba_dashboard.py returns a Msg: the English as a str, plus .key and
-.p (params, a nested sentence being another Msg). A test about which sentence
-a finding or note says, with which values, names the key and the params, so
-rewording the English breaks no test. Mix MsgAsserts into a TestCase:
-
-    self.assertMsg(line["text"], "f.companydemand", n=6)
-    note = self.assertHasMsg(fact["text"], "sup.note.raise", to=1280)
-    self.assertNoMsg(note["text"], "sup.note.import")
-    self.assertWire(row, "text", "f.paused", n=1)   # a payload read back from JSON
-    [first, second] = list_items(text.p["demands"])  # the items of a "a, b, c" list
-
-A param given as a str is compared with plain() on both sides, so a game name
-reads as its English whether or not it travels as a token; a nested Msg param
-is compared by key with msg_param("key", **params), or by its English as a
-str. Import it as tests.i18n_check, which also works where a test module is
-imported as tests.<name> (the fixtures, the hash-seed runs). Not a test
-module: the name keeps it out of discovery.
-"""
 from ba_dashboard import Msg, plain
 
 
 class MsgParam:
-    """An expected nested message: its key and, optionally, some params."""
-
     def __init__(self, key, **params):
         self.key, self.params = key, params
 
@@ -36,7 +14,6 @@ def msg_param(key, **params):
 
 
 def msgs(value):
-    """value and every Msg nested in its params, depth first."""
     if isinstance(value, Msg):
         yield value
         for v in value.p.values():
@@ -47,20 +24,16 @@ def msgs(value):
 
 
 def find_msg(value, key):
-    """The first Msg with this key at or inside value, or None."""
     return next((m for m in msgs(value) if m.key == key), None)
 
 
 def list_items(value):
-    """The items of a list _msg_list() built ("a, b, c" as nested f.list /
-    f.list.last messages), in order; a single item is itself."""
     if isinstance(value, Msg) and value.key in ("f.list", "f.list.last"):
         return [value.p["a"], *list_items(value.p["b"])]
     return [value]
 
 
 def _param_problem(got, want):
-    """Why got does not match want, or None."""
     if isinstance(want, MsgParam):
         if not isinstance(got, Msg):
             return f"{got!r} is not a message"
@@ -94,7 +67,6 @@ def matches(value, key, params):
 
 class MsgAsserts:
     def assertMsg(self, value, key, **params):
-        """value is the message key, with (at least) these params."""
         self.assertIsInstance(value, Msg, f"not a message: {value!r}")
         self.assertEqual(value.key, key, f"message {value.key!r}: {value!r}")
         for name, want in params.items():
@@ -104,7 +76,6 @@ class MsgAsserts:
         return value
 
     def assertHasMsg(self, value, key, **params):
-        """value, or a message nested in its params, is the key with these params."""
         for m in msgs(value):
             if matches(m, key, params):
                 return m
@@ -112,9 +83,6 @@ class MsgAsserts:
         self.fail(f"no message {key!r} with {params!r} in {found!r}")
 
     def assertWire(self, row, field, key, **params):
-        """For a payload that went through JSON: row["i18n"][field] is
-        [key, params] with (at least) these params, compared as sent (a game
-        name as its token, a nested message as {"m": [key, params, english]})."""
         wire = (row.get("i18n") or {}).get(field)
         self.assertIsInstance(wire, list, f"{field} carries no i18n wire: {row.get(field)!r}")
         self.assertEqual(wire[0], key, f"{field}: {row.get(field)!r}")
@@ -131,5 +99,4 @@ class MsgAsserts:
         return wire
 
     def assertNoMsg(self, value, key):
-        """Neither value nor any message inside it is the key."""
         self.assertIsNone(find_msg(value, key), f"{key!r} is in {value!r}")

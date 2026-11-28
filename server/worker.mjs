@@ -1,9 +1,3 @@
-// Big Copilot community API: approximate online count and curated feature votes,
-// and the bug report form's route (POST /api/report), which opens a public
-// GitHub issue and keeps the save and the private details in R2 for 30 days.
-// Dependency-free Workers runtime code (Web APIs only). Deliberately outside
-// web/ -- web/worker.js is the existing in-browser Python worker.
-
 import FEATURES from "./features.json";
 import {isRequestId, listRequests, voteRequest, suggestRequest, cleanupRequestVotes, cleanupRequestText} from "./feature_requests.mjs";
 import { handleTranslations, cleanupTranslationVotes } from "./translations.mjs";
@@ -11,30 +5,20 @@ import { json, singleString } from "./http.mjs";
 import { announcerDue, announceChangelog } from "./discord_announcer.mjs";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-// Pseudo IPv4 "overwrite headers" mode fills CF-Connecting-IP with a 240.0.0.0/4
-// address; the real client IP then only appears in CF-Connecting-IPv6.
 const PSEUDO_IPV4 = /^2(4[0-9]|5[0-5])\./;
 const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
-const LOCAL_FALLBACK_IP = "127.0.0.1"; // only ever used for localhost requests
-const COUNT_WINDOW = 600; // browsers seen in the last ten minutes are online
-const HEARTBEAT_AFTER = 300; // browser schedules its next heartbeat after 5 min
-const REFRESH_AFTER = 240; // duplicate heartbeats younger than this skip writes
+const LOCAL_FALLBACK_IP = "127.0.0.1";
+const COUNT_WINDOW = 600;
+const HEARTBEAT_AFTER = 300;
+const REFRESH_AFTER = 240;
 const COUNT_CACHE_TTL = 60;
 const MAX_BODY_BYTES = 1024;
-// caches.default key only; this path is not a routable endpoint.
 const COUNT_CACHE_PATH = "/api/community/_presence-count-v1";
 
-// A bug report (docs/community-features.md, "Bug reports"). The whole multipart body is capped:
-// a save is about 5 MB of gzip, so 8 MB leaves it headroom. The report part is
-// a small JSON object, the details part the private traceback and settings.
 const REPORT_MAX_BYTES = 8 * 1024 * 1024;
 const REPORT_TEXT_MAX = 5000;
 const REPORT_PART_MAX = 24 * 1024;
 const REPORT_DETAILS_MAX = 256 * 1024;
-// The error line the issue may show: an exception class and, for Python, the
-// deepest frame of its traceback, both read from before any message text
-// (web/report.js, brErrorLine()); never the message, which can carry anything
-// the save holds.
 const REPORT_ERROR = /^[A-Z]\w{0,79}(?: in (?:[A-Za-z_]\w{0,79}|<(?:module|lambda|genexpr|listcomp|dictcomp|setcomp)>) \([A-Za-z_]\w{0,56}\.py line [0-9]{1,7}\))?$/;
 const REPORT_PARTS = ["report", "save", "details"];
 const REPORT_BROWSERS = { chrome: "Chrome", edge: "Edge", firefox: "Firefox", safari: "Safari", other: "Other" };
@@ -45,16 +29,8 @@ const REPORT_ISSUE_URL = /^https:\/\/github\.com\/PeterHartwieg\/big-copilot\/is
 const GITHUB_TIMEOUT_MS = 15000;
 const REPORT_TRIES = 3;
 const REPORT_SWEEP_AFTER_MS = 60 * 60 * 1000;
-// Accepted reports per UTC day, across every client. Counted in D1
-// (migrations/0005_report_budget.sql), separate from the per-client REPORT_LIMITER.
 const REPORT_DAILY_CAP = 50;
 
-// Presence has its own, tighter limiter: a real tab sends one heartbeat every five
-// minutes, so a loop of fresh browser ids cannot inflate the online count on the
-// budget meant for voting. Feature suggestions and translation suggestions each have a
-// small separate budget; other routes, translation votes included, share COMMUNITY_LIMITER.
-// A bug report has a per-client limiter of its own, a global daily cap counted in D1
-// (report_budget), the R2 bucket and the GitHub token, and reads its own multipart body.
 const routes = {
   "/api/translations": { operation: "translations", method: "GET", write: false, handler: handleTranslations },
   "/api/translations/entry": { operation: "translations", method: "GET", write: false, handler: handleTranslations },
@@ -78,27 +54,17 @@ export default {
       return await handleApi(request, env, diagnostic, ctx);
     } catch {
       reportFailure(diagnostic);
-      // Never leak internals: generic JSON for any unhandled failure.
       return json({ error: "Service unavailable" }, 503);
     }
   },
   async scheduled(controller, env) {
-    // A bug report folder whose issue never opened goes at the next run that finds
-    // it over an hour old, with bounded progress across runs, whatever stopped the request
-    // (docs/community-features.md, "Bug reports").
-    // The cleanups run side by side and each is awaited to its end, so one
-    // failing never cuts the other short.
     const reportTick = controller.cron === "* * * * *";
     const dailyTick = controller.cron !== "* * * * *";
     const db = dailyTick ? env.COMMUNITY_DB : null;
     const results = await Promise.allSettled([
       env.REPORTS && (reportTick || !controller.cron) ? sweepReports(env.REPORTS) : null,
-      // New changelog entries go to Discord four times an hour
-      // (docs/community-features.md, "Discord announcements").
       announcerDue(controller) ? announceChangelog(env) : null,
       db && env.ASSETS ? cleanupTranslationVotes(env) : null,
-      // The privacy notice promises both: presence rows go within two days, and a
-      // poll's vote hashes go once its curated option or stored request closes.
       db ? (async () => db.batch([
         db.prepare("DELETE FROM community_presence WHERE last_seen <= ?1")
           .bind(Math.floor(Date.now() / 1000) - 24 * 60 * 60),
@@ -114,7 +80,6 @@ export default {
   },
 };
 
-// Only application constants reach console output; never inspect an exception.
 function reportFailure({ operation, category }) {
   console.error({
     event: "community_api_failure",
@@ -140,8 +105,6 @@ async function handleApi(request, env, diagnostic, ctx) {
   const ip = clientIp(request);
   if (!ip) return json({ error: "Invalid request" }, 400);
   const sign = await signer(secret);
-  // Limiters use the /64 for IPv6. `ip` itself stays the full address, and the
-  // vote hashes below keep using it.
   const key = await sign("rate:" + rateIdentity(ip));
   diagnostic.category = "limiter";
   const { success } = await limiter.limit({ key });
@@ -167,10 +130,7 @@ async function presence(request, env, body, _ip, _sign, diagnostic) {
   try {
     const hit = await caches.default.match(cacheUrl);
     if (hit) snapshot = await hit.json();
-  } catch {} // cache is best effort; the database stays the source of truth
-  // The upsert refreshes last_seen only for rows at least REFRESH_AFTER old, so
-  // duplicate heartbeats neither write a fresh row nor change the count. The
-  // batch reads observe the upsert atomically; cached counts skip the count scan.
+  } catch {}
   diagnostic.category = "database";
   const statements = [
     db.prepare(
@@ -188,7 +148,6 @@ async function presence(request, env, body, _ip, _sign, diagnostic) {
   if (!snapshot) {
     snapshot = { count: total.results[0].n, countedAt: now };
     try {
-      // Only the public aggregate is cached, never the per-browser response.
       await caches.default.put(
         cacheUrl,
         new Response(JSON.stringify(snapshot), {
@@ -197,7 +156,6 @@ async function presence(request, env, body, _ip, _sign, diagnostic) {
       );
     } catch {}
   }
-  // TTL derives from the stored row, so ignored duplicates keep their real lease.
   const stored = row.results[0]?.last_seen ?? now;
   return json({
     count: snapshot.count,
@@ -220,8 +178,6 @@ async function vote(_request, env, body, ip, sign, diagnostic) {
   const voterHash = await sign(`vote:${feature.id}:${ip}`);
   diagnostic.category = "database";
   const [, total] = await db.batch([
-    // Insert-if-absent keeps retries and double clicks idempotent; totals are
-    // always derived from stored votes, never a mutable counter.
     db.prepare(
       "INSERT INTO community_votes (feature_id, voter_hash, created_at) VALUES (?1, ?2, ?3) ON CONFLICT DO NOTHING"
     ).bind(feature.id, voterHash, Math.floor(Date.now() / 1000)),
@@ -269,25 +225,11 @@ async function features(request, env, _body, ip, sign, diagnostic) {
   });
 }
 
-/* --- bug reports ------------------------------------------------------------ */
-
-// POST /api/report takes multipart/form-data: a `report` part (a small JSON
-// object), an optional `save` part and an optional `details` part, the last
-// two only when the player ticked them. The attachments go to R2 first, under a
-// random folder; then the issue opens. If GitHub fails the folder is deleted
-// again, so no save sits in R2 without an issue that names it. Only the
-// validated fields of the report part reach the public issue: the save and the
-// details are stored as they came and never read here (a broken save is exactly
-// what gets reported, so there is no gzip check and no decompression). Once the
-// report is valid it claims one slot of the global daily budget (REPORT_DAILY_CAP,
-// one D1 row per UTC day). Past the cap the answer is 503 and nothing is written.
 async function report(request, env, _body, _ip, _sign, diagnostic, ctx) {
   const { origin } = new URL(request.url);
   if (request.headers.get("Origin") !== origin) return json({ error: "Invalid request" }, 400);
   const type = (request.headers.get("Content-Type") || "").split(";")[0].trim().toLowerCase();
   if (type !== "multipart/form-data" || !request.body) return json({ error: "Invalid request" }, 400);
-  // Content-Length first, so an oversized upload is refused before it is read;
-  // readCapped() then holds the stream to the same cap whatever the header said.
   const declared = request.headers.get("Content-Length");
   if (declared === null || !/^[0-9]{1,12}$/.test(declared)) return json({ error: "Length required" }, 411);
   if (Number(declared) > REPORT_MAX_BYTES) return json({ error: "Request too large" }, 413);
@@ -302,24 +244,15 @@ async function report(request, env, _body, _ip, _sign, diagnostic, ctx) {
   const parts = reportParts(form);
   const facts = parts && reportFacts(parts.report, parts.details !== null);
   if (!facts) return json({ error: "Invalid request" }, 400);
-  // The insert is the check, so two reports at once cannot both take the last
-  // slot. A refusal stores nothing. A report that passes counts even if R2 or
-  // GitHub then fails, so a failing flood still spends the budget.
   diagnostic.category = "database";
   const allowed = await claimReportSlot(env.COMMUNITY_DB);
   diagnostic.category = "unexpected";
   if (!allowed) return json({ error: "Service unavailable" }, 503, { "retry-after": reportRetryAfter() });
-  // From the first write to the issue or the cleanup is one piece of work. A
-  // player closing the tab cancels the request; waitUntil() keeps the work
-  // running to its end, so a write is never left without its issue or its
-  // cleanup.
   const work = fileReport(env, parts, facts, diagnostic);
   if (ctx && typeof ctx.waitUntil === "function") ctx.waitUntil(work.catch(() => {}));
   return work;
 }
 
-// One row per UTC day. RETURNING is empty once n is already at the cap, and the
-// row is left unchanged: that empty result is the refusal.
 async function claimReportSlot(db) {
   const day = new Date().toISOString().slice(0, 10);
   const row = await db.prepare(
@@ -330,7 +263,6 @@ async function claimReportSlot(db) {
   return Boolean(row);
 }
 
-// Seconds until the next UTC midnight, when today's row stops being today's.
 function reportRetryAfter() {
   const now = Date.now();
   const next = Date.parse(new Date(now).toISOString().slice(0, 10) + "T00:00:00.000Z") + 24 * 60 * 60 * 1000;
@@ -347,7 +279,7 @@ async function fileReport(env, parts, facts, diagnostic) {
     try {
       const put = async (name, value, contentType) => {
         const key = `${folder}/${name}`;
-        written.push(key); // before the put: one that throws may still have landed
+        written.push(key);
         await env.REPORTS.put(key, value, { httpMetadata: { contentType } });
       };
       const { text: _text, error: _error, ...shared } = facts;
@@ -369,15 +301,10 @@ async function fileReport(env, parts, facts, diagnostic) {
   }
   diagnostic.category = "unexpected";
   if (!issue) {
-    // A folder that could not be removed is a storage failure: it now sits in
-    // R2 without an issue for the report sweep; the 30-day lifecycle is the last net.
     const cleaned = await removeReport(env.REPORTS, written);
     reportFailure({ operation: "report", category: cleaned ? "github" : "storage" });
     return json({ error: "Service unavailable" }, 503);
   }
-  // The folder now has its issue: say so in it, so the report sweep keeps it.
-  // Should even that write fail, the sweep removes a save whose issue exists,
-  // never the other way round.
   if (folder) {
     const marked = await retried(() => env.REPORTS.put(`${folder}/issue.json`, JSON.stringify(issue), {
       httpMetadata: { contentType: "application/json" },
@@ -387,7 +314,6 @@ async function fileReport(env, parts, facts, diagnostic) {
   return json({ issue }, 201);
 }
 
-// The three known parts, each at most once and within its own cap, or null.
 function reportParts(form) {
   const names = [...form.keys()];
   if (names.length !== new Set(names).size || names.some((name) => !REPORT_PARTS.includes(name))) return null;
@@ -401,10 +327,6 @@ function reportParts(form) {
   return { report, save, details };
 }
 
-// The report part, held to exactly the fields the issue may show: the player's
-// text, the site and game builds, the browser family, the source and, only when
-// the technical details are attached, the error's class and place. Anything else, an
-// unknown key or a value outside its allowlist, rejects the report.
 function reportFacts(raw, withDetails) {
   let data;
   try {
@@ -413,7 +335,6 @@ function reportFacts(raw, withDetails) {
     return null;
   }
   if (typeof data !== "object" || data === null || Array.isArray(data)) return null;
-  // runningBuild is optional: a page from before it existed omits the key.
   const keys = ["text", "siteBuild", "gameBuild", "runningBuild", "browser", "source", "error"];
   if (Object.keys(data).some((key) => !keys.includes(key))) return null;
   const { text, siteBuild, gameBuild = null, runningBuild = null, browser, source, error = null } = data;
@@ -421,8 +342,6 @@ function reportFacts(raw, withDetails) {
   const said = text.replace(/\r\n?/g, "\n").replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, "").trim();
   if (!said) return null;
   if (typeof siteBuild !== "string" || !/^(?:[0-9a-f]{10}|dev)$/.test(siteBuild)) return null;
-  // gameBuild is the save's stamp. runningBuild is the executable. Either
-  // may be missing; a present value has to be a build number.
   const buildNumber = (v) => v === null || (Number.isSafeInteger(v) && v > 0 && v < 1000000);
   if (!buildNumber(gameBuild) || !buildNumber(runningBuild)) return null;
   if (typeof browser !== "string" || !Object.hasOwn(REPORT_BROWSERS, browser)) return null;
@@ -431,8 +350,6 @@ function reportFacts(raw, withDetails) {
   return { text: said, siteBuild, gameBuild, runningBuild, browser, source, error };
 }
 
-// Both numbers, or one word when the page knows neither. gameBuild is the
-// save stamp; runningBuild is the executable.
 function reportBuildCell(facts) {
   const game = facts.runningBuild;
   const save = facts.gameBuild;
@@ -446,9 +363,6 @@ function reportTitle(facts) {
   return `Bug report: ${chars.length > 60 ? chars.slice(0, 59).join("") + "…" : first}`;
 }
 
-// Player text and the error line sit in fenced code blocks, so the issue
-// renders no link, image, mention or markup from them; every other value comes
-// from an allowlist, a pattern or the random folder name.
 function fenced(text) {
   const runs = text.match(/`+/g) || [];
   const tick = "`".repeat(Math.max(3, ...runs.map((run) => run.length + 1)));
@@ -505,13 +419,10 @@ async function openIssue(token, title, body) {
   return { number, url };
 }
 
-// True when nothing of the report is left in R2. A delete that still fails is
-// caught by the report sweep.
 async function removeReport(bucket, keys) {
   return !keys.length || retried(() => bucket.delete(keys));
 }
 
-// Three tries a short pause apart: an R2 hiccup should not leave a save behind.
 async function retried(task) {
   for (let attempt = 0; attempt < REPORT_TRIES; attempt++) {
     if (attempt) await new Promise((resolve) => setTimeout(resolve, 250 * attempt));
@@ -523,19 +434,11 @@ async function retried(task) {
   return false;
 }
 
-// The minute cron's part for bug reports: every folder without issue.json whose
-// newest object is over an hour old lost its issue to a failure the request
-// could not clean up after (a delete that kept failing, or the Worker stopped
-// mid-request). An hour is far beyond any request; the 30-day lifecycle rule
-// stays the last net.
 const REPORT_SWEEP_CHECKPOINT = "_bigcopilot-report-sweep-v1.json";
 const REPORT_SWEEP_CALLS = 192;
-// Longer than the 15-minute scheduled invocation wall limit: a stopped run
-// cannot keep the next checkpoint owner out indefinitely.
 const REPORT_SWEEP_LEASE_MS = 16 * 60 * 1000;
 
 async function sweepReports(bucket, now = Date.now()) {
-  // Reserve the last call for a checkpoint, including on a failed operation.
   let remaining = REPORT_SWEEP_CALLS - 3;
   const saved = await bucket.get(REPORT_SWEEP_CHECKPOINT);
   let state = { version: 2, after: "", folder: null, phase: "scan", cursor: null, partAfter: "", end: false };
@@ -556,9 +459,6 @@ async function sweepReports(bucket, now = Date.now()) {
   }
   if (Number.isFinite(state.leaseUntil) && state.leaseUntil > now
       && state.leaseUntil <= now + REPORT_SWEEP_LEASE_MS) return;
-  // R2 conditional writes elect one checkpoint owner even when minute events
-  // overlap. A crashed owner's lease expires; the final ETag fence prevents an
-  // old owner from overwriting progress committed by a replacement.
   state.leaseUntil = now + REPORT_SWEEP_LEASE_MS;
   const lease = await bucket.put(REPORT_SWEEP_CHECKPOINT, JSON.stringify(state), {
     onlyIf: saved ? {etagMatches: saved.etag} : {etagDoesNotMatch: "*"},
@@ -580,15 +480,11 @@ async function sweepReports(bucket, now = Date.now()) {
             : {startAfter: state.partAfter || undefined}), limit: 1000 });
         } catch (error) {
           if (!state.cursor) throw error;
-          // Only empty truncated pages need an opaque cursor. If one expires,
-          // resume from the last returned key instead of retrying it forever.
           state.cursor = null;
           part = await call("list", { prefix, startAfter: state.partAfter || undefined, limit: 1000 });
         }
         if (part.objects.some(changed)) { finish(); continue; }
         if (state.phase === "delete") {
-          // No atomic folder deletion: check late markers before every batch,
-          // and never delete markers or objects newer than the accepted snapshot.
           if (await call("head", `${prefix}issue.json`)) { finish(); continue; }
           if (part.objects.length) await call("delete", part.objects.map(object => object.key));
         }
@@ -601,8 +497,6 @@ async function sweepReports(bucket, now = Date.now()) {
         continue;
       }
       if (state.end) {
-        // Start a new cycle next invocation. New keys behind the checkpoint
-        // are visited then; retained folders cannot starve later folders.
         state.after = ""; state.end = false; state.cursor = null;
         break;
       }
@@ -654,8 +548,6 @@ async function sweepReports(bucket, now = Date.now()) {
   }
 }
 
-// One CryptoKey per request, reused by every HMAC in that request; message
-// prefixes ("rate:", "vote:") keep the uses domain-separated.
 async function signer(secret) {
   const key = await crypto.subtle.importKey(
     "raw",
@@ -670,10 +562,6 @@ async function signer(secret) {
   };
 }
 
-// Limiter identity only. An IPv4 address is used as given. An IPv6 address, once
-// brackets and a zone id are stripped and `::` is expanded, contributes its /64.
-// IPv4-mapped IPv6 (::ffff:0:0/96) is the embedded IPv4, so those clients do not
-// share the ::/64 bucket. Vote hashes stay on the full address from clientIp.
 function rateIdentity(ip) {
   const raw = String(ip).trim();
   let bare = raw;
@@ -695,8 +583,6 @@ function isIpv4(addr) {
   return parts.every((part) => /^\d{1,3}$/.test(part) && Number(part) <= 255);
 }
 
-// Eight hextets, or null when `addr` is not an IPv6 address. A dotted quad in
-// the last 32 bits counts as two hextets.
 function parseIpv6(addr) {
   if (!addr) return null;
   let text = addr.toLowerCase();
@@ -721,21 +607,18 @@ function parseIpv6(addr) {
   const compressed = halves.length === 2;
   const left = read(halves[0]);
   const right = compressed ? read(halves[1]) : [];
-  // An empty side is a real `::`, not a parse failure.
   if (left === null || right === null) return null;
   const missing = 8 - left.length - right.length;
   if (compressed ? missing < 1 : missing !== 0) return null;
   return compressed ? [...left, ...Array(missing).fill(0), ...right] : left;
 }
 
-// Dotted IPv4 embedded in ::ffff:0:0/96, or null when `groups` is some other prefix.
 function ipv4Mapped(groups) {
   for (let i = 0; i < 5; i++) if (groups[i] !== 0) return null;
   if (groups[5] !== 0xffff) return null;
   return `${groups[6] >> 8}.${groups[6] & 255}.${groups[7] >> 8}.${groups[7] & 255}`;
 }
 
-// RFC 5952 text: lowercase, no leading zeros, longest zero run compressed.
 function formatIpv6(groups) {
   let bestStart = -1;
   let bestLen = 0;
@@ -763,8 +646,6 @@ function clientIp(request) {
   return null;
 }
 
-// Rejects cross-origin writes, wrong content types, oversized bodies and
-// malformed JSON before any database access. Returns a value, null, or a 413.
 async function readJson(request, origin, maxBytes = MAX_BODY_BYTES) {
   if (request.headers.get("Origin") !== origin) return null;
   const type = (request.headers.get("Content-Type") || "").split(";")[0].trim().toLowerCase();
@@ -778,8 +659,6 @@ async function readJson(request, origin, maxBytes = MAX_BODY_BYTES) {
   }
 }
 
-// The body's bytes, or null once they pass `limit`. The cap is enforced on the
-// stream itself, not just on Content-Length.
 async function readCapped(body, limit) {
   const reader = body.getReader();
   const chunks = [];

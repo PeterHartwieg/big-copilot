@@ -1,5 +1,3 @@
-// Real bundled Pyodide: repeated raw snapshot/facts loads, failure recovery,
-// portable export equivalence, and source switches. Synthetic saves only.
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -11,8 +9,6 @@ const root = path.join(__dirname, '..');
 const browser = suiteBrowser();
 const opaqueMiB = Number(process.env.SAVE_PROBE_MIB || 16);
 
-// The probe only observes the worker's memory/retained files and temporarily
-// lowers the parser budget. Production worker requests still run unchanged.
 const instrumented = fs.readFileSync(path.join(root, 'web/worker.js'), 'utf8') + `
 const originalMessage = onmessage;
 onmessage = event => {
@@ -111,8 +107,6 @@ print(json.dumps({'raw': base64.b64encode(raw).decode(), 'facts': facts_for(raw,
   assert.equal(result.plain, 'built');
   assert.equal(result.plainFacts, null);
   assert.deepEqual(result.afterFiles, ['.', '..', 'plain.hsg']);
-  // Allocator growth is runtime/device-dependent; record it rather than
-  // impose a timing- or heap-size assertion that fails across browsers.
   t.diagnostic(`Pyodide heap MiB after five ${opaqueMiB * 2} MiB ES3 refreshes: ` + result.heaps.map(n => n / 2**20).join(', '));
 
   const {shell} = loadShell({globals:{TextEncoder, Uint8Array,

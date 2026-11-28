@@ -3,33 +3,11 @@ using System.Collections.Generic;
 
 namespace BigCopilotLink
 {
-    /// <summary>
-    /// POST /write/marketing (from 0.4.0): the marketing campaigns each site runs, and
-    /// the set-up that makes BizMan's Marketing page show every switch for it
-    /// (docs/game-link-api.md, POST /write/marketing). The game's own paths, from build 3680 IL:
-    /// BizManMarketing.UpdateCampaignEnabled toggles `enabled` on the site's campaign
-    /// for (agency, type), adding it when missing, then BusinessHelper.UpdatePromotion;
-    /// MarketingAgencyDialog.OnMarketingSettingsSet does the same in person, fires
-    /// "ba:gameevent_newmarketing", and removes unticked types (the write never
-    /// removes: it disables, as the phone does, so undo stays exact). BizMan draws a
-    /// block of switches only for agencies the site has an entry with, and only for a
-    /// phone contact. An entry the site already has is switched any time, as the phone
-    /// does. A NEW entry goes only to an agency the player already knows (a phone
-    /// contact: they visited once) and only while it is open
-    /// (BusinessHelper.IsBusinessOpen, the game's own check); the write never adds a
-    /// contact (Peter, 28 Sep 2026). Every write gives the site an entry for every type
-    /// such an agency sells (the unused ones disabled, which costs nothing:
-    /// MarketingHelper.RunDaily, GetMarketingEfficiency and GetDailyMarketingExpenses all
-    /// count enabled ones only), so BizMan shows every switch from then on; the others
-    /// wait (`waiting`). A row whose `on` needs a new entry that no usable agency sells is
-    /// refused whole.
-    /// </summary>
     public static class MarketingWrite
     {
         private const string EmptyBusinessType = "ba:businesstype_empty";
         private const string NewMarketingEvent = "ba:gameevent_newmarketing";
 
-        /// <summary>Entities.MarketingTypeName by id, as the wire names them (None, 6, is never sent).</summary>
         internal static readonly string[] TypeNames =
         {
             "SmallInternet", "MediumInternet", "LargeInternet", "SmallBillboard", "MediumBillboard", "LargeBillboard"
@@ -38,7 +16,6 @@ namespace BigCopilotLink
         public sealed class Request
         {
             public readonly List<Site> Sites = new List<Site>();
-            /// <summary>body.expect.character and .company, as for uniforms; null: not checked.</summary>
             public string ExpectCharacter;
             public string ExpectCompany;
         }
@@ -53,7 +30,6 @@ namespace BigCopilotLink
             public readonly HashSet<int> Was = new HashSet<int>();
         }
 
-        /// <summary>What one write switched: undo puts each flag back where it still holds what the write left.</summary>
         public sealed class UndoState
         {
             public readonly List<Flip> Flips = new List<Flip>();
@@ -68,7 +44,6 @@ namespace BigCopilotLink
             public bool After;
         }
 
-        /// <summary>An agency in the city: its building and what it sells.</summary>
         private sealed class Agency
         {
             public Buildings.Building Building;
@@ -76,20 +51,17 @@ namespace BigCopilotLink
             public List<int> Types;
         }
 
-        /// <summary>Whether an agency may be used now: Error null, "no_contact" or "agency_closed".</summary>
         private sealed class AgencyCheck
         {
             public WireAddress Address;
             public string Name;
             public string Error;
-            /// <summary>{day, hour} of the next opening, for agency_closed; null when none is known.</summary>
             public int[] Opens;
         }
 
-        /// <summary>One campaign entry of a site as the write leaves it.</summary>
         private sealed class Entry
         {
-            public Entities.MarketingCampaign Campaign; // null: the write adds it
+            public Entities.MarketingCampaign Campaign;
             public WireAddress Agency;
             public int Type;
             public bool Was;
@@ -102,22 +74,16 @@ namespace BigCopilotLink
             public BuildingRegistration Registration;
             public string Business;
             public string Error;
-            /// <summary>The agency a no_contact or agency_closed names.</summary>
             public AgencyCheck Blocked;
-            /// <summary>The switches the set-up would add but skipped: its agency is not usable now.</summary>
             public readonly List<KeyValuePair<int, AgencyCheck>> Waiting = new List<KeyValuePair<int, AgencyCheck>>();
             public readonly List<Entry> Entries = new List<Entry>();
             public readonly List<int> Added = new List<int>();
-            // Before: what the game holds.
             public List<int> BeforeOn = new List<int>();
             public float BeforeCost;
             public int[] BeforePromotion;
-            // After: what the game will hold (a dry run: the mod's reckoning).
             public float AfterCost;
             public int[] AfterPromotion;
         }
-
-        // ---- HTTP thread -----------------------------------------------------------
 
         public static Request Parse(Dictionary<string, object> root)
         {
@@ -170,8 +136,6 @@ namespace BigCopilotLink
             }
         }
 
-        // ---- main thread -----------------------------------------------------------
-
         public static WriteAnswer Run(WriteService ws, Request req, bool dryRun)
         {
             if (!BuildingFacts.MarketingSupported())
@@ -198,7 +162,6 @@ namespace BigCopilotLink
                 }
                 row.Error = CheckSite(row, site, agencies);
                 if (row.Error == null) row.Error = Plan(row, site.On, agencies, checks);
-                // Recheck on both dry run and apply, before touching any site.
                 if (row.Error == null && site.ExpectedCost.HasValue &&
                     (Math.Abs(Math.Round((double)row.AfterCost, 2) - site.ExpectedCost.Value) > 0.005 ||
                      row.AfterPromotion == null || row.AfterPromotion[1] != site.ExpectedMarketing.Value ||
@@ -238,7 +201,6 @@ namespace BigCopilotLink
                 if (changed) touched.Add(row);
             }
             if (turnedOn) Fire(NewMarketingEvent);
-            // The last write of the kind is what undo restores, even one that switched nothing.
             ws.MarketingUndo = undo.Flips.Count > 0 ? undo : null;
 
             string stamp;
@@ -278,7 +240,6 @@ namespace BigCopilotLink
                     }
                     row.Business = row.Registration.BusinessName;
                     ReadBefore(row);
-                    // Every campaign as it is; the flips below set what undo puts back.
                     foreach (var c in Campaigns(row.Registration))
                         row.Entries.Add(new Entry { Campaign = c, Agency = Wire(c.agencyAddress), Type = (int)c.marketingTypeName, Was = c.enabled, Now = c.enabled });
                 }
@@ -286,15 +247,12 @@ namespace BigCopilotLink
                 var entry = row.Entries.Find(e => e.Type == flip.Type && e.Agency.Is(flip.Agency.Street, flip.Agency.Number));
                 if (entry == null || entry.Was != flip.After)
                 {
-                    // Switched by hand since (or gone): undo would overwrite the player's choice.
                     row.Error = "changed";
                     changed = true;
                     continue;
                 }
                 entry.Now = flip.Before;
             }
-            // Undo only switches existing entries back, which the phone does any time: no
-            // agency check, only the compare-and-set above.
             foreach (var row in rows)
             {
                 if (row.Error != null) continue;
@@ -316,7 +274,6 @@ namespace BigCopilotLink
             return Answer(rows, false, false, true, stamp);
         }
 
-        /// <summary>The site rules, in the contract's order; sets Registration and the before state on the way.</summary>
         private static string CheckSite(Row row, Site site, List<Agency> agencies)
         {
             var reg = WriteService.FindRegistration(row.Address);
@@ -335,16 +292,6 @@ namespace BigCopilotLink
             return null;
         }
 
-        /// <summary>
-        /// The set-up and the switches. For each type: the site's own entries, the enabled
-        /// one kept on when the type is in `on` and every other entry of that type off,
-        /// whatever their agency (an existing switch flips any time, as the phone does); with
-        /// none, a new entry at the first agency the player may use now (a phone contact,
-        /// open) that sells it, or, for a type in `on` with no such agency, at the first that
-        /// sells it. A type not asked for gets a new, disabled entry only at a usable agency,
-        /// and otherwise waits (`Waiting`). Then only the new entries need a usable agency
-        /// (CheckChanges()), or the row is refused. Answers the row error, or null.
-        /// </summary>
         private static string Plan(Row row, HashSet<int> on, List<Agency> agencies, Dictionary<string, AgencyCheck> checks)
         {
             var existing = Campaigns(row.Registration);
@@ -357,8 +304,6 @@ namespace BigCopilotLink
                     var agency = on.Contains(type) ? usable ?? AgencyFor(agencies, type) : usable;
                     if (agency == null)
                     {
-                        // Not wanted, and nobody may be asked for it now: the switch waits
-                        // for the first agency that sells it (none sells it: nothing waits).
                         var seller = AgencyFor(agencies, type);
                         if (seller != null) row.Waiting.Add(new KeyValuePair<int, AgencyCheck>(type, Check(seller.Address, agencies, checks)));
                         continue;
@@ -371,7 +316,6 @@ namespace BigCopilotLink
                 foreach (var c in mine)
                     row.Entries.Add(new Entry { Campaign = c, Agency = Wire(c.agencyAddress), Type = type, Was = c.enabled, Now = c == keep && on.Contains(type) });
             }
-            // A campaign of a type the enum has beyond the six (None) is left as it is.
             foreach (var c in existing)
             {
                 var t = (int)c.marketingTypeName;
@@ -385,20 +329,13 @@ namespace BigCopilotLink
             return null;
         }
 
-        /// <summary>
-        /// Every entry the row adds, in type order: its agency must be a phone contact and
-        /// open now, as the in-person path needs. Existing entries are switched any time,
-        /// as BizManMarketing.UpdateCampaignEnabled does from the phone, with no check.
-        /// Set-up entries only ever go to a usable agency, so in practice this names a type
-        /// in `on` that no usable agency sells.
-        /// </summary>
         private static string CheckChanges(Row row, List<Agency> agencies, Dictionary<string, AgencyCheck> checks)
         {
             var entries = new List<Entry>(row.Entries);
             entries.Sort((a, b) => a.Type.CompareTo(b.Type));
             foreach (var e in entries)
             {
-                if (e.Campaign != null) continue; // an existing switch: any time, as the phone flips it
+                if (e.Campaign != null) continue;
                 var check = Check(e.Agency, agencies, checks);
                 if (check.Error == null) continue;
                 row.Blocked = check;
@@ -444,7 +381,6 @@ namespace BigCopilotLink
             return on;
         }
 
-        /// <summary>GetDailyMarketingExpenses over the planned flags: every enabled entry's price.</summary>
         private static float Cost(List<Entry> entries)
         {
             var sum = 0f;
@@ -457,11 +393,6 @@ namespace BigCopilotLink
             return sum;
         }
 
-        /// <summary>
-        /// The agencies in the city, in the order the game's buildings list them: every
-        /// building whose special service carries MarketingAgencySettings, with what it
-        /// sells (MarketingAgencyDialog reads the same settings).
-        /// </summary>
         private static List<Agency> Agencies()
         {
             var list = new List<Agency>();
@@ -484,14 +415,6 @@ namespace BigCopilotLink
             return agencies.Find(a => a.Types.Contains(type));
         }
 
-        /// <summary>
-        /// Whether the player may use this agency now, worked out once per call: a phone
-        /// contact (an entry of GameInstance.Contacts at the agency's address, as
-        /// Contact.Address and HasAddressAssigned read it), and open now by the game's own
-        /// BusinessHelper.IsBusinessOpen(reg, -1): not temporarily closed, today open, and
-        /// this hour inside one of today's opening slots. An agency with no registration
-        /// has no schedule, so it is closed, as the game's check reads it.
-        /// </summary>
         private static AgencyCheck Check(WireAddress address, List<Agency> agencies, Dictionary<string, AgencyCheck> checks)
         {
             var key = address.Street + "|" + address.Number;
@@ -519,13 +442,6 @@ namespace BigCopilotLink
             return contacts.Exists(c => c != null && !string.IsNullOrEmpty(c.streetName) && address.Is(c.streetName, c.streetNumber));
         }
 
-        /// <summary>
-        /// The first whole hour after now at which IsBusinessOpen would answer true, from the
-        /// registration's scheduleDays (the weekday of a day number is
-        /// TimeHelper.GetDayOfWeek(day), Monday 1 to Sunday 7), looking eight days ahead.
-        /// Null while temporarily closed (no schedule says when that ends) or with no
-        /// opening in that time.
-        /// </summary>
         private static int[] NextOpening(BuildingRegistration reg)
         {
             if (reg.temporarilyClosed || reg.scheduleDays == null) return null;
@@ -544,7 +460,6 @@ namespace BigCopilotLink
             return null;
         }
 
-        /// <summary>BusinessHelper.UpdatePromotion acts only on building types tagged hasmarketingpromotion.</summary>
         private static bool HasPromotion(BuildingRegistration reg)
         {
             if (!reg.HasValidAddress) return false;
@@ -554,14 +469,6 @@ namespace BigCopilotLink
             return data != null && data.HasTag(BigAmbitions.Tags.TagRef.Buildingtypetag.hasmarketingpromotion);
         }
 
-        /// <summary>
-        /// {trafficIndex, marketing, total} for the site running `on`, by the game's own
-        /// arithmetic (build 3680 IL): GetMarketingEfficiency is
-        /// min(1, Σ sqmReach × marketingReachMultiplier / squareMeters) × 100, zero where the
-        /// building has no customer capacity; UpdatePromotion rounds it, then
-        /// total = min(100, round(trafficIndex + marketing × marketingStrength)). Null when
-        /// something it reads is missing; the answer then says so.
-        /// </summary>
         private static int[] Predict(BuildingRegistration reg, HashSet<int> on)
         {
             try
@@ -594,11 +501,6 @@ namespace BigCopilotLink
             }
         }
 
-        /// <summary>
-        /// The game's calls after campaigns change, as the phone makes them: UpdatePromotion
-        /// rescores the site now instead of at the next update. Guarded: the flags are set,
-        /// and a throw must not stop the next site. The answer then reads what it wrote.
-        /// </summary>
         private static void AfterChange(Row row)
         {
             try
@@ -700,7 +602,6 @@ namespace BigCopilotLink
             if (planned)
             {
                 var entries = new List<Entry>(row.Entries);
-                // A stable sort by type: List.Sort is not stable, so the index breaks ties.
                 var order = new Dictionary<Entry, int>();
                 for (var i = 0; i < entries.Count; i++) order[entries[i]] = i;
                 entries.Sort((a, b) => a.Type != b.Type ? a.Type.CompareTo(b.Type) : order[a].CompareTo(order[b]));
@@ -736,7 +637,6 @@ namespace BigCopilotLink
             w.EndObject();
         }
 
-        /// <summary>"agency": {name, address} and "opens": {day, hour} or null.</summary>
         private static void WriteAgency(JsonWriter w, AgencyCheck check)
         {
             w.BeginObject("agency");

@@ -1,8 +1,3 @@
-"""`python tools/i18n.py status --strict` holds on main, and `prune` clears what
-it fails on: orphaned keys, with their base and draft marks (issue #372).
-
-A missing or stale translation never fails here: the page falls back to
-English per key, and `status --complete` is the gate for translation work."""
 import contextlib
 import io
 import unittest
@@ -16,10 +11,6 @@ def _call(key, en, params=frozenset()):
 
 
 class Files:
-    """One language's share of i18n/, in memory: its table, the English each
-    key was made from and its draft marks (load(), drafted() and save()).
-    tests/test_i18n_store.py covers the files themselves."""
-
     def __init__(self, table, base=None, marks=None):
         self.files = {"table": dict(table), "base": dict(base or {}), "marks": dict(marks or {})}
 
@@ -85,7 +76,6 @@ class PruneTests(unittest.TestCase):
         with files.patch(), mock.patch.object(i18n, "calls", lambda: FOUND), \
                 contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(i18n.main(["prune", "de"]), 0)
-        # f.b is missing: the page shows its English, so --strict passes and --complete does not.
         code, text = _status(files, "--strict")
         self.assertEqual(code, 0, text)
         self.assertIn("missing: f.b", text)

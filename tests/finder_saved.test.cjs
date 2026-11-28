@@ -1,6 +1,3 @@
-/* Find a location, saved searches and the for-sale sort: saving, naming,
-   restoring and deleting a search, and the sale list's own sort. Setup and
-   the synthetic premises payload are tests/_finder.cjs. */
 const {test} = require('node:test');
 const H = require('./_finder.cjs');
 const {assert, en, enRe, at, HK, MT, HK_NAME, HK_HOOD, MT_HOOD, PREMISES, fixture, openMap, turnOn, rowKeys, saved, savedNames, saveAs} = H;
@@ -13,7 +10,6 @@ test('a saved search comes back in one click, for every character and after a re
     await page.locator('#cityMapPage .fchip.cat[data-cat="office"]').click();
     await page.locator('#cityMapPage .fchip.num input[data-f="minCap"]').fill('5');
     await page.locator(`#cityMapPage .fchip.hd[data-h="${MT_HOOD}"]`).click();
-    // The name on offer says what the search looks for.
     await page.locator(`${saved} [data-f="save"]`).click();
     assert.match(await page.locator(`${saved} [data-f="name"]`).inputValue(), new RegExp('^' + enRe('map.kind.office').source + ' \u00b7 '));
     await page.locator(`${saved} [data-f="name"]`).fill('Small offices');
@@ -23,14 +19,12 @@ test('a saved search comes back in one click, for every character and after a re
     assert.equal(await mine.getAttribute('aria-pressed'), 'true');
     assert.equal(await page.evaluate(() => document.activeElement?.dataset.saved), 'Small offices');
     assert.match(await mine.getAttribute('data-tip'), new RegExp('^' + [enRe('map.kind.office').source, enRe('map.show.available').source, '.+', enRe('map.range.cap.min', {lo: 5}).source, enRe('map.saved.tip.sort', {sort: en('map.sortname.score')}).source].join(' \u00b7 ') + '$'));
-    // Any change to the filters, and the chip is no longer what is on screen.
     await page.locator('#cityMapPage .fchip.cat[data-cat="retail"]').click();
     assert.equal(await mine.getAttribute('aria-pressed'), 'false');
     await mine.click();
     assert.equal(await page.locator('#cityMapPage .fchip.cat.on').textContent(), en('map.kind.office'));
     assert.equal(await page.locator('#cityMapPage .fchip.num input[data-f="minCap"]').inputValue(), '5');
     assert.deepEqual(await rowKeys(page), [HK[4]]);
-    // Another character keeps its own filters and shares the saved searches.
     await page.evaluate(() => { D.meta.character = 'finder-b'; refreshCityMaps(); });
     await turnOn(page);
     assert.equal(await page.locator('#cityMapPage .fchip.cat.on').textContent(), en('map.kind.retail'));
@@ -52,22 +46,18 @@ test('a name already taken is replaced, the offered name never replaces one, and
     await saveAs(page, 'Shops');
     await page.locator('#cityMapPage .fchip.cat[data-cat="office"]').click();
     await saveAs(page, 'shops');
-    // One search, under the new spelling, holding the new filters.
     assert.deepEqual(await savedNames(page), ['shops']);
     assert.equal(await page.locator(`${saved} [data-saved="shops"]`).getAttribute('aria-pressed'), 'true');
-    // Taking the offered name twice keeps both.
     for(let i = 0; i < 2; i++){
       await page.locator(`${saved} [data-f="save"]`).click();
       await page.locator(`${saved} [data-f="name"]`).press('Enter');
     }
     assert.deepEqual(await savedNames(page), ['shops', 'Office', 'Office 2']);
-    // Escape drops the name and hands the focus back to Save.
     await page.locator(`${saved} [data-f="save"]`).click();
     await page.locator(`${saved} [data-f="name"]`).fill('Never');
     await page.locator(`${saved} [data-f="name"]`).press('Escape');
     assert.deepEqual(await savedNames(page), ['shops', 'Office', 'Office 2']);
     assert.equal(await page.evaluate(() => document.activeElement?.dataset.f), 'save');
-    // A delete from the keyboard leaves the focus in the row.
     await page.locator(`${saved} [data-unsave="Office"]`).focus();
     await page.keyboard.press('Enter');
     assert.deepEqual(await savedNames(page), ['shops', 'Office 2']);
@@ -104,7 +94,6 @@ test('neighbourhoods stored by their English name read back as the game key they
   const context = await H.browser.newContext();
   const {page} = await fixture(context);
   try{
-    // What the finder stored before it kept neighbourhoods by key.
     await page.evaluate(name => {
       localStorage.setItem('ba_finder_saved_v1', JSON.stringify([
         {name: 'Old', filters: {cat: 'retail', show: 'rent', hoods: ['Midtown', 'Nowhere'], sort: 'score'}}]));
@@ -114,13 +103,10 @@ test('neighbourhoods stored by their English name read back as the game key they
     const {page: again, errors} = await fixture(context);
     try{
       await openMap(again); await turnOn(again);
-      // The filters kept for the character: Hell's Kitchen alone.
       assert.equal(await again.locator(`#cityMapPage .fchip.hd[data-h="${HK_HOOD}"]`).getAttribute('aria-pressed'), 'true');
       assert.equal(await again.locator(`#cityMapPage .fchip.hd[data-h="${MT_HOOD}"]`).getAttribute('aria-pressed'), 'false');
-      // The saved search: Midtown, and a name no neighbourhood has falls away.
       await again.locator(`${saved} [data-saved="Old"]`).click();
       assert.deepEqual(await rowKeys(again), [MT[0], MT[1]]);
-      // Written back in keys, once, so the old names are gone from storage.
       assert.deepEqual(await again.evaluate(() => JSON.parse(localStorage.getItem('ba_finder_saved_v1'))[0].filters.hoods),
         [MT_HOOD]);
       assert.deepEqual(errors, []);
@@ -132,8 +118,6 @@ test('a search this save cannot honour in full still reads as the one on screen'
   const context = await H.browser.newContext();
   const {page} = await fixture(context);
   try{
-    // A type this save has no demand for, a sort its category cannot show, and a
-    // minimum with no end to it: all three fall back, and the chip still fills.
     await page.evaluate(() => localStorage.setItem('ba_finder_saved_v1', JSON.stringify([
       {name: 'Stale', filters: {cat: 'warehouse', type: 'ba:businesstype_gone', sort: 'score',
         sortPicked: true, minTraffic: 'Infinity'}}])));
@@ -160,7 +144,6 @@ test('two searches with the same filters are told apart by the one you pick', as
     assert.deepEqual(await pressed(), ['false', 'true']);
     await page.locator(`${saved} [data-saved="First"]`).click();
     assert.deepEqual(await pressed(), ['true', 'false']);
-    // Their tooltips differ once their sorts do.
     await page.locator('#cityMapPage .fhead [data-s="traffic"]').click();
     await saveAs(page, 'Third');
     assert.match(await page.locator(`${saved} [data-saved="Third"]`).getAttribute('data-tip'), new RegExp(enRe('map.saved.tip.sort', {sort: en('map.sortname.traffic')}).source + '$'));
@@ -179,15 +162,12 @@ test('the name field waits for Save or Enter, whatever else is pressed meanwhile
     await page.locator('#cityMapPage .fchip.cat[data-cat="retail"]').click();
     await page.locator(`${saved} [data-f="save"]`).click();
     await page.locator(`${saved} [data-f="name"]`).fill('Shops');
-    // A chip, a delete and the map are all pressed while the field is open: each
-    // does its own job at once, nothing is saved, and the field stays as it was.
     await page.locator(`${saved} [data-saved="Offices"]`).click();
     assert.equal(await page.locator('#cityMapPage .fchip.cat.on').textContent(), en('map.kind.office'));
     await page.locator(`${saved} [data-unsave="Spare"]`).click();
     await page.locator('#cityMapPage [data-stage]').click({position: {x: 320, y: 260}});
     assert.deepEqual(await savedNames(page), ['Offices']);
     assert.equal(await page.locator(`${saved} [data-f="name"]`).inputValue(), 'Shops');
-    // Save keeps the name for what is on screen now, and leaves the focus on Save.
     await page.locator('#cityMapPage .fchip.cat[data-cat="retail"]').click();
     await page.locator(`${saved} [data-f="save"]`).click();
     assert.deepEqual(await savedNames(page), ['Offices', 'Shops']);
@@ -209,7 +189,6 @@ test('the x drops a name, and an empty name saves nothing', async () => {
     await cancel.click();
     assert.equal(await page.locator(`${saved} [data-f="name"]`).isVisible(), false);
     assert.equal(await cancel.isVisible(), false);
-    // Opened again, the field offers a fresh name rather than the dropped one.
     await page.locator(`${saved} [data-f="save"]`).click();
     assert.notEqual(await page.locator(`${saved} [data-f="name"]`).inputValue(), 'Dropped');
     await page.locator(`${saved} [data-f="name"]`).fill('   ');
@@ -224,7 +203,6 @@ test('a sale search restores its own sort and leaves the ranked sort alone', asy
   const {page, errors} = await fixture();
   try{
     await openMap(page); await turnOn(page);
-    // Save while reading the sale list, with the ranked lists on their own order.
     await page.locator('#cityMapPage .fchip.show[data-show="sale"]').click();
     await saveAs(page, 'On sale');
     await page.locator('#cityMapPage .fhead [data-s="payback"]').click();
@@ -233,13 +211,10 @@ test('a sale search restores its own sort and leaves the ranked sort alone', asy
     assert.doesNotMatch(await page.locator(`${saved} [data-saved="On sale"]`).getAttribute('data-tip'), enRe('map.saved.tip.payback'));
     assert.equal(await page.locator(`${saved} [data-saved="On sale"]`).getAttribute('aria-pressed'), 'false');
     assert.equal(await page.evaluate(() => finderSaved()[1].filters.saleSort), 'payback');
-    // Now sort the ranked list by traffic and go back to the sale list: the same
-    // visible filters, so the chip is lit whatever the hidden sort is.
     await page.locator('#cityMapPage .fchip.show[data-show="rent"]').click();
     await page.locator('#cityMapPage .fhead [data-s="traffic"]').click();
     await page.locator('#cityMapPage .fchip.show[data-show="sale"]').click();
     assert.equal(await page.locator(`${saved} [data-saved="By payback"]`).getAttribute('aria-pressed'), 'true');
-    // Applying it changes nothing a sale list cannot show, so the sort survives.
     await page.locator(`${saved} [data-saved="On sale"]`).click();
     assert.equal(await page.locator('#cityMapPage .fhead.sale span.on').textContent(), en('map.col.buildingPrice'));
     await page.locator(`${saved} [data-saved="By payback"]`).click();
@@ -259,16 +234,13 @@ test('two names that differ in case alone are two searches, each saved and delet
     const {page: again, errors} = await fixture(context);
     try{
       await openMap(again); await turnOn(again);
-      // Each chip applies its own search, not its twin in another case.
       await again.locator(`${saved} [data-saved="offices"]`).click();
       assert.equal(await again.locator('#cityMapPage .fchip.cat.on').textContent(), en('map.kind.cinema'));
-      // Saving under the exact name replaces that one, never the other case.
       await again.locator('#cityMapPage .fchip.cat[data-cat="warehouse"]').click();
       await saveAs(again, 'offices');
       const stored = () => again.evaluate(() => JSON.parse(localStorage.getItem('ba_finder_saved_v1'))
         .map(s => `${s.name}:${s.filters.cat}`));
       assert.deepEqual(await stored(), ['Offices:office', 'offices:warehouse']);
-      // And a delete takes the one it was pressed on.
       await again.locator(`${saved} [data-unsave="offices"]`).click();
       assert.deepEqual(await stored(), ['Offices:office']);
       assert.deepEqual(errors, []);
@@ -290,7 +262,6 @@ test('the eighth search saved with the mouse hands the focus to its chip', async
       await again.locator(`${saved} [data-f="save"]`).click();
       assert.equal((await savedNames(again)).length, 8);
       assert.equal(await again.locator(`${saved} [data-f="save"]`).isVisible(), false);
-      // The hidden Save must not keep the focus, or Enter would open a ninth.
       assert.equal(await again.evaluate(() => document.activeElement?.dataset.saved), 'Eighth');
       await again.keyboard.press('Enter');
       assert.equal(await again.locator(`${saved} [data-f="name"]`).isVisible(), false);
@@ -314,33 +285,25 @@ test('a field open on a full row says so for exactly as long as it is true', asy
     }, count);
     await page.locator(`${saved} [data-f="save"]`).click();
     await input.fill('Too late');
-    // Keep the pointer off the panel: a hovered chip opens tooltips of its own.
     await page.mouse.move(2, 2);
     assert.deepEqual(await warned(), quiet);
-    // Another tab takes the last place: the open field warns straight away.
     await fill(8);
     const on = await warned();
     assert.equal(on.full, true);
     assert.match(on.tip, enRe('map.saved.full', {}, {}));
     assert.equal(on.invalid, 'true');
-    // Enter does not save, keeps the name, and shows the reason to a keyboard user.
     await input.press('Enter');
     assert.equal((await savedNames(page)).length, 8);
     assert.equal(await input.inputValue(), 'Too late');
     assert.equal(await page.locator('#tip').evaluate(t => t.classList.contains('on') && t.textContent), on.tip);
-    // Deleting one makes room, and the warning ends with it, before any retry.
     await page.locator(`${saved} [data-unsave="T1"]`).click();
     assert.deepEqual(await warned(), quiet);
     await input.press('Enter');
     assert.ok((await savedNames(page)).includes('Too late'));
     assert.deepEqual(await warned(), quiet);
-    // Refused again, then another tab deletes one while the focus stays put: the
-    // warning and its tooltip both go, though nothing on this page moved.
     await fill(7);
     await page.locator(`${saved} [data-f="save"]`).click();
     await input.fill('Too late again');
-    // The pointer is parked off the panel, so a chip redrawn under it cannot
-    // open its own tooltip and stand in for the one under test.
     await page.mouse.move(2, 2);
     const warning = () => page.locator('#tip').evaluate((t, source) => t.classList.contains('on') && new RegExp(source).test(t.textContent), enRe('map.saved.full').source);
     await fill(8);
@@ -350,8 +313,6 @@ test('a field open on a full row says so for exactly as long as it is true', asy
     assert.deepEqual(await warned(), quiet);
     assert.equal(await warning(), false);
     assert.equal(await page.evaluate(() => document.activeElement?.dataset.f), 'name');
-    // On a full row a name already saved, in any case, is a replacement, not a
-    // problem: no warning, and Enter replaces that search.
     await fill(8);
     assert.equal((await warned()).full, true);
     await input.fill('t3');
@@ -359,7 +320,6 @@ test('a field open on a full row says so for exactly as long as it is true', asy
     await input.press('Enter');
     assert.equal((await savedNames(page)).length, 8);
     assert.ok((await savedNames(page)).includes('t3'));
-    // Closed on a full row, a field opened later carries no trace of the warning.
     await fill(7);
     await page.locator(`${saved} [data-f="save"]`).click();
     await fill(8);
@@ -399,8 +359,6 @@ test("a half-typed name survives a live refresh and another tab's saves", async 
     await page.evaluate(() => refreshCityMaps());
     assert.equal(await page.locator(`${saved} [data-f="name"]`).inputValue(), 'Half');
     assert.equal(await page.evaluate(() => document.activeElement?.dataset.f), 'name');
-    // Another tab saves a search: the browser tells this one through the storage
-    // event, the chips follow, and the name typed so far stays where it is.
     await page.evaluate(() => {
       const list = JSON.stringify([{name: 'From the other tab', filters: {cat: 'office'}}]);
       localStorage.setItem('ba_finder_saved_v1', list);
@@ -482,7 +440,6 @@ test('the sale chip reads the rounded median at paint time and omits payback wit
     await openMap(page); await turnOn(page);
     const chip = page.locator('#cityMapPage .fchip.show[data-show="sale"]');
     assert.equal(await chip.getAttribute('data-tip'), en('map.show.sale.tip2') + ' ' + en('map.show.sale.tip.payback3', {n: 1800}));
-    // Under the Payback sort the tip makes no claim about the order.
     await chip.click();
     await page.locator('#cityMapPage .fhead [data-s="payback"]').click();
     assert.equal(await page.locator('#cityMapPage .fhead [data-s="payback"]').getAttribute('class'), 'on');
@@ -520,7 +477,6 @@ test('sale sort defaults, validation, storage and saved identities follow the vi
       v.fs.saleSort = 'payback'; v.setFinder();
       return [kept, invalid, v.fs.saleSort];
     }), ['payback', 'price', 'price']);
-    // A ranked search, applied, leaves the For sale order as the player left it.
     assert.equal(await page.evaluate(() => {
       const v = cityMapPage;
       v.saveSearch('Ranked'); finderKeepSaved(finderSaved().map(s => s.name === 'Ranked' ? {...s, filters: {...s.filters, show: 'rent', saleSort: 'price'}} : s));

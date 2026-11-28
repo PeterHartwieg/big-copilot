@@ -1,20 +1,6 @@
-// Company > Staff: hiring for every site (docs/dashboard-reference.md; the page is
-// the second design, mockup/staff-hire-v2/NOTES.md). The board is the real
-// page from render(), its payload the real extract() of the synthetic company
-// in tests/es3_fixture.py with a hand-made hiring overlay in the shape of the
-// plan's section 2: three shops (one new, one with a spare person), a factory,
-// an office, a headquarters and a warehouse, and invented candidates. Its
-// source is a stub that keeps the board's watch() callbacks and answers the
-// game link's health and writes as each test says. Never a real save.
-// Install Playwright and its Chromium browser to run; NODE_PATH may point at
-// an existing Playwright installation.
-//
-// The page's own text is now in the UI catalogue. Assertions name its keys
-// and params (tests/_i18n.cjs), so rewording a message does not break a test.
 const {test, before, after} = require('node:test');
 const assert = require('node:assert/strict');
 const {en, enRe, enText: textEn, textRe} = require('./_i18n.cjs');
-// "Add N people to fill this plan", with or without the people from other sites.
 const addRe = n => new RegExp(['sp.gw.add', 'sp.gw.add.from'].map(k => textRe(k, {n}).source).join('|'));
 const {spawnSync} = require('node:child_process');
 const fs = require('node:fs');
@@ -30,9 +16,6 @@ const PT = 'ba:jobdemand_parttime';
 const G = 'ba:street_secondavenue#10', C = 'ba:street_broadway#2', B = 'ba:street_fifthavenue#4';
 const W = 'ba:street_pier#9', F = 'ba:street_industry#3', O = 'ba:street_park#88', Q = 'ba:street_wall#1';
 const addr = key => ({street: key.slice(0, key.lastIndexOf('#')), number: Number(key.slice(key.lastIndexOf('#') + 1))});
-// The host page's source, as web/app.js hands one over, plus the game link:
-// window.hrLink is /health as the board last read it (null: not linked), and
-// window.hrAnswer(kind, body, o) answers a write.
 const STUB = '<script>window.hrWrites = []; window.LEDGER_SOURCE = {label: "Live", data: async () => null, '
   + 'name: async () => null, watch(h){ window.calmWatch = h; }, link: () => window.hrLink || null, '
   + 'write: async (kind, body, o) => { window.hrWrites.push({kind, body: JSON.parse(JSON.stringify(body)), dryRun: !!(o && o.dryRun)}); '
@@ -60,7 +43,6 @@ const CANDS = [
 ];
 const slot = (shift, d, f, t, station) => ({shift, d, f, t, station});
 
-// The overlay: the plan's payload keys on top of the fixture company.
 function withHiring(text) {
   const d = JSON.parse(text);
   const depot = d.businesses.find(b => b.key === W);
@@ -76,8 +58,6 @@ function withHiring(text) {
     'ba:jobdemand_coffeemachine': 'Coffee Machine', 'ba:jobdemand_goldhealthinsurance': 'Gold Health Insurance',
     'ba:jobdemand_nonights': 'No night shifts', [PT]: 'Part-time'});
   const row = key => d.staffing.find(r => r.key === key);
-  // Gifts: Ana works Monday and Tuesday; the plan wants Wednesday to Sunday
-  // too, as two hire weeks.
   Object.assign(row(G), {
     stations: [{id: 'REG-G', name: 'Register', skill: CS, rate: 20}],
     people: [{id: 'AAAAemployeeAAAAAAAAAAAA', name: 'Ana Silva'}],
@@ -89,8 +69,6 @@ function withHiring(text) {
       list: [{d: 1, s: 0, f: 8, t: 20, p: 0}, {d: 2, s: 0, f: 8, t: 20, p: 0}]},
     fullCover: null,
   });
-  // Corner: Cy works Monday and the plan keeps him; Sam has hours now and
-  // none in the plan: a spare.
   Object.assign(row(C), {
     stations: [{id: 'REG-C', name: 'Register', skill: CS, rate: 20}],
     people: [{id: 'CCCCemployeeCCCCCCCCCCCC', name: 'Cy Moss'}, {id: 'SPARE1', name: 'Sam Spare'}],
@@ -100,9 +78,6 @@ function withHiring(text) {
       list: [{d: 1, s: 0, f: 8, t: 20, p: 0}, {d: 2, s: 0, f: 8, t: 20, p: 1}]},
     fullCover: null,
   });
-  // Bare: opened without staff and nothing measured, so the page plans it
-  // with every station the hours it opens (openCover), never full cover.
-  // Bo, on the bench, is already in that plan.
   Object.assign(row(B), {
     stations: [{id: 'REG-B', name: 'Register', skill: CS, rate: 20}, {id: 'CLN-B', name: 'Cleaning station', skill: CLEAN, rate: null}],
     people: [{id: 'BENCH1', name: 'Bo Bench'}],
@@ -182,8 +157,6 @@ before(async () => {
 });
 after(async () => { await browser?.close(); });
 
-// The board after its first delivery, on Company > Staff. `link` is the
-// game link's health (null: a save file, not linked).
 async function board(t, {link = {writes: ['uniforms', 'imports', 'schedule', 'hire'], day: 34, hour: 14, minute: 0, character: 'default', company: 'Link Co'},
                          viewport = {width: 1280, height: 1400}, data = payload, open = true} = {}) {
   const context = await browser.newContext({viewport, reducedMotion: 'reduce'});
@@ -196,11 +169,9 @@ async function board(t, {link = {writes: ['uniforms', 'imports', 'schedule', 'hi
   await page.goto('https://hire.test/', {waitUntil: 'load'});
   await page.evaluate(() => { document.body.classList.add('has-board'); });
   await page.evaluate(p => window.calmWatch.changed(JSON.parse(p)), data);
-  // Staff is Staffing › Staff needs in the redesign (docs/architecture.md, Pages).
   if (open) await page.evaluate(() => { showPage('staffing'); showSub('staffing', 'needs'); });
   return page;
 }
-// The page's own answer, as plain data.
 const model = page => page.evaluate(() => {
   const m = hrModel();
   const who = x => !x.who ? null : x.who.type === 'move' ? `move:${x.who.m.id}` : x.who.type === 'quick' ? `quick:${x.who.c.id}` : `hire:${x.who.c.id}${x.who.misfit.length ? '!' : ''}`;
@@ -217,13 +188,10 @@ const quick = page => page.evaluate(() => {
   return {ready: Q.ready, ex: Q.ex, matches: Q.matches.map(c => c.id), picks: Q.picks.map(p => [p.c.id, p.w ? p.w.hours : null]), short: Q.short};
 });
 const quickRequest = (page, mode = 'both') => page.evaluate(mode => { const m = hrModel(); return hrRequest(m, {mode, quick: m.quick}).body; }, mode);
-// The link of a mod that takes the whole action in one call, with its undo (0.4.0).
 const ONE = {writes: ['uniforms', 'imports', 'schedule', 'hire'], features: ['hire.reschedule', 'hire.undo'], day: 34, hour: 14, minute: 0,
   character: 'default', company: 'Link Co'};
 const REVIEW = '#hsOrder button.hs-cta[data-hs-review]';
 const phase = (page, p) => page.waitForFunction(p => document.querySelector('dialog.gw-dlg')?.dataset.phase === p, p);
-// Corner's game week with a Wednesday for Cy that its plan drops: its week is
-// one to write whether or not Sam is reassigned.
 const cyWednesday = (data = payload) => {
   const d = JSON.parse(data);
   const cur = d.staffing.find(r => r.key === C).current;
@@ -231,7 +199,6 @@ const cyWednesday = (data = payload) => {
   cur.shifts = cur.list.length;
   return JSON.stringify(d);
 };
-// Adds candidates to the payload.
 const withCands = (...more) => { const d = JSON.parse(payload); d.candidates.push(...more); return JSON.stringify(d); };
 
 test('hiring pools and Quick hire exclude a candidates secondary profession', async (t) => {
@@ -280,15 +247,10 @@ test('a gap explanation ignores unassigned staff with only a secondary matching 
 test('netting: the bench a plan counts on, then spare people, then hires, best first', async (t) => {
   const page = await board(t);
   const m = await model(page);
-  // Bo is assigned where the full-cover plan already has him; Sam, spare at
-  // Corner, takes Gifts' first Customer Service week before anyone is hired.
   assert.deepEqual(m.moves, [
     {id: 'BENCH1', from: null, to: B, fixed: true, off: false},
     {id: 'SPARE1', from: C, to: G, fixed: false, off: false},
   ]);
-  // A tie at 90 goes to the lower wage (Bram before Ada); sites fill in list
-  // order; Cleo asks for free weekends and every week left has a weekend day,
-  // so she is not picked (a schedule demand is a hard filter) and Dario is.
   assert.deepEqual(m.weeks, [
     [G, 'demand', ['move:SPARE1', 'hire:c2']],
     [C, 'demand', []],
@@ -301,12 +263,9 @@ test('netting: the bench a plan counts on, then spare people, then hires, best f
   assert.deepEqual(m.roles.map(r => [r.skill, r.picked, r.short]),
     [[CS, ['c2', 'c1', 'c4'], 0], [FW, ['f1', 'f2'], 0], [CLEAN, ['k1'], 0], [LAW, ['l1'], 0]]);
 
-  // The table: one row a role, the reassign line under its role.
   const roles = page.locator('#hsOpen table.hs-roles');
   assert.deepEqual(await roles.locator('tbody tr[data-hr-role]').evaluateAll(rs => rs.map(r => r.dataset.hrRole)), [CS, FW, CLEAN, LAW]);
   const cs = await roles.locator(`tr[data-hr-role="${CS}"] td`).allTextContents();
-  // Open 4, own staff 1 (Sam), 3 new hires at 87% and $26/h on average, none
-  // stays open.
   assert.deepEqual([cs[1], cs[2], cs[4]], ['4', '1', '–']);
   assert.match(cs[3], new RegExp('^3\\s*' + enRe('co.hire.role.avg', {lv:87, w:'$26'}).source + '$'));
   assert.match(cs[5], /^\+\$[\d,]+$/);
@@ -315,28 +274,20 @@ test('netting: the bench a plan counts on, then spare people, then hires, best f
   const sub = roles.locator(`tr[data-hr-role="${CS}"] + tr.hs-subrow .hs-re`);
   assert.match(await sub.textContent(), textRe('co.hire.re.from', {n:1, from:'HART. Corner', to:'HART. Gifts'}));
   assert.equal(await sub.locator(`input[data-hr-move="${C}|${G}|${CS}"]`).isChecked(), true);
-  // Bo's fixed assignment: no checkbox.
   const bo = roles.locator(`tr[data-hr-role="${CLEAN}"] + tr.hs-subrow .hs-re`);
   assert.match(await bo.textContent(), textRe('co.hire.re.assign', {n:1, to:'HART. Bare'}));
   assert.equal(await bo.locator('input').count(), 0);
-  // Bo's assignment takes no hire week: own staff counts Sam alone.
-  // The order panel beside the table holds the totals: no Total row repeats them (declutter T6).
   assert.equal(await roles.locator('tfoot').count(), 0);
   assert.match(await page.locator('#hsOpen .hs-facts2').textContent(), new RegExp(`^${textRe('co.hire.facts', {n: 15}).source} · ${textRe('co.hire.facts.soon', {n: 2}).source}$`));
-  // The order panel: what the button does.
   const order = page.locator('#hsOrder');
   assert.deepEqual(await order.locator('.hs-ol li > span').allTextContents(), [en("co.hire.tile.move"), en('co.hire.tile.hire'), en("co.hire.tile.weeks")]);
-  // The weeks: the four sites the hires and reassigns reach.
   assert.match(await order.locator('.hs-ol').textContent(), new RegExp(enRe("co.hire.tile.move").source + '2.*' + enRe('co.hire.tile.hire').source + '7.*' + enRe('co.hire.tile.weeks').source + '4'));
   assert.match(await order.locator('.hs-sum').textContent(), new RegExp("^" + enRe("co.hire.tile.wages").source + "\\+\\$[\\d,]+\\/day$"));
   assert.equal((await page.locator(REVIEW).textContent()).trim(), en("co.hire.title.all"));
   assert.equal(await order.locator('.hs-note').textContent(), en("co.hire.order.picked"));
   assert.equal(await page.locator('#secStaff .hs-head h2').textContent(), en("co.needs.hire.title"));
-  // Linked is the normal state: nothing says so (declutter T4).
   assert.equal(await page.locator('#secStaff .hs-link').count(), 0);
 
-  // Unticking the reassign returns its week to hiring: Bram now takes Gifts'
-  // first week, and Cleo finds a week at Bare without a weekend.
   await page.locator(`[data-hr-move="${C}|${G}|${CS}"]`).uncheck();
   const off = await model(page);
   assert.equal(off.moves[1].off, true);
@@ -347,8 +298,6 @@ test('netting: the bench a plan counts on, then spare people, then hires, best f
   ]);
   assert.equal(await page.locator(`[data-hr-move="${C}|${G}|${CS}"]`).isChecked(), false);
   assert.equal((await page.locator(REVIEW).textContent()).trim(), en("co.hire.title.all"));
-  // Sam stays at Corner, spare: the plan has no hours for him there, so his
-  // Tuesday goes and Corner's week is one to write as well.
   assert.match(await order.locator('.hs-ol').textContent(), new RegExp(enRe('co.hire.tile.hire').source + '8.*' + enRe('co.hire.tile.weeks').source + '5'));
 });
 
@@ -366,8 +315,6 @@ test('filters: company-wide from the demand list, and a role of its own in Chang
   const page = await board(t);
   const bar = page.locator('#hsOpen .hs-fbar[data-hr-filters=""]');
   assert.match(await bar.locator('.hs-fsum').textContent(), textRe('co.hire.f.match', {n:12}, {anchor:'full'}));
-  // Leaving out anyone who asks for free weekends: Cleo goes, Dario takes
-  // her place.
   await bar.locator('[data-hs-dem-open=""]').click();
   const pop = page.locator('body > #hsDemPop');
   assert.equal(await pop.isVisible(), true);
@@ -377,19 +324,14 @@ test('filters: company-wide from the demand list, and a role of its own in Chang
   assert.match(await page.locator('#hsOpen [data-hs-dem-open=""]').textContent(), textRe('co.hire.f.leaveout', {who:'Part-time, Free weekends'}));
   assert.equal(await page.locator('#hsDemPop [data-hr-dem="ba:jobdemand_freeweekends"]').isChecked(), true);
   assert.match(await page.locator('#hsOpen .hs-fsum').textContent(), textRe('co.hire.f.match', {n:11}, {anchor:'full'}));
-  // Kept per character, with the version.
   const kept = await page.evaluate(() => JSON.parse(localStorage.getItem('ba_dash_hire:default')));
   assert.deepEqual(kept, {v: 2, company: {ex: [PT, 'ba:jobdemand_freeweekends'], min: 0, max: null}, roles: {}});
-  // Clear empties the list, All of them too.
   await page.locator('#hsDemPop [data-hs-dem-clear]').click();
   assert.match(await page.locator('#hsOpen [data-hs-dem-open=""]').textContent(), textRe('co.hire.f.leaveout', {who:en('co.hire.f.nobody')}));
   await page.locator('#hsDemPop [data-hr-dem="ba:jobdemand_freeweekends"]').check();
   await page.keyboard.press('Escape');
   assert.equal(await page.locator('#hsDemPop').count(), 0);
 
-  // Cleaning gets its own filters: skill at least 90 leaves Ines (88) and
-  // Hollis (70) out, so a Cleaning place stays open; Customer Service is
-  // untouched.
   await page.locator(`[data-hr-open="${CLEAN}"]`).click();
   const sheet = page.locator(`body > dialog#hsSheet.hs-sheet[data-hr-drawer="${CLEAN}"]`);
   assert.equal(await sheet.isVisible(), true);
@@ -406,11 +348,9 @@ test('filters: company-wide from the demand list, and a role of its own in Chang
   assert.equal(await stays.textContent(), '1');
   assert.equal(await stays.getAttribute('class'), 'warn');
   assert.deepEqual((await page.evaluate(() => JSON.parse(localStorage.getItem('ba_dash_hire:default')))).roles[CLEAN].min, 90);
-  // Its own demand list sits in the sheet.
   await sheet.locator(`[data-hs-dem-open="${CLEAN}"]`).click();
   assert.equal(await page.locator('dialog#hsSheet > #hsDemPop').count(), 1);
   await page.keyboard.press('Escape');
-  // Back to every role: the company's filters again.
   await sheet.locator('[data-hr-scope="all"]').check();
   assert.deepEqual((await model(page)).roles.find(r => r.skill === CLEAN).picked, ['k1']);
   await sheet.locator('[data-hs-done]').click();
@@ -419,10 +359,7 @@ test('filters: company-wide from the demand list, and a role of its own in Chang
 
 test('a demand the site does not meet warns and still picks', async (t) => {
   const d = JSON.parse(payload);
-  // Nobody better than Dario (coffee machine: not at Gifts, at Bare) and
-  // Edda (gold insurance: not offered) for Gifts.
   d.candidates = d.candidates.filter(c => !['c1', 'c2', 'c3'].includes(c.id));
-  // This availability fixture needs another primary cashier, rather than a cleaner's secondary skill.
   Object.assign(d.candidates.find(c => c.id === 'c8'), {skill: CS, level: 40,
     skills: [{skill: CS, level: 40}, {skill: CLEAN, level: 30}]});
   d.hiring.bench = []; d.hiring.sites[1].plans.demand.spare = [];
@@ -437,16 +374,12 @@ test('a demand the site does not meet warns and still picks', async (t) => {
   await page.locator(`[data-hr-open="${CS}"]`).click();
   const warned = await page.$$eval(`#hsSheet[data-hr-drawer="${CS}"] tr.on td.dem .warn`, els => els.map(e => e.textContent));
   assert.deepEqual(warned, [en('co.hire.cand.unmet', {demand:'Coffee Machine', why:en('co.hire.why.nothere', {site:'HART. Gifts'})}), en('co.hire.cand.unmet', {demand:'Gold Health Insurance', why:en('co.hire.why.notoffered')})]);
-  // Greta asks for no nights and Bare's week left runs 0 to 12: no week fits
-  // her, so she is not picked (Hollis is) and Change picks says why.
   assert.deepEqual(m.weeks[2], [B, 'open', ['hire:c6', 'hire:c8', 'hire:k1']]);
   assert.equal(await page.locator('#hsSheet [data-hr-cand="c7"] td.to').textContent(), en("co.hire.nofit"));
   assert.equal(await page.locator('#hsSheet [data-hr-cand="c7"] input').isChecked(), false);
   assert.deepEqual((await page.locator('#hsSheet [data-hr-cand="c4"] td').allTextContents()).map(x => x.trim()),
     ['', 'Dario Engstrom' + en('co.hire.cand.unmet', {demand:'Coffee Machine', why:en('co.hire.why.nothere', {site:'HART. Gifts'})}), '80%', '$22', 'HART. Gifts', en('co.hire.cand.unmet', {demand:'Coffee Machine', why:en('co.hire.why.nothere', {site:'HART. Gifts'})}), en('co.hire.exp.days', {n:4})]);
-  // The reason also sits under the name, shown on phones only.
   assert.equal(await page.locator('#hsSheet [data-hr-cand="c4"] td.nm small.hs-why.warn').textContent(), en('co.hire.cand.unmet', {demand:'Coffee Machine', why:en('co.hire.why.nothere', {site:'HART. Gifts'})}));
-  // Femi's application expires in 10 hours.
   assert.equal(await page.locator('#hsSheet [data-hr-cand="c6"] td.exp').textContent(), en('co.hire.exp.hours', {h:10}));
   assert.equal(await page.locator('#hsSheet [data-hr-cand="c4"] td.exp').textContent(), en('co.hire.exp.days', {n:4}));
 });
@@ -458,12 +391,9 @@ test('open places, and ticking one more over the plan', async (t) => {
   const cs = m.roles[0];
   assert.deepEqual([cs.picked, cs.short], [['c2', 'c1'], 1]);
   const short = page.locator('#hsOrder .hs-ol li.short');
-  // Its number; the roles are the table's rows (declutter T5).
   assert.match(await short.textContent(), new RegExp("^" + enRe("co.hire.order.short").source + "3$"));
   await page.locator('#hsOpen .hs-fbar[data-hr-filters=""] [data-hr-min]').selectOption('0');
   assert.equal(await short.count(), 0);
-  // Unticking Bram lets the next best in; ticking Greta, who nobody needs, is
-  // over the plan: at the first site with a week in her role, no hours.
   await page.locator(`[data-hr-open="${CS}"]`).click();
   const sheet = page.locator('#hsSheet');
   await sheet.locator('[data-hr-pick="c2"]').uncheck();
@@ -480,11 +410,9 @@ test('open places, and ticking one more over the plan', async (t) => {
   assert.deepEqual(body.hires.find(h => h.candidateId === 'c7'), {candidateId: 'c7', address: addr(G), expect: {wage: 15}, seenHoursLeft: 100});
   const gifts = body.sites.find(s => s.address.number === 10);
   assert.ok(!gifts.days.some(d => d.shifts.some(s => s.employeeId === 'c7')), 'no hours over the plan');
-  // Reset to automatic undoes both ticks.
   await sheet.locator('[data-hs-reset]').click();
   m = await model(page);
   assert.deepEqual([m.roles[0].picked, m.overs], [['c2', 'c1', 'c4'], []]);
-  // Show all lists past the first ten; the left out on demand.
   await sheet.locator('[data-hs-close]').click();
   await page.locator('#hsSheet').waitFor({state: 'detached'});
 });
@@ -498,7 +426,6 @@ test('Change picks lists the next best, all of them, and the left out', async (t
   assert.equal(await sheet.locator('table').nth(1).locator('tbody tr').count(), 10);
   await sheet.locator('[data-hs-all]').click();
   assert.equal(await sheet.locator('table').nth(1).locator('tbody tr').count(), 16);
-  // Pia asks for Part-time, left out by default for a shop role.
   const out = sheet.locator('[data-hs-out]');
   assert.equal(await out.textContent(), en('co.hire.sheet.showout', {n:1}));
   await out.click();
@@ -517,7 +444,6 @@ test('the request: a shop on its plan and on full cover, a factory, an office an
     [['c2', 10, 25], ['c1', 4, 30], ['c4', 4, 22], ['k1', 4, 16], ['f1', 3, 28], ['f2', 3, 26], ['l1', 88, 50]]);
   const site = n => body.sites.find(s => s.address.number === n);
   assert.deepEqual(body.sites.map(s => s.address.number), [10, 4, 3, 88]);
-  // Gifts, on its demand plan: Ana as planned, Sam reassigned in, Bram hired.
   assert.deepEqual(site(10), {address: addr(G), expect: '9c98d93a', openAllHours: false, days: [
     {d: 0, shifts: [{f: 8, t: 20, employeeId: 'c2', itemInstanceId: 'REG-G'}]},
     {d: 1, shifts: [{f: 8, t: 20, employeeId: 'AAAAemployeeAAAAAAAAAAAA', itemInstanceId: 'REG-G'}]},
@@ -526,18 +452,13 @@ test('the request: a shop on its plan and on full cover, a factory, an office an
     {d: 4, shifts: [{f: 8, t: 20, employeeId: 'SPARE1', itemInstanceId: 'REG-G'}]},
     {d: 5, shifts: [{f: 8, t: 20, employeeId: 'c2', itemInstanceId: 'REG-G'}]},
     {d: 6, shifts: [{f: 8, t: 20, employeeId: 'c2', itemInstanceId: 'REG-G'}]}]});
-  // Corner, the reassign's source, is not written: the game's move clears
-  // Sam's hours there, and nobody else's week there changes.
   assert.equal(site(2), undefined);
-  // Bare, new, nothing measured: every station the hours it opens, and the
-  // write never opens it longer; Bo on his cleaning day.
   assert.equal(site(4).openAllHours, false);
   assert.equal(site(4).expect, '811c9dc5');
   assert.deepEqual(site(4).days.find(d => d.d === 1).shifts, [
     {f: 0, t: 12, employeeId: 'c1', itemInstanceId: 'REG-B'}, {f: 8, t: 20, employeeId: 'BENCH1', itemInstanceId: 'CLN-B'}]);
   assert.deepEqual(site(4).days.find(d => d.d === 3).shifts, [
     {f: 0, t: 12, employeeId: 'c1', itemInstanceId: 'REG-B'}, {f: 8, t: 20, employeeId: 'k1', itemInstanceId: 'CLN-B'}]);
-  // The factory's week, sized 24/7, and the office's.
   assert.deepEqual(site(3), {address: addr(F), expect: 'f00df00d', openAllHours: false, days: [
     {d: 1, shifts: [{f: 0, t: 12, employeeId: 'FW1', itemInstanceId: 'MACH-1'}]},
     {d: 2, shifts: [{f: 0, t: 12, employeeId: 'f1', itemInstanceId: 'MACH-1'}]},
@@ -550,18 +471,12 @@ test('the request: a shop on its plan and on full cover, a factory, an office an
 
 test('a factory keeps its drivers and an office its cleaner when the week is replaced', async (t) => {
   const d = JSON.parse(payload);
-  // The factory: a driver on the van (a station the plan does not staff) on
-  // Tuesday and Wednesday, and Fay on a machine the plan leaves out, on
-  // Monday, when the plan has her on MACH-1: the plan wins there. On
-  // Saturday the plan puts her on MACH-1 8 to 12 and she drives 6 to 14:
-  // her driving is cut around the machine, 6 to 8 and 12 to 14.
   const fac = d.factoryStaffing.cap[0];
   fac.shifts.push({d: 6, s: 0, f: 8, t: 12, p: 0});
   fac.stations.push({id: 'VAN-1', name: null, skill: null}, {id: 'MACH-9', name: null, skill: null});
   fac.people.push({id: 'DRV1', name: 'Dee Driver'});
   fac.current = {shifts: 4, fragments: 0, list: [{d: 1, s: 2, f: 6, t: 10, p: 0}, {d: 2, s: 1, f: 0, t: 6, p: 1}, {d: 3, s: 1, f: 6, t: 14, p: 1},
     {d: 6, s: 1, f: 6, t: 14, p: 0}]};
-  // The office: a cleaner on Thursday.
   const law = d.officeStaffing[0];
   law.stations.push({id: 'CLN-O', name: null, skill: null});
   law.people.push({id: 'CLN1', name: 'Cora Clean'});
@@ -577,8 +492,6 @@ test('a factory keeps its drivers and an office its cleaner when the week is rep
     {d: 5, shifts: [{f: 0, t: 12, employeeId: 'f2', itemInstanceId: 'MACH-1'}]},
     {d: 6, shifts: [{f: 6, t: 8, employeeId: 'FW1', itemInstanceId: 'VAN-1'}, {f: 8, t: 12, employeeId: 'FW1', itemInstanceId: 'MACH-1'},
       {f: 12, t: 14, employeeId: 'FW1', itemInstanceId: 'VAN-1'}]}]);
-  // What the plan took over is counted for the review: Monday's 4 hours and
-  // Saturday's 4.
   assert.equal(await page.evaluate(k => hrRequest(hrModel()).touched.get(k).lost.hours, F), 8);
   assert.deepEqual(site(88).days.map(x => [x.d, x.shifts.map(s => `${s.employeeId}@${s.itemInstanceId} ${s.f}-${s.t}`)]),
     [[1, ['l1@DESK-1 8-22']], [2, ['l1@DESK-1 8-22']], [3, ['l1@DESK-1 8-22']], [4, ['CLN1@CLN-O 8-12']]]);
@@ -589,8 +502,6 @@ test('a factory that only sends a spare is rewritten without them', async (t) =>
   const F2 = 'ba:street_industry#5';
   const works = d.businesses.find(b => b.key === F);
   d.businesses.push(Object.assign(JSON.parse(JSON.stringify(works)), {key: F2, name: 'HART. Mill', code: 'IM', shiftPrint: 'f2f2f2f2', address: 'HART. Mill'}));
-  // Works: Fay on the plan's Monday; Finn has Thursday now and no hours in
-  // the plan, spare as a factory worker. Mill wants one worker on Monday.
   const fac = d.factoryStaffing.cap[0];
   fac.people.push({id: 'FW2', name: 'Finn Spare'});
   fac.current = {shifts: 2, fragments: 0, list: [{d: 1, s: 0, f: 0, t: 12, p: 0}, {d: 4, s: 0, f: 0, t: 12, p: 1}]};
@@ -616,7 +527,6 @@ test('a factory that only sends a spare is rewritten without them', async (t) =>
 
 test('a spare is reassigned only in their primary profession despite secondary spare-role metadata', async (t) => {
   const d = JSON.parse(payload);
-  // Old spare-role metadata cannot qualify a primary cleaner for cashier work.
   d.hiring.people.SPARE1.skills = [{skill: CLEAN, level: 90}, {skill: CS, level: 66}];
   d.hiring.sites[1].plans.demand.spareSkills = {SPARE1: [CS]};
   const page = await board(t, {data: JSON.stringify(d)});
@@ -660,7 +570,6 @@ test('the candidate facts count the candidates and the ones expiring apart: many
   const page = await board(t, {data: JSON.stringify(d)});
   const facts = await page.locator('#hsOpen .hs-facts2').textContent();
   assert.equal(facts, `${textEn('co.hire.facts', {n: 15})} · ${textEn('co.hire.facts.soon', {n: 1})}`);
-  // Pins the wording: the verb follows the one expiring, not the fifteen candidates.
   assert.match(facts, /1 expires within 24 h/);
 });
 
@@ -676,7 +585,6 @@ test('a role with no candidates says so instead of Change picks', async (t) => {
 
 test('a body over what the game link takes is named before anything is sent', async (t) => {
   const d = JSON.parse(payload);
-  // Ana on 40,000 entries at Gifts: a week far past 2 MB.
   const gifts = d.staffing.find(r => r.key === G);
   for (let i = 0; i < 40000; i++) gifts.shifts.push({d: 1, s: 0, f: 8, t: 20, p: 0});
   const page = await board(t, {data: JSON.stringify(d)});
@@ -688,8 +596,6 @@ test('a body over what the game link takes is named before anything is sent', as
   assert.deepEqual(await page.evaluate(() => window.hrWrites.length), 0);
 });
 
-// A dry run's answer for the request the page sent, the game taking all of it
-// except anyone named in `gone`.
 const answerFor = (body, {dryRun = true, gone = [], ok = true, extra = {}} = {}) => Object.assign({
   ok, kind: 'hire', dryRun, stamp: 's1',
   hired: body.hires.filter(h => !gone.includes(h.candidateId)).map(h => ({candidateId: h.candidateId, name: h.candidateId, business: '', wage: h.expect.wage, hoursLeft: 90})),
@@ -705,8 +611,6 @@ const answering = (page, gone) => page.evaluate(async ([src, gone]) => {
     body: window.answerFor(body, {dryRun: !!o.dryRun, gone: o.dryRun ? [] : gone})});
 }, [`(${answerFor.toString()})`, gone]);
 
-// The link parses hires first, then moves, sharing one set of people for
-// the whole batch. Exercise that guard, rather than accepting any request.
 const uniqueAnswer = page => page.evaluate(src => {
   window.answerFor = eval(src);
   window.hrAnswer = async (kind, body, o) => {
@@ -743,8 +647,6 @@ test('Staff all sites shares one id set across moves, hires and extra picks', as
   const d = JSON.parse(payload);
   d.candidates.unshift(cand('BENCH1', 'Bo Bench', [[CS, 100]], 10));
   const page = await board(t, {link: ONE, data: JSON.stringify(d)});
-  // Also defend the request boundary against repeated hire picks, including
-  // duplicates within one site. Normal candidate selection already nets these.
   await page.evaluate(() => {
     const original = hrModel;
     hrModel = () => {
@@ -774,7 +676,6 @@ test('Staff all sites rechecks departed and reassigned people before Apply', asy
   await phase(page, 'ready');
   const initial = await page.evaluate(() => window.hrWrites.at(-1).body);
   assert.deepEqual(initial.moves.map(x => x.employeeId), ['BENCH1', 'SPARE1']);
-  // A newer employee read while the displayed plans still name both people.
   await page.evaluate(key => {
     delete D.hiring.people.BENCH1;
     D.hiring.people.SPARE1.site = key;
@@ -885,7 +786,6 @@ for(const [kind, key, skill, variant] of [
 
 test('Staff all sites refuses with the site and person for a request path', async t => {
   const d = JSON.parse(payload);
-  // Removing Bo's repeated move shifts Sam to index 1 in the actual body.
   d.hiring.sites.find(s => s.key === G).plans.demand.bench = ['BENCH1'];
   const page = await board(t, {link: ONE, data: JSON.stringify(d)});
   await page.evaluate(() => {
@@ -911,7 +811,6 @@ for(const [path, person, site] of [
   await phase(page, 'ready');
   await page.evaluate(path => {
     window.hrAnswer = async () => ({status: 400, error: 'bad_request', body: {detail: `${path} is invalid`}});
-    // The error renderer must treat the resolved person and site as text.
     D.hiring.people.BENCH1.name = '<b>Bo Bench</b>';
   }, path);
   await page.locator('dialog.gw-dlg [data-gw-b="apply"]').click();
@@ -929,7 +828,6 @@ for(const [path, person, site] of [
 
 test('Review: the dry run, who goes where, one confirm with no undo, and a partial result', async (t) => {
   const page = await board(t);
-  // The dry run takes everyone; by the confirm, Ada's application expired.
   await answering(page, ['c1']);
   const review = page.locator(REVIEW);
   assert.equal(await review.getAttribute('aria-disabled'), null);
@@ -939,20 +837,15 @@ test('Review: the dry run, who goes where, one confirm with no undo, and a parti
   assert.equal(await dlg.locator('h2').textContent(), en("co.hire.title.all"));
   assert.match(await dlg.locator('.gw-where').textContent(), enRe('co.hire.where.all', {n:4}, {anchor:'full'}));
   assert.match(await dlg.locator('.gw-verdict').textContent(), enRe("co.hire.v.all"));
-  // What it does, picked at the top: hire and schedule, the first.
   assert.deepEqual(await dlg.locator('[data-hr-mode]').allTextContents(), [en("co.hire.mode.both"), en("co.hire.mode.hire"), en("co.hire.mode.week")]);
   assert.equal(await dlg.locator('[data-hr-mode][aria-pressed="true"]').textContent(), en("co.hire.mode.both"));
   assert.deepEqual(await dlg.locator('.gw-tile .gw-lab').allTextContents(), [en('co.hire.tile.hire'), en("co.hire.tile.move"), en("co.hire.tile.weeks"), en("co.hire.tile.wages")]);
   assert.match(await dlg.locator('.gw-body').textContent(), enRe("co.hire.lead"));
-  // One row a site touched, in list order.
   assert.deepEqual(await dlg.locator('.hr-dhead .s').allTextContents(), ['HART. Gifts', 'HART. Bare', 'HART. Works', 'HART. Law']);
-  // This mod writes it all in the hire call, and has no undo for it.
   assert.match(await dlg.locator('.gw-foot').textContent(), enRe("co.hire.hint.noundo"));
-  // Somebody the plan's week gives fewer hours than now is named before the confirm.
   assert.match(await dlg.locator('.gw-body').textContent(), textRe("co.hire.fewer", {who:en("co.hire.fewer.one", {name:"Lena Voss", site:"HART. Law", now:48, h:40})}));
   const bare = dlg.locator('.hr-dsite', {has: page.locator(`[data-hr-site="${B}"]`)});
   assert.match(await bare.locator('.c').textContent(), new RegExp('^' + enRe('co.hire.c.new', {n:3}).source + enRe('co.hire.c.moved', {n:1}).source));
-  // A site opens for its people and their days.
   await dlg.locator(`[data-hr-site="${G}"]`).click();
   const people = dlg.locator('.hr-dsite.open .hr-dp:not(.hd)');
   assert.deepEqual(await people.locator('.who b').allTextContents(), ['Ana Silva', 'Bram Castell', 'Sam Spare']);
@@ -965,16 +858,11 @@ test('Review: the dry run, who goes where, one confirm with no undo, and a parti
   await phase(page, 'done');
   const writes = await page.evaluate(() => window.hrWrites.map(w => [w.kind, w.dryRun]));
   assert.deepEqual(writes, [['hire', true], ['hire', false]]);
-  // Applied from the answer: everyone the game hired or moved, and where to;
-  // Ada, whose application expired, is not in it. There is no undo to drop it.
   assert.deepEqual(await page.evaluate(() => pgOfFamily('hire').map(r => [r.state, r.expect.hired, r.expect.moved, r.expect.skipped,
     r.expect.people.length, r.expect.people.some(p => p.id === 'c1')])), [['applied', 6, 2, 1, 8, false]]);
-  // No Undo, and where to let someone go instead; Ada's application expired
-  // before the game reached her.
   assert.equal(await dlg.locator('[data-gw-b="undo"]').count(), 0);
   const text = await dlg.locator('.gw-body').textContent();
   assert.match(text, enRe("co.hire.noundo.done"));
-  // Each site says it is done.
   assert.equal(await dlg.locator('.hr-st.ok').count(), 4);
   assert.match(text, new RegExp(textRe('co.hire.gone', {n:1}).source + ' Ada Brandt\\.'));
   assert.equal(await dlg.locator('.gw-body .hr-struck', {hasText: 'Ada Brandt'}).count() > 0, true);
@@ -982,16 +870,12 @@ test('Review: the dry run, who goes where, one confirm with no undo, and a parti
   assert.equal(await more.textContent(), en("co.hire.more.button", {"n":1}));
   assert.equal(await more.isDisabled(), true, 'waits for the board to read the game');
   assert.equal(await page.locator('#gwToast').count(), 0, 'no undo strip');
-  // Bare's row counts who the game hired: Dario and Ines, Ada's place open,
-  // and the wage bill without her.
   assert.match(await bare.locator('.c').textContent(), new RegExp('^' + enRe('co.hire.c.hired', {n:2}).source + enRe('co.hire.c.moved', {n:1}).source + enRe('co.hire.c.open', {n:1}).source));
   assert.equal(await bare.locator('.hr-dots i.gap').count(), 1);
   assert.equal(await bare.locator('.hr-dots i.done').count(), 3);
   assert.equal(await bare.locator('.cst').textContent(), await page.evaluate(() => `+${fmt((22 * 36 + 16 * 36) / 7)}`));
   await bare.locator(`[data-hr-site="${B}"]`).click();
   assert.match(await dlg.locator('.hr-dsite.open').textContent(), new RegExp("Ada Brandt.*" + enRe("co.hire.p.expired").source));
-  // The board reads the game again: Ada is gone from the candidates, and
-  // "Pick 1 more" opens the review for Bare's week alone.
   await page.evaluate(p => {
     const d = JSON.parse(p);
     d.candidates = d.candidates.filter(c => c.id !== 'c1');
@@ -1007,8 +891,6 @@ test('Review: the dry run, who goes where, one confirm with no undo, and a parti
 
 test('the review names the hours a reassign leaves empty where the week is not replaced', async (t) => {
   const d = JSON.parse(payload);
-  // Corner's schedule as the board read it has no hours for Sam, so its week
-  // is not replaced; the game says the reassign clears two of his shifts there.
   d.staffing.find(r => r.key === C).current.list = [{d: 1, s: 0, f: 8, t: 20, p: 0}];
   const page = await board(t, {data: JSON.stringify(d)});
   await page.evaluate(src => { window.answerFor = eval(src); }, `(${answerFor.toString()})`);
@@ -1050,7 +932,6 @@ test('refusals: a row the game refuses, and MyEmployees open', async (t) => {
   assert.match(await dlg.textContent(), enRe("co.hire.myemployees.fix"));
   assert.equal(await dlg.getByRole('button', {name: en('nav.dlg.tryagain')}).count(), 1, 'try again once it is closed');
 
-  // The same, refused on the confirm (409 cannot_write).
   await dlg.locator('[data-gw-close]').click();
   await page.evaluate(src => { window.answerFor = eval(src); }, `(${answerFor.toString()})`);
   await page.evaluate(() => {
@@ -1066,7 +947,6 @@ test('refusals: a row the game refuses, and MyEmployees open', async (t) => {
 
 test('not linked: everything works from the save, the button is off with how to link', async (t) => {
   const page = await board(t, {link: null});
-  // Not linked is said under the button, not in the head (declutter T4).
   assert.equal(await page.locator('#secStaff .hs-head .hs-link').count(), 0);
   const review = page.locator(REVIEW);
   assert.equal(await review.getAttribute('aria-disabled'), 'true');
@@ -1082,7 +962,6 @@ test('not linked: everything works from the save, the button is off with how to 
   assert.match(await page.locator('#hsOpen .hs-facts2').textContent(), new RegExp(`^${textRe('co.hire.facts', {n: 15}).source} · ${textRe('co.hire.facts.soon.save', {n: 2}).source}$`));
   await review.dispatchEvent('click');
   assert.equal(await page.locator('dialog.gw-dlg').count(), 0);
-  // The picks still work, and Quick hire picks but does not hire.
   await page.locator(`[data-hr-move="${C}|${G}|${CS}"]`).uncheck();
   assert.equal((await model(page)).moves[1].off, true);
   await page.locator('#hsQuick [data-hq-role]').selectOption(HRM);
@@ -1123,21 +1002,17 @@ test('Quick hire: the best matches for one role at the headquarters, with no hou
     cand('h4', 'Rhea Tamm', [[HRM, 70]], 30), cand('h5', 'Sven Udal', [[HRM, 60]], 20, {demands: [PT]}));
   const page = await board(t, {data});
   const box = page.locator('#hsQuick');
-  // No hint line: the two empty selects and the off button say it (declutter G8).
   assert.equal(await box.locator('.hs-match').count(), 0);
   assert.equal(await box.locator('[data-hq-go]').getAttribute('aria-disabled'), 'true');
-  // Roles from what the sites accept; sites that accept the role.
   assert.deepEqual(await box.locator('[data-hq-role] option').evaluateAll(os => os.map(o => o.value)),
     ['', CLEAN, CS, DRV, FW, HRM, LAW]);
   await box.locator('[data-hq-role]').selectOption(HRM);
   assert.deepEqual(await box.locator('[data-hq-site] option').evaluateAll(os => os.map(o => o.value)), ['', Q]);
   await box.locator('[data-hq-site]').selectOption(Q);
-  // Quick hire takes the page's filters (declutter T9); not a shop, so Part-time is not left out.
   assert.equal(await box.locator('[data-hs-dem-open="quick"], [data-hq-min]').count(), 0);
   await box.locator('[data-hq-more]').click();
   await box.locator('[data-hq-more]').click();
   assert.equal(await box.locator('[data-hq-n]').textContent(), '3');
-  // Most skilled first, the tie at 85 to the lower wage.
   assert.deepEqual(await quick(page), {ready: true, ex: [], matches: ['h2', 'h3', 'h1', 'h4', 'h5'],
     picks: [['h2', null], ['h3', null], ['h1', null]], short: 0});
   const list = box.locator('details[data-hq-list]');
@@ -1145,14 +1020,12 @@ test('Quick hire: the best matches for one role at the headquarters, with no hou
   assert.deepEqual(await list.locator('li > span:first-child').allTextContents(), ['Pim Rask', 'Quin Sato', 'Mara Nyberg']);
   assert.equal(await box.locator('[data-hq-go]').textContent(), en('co.hire.go.hire', {n:3}));
   assert.equal(await box.locator('[data-hq-go]').getAttribute('aria-disabled'), null);
-  // The request: hired, assigned only.
   assert.deepEqual(await quickRequest(page), {
     sites: [{address: addr(Q), expect: null, days: null}],
     hires: [{candidateId: 'h2', address: addr(Q), expect: {wage: 45}, seenHoursLeft: 100},
       {candidateId: 'h3', address: addr(Q), expect: {wage: 35}, seenHoursLeft: 100},
       {candidateId: 'h1', address: addr(Q), expect: {wage: 40}, seenHoursLeft: 5}],
     moves: []});
-  // Fewer match than asked: the button drops to the matches.
   await page.locator('#hsOpen [data-hr-min]').selectOption('90');
   assert.match(await list.locator('summary').textContent(), textRe("co.hire.quick.short", {"n":1}, {"anchor":"start"}));
   assert.equal(await list.locator('summary .warn').textContent(), en('co.hire.quick.short', {n:1}).match(/<span class=['"]warn['"]>(.*?)<\/span>/)[1]);
@@ -1162,14 +1035,12 @@ test('Quick hire: the best matches for one role at the headquarters, with no hou
   assert.equal(await box.locator('[data-hq-go]').getAttribute('aria-disabled'), 'true');
   await page.locator('#hsOpen [data-hr-min]').selectOption('0');
 
-  // The confirm: the game asked first, then one Hire, no undo.
   await answering(page, []);
   await box.locator('[data-hq-go]').click();
   await phase(page, 'ready');
   const dlg = page.locator('dialog.gw-dlg');
   assert.equal(await dlg.locator('h2').textContent(), en("co.hire.title.quick", {"role":"HR Manager"}));
   assert.match(await dlg.locator('.gw-verdict').textContent(), enRe("co.hire.v.all"));
-  // A headquarters has no plan: hire only, the one thing it can do, so no pick.
   assert.equal(await dlg.locator('[data-hr-mode]').count(), 0);
   const body = await dlg.locator('.gw-body').textContent();
   assert.match(body, new RegExp("HART\\. HQ.*" + enRe("co.hire.plan.none").source));
@@ -1191,15 +1062,11 @@ test('Quick hire: the best matches for one role at the headquarters, with no hou
   await again.click();
   assert.equal(await page.evaluate(() => !!document.querySelector('dialog.gw-dlg[open]')), false);
   assert.equal(await page.evaluate(() => document.activeElement && document.activeElement.hasAttribute('data-hq-role')), true);
-  // Done: the form starts again, drawn when the dialog's close event lands.
   await page.waitForFunction(() => !hrUi.quickHold);
   assert.equal(await box.locator('[data-hq-role]').inputValue(), '');
   assert.equal(await box.locator('[data-hq-site]').inputValue(), '');
   assert.equal(await box.locator('[data-hq-n]').textContent(), '1');
   assert.equal(await box.locator('.hs-match').count(), 0);
-  // Hire more does not offer the three just hired while the board is the
-  // one they were hired from; the board read again brings back whoever the
-  // game still lists.
   await box.locator('[data-hq-role]').selectOption(HRM);
   await box.locator('[data-hq-site]').selectOption(Q);
   assert.deepEqual((await quick(page)).matches, ['h4', 'h5']);
@@ -1231,7 +1098,6 @@ test('a live refresh on Staff keeps the focused control', async (t) => {
   assert.equal(await page.evaluate(() => document.activeElement.matches('#hsOpen .hs-fbar[data-hr-filters=""] [data-hr-min]')), true);
 });
 
-// Opens Quick hire's confirm, the game taking everyone, and waits for its answer.
 const quickConfirm = async page => {
   await answering(page, []);
   await page.locator('#hsQuick [data-hq-go]').click();
@@ -1240,7 +1106,6 @@ const quickConfirm = async page => {
 };
 const quickClose = async page => {
   await page.locator('dialog.gw-dlg [data-gw-close]').click();
-  // The dialog's close event releases the hold and redraws the page.
   await page.waitForFunction(() => !document.querySelector('dialog.gw-dlg[open]') && !hrUi.quickHold);
 };
 
@@ -1249,18 +1114,13 @@ test('Quick hire at a shop holds its plan week while its confirm is open, and no
   const box = page.locator('#hsQuick');
   await box.locator('[data-hq-role]').selectOption(CS);
   await box.locator('[data-hq-site]').selectOption(G);
-  // A shop: Part-time left out, as the page's filter has it.
   assert.deepEqual((await quick(page)).ex, [PT]);
-  // Bram would take the week Sam's reassign leaves at Gifts; the form alone
-  // holds nothing: Open places is as it was.
   assert.deepEqual((await quick(page)).picks, [['c2', 36]]);
   const before = await model(page);
   assert.deepEqual(before.weeks[0], [G, 'demand', ['move:SPARE1', 'hire:c2']]);
   assert.deepEqual(before.roles[0].picked, ['c2', 'c1', 'c4']);
   assert.equal(await page.evaluate(() => hrModel().quick.hold), false);
   assert.equal(await page.locator('#hsOrder .hs-held').count(), 0);
-  // The write: Gifts' week on its plan, Ana's two days and Bram on his plan
-  // week; Sam's reassign is not part of it.
   const body = await quickRequest(page);
   assert.deepEqual(body, {moves: [], hires: [{candidateId: 'c2', address: addr(G), expect: {wage: 25}, seenHoursLeft: 100}],
     sites: [{address: addr(G), expect: '9c98d93a', openAllHours: false, days: [
@@ -1269,8 +1129,6 @@ test('Quick hire at a shop holds its plan week while its confirm is open, and no
       {d: 2, shifts: [{f: 8, t: 20, employeeId: 'AAAAemployeeAAAAAAAAAAAA', itemInstanceId: 'REG-G'}]},
       {d: 5, shifts: [{f: 8, t: 20, employeeId: 'c2', itemInstanceId: 'REG-G'}]},
       {d: 6, shifts: [{f: 8, t: 20, employeeId: 'c2', itemInstanceId: 'REG-G'}]}]}]});
-  // The confirm open: the week is held, Bram is Quick hire's, and Open
-  // places re-picks the next best for what is left.
   const dlg = await quickConfirm(page);
   const m = await model(page);
   assert.deepEqual(m.weeks.slice(0, 3), [
@@ -1284,30 +1142,25 @@ test('Quick hire at a shop holds its plan week while its confirm is open, and no
   assert.equal(await page.locator('#hsOrder p.hs-held').textContent(), en("co.hire.order.held", {"n":1,"role":"Customer Service","site":"HART. Gifts"}));
   assert.deepEqual(await page.evaluate(() => window.hrWrites.at(-1).body), body);
   assert.equal(await dlg.locator('h2').textContent(), en("co.hire.title.quick", {"role":"Customer Service"}));
-  // Hire and schedule, or hire only; the week is the site's plan.
   assert.deepEqual(await dlg.locator('[data-hr-mode]').allTextContents(), [en("co.hire.mode.both"), en("co.hire.mode.hire")]);
   assert.equal(await dlg.locator('.gw-foot [data-gw-b="apply"]').textContent(), en("co.hire.mode.both"));
   assert.match(await dlg.locator('.gw-body').textContent(), new RegExp("HART\\. Gifts.*" + enRe("co.hire.plan.board").source));
   await dlg.locator(`[data-hr-site="${G}"]`).click();
   assert.match(await dlg.locator('.gw-body').textContent(), new RegExp('Bram Castell' + enRe('co.hire.p.new').source + '[\\s\\S]*90%\\$25[\\s\\S]*36 h'));
-  // Closed: the hold is released.
   await quickClose(page);
   assert.deepEqual((await model(page)).weeks[0], [G, 'demand', ['move:SPARE1', 'hire:c2']]);
   assert.equal(await page.locator('#hsOrder .hs-held').count(), 0);
   assert.equal(await page.locator(`#hsOpen tr[data-hr-role="${CS}"] td:nth-child(2)`).textContent(), '4');
-  // Change picks, the form still filled: Bram is Open places' own again.
   await page.locator(`[data-hr-open="${CS}"]`).click();
   assert.equal(await page.locator('#hsSheet [data-hr-cand="c2"] input').isChecked(), true);
   await page.locator('#hsSheet [data-hs-close]').click();
   await page.locator('#hsSheet').waitFor({state: 'detached'});
-  // One more than the plan's week: Ada joins with no hours.
   await box.locator('[data-hq-more]').click();
   assert.deepEqual((await quick(page)).picks, [['c2', 36], ['c1', null]]);
   const two = await quickRequest(page);
   assert.deepEqual(two.hires.map(h => h.candidateId), ['c2', 'c1']);
   assert.ok(!two.sites[0].days.some(x => x.shifts.some(e => e.employeeId === 'c1')), 'Ada has no week');
   await quickConfirm(page);
-  // Not silent: she joins with no hours, and hire only is the way to mean it.
   assert.match(await dlg.locator('.gw-body').textContent(), new RegExp(textRe('co.hire.zero.head', {n:1}).source + ' ' + enRe('co.hire.zero.fix').source + '.*' + textRe('co.hire.zero.one', {name:'Ada Brandt', why:en('co.hire.zero.noweek')}).source));
   await dlg.locator('[data-hr-mode="hire"]').click();
   await page.waitForFunction(() => document.querySelector('dialog.gw-dlg').dataset.phase === 'ready'
@@ -1318,7 +1171,6 @@ test('Quick hire at a shop holds its plan week while its confirm is open, and no
 
 test('Quick hire never opens a shop: a full-cover shop keeps its hours', async (t) => {
   const d = JSON.parse(payload);
-  // Bare, new on full cover and closed now, with a week in the game (empty).
   d.staffing.find(r => r.key === B).current = {shifts: 0, fragments: 0, coverFragments: 0, cleaning: 0, security: 0, list: []};
   const page = await board(t, {data: JSON.stringify(d)});
   const box = page.locator('#hsQuick');
@@ -1333,7 +1185,6 @@ test('Quick hire never opens a shop: a full-cover shop keeps its hours', async (
 
 test('Quick hire passes over a match no plan week fits', async (t) => {
   const d = JSON.parse(payload);
-  // Bram asks for free weekends; Gifts' one open week runs Friday to Sunday.
   d.candidates.find(c => c.id === 'c2').demands = ['ba:jobdemand_freeweekends'];
   const page = await board(t, {data: JSON.stringify(d)});
   const box = page.locator('#hsQuick');
@@ -1349,8 +1200,6 @@ test('Quick hire takes a role Open places had filled while its confirm is open, 
   const box = page.locator('#hsQuick');
   await box.locator('[data-hq-role]').selectOption(LAW);
   await box.locator('[data-hq-site]').selectOption(O);
-  // Lior, Open places' pick, would take the office's one week; the form
-  // alone leaves the Lawyer row where it is.
   assert.deepEqual((await quick(page)).picks, [['l1', 42]]);
   assert.equal(await page.locator(`#hsOpen tr[data-hr-role="${LAW}"]`).count(), 1);
   assert.deepEqual(await quickRequest(page), {moves: [], hires: [{candidateId: 'l1', address: addr(O), expect: {wage: 50}, seenHoursLeft: 100}],
@@ -1358,7 +1207,6 @@ test('Quick hire takes a role Open places had filled while its confirm is open, 
       {d: 1, shifts: [{f: 8, t: 22, employeeId: 'l1', itemInstanceId: 'DESK-1'}]},
       {d: 2, shifts: [{f: 8, t: 22, employeeId: 'l1', itemInstanceId: 'DESK-1'}]},
       {d: 3, shifts: [{f: 8, t: 22, employeeId: 'l1', itemInstanceId: 'DESK-1'}]}]}]});
-  // The confirm open: the week is held and the Lawyer row goes.
   await quickConfirm(page);
   const m = await model(page);
   assert.deepEqual(m.roles.map(r => r.skill), [CS, FW, CLEAN]);
@@ -1366,9 +1214,7 @@ test('Quick hire takes a role Open places had filled while its confirm is open, 
   assert.equal(await page.locator(`#hsOpen tr[data-hr-role="${LAW}"]`).count(), 0);
   assert.match(await page.locator('#hsOrder .hs-ol').textContent(), new RegExp(enRe('co.hire.tile.hire').source + '6'));
   assert.equal(await page.locator('#hsOrder p.hs-held').textContent(), en("co.hire.order.held", {"n":1,"role":"Lawyer","site":"HART. Law"}));
-  // The main order no longer hires Lior.
   assert.ok(!(await request(page)).hires.some(h => h.candidateId === 'l1'));
-  // Closed: the row is back.
   await quickClose(page);
   assert.equal(await page.locator(`#hsOpen tr[data-hr-role="${LAW}"]`).count(), 1);
   assert.equal(await page.locator('#hsOrder .hs-held').count(), 0);
@@ -1380,20 +1226,14 @@ test('Quick hire where the plan has no open week: no hours, and says so', async 
   const box = page.locator('#hsQuick');
   await box.locator('[data-hq-role]').selectOption(CS);
   await box.locator('[data-hq-site]').selectOption(C);
-  // Corner's plan has no hire week: Bram joins it with no hours. While the
-  // confirm is open he is Quick hire's, and Open places picks the next best
-  // for Gifts; no week is held.
   assert.deepEqual((await quick(page)).picks, [['c2', null]]);
   assert.deepEqual((await model(page)).weeks[0], [G, 'demand', ['move:SPARE1', 'hire:c2']]);
-  // Hire and schedule writes Corner's week on its plan all the same: Sam, whom
-  // Quick hire does not reassign, is spare there with no hours.
   assert.deepEqual((await quickRequest(page)).sites, [{address: addr(C), expect: corner, openAllHours: false,
     days: [{d: 1, shifts: [{f: 8, t: 20, employeeId: 'CCCCemployeeCCCCCCCCCCCC', itemInstanceId: 'REG-C'}]}]}]);
   assert.deepEqual((await quickRequest(page, 'hire')).sites, [{address: addr(C), expect: null, days: null}]);
   const dlg = await quickConfirm(page);
   assert.deepEqual((await model(page)).weeks[0], [G, 'demand', ['move:SPARE1', 'hire:c1']]);
   assert.equal(await page.locator('#hsOrder .hs-held').count(), 0);
-  // Each with their own reason, beside the name in the form and in the confirm (PR #184).
   assert.match(await page.locator('#hsQuick .hs-match').textContent(), new RegExp('Bram Castell' + enRe('co.hire.quick.noweek').source));
   const text = await dlg.locator('.gw-body').textContent();
   assert.match(text, new RegExp(textRe('co.hire.zero.head', {n:1}).source + ' ' + enRe('co.hire.zero.fix').source));
@@ -1408,8 +1248,6 @@ test('Part-time is left out per destination: a shop week, not an office week of 
   law.plans.office.hireWeeks.push({skill: CS, hours: 14, days: 1, slots: [slot(0, 1, 8, 22, 'DESK-1')]});
   const page = await board(t, {data: JSON.stringify(d)});
   const m = await model(page);
-  // Pia asks for Part-time: kept off the shops' weeks, placed in the office's.
-  // Paz asks for it too, and the office has no second week.
   assert.deepEqual(m.roles[0].picked, ['p1', 'c2', 'c1', 'c4']);
   assert.deepEqual(m.weeks[4], [O, 'office', ['hire:l1', 'hire:p1']]);
   await page.locator(`[data-hr-open="${CS}"]`).click();
@@ -1417,12 +1255,9 @@ test('Part-time is left out per destination: a shop week, not an office week of 
   assert.equal(await page.locator('#hsSheet [data-hr-cand="p1"] td.to').textContent(), 'HART. Law');
   await page.locator('#hsSheet [data-hs-close]').click();
   await page.locator('#hsSheet').waitFor({state: 'detached'});
-  // Lawyer is hired into the office only: its Change picks shows no Part-time.
   await page.locator(`[data-hr-open="${LAW}"]`).click();
   const sheet = page.locator('#hsSheet');
   assert.match(await sheet.locator(`[data-hs-dem-open="${LAW}"]`).textContent(), textRe('co.hire.f.leaveout', {who:en('co.hire.f.nobody')}));
-  // Its demand list names the company's Part-time as for shop roles only,
-  // and does not let it be changed from here; Clear keeps it.
   await sheet.locator(`[data-hs-dem-open="${LAW}"]`).click();
   const pop = page.locator('dialog#hsSheet > #hsDemPop');
   const pt = pop.locator('label', {has: page.locator(`[data-hr-dem="${PT}"]`)});
@@ -1432,12 +1267,10 @@ test('Part-time is left out per destination: a shop week, not an office week of 
   assert.deepEqual(await page.evaluate(() => hrFilters().company.ex), [PT]);
   assert.deepEqual((await model(page)).roles[0].picked, ['p1', 'c2', 'c1', 'c4']);
   await page.keyboard.press('Escape');
-  // "Lawyer only" copies the filter it is picked by, without Part-time.
   await sheet.locator('[data-hr-scope="own"]').check();
   assert.deepEqual((await page.evaluate(() => JSON.parse(localStorage.getItem('ba_dash_hire:default')))).roles[LAW].ex, []);
   await sheet.locator('[data-hs-close]').click();
   await sheet.waitFor({state: 'detached'});
-  // The page's list names the company's Part-time as for shop roles only.
   await page.locator('#hsOpen [data-hs-dem-open=""]').click();
   const pagePt = page.locator('#hsDemPop label', {has: page.locator(`[data-hr-dem="${PT}"]`)});
   assert.match(await pagePt.textContent(), new RegExp('Part-time ' + enRe('co.hire.dem.shops').source));
@@ -1457,15 +1290,11 @@ test('Part-time is left out by default for shop roles only', async (t) => {
   const page = await board(t, {data: withCands(
     cand('p1', 'Pia Quist', [[CS, 95]], 10, {demands: [PT]}), cand('p2', 'Rune Vale', [[LAW, 99]], 10, {demands: [PT]}))});
   let m = await model(page);
-  // Pia asks for Part-time and is left out of the shop role; Rune, a lawyer
-  // for the office, is picked.
   assert.deepEqual(m.roles.find(r => r.skill === CS).picked, ['c2', 'c1', 'c4']);
   assert.deepEqual(m.roles.find(r => r.skill === LAW).picked, ['p2']);
   const filter = page.locator('#hsOpen [data-hs-dem-open=""]');
   assert.match(await filter.textContent(), textRe('co.hire.f.leaveout', {who:'Part-time'}, {anchor:'start'}));
-  // Shop roles only: the filter's tip, not a line under it (declutter T10).
   assert.equal(await filter.getAttribute('data-tip'), en('co.hire.f.pt.tip', {demand: 'Part-time'}));
-  // Quick hire takes the page's filters (declutter T9): Part-time left out at a shop, not at the office.
   const box = page.locator('#hsQuick');
   await box.locator('[data-hq-role]').selectOption(LAW);
   await box.locator('[data-hq-site]').selectOption(O);
@@ -1474,7 +1303,6 @@ test('Part-time is left out by default for shop roles only', async (t) => {
   await box.locator('[data-hq-site]').selectOption(G);
   assert.deepEqual((await quick(page)).ex, [PT]);
   assert.ok(!(await quick(page)).matches.includes('p1'));
-  // Unticking Part-time in the page's list brings her back, in both.
   await filter.click();
   await page.locator('#hsDemPop [data-hr-dem="' + PT + '"]').uncheck();
   m = await model(page);
@@ -1484,7 +1312,6 @@ test('Part-time is left out by default for shop roles only', async (t) => {
   await box.locator('[data-hq-role]').selectOption('');
   assert.equal(await filter.getAttribute('data-tip'), null);
   assert.deepEqual((await page.evaluate(() => JSON.parse(localStorage.getItem('ba_dash_hire:default')))).company.ex, []);
-  // A set kept before the default gets Part-time once; a v2 set is kept as is.
   const kept = await page.evaluate(pt => {
     const read = v => { localStorage.setItem('ba_dash_hire:default', JSON.stringify(v)); hrFilterMem = null; return hrFilters().company.ex; };
     return [read({company: {ex: ['ba:jobdemand_nonights']}, roles: {}}), read({v: 2, company: {ex: []}, roles: {}})];
@@ -1506,7 +1333,6 @@ test('at 390 px every role, its Change picks and its reassign line are on screen
   assert.equal(out.buttons, 4);
   assert.deepEqual(out.off, [], 'nothing past the right edge');
   assert.ok(out.table <= 0, `the table scrolls sideways by ${out.table}px`);
-  // The button is the role's own, under it, and opens its Change picks.
   await page.locator(`[data-hr-open="${CS}"]`).click();
   assert.equal(await page.locator('#hsSheet').getAttribute('data-hr-drawer'), CS);
 });
@@ -1533,9 +1359,6 @@ test('a live refresh leaves Staff alone while it is hidden, and draws it on the 
   assert.match(await page.locator('#hsOpen .hs-facts2').textContent(), textRe('co.hire.facts', {n:14}, {anchor:'start'}));
 });
 
-/* The redesign keeps Payroll as a Staffing view of its own beside Staff needs,
-   which draws no second Payroll (declutter T8): an old Payroll link opens
-   Payroll, an old Staff link opens Staff needs (docs/architecture.md, Routes). */
 test('old Payroll links land on Payroll; old Staff links on Staff needs, which draws no second Payroll', async (t) => {
   const page = await board(t, {open: false});
   await page.evaluate(() => openHash('staff'));
@@ -1560,8 +1383,6 @@ test('closing the Quick hire confirm gives the focus back to its Hire button', a
   assert.equal(await page.evaluate(() => document.activeElement.matches('#hsQuick [data-hq-go]')), true);
 });
 
-// Quick hire at Gifts whose apply waits until window.release(answer) is
-// called, with the dialog closed while it is under way.
 async function closedWhileApplying(page) {
   await page.evaluate(src => {
     window.answerFor = eval(src);
@@ -1577,9 +1398,7 @@ async function closedWhileApplying(page) {
   await page.locator('dialog.gw-dlg .gw-foot [data-gw-b="apply"]').click();
   await phase(page, 'applying');
   await page.evaluate(() => document.querySelector('dialog.gw-dlg').close());
-  // The close event (which removes the dialog) has run, not only close().
   await page.waitForFunction(() => !document.querySelector('dialog.gw-dlg'));
-  // The write is still under way: the week stays held.
   assert.ok(await page.evaluate(() => hrUi.quickHold));
   assert.deepEqual((await model(page)).weeks[0], [G, 'demand', ['move:SPARE1', 'quick:c2']]);
 }
@@ -1589,7 +1408,6 @@ test('a Quick hire confirm closed while it applies keeps its hold until the game
   await closedWhileApplying(page);
   await page.evaluate(() => window.release(true));
   await page.waitForFunction(() => !hrUi.quickHold);
-  // Bram is staff now: Open places does not list him, and the form is reset.
   assert.deepEqual(await page.evaluate(() => [...hrUi.hired.ids]), ['c2']);
   const m = await model(page);
   assert.deepEqual(m.weeks[0], [G, 'demand', ['move:SPARE1', 'hire:c1']]);
@@ -1605,7 +1423,6 @@ test('a Quick hire confirm closed while it applies releases its hold when the wr
   await page.waitForFunction(() => !hrUi.quickHold);
   assert.deepEqual((await model(page)).weeks[0], [G, 'demand', ['move:SPARE1', 'hire:c2']]);
   assert.equal(await page.locator('#hsOrder .hs-held').count(), 0);
-  // Nobody was hired: the form keeps its role.
   assert.equal(await page.locator('#hsQuick [data-hq-role]').inputValue(), CS);
 });
 
@@ -1617,7 +1434,6 @@ test('while a closed Quick hire confirm still applies, the button waits and no s
   assert.equal(await go.getAttribute('aria-disabled'), 'true');
   await page.evaluate(() => hrQuickReview());
   assert.equal(await page.locator('dialog.gw-dlg[open]').count(), 0);
-  // The write fails: nobody hired, the form as it was, the button back.
   await page.evaluate(() => window.release(false));
   await page.waitForFunction(() => !hrUi.quickHold && !hrUi.quickPending);
   assert.equal((await go.textContent()).trim(), en('co.hire.go.hire', {n:1}));
@@ -1638,7 +1454,6 @@ test('an answer that lands before the close event leaves nothing pending', async
   await phase(page, 'ready');
   await page.locator('dialog.gw-dlg .gw-foot [data-gw-b="apply"]').click();
   await phase(page, 'applying');
-  // close() queues its event; the write's answer runs first, in microtasks.
   await page.evaluate(() => { document.querySelector('dialog.gw-dlg').close(); window.release(); });
   await page.waitForFunction(() => !document.querySelector('dialog.gw-dlg'));
   await page.evaluate(() => new Promise(r => setTimeout(r, 50)));
@@ -1652,12 +1467,10 @@ test("a late answer to a closed Quick hire confirm leaves the next confirm's hol
   const page = await board(t);
   await closedWhileApplying(page);
   const a = await page.evaluate(() => hrUi.quickHold);
-  // Past the waiting button: a second confirm, B, opens while A applies.
   await page.evaluate(() => { hrUi.quickPending = false; hrQuickReview(); });
   await phase(page, 'ready');
   const b = await page.evaluate(() => hrUi.quickHold);
   assert.ok(b && b !== a, `B holds its own token (${a}, ${b})`);
-  // A's answer lands: its release is stale and B keeps its hold.
   await page.evaluate(() => window.release(true));
   await page.waitForFunction(() => hrUi.hired && hrUi.hired.ids.has('c2'));
   assert.equal(await page.evaluate(() => hrUi.quickHold), b);
@@ -1708,7 +1521,6 @@ test('a Staff select opens the page\'s own option list, by mouse and by keyboard
   await pop.locator('.hs-selopt', {hasText: 'HR Manager'}).click();
   assert.equal(await pop.count(), 0);
   assert.equal(await page.locator('#hsQuick [data-hq-role]').inputValue(), HRM);
-  // The keyboard: Enter opens it, the arrows move, Enter picks, Escape closes.
   await page.locator('#hsQuick [data-hq-site]').focus();
   await page.keyboard.press('Enter');
   assert.equal(await page.locator('#hsSelPop').isVisible(), true);
@@ -1730,12 +1542,10 @@ test('Where to find them: a role places stay open in, how many and where people 
     const el = document.createElement('div'); el.innerHTML = html;
     return [...el.querySelectorAll('li')].map(li => [...li.children].map(c => c.textContent.trim()).join(' '));
   }, [LAW, CS]);
-  // How many stay open, and that there are no candidates, is the table's to say (declutter T5, T7).
   assert.deepEqual(text, [
     'Lawyer',
     'Customer Service ' + en('co.hire.find.out', {n:2}) + ' ' + en('co.hire.find.recruiting', {n:1, headhunter:'Headhunter', role:'Customer Service', agency:'Recruitment Agency'}),
   ]);
-  // Two Headhunters recruiting the role: the plural line.
   const two = await page.evaluate(CS => {
     D.hiring.recruiting = {[CS]: 2};
     const el = document.createElement('div');
@@ -1743,7 +1553,6 @@ test('Where to find them: a role places stay open in, how many and where people 
     return el.querySelector('li .to').textContent.trim();
   }, CS);
   assert.equal(two, en('co.hire.find.recruiting', {n: 2, headhunters: 'Headhunters', role: 'Customer Service', agency: 'Recruitment Agency'}));
-  // Nothing short, nothing said.
   assert.equal(await page.evaluate(() => hrFindHtml({roles: []})), '');
 });
 
@@ -1783,7 +1592,6 @@ test('a shop with no hour read is hired for the hours it opens, and the write ne
 test('the Staff page opens a shop only on the full cover picked there, and a shop with no hours has no plan', async (t) => {
   const page = await board(t);
   const out = await page.evaluate(([G]) => {
-    /* Full cover on offer at Gifts, which the pick needs to stand. */
     D.staffing.find(r => r.key === G).fullCover = {shifts: []};
     spPlanWrite(G, 'full');
     const picked = hrVariant({key: G, kind: 'shop', plans: {demand: {}, open: {}}});
@@ -1794,20 +1602,14 @@ test('the Staff page opens a shop only on the full cover picked there, and a sho
     drawStaff(); wireStaff();
     return {picked, noOpen, measured, note: document.querySelector('#secStaff .hs-nohours').textContent};
   }, [G]);
-  // Full cover picked: the full plan where the payload has one, the open
-  // hours where it does not (a board read before 29 September 2026).
   assert.deepEqual(out, {picked: 'open', noOpen: 'full', measured: 'demand',
     note: en("co.hire.nohours.shut", {"names":"HART. Gifts","n":1})});
-  // Every site of a hire request keeps its opening hours.
   const body = await request(page);
   assert.ok(body.sites.length > 0);
   assert.ok(body.sites.every(x => x.openAllHours === false));
 });
 
 test('staff with no hours are one neutral line on the Staff page, site by site', async (t) => {
-  // Peter, 30 September 2026: people given no hours are a chance to cut the
-  // headcount, not unmet demands (_job_demands() lists them as staffIdle).
-  // Ids no plan uses: all of them are spare.
   const page = await board(t);
   const note = await page.evaluate(() => {
     D.businesses.forEach((b, i) => { b.staffIdle = [...Array(i < 2 ? i + 1 : 0)].map((_, k) => `idle${i}-${k}`); });
@@ -1820,8 +1622,6 @@ test('staff with no hours are one neutral line on the Staff page, site by site',
 });
 
 test('the people of a shop the game opens no hour are not told to go', async (t) => {
-  // Review: a new shop with no opening hours has no plan that gives anybody
-  // a week, and the people just hired for it are not spare.
   const page = await board(t);
   const out = await page.evaluate(() => {
     const site = D.hiring.sites.find(s => D.businesses.some(b => b.key === s.key));
@@ -1836,9 +1636,6 @@ test('the people of a shop the game opens no hour are not told to go', async (t)
 });
 
 test('somebody idle in the game whom the plan on screen uses is not a person to let go', async (t) => {
-  // Review: Costco Cloth had five people with no hours in the game whom its
-  // plan puts to work -- a week to write (Staff with no hours), not five to
-  // let go. Neither the Staff page nor the site's Crew may say so.
   const page = await board(t);
   const out = await page.evaluate(() => {
     const row = D.staffing.find(r => (r.shifts || []).some(s => s.p !== null && s.p !== undefined));
@@ -1885,7 +1682,6 @@ test('a live refresh under an open option list keeps the list on the new select,
   assert.equal(out.expanded, 'true');
   await page.locator(`#hsSelPop [data-hs-opt="${out.i}"]`).click();
   assert.equal(await page.locator('#hsQuick [data-hq-role]').inputValue(), HRM);
-  // Type-ahead: "h" lights the first option starting with it.
   await page.locator('#hsQuick [data-hq-role]').click();
   await page.keyboard.press('h');
   const lit = await page.evaluate(() => document.querySelector('#hsSelPop .hs-selopt.on').textContent.trim());
@@ -1920,11 +1716,9 @@ test('Staff with no hours: a site whose own staff the plan counts on have no hou
   }, [G, CS]);
   assert.deepEqual(text, ['HART. Gifts | ' + en('co.hire.idle.hours', {h:168}) + ' · ' + en('co.hire.idle.role', {n:4, role:'Customer Service'}) + ' | ' + en('co.hire.idle.write')]);
   const link = page.locator('#secStaff .hs-idle a[data-hr-roster]');
-  // Their week is Staffing › Schedules', with the site picked and its planner beside the list.
   await link.click();
   await page.waitForFunction(() => route === 'staffing/schedules');
   assert.deepEqual(await page.evaluate(() => [schedLit, !!document.querySelector('#schDetail #sp-roster')]), [G, true]);
-  // Not counted in the order: nobody is hired for those hours.
   assert.equal(await page.evaluate(() => hrTotals(hrModel()).hire), 7);
 });
 
@@ -1951,7 +1745,6 @@ test('Staff with no hours: shops and offices, each measured on the plan its Staf
   const out = await page.evaluate(([G, O, CS, LAW]) => {
     const m = hrModel();
     const u = (h, skill) => ({hours: h, roles: [{skill, hours: h, idle: 2}]});
-    /* Full cover on offer at Gifts, as gwRosterPlan() asks before taking it. */
     D.staffing.find(r => r.key === G).fullCover = {shifts: []};
     m.sites.find(S => S.key === G).site.unstaffed = {demand: u(20, CS), full: u(90, CS)};
     m.sites.find(S => S.key === O).site.unstaffed = {office: u(40, LAW)};
@@ -2010,14 +1803,11 @@ test('an office write only adds: the week as it stands plus the planned entries 
     Object.assign(D.businesses.find(b => b.key === O), {status: 'office'});
     const plan = gwRosterPlan(O), week = gwRosterWeek(plan);
     const flat = week.days.flatMap(({d, shifts}) => shifts.map(s => `${d} ${s.f}-${s.t} ${s.employeeId}@${s.itemInstanceId}`));
-    // Once the game's week is this week, nothing is left to add: written.
     const same = Object.assign({}, plan, {current: {list: week.days.flatMap(({d, shifts}) => shifts.map(s => ({d, f: s.f, t: s.t,
       s: plan.stations.findIndex(x => x.id === s.itemInstanceId), p: plan.people.findIndex(x => x.id === s.employeeId)})))}});
     const again = gwRosterWeek(same);
     return {flat, sent: week.sent, kept: week.kept, againSent: again.sent};
   }, [O]);
-  // Everything at the office stays; Lena's Monday is added; her Tuesday meets
-  // Max on the same computer, so it is not.
   assert.deepEqual(out.flat, [
     '0 8-22 LAWYER1@DESK-1',
     '1 8-12 CLEANER1@CLN-O', '1 8-20 LAWYER1@DESK-1',
@@ -2054,7 +1844,6 @@ test('an office entry this board cannot read stops the office write, and still k
     return {unreadable: week.unreadable, days: week.days.map(x => x.d),
       off: b && (b.getAttribute('aria-disabled') === 'true' || b.disabled), why: b && (b.getAttribute('aria-label') || b.title || b.textContent)};
   }, [O]);
-  // The unreadable Monday entry keeps Lena's Monday out; her Tuesday is added.
   assert.deepEqual(out.days, [2]);
   assert.equal(out.unreadable, 1);
   assert.equal(out.off, true);
@@ -2080,8 +1869,6 @@ test('an office write is refused while a shift cannot be carried, and nothing to
   assert.deepEqual(out, {blocked: 1, sent: 0});
 });
 
-// --- user testing, 28 September 2026 ---------------------------------------------------
-
 test('Staff needs has one heading over its filters; beside the full sidebar at 1280 px the roles table is whole, its panel under it, and beside it wider', async (t) => {
   const page = await board(t, {viewport: {width: 1280, height: 1400}});
   const heads = await page.$$eval('#secStaff h2, #secStaff h3', hs => hs.map(h => h.textContent.trim()));
@@ -2100,11 +1887,7 @@ test('Staff needs has one heading over its filters; beside the full sidebar at 1
   assert.ok(f.over <= 1 && f.right <= f.box + 1, JSON.stringify(f));
 });
 
-// --- staffing revisit, 28 September 2026 -----------------------------------------------
-
 test('a spare person moves only into a week that meets their schedule demands, at any site', async (t) => {
-  // Sam asks for free weekends. Both Gifts weeks run into the weekend, Bare's
-  // first runs Monday to Wednesday: he goes to Bare, not to the first site.
   const d = JSON.parse(payload);
   d.hiring.people.SPARE1.demands = ['ba:jobdemand_freeweekends'];
   d.hiring.sites.find(s => s.key === G).plans.demand.hireWeeks[0] =
@@ -2113,8 +1896,6 @@ test('a spare person moves only into a week that meets their schedule demands, a
   let m = await model(page);
   assert.deepEqual(m.moves[1], {id: 'SPARE1', from: C, to: B, fixed: false, off: false});
   assert.equal(m.weeks[2][2][0], 'move:SPARE1');
-  // He asks for a four-day week and every week is two or three days: he is
-  // not moved at all, and nobody is moved into a week they would not keep.
   d.hiring.people.SPARE1.demands = ['ba:jobdemand_fourdaysweek'];
   d.hiring.demandKinds['ba:jobdemand_fourdaysweek'] = 'schedule';
   page = await board(t, {data: JSON.stringify(d)});
@@ -2126,7 +1907,6 @@ test('one plan a shop is on: its Staffing, the Staff page and Staff with no hour
   const page = await board(t);
   const out = await page.evaluate(([G, CS]) => {
     const base = D.staffing.find(r => r.key === G);
-    /* Gifts without complete data: its open-hours plan is the one it is on. */
     base.fullCover = {shifts: [{d: 2, s: 0, f: 0, t: 12, p: 0}]};
     base.openCover = {shifts: [{d: 1, s: 0, f: 8, t: 20, p: 0}], open: base.open, openAllHours: false, complete: false};
     const site = D.hiring.sites.find(s => s.key === G);
@@ -2145,17 +1925,13 @@ test('one plan a shop is on: its Staffing, the Staff page and Staff with no hour
     spPlanWrite(G, 'full');
     const full = read();
     spPlanWrite(G, 'demand');
-    /* Complete data, and people working there: the demand plan. */
     base.openCover.complete = true;
     site.plans = {demand: {spare: [], bench: [], hireWeeks: []}, open: {spare: [], bench: [], hireWeeks: []}};
     const demand = read();
     return {open, full, demand};
   }, [G, CS]);
   assert.deepEqual(out.open, {on: 'open', staff: 'open', block: 'open', write: true, idle: '40'});
-  // Full cover: the block writes 24/7 and Staff with no hours judges it; the
-  // Staff page hires into the open hours in its place, as before.
   assert.deepEqual(out.full, {on: 'full', staff: 'open', block: 'full', write: true, idle: '90'});
-  // With the full plan in the payload the Staff page hires into it too.
   assert.equal(await page.evaluate(([G]) => {
     const site = D.hiring.sites.find(s => s.key === G);
     site.plans = {open: {spare: [], bench: [], hireWeeks: []}, full: {spare: [], bench: [], hireWeeks: []}};
@@ -2174,8 +1950,6 @@ test('every week a write sends is checked per person: hours, days, 12 hours, ove
       people: [{id: 'a', name: 'Ana', demands: ['ba:jobdemand_parttime', 'ba:jobdemand_fivedaysweek']},
         {id: 'b', name: 'Ben', demands: ['ba:jobdemand_freeweekends', 'ba:jobdemand_nocleaning', 'ba:jobdemand_nomornings']},
         {id: 'c', name: 'Cy'}, {id: 'x', name: 'Xan'}, {id: 'z', name: 'Zia', demands: ['ba:jobdemand_fulltime']}],
-      // Zia works 36 h here now and the week gives her none at all: no
-      // break, she stays on as spare (Peter, 29 September 2026).
       current: {list: [{d: 1, s: 0, f: 8, t: 20, p: 2}, ...[4, 5, 6].map(d => ({d, s: 0, f: 8, t: 20, p: 4}))]}};
     const e = (id, st, f, t) => ({f, t, employeeId: id, itemInstanceId: st});
     const days = [
@@ -2191,13 +1965,11 @@ test('every week a write sends is checked per person: hours, days, 12 hours, ove
     return {found: found.map(p => [p.id, p.breaks.map(b => b.slug ? `${b.k}:${b.slug.replace('ba:jobdemand_', '')}` : b.d !== undefined ? `${b.k}:${b.d}` : b.k)]),
       text: [...el.querySelectorAll('li')].map(li => li.textContent)};
   });
-  // Cy's week is as the game has it: not the write's to answer for.
   assert.deepEqual(out.found, [
     ['a', ['hours', 'days']],
     ['x', ['most', 'entry:1', 'day:2', 'twice:2']],
     ['b', ['demand:freeweekends', 'demand:nocleaning', 'demand:nomornings']],
   ]);
-  // One sentence a break.
   assert.deepEqual(out.text.slice(0, 6), [textEn("sp.gw.chk.hours", {"who":"Ana","n":36,"lo":10,"hi":30}), textEn("sp.gw.chk.days", {"who":"Ana","n":3,"want":5}),
     textEn("sp.gw.chk.most", {"who":"Xan","n":58,"hi":50}), textEn("sp.gw.chk.entry", {"who":"Xan","n":14,"day":"Monday"}), textEn('sp.gw.chk.day', {who:'Xan', n:16, day:'Tuesday'}), textEn("sp.gw.chk.twice", {"who":"Xan","day":"Tuesday"})]);
   assert.ok(!out.text.some(x => x.startsWith('Zia')));
@@ -2211,18 +1983,14 @@ test('an office write adds no entry that takes someone past their hours: the 60-
       stations: [{id: 'DESK-1', name: 'Computer', skill: 'ba:skill_lawyer'}, {id: 'DESK-2', name: 'Computer', skill: 'ba:skill_lawyer'}],
       roles: [{skill: 'ba:skill_lawyer', label: 'Lawyer', stations: [0, 1]}],
       people: [{id: 'LAWYER1', name: 'Lena Voss', demands: ['ba:jobdemand_fulltime']}],
-      // 36 hours at the office now, Monday to Wednesday.
       current: {list: [1, 2, 3].map(d => ({d, s: 0, f: 8, t: 20, p: 0}))},
-      // The office default adds Friday and Saturday on the other computer.
       shifts: [{d: 5, s: 1, f: 8, t: 20, p: 0}, {d: 6, s: 1, f: 8, t: 20, p: 0}]});
     Object.assign(D.businesses.find(b => b.key === O), {status: 'office'});
     const week = gwRosterWeek(gwRosterPlan(O));
     return {sent: week.sent, dropped: week.dropped,
       hours: week.days.flatMap(x => x.shifts).filter(s => s.employeeId === 'LAWYER1').reduce((n, s) => n + s.t - s.f, 0)};
   }, [O]);
-  // Friday takes her to 48; Saturday would make 60, past her 50: left out.
   assert.deepEqual(out, {sent: 1, dropped: 1, hours: 48});
-  // The confirm says so, for her.
   await page.evaluate(([O]) => {
     window.hrAnswer = async (kind, body, o) => ({status: 200, error: null, body: {ok: true, kind, dryRun: !!o.dryRun, stamp: 's',
       address: body.address, business: 'HART. Law', before: {shifts: 3, print: 'a'}, after: {shifts: 4, print: 'b'},
@@ -2256,7 +2024,6 @@ test('an office whose office default is all past its staff hours does not call i
 
 test('a shop write names who its week leaves breaking a demand, before the confirm', async (t) => {
   const d = JSON.parse(payload);
-  // Ana asks for full time; Gifts' plan gives her Monday and Tuesday, 24 h.
   const gifts = d.staffing.find(r => r.key === G);
   delete gifts.openCover;
   gifts.people[0].demands = ['ba:jobdemand_fulltime'];
@@ -2279,14 +2046,10 @@ test('Staff needs names who a hire write leaves breaking a demand, per site', as
   await answering(page, []);
   await page.locator(REVIEW).click();
   await phase(page, 'ready');
-  // The office default's 8 to 22 is one 14-hour entry a day for the lawyer.
   assert.match(await page.locator('dialog.gw-dlg .gw-body').textContent(), textRe("sp.gw.chk.entry", {"who":"Lior Marlow at HART. Law","n":14,"day":"Monday"}));
 });
 
 test('a candidate no week at the first site fits takes a week at a later site that does', async (t) => {
-  // Cleo asks for free weekends and is now the best: Gifts' open week runs
-  // Friday to Sunday, Bare's first Monday to Wednesday. She goes to Bare,
-  // with no warning, where she used to take Gifts' week, warned.
   const d = JSON.parse(payload);
   d.candidates.find(c => c.id === 'c3').skills = [{skill: CS, level: 95}];
   d.candidates.find(c => c.id === 'c3').level = 95;
@@ -2298,9 +2061,6 @@ test('a candidate no week at the first site fits takes a week at a later site th
 
 test('Quick hire writes its pick\'s plan week whole: hours set there give way, and a full-time pick keeps all 36 h', async (t) => {
   const d = JSON.parse(payload);
-  // Bram asks for full time; Ana on Gifts' register Friday to Sunday meets
-  // every hour of his plan week. The one action writes the site's plan week
-  // (PR 3), so no clash cuts his week and no demand of his is broken.
   d.candidates.find(c => c.id === 'c2').demands = ['ba:jobdemand_fulltime'];
   d.names['ba:jobdemand_fulltime'] = 'Full-time';
   d.staffing.find(r => r.key === G).current.list.push({d: 5, s: 0, f: 8, t: 20, p: 0}, {d: 6, s: 0, f: 8, t: 20, p: 0}, {d: 0, s: 0, f: 8, t: 20, p: 0});
@@ -2318,9 +2078,6 @@ test('Quick hire writes its pick\'s plan week whole: hours set there give way, a
 
 test('Quick hire: a better match no plan week fits still joins, with no hours, past the fitting ones', async (t) => {
   const d = JSON.parse(payload);
-  // Bram asks for free weekends; Gifts has one open week, Friday to Sunday.
-  // Two places: Ada takes the week, Bram the second place with no hours
-  // (not Cleo, who ranks below him).
   d.candidates.find(c => c.id === 'c2').demands = ['ba:jobdemand_freeweekends'];
   let page = await board(t, {data: JSON.stringify(d)});
   let box = page.locator('#hsQuick');
@@ -2328,7 +2085,6 @@ test('Quick hire: a better match no plan week fits still joins, with no hours, p
   await box.locator('[data-hq-site]').selectOption(G);
   await box.locator('[data-hq-more]').click();
   assert.deepEqual((await quick(page)).picks, [['c2', null], ['c1', 36]]);
-  // Nobody fits the week: the best still joins, with no hours, and Hire is on.
   const e = JSON.parse(payload);
   e.candidates.forEach(c => { c.demands = ['ba:jobdemand_freeweekends']; });
   page = await board(t, {data: JSON.stringify(e)});
@@ -2347,7 +2103,6 @@ test('Quick hire says why a match held back from the plan weeks joins with no ho
   const box = page.locator('#hsQuick');
   await box.locator('[data-hq-role]').selectOption(CS);
   await box.locator('[data-hq-site]').selectOption(G);
-  // Gifts had an open week, Friday to Sunday: Bram fits none of it.
   assert.match(await box.locator('.hs-match').textContent(), new RegExp('Bram Castell' + enRe('co.hire.quick.nofit', {demands:'Free weekends'}).source));
   const dlg = await quickConfirm(page);
   const text = await dlg.locator('.gw-body').textContent();
@@ -2358,7 +2113,6 @@ test('Quick hire says why a match held back from the plan weeks joins with no ho
 
 test('Quick hire says there are no open hours only where the plan has none', async (t) => {
   const d = JSON.parse(payload);
-  // Gifts' plan weeks all taken: Sam's reassign takes one, the other is gone.
   d.hiring.sites.find(s => s.key === G).plans.demand.hireWeeks.pop();
   const page = await board(t, {data: JSON.stringify(d)});
   const box = page.locator('#hsQuick');
@@ -2374,10 +2128,6 @@ test('Quick hire says there are no open hours only where the plan has none', asy
 });
 
 test('Quick hire with several picks gives each their own reason: only the one no week fits joins with no hours', async (t) => {
-  // Two places at Gifts, one open week (Friday to Sunday). Ana is on the
-  // register all of it, but the one action writes the plan week, so the one
-  // who takes the week (Ada) keeps it; Bram asks for free weekends and fits
-  // no week. Only his reason is said.
   const d = JSON.parse(payload);
   d.names['ba:jobdemand_freeweekends'] = 'Free weekends';
   d.candidates.find(c => c.id === 'c2').demands = ['ba:jobdemand_freeweekends'];
@@ -2395,17 +2145,12 @@ test('Quick hire with several picks gives each their own reason: only the one no
   assert.doesNotMatch(text, /Ada Brandt: |meet hours already set there/);
 });
 
-// --- one action, undone in one step (staffing revisit, 29 September 2026) --------------
-
 test('with mod 0.4.0 Staff all sites is one call, the weeks no hire reaches with it, undone in one step', async (t) => {
   const page = await board(t, {link: ONE, data: cyWednesday()});
-  // Sam stays at Corner (his reassign unticked) and keeps his Tuesday; Cy's
-  // Wednesday is not in the plan: a week no hire or move reaches.
   await page.locator(`[data-hr-move="${C}|${G}|${CS}"]`).uncheck();
   const body = await request(page);
   assert.deepEqual(body.sites.map(s => s.address.number), [10, 2, 4, 3, 88]);
   assert.deepEqual(body.sites[1].days, [{d: 1, shifts: [{f: 8, t: 20, employeeId: 'CCCCemployeeCCCCCCCCCCCC', itemInstanceId: 'REG-C'}]}]);
-  // An older mod takes the same week only after the hire, on its own.
   assert.deepEqual(await page.evaluate(() => { const r = hrRequest(hrModel(), {one: false}); return [r.body.sites.map(s => s.address.number), r.rest.map(x => x.S.key)]; }),
     [[10, 4, 3, 88], [C]]);
   await page.evaluate(src => {
@@ -2427,12 +2172,10 @@ test('with mod 0.4.0 Staff all sites is one call, the weeks no hire reaches with
   await dlg.locator('.gw-foot [data-gw-b="apply"]').click();
   await phase(page, 'done');
   assert.deepEqual(await page.evaluate(() => window.hrWrites.map(w => [w.kind, w.dryRun])), [['hire', true], ['hire', false]]);
-  // Each site says it is done; nothing says there is no undo.
   assert.equal(await dlg.locator('.hr-st.ok').count(), 5);
   assert.doesNotMatch(await dlg.locator('.gw-body').textContent(), enRe('co.hire.noundo.done'));
   assert.equal(await page.evaluate(() => pgOfFamily('hire').length), 1);
   assert.equal(await page.evaluate(() => hrUi.hired.ids.has('c2')), true);
-  // One Undo takes all of it back.
   const undo = dlg.locator('.gw-foot [data-gw-b="undo"]');
   assert.equal(await undo.count(), 1);
   assert.match(await dlg.locator('.gw-foot').textContent(), enRe("co.hire.undohint"));
@@ -2440,7 +2183,6 @@ test('with mod 0.4.0 Staff all sites is one call, the weeks no hire reaches with
   await phase(page, 'undone');
   assert.deepEqual(await page.evaluate(() => window.hrWrites.at(-1)), {kind: 'undo', body: {kind: 'hire'}, dryRun: false});
   assert.match(await dlg.textContent(), enRe("co.hire.undone"));
-  // Whoever it hired is a candidate again, and its progress record goes.
   assert.equal(await page.evaluate(() => hrUi.hired.ids.has('c2')), false);
   assert.equal(await page.evaluate(() => pgOfFamily('hire').length), 0);
 });
@@ -2493,22 +2235,18 @@ test('an older mod: the weeks no hire reaches are written one by one after the h
   const dlg = page.locator('dialog.gw-dlg');
   assert.match(await dlg.locator('.gw-body').textContent(),
     /This mod writes 1 more week after the hire, on its own, and cannot undo any of it\. A newer Big Copilot Link does it all in one step, with Undo\./);
-  // An earlier schedule write's Undo, which the chained write will replace in the game.
   await page.evaluate(k => { gwUndoable.schedule = {spec: {kind: 'schedule', title: 'x', sites: [k]}, text: 'x', sub: '', whose: gwWhose(), at: 1, sites: [k]}; }, B);
   await dlg.locator('.gw-foot [data-gw-b="apply"]').click();
   await phase(page, 'done');
-  // Done is said once the week after the call is answered, with what came of it.
   assert.match(await dlg.textContent(), new RegExp(enRe('co.hire.done.weeks', {n:4}).source + ' ' + enRe('co.hire.done.failed', {n:1}).source));
   assert.doesNotMatch(await dlg.textContent(), /being written/);
   assert.equal(await dlg.locator('.hr-st.wait').count(), 0);
   const sched = await page.evaluate(() => window.hrWrites.filter(w => w.kind === 'schedule'));
   assert.deepEqual(sched.map(w => [w.body.address, w.body.openAllHours, w.dryRun]), [[addr(C), false, false]]);
-  // Corner's week, refused because the game moved on, says so; the rest are done.
   const corner = dlg.locator('.hr-dsite', {has: page.locator(`[data-hr-site="${C}"]`)});
   assert.match(await corner.locator('.hr-st').textContent(), enRe("co.hire.st.changed"));
   assert.equal(await dlg.locator('.hr-st.ok').count(), 4);
   assert.equal(await dlg.locator('.gw-foot [data-gw-b="undo"]').count(), 0);
-  // The chained write replaced the game's schedule undo: the board's goes too.
   assert.equal(await page.evaluate(() => !!gwUndoable.schedule), false);
 });
 
@@ -2545,7 +2283,6 @@ test('an older mod, schedule only: no empty hire call, and every week it writes 
   await dlg.locator('.gw-foot [data-gw-b="apply"]').click();
   await phase(page, 'done');
   await page.waitForFunction(() => window.hrWrites.filter(w => w.kind === 'schedule').length === 2);
-  // The hire call would have carried nothing: it is never sent.
   assert.deepEqual(await page.evaluate(() => window.hrWrites.filter(w => w.kind === 'hire').map(w => w.dryRun)), [true], 'only the dry run of the first choice');
   assert.doesNotMatch(await dlg.textContent(), enRe("co.hire.done.none"));
   assert.match(await dlg.textContent(), enRe("co.hire.done.weeks", {"n":2}));
@@ -2570,7 +2307,6 @@ test('with mod 0.4.0 the one call drops the board\'s schedule Undo for a site it
   assert.equal(await page.evaluate(() => !!gwUndoable.schedule), false, 'the game dropped it with the call');
   assert.equal(await dlg.locator('.gw-foot [data-gw-b="undo"]').count(), 1);
   await dlg.locator('[data-gw-close]').click();
-  // The mod could not record what the undo needs: no Undo is offered.
   await page.evaluate(() => { window.keep = false; delete gwUndoable.hire; });
   await page.locator(REVIEW).click();
   await phase(page, 'ready');
@@ -2578,7 +2314,6 @@ test('with mod 0.4.0 the one call drops the board\'s schedule Undo for a site it
   await phase(page, 'done');
   assert.equal(await dlg.locator('.gw-foot [data-gw-b="undo"]').count(), 0);
   await dlg.locator('[data-gw-close]').click();
-  // A 0.4.0 answer that does not say `undoable` is not taken as undoable.
   await page.evaluate(() => { window.keep = undefined; delete gwUndoable.hire;
     const was = window.hrAnswer; window.hrAnswer = async (kind, body, o) => { const r = await was(kind, body, o); if(r.body) delete r.body.undoable; return r; }; });
   await page.locator(REVIEW).click();
@@ -2604,7 +2339,6 @@ test('an older mod: a chained week written drops the board\'s schedule Undo for 
   const dlg = page.locator('dialog.gw-dlg');
   await dlg.locator('.gw-foot [data-gw-b="apply"]').click();
   await phase(page, 'done');
-  // The hire call writes no week at the depot: its Undo stands until the chain writes.
   await page.waitForFunction(() => window.hrWrites.some(w => w.kind === 'schedule'));
   await page.locator('dialog.gw-dlg .hr-st.wait').first().waitFor({state: 'detached'});
   assert.equal(await page.evaluate(() => !!gwUndoable.schedule), false);
@@ -2623,12 +2357,10 @@ test('undoing the hire drops the board\'s schedule Undo for a site it touched, a
   const dlg = page.locator('dialog.gw-dlg');
   await dlg.locator('.gw-foot [data-gw-b="apply"]').click();
   await phase(page, 'done');
-  // A schedule write at Bare after the call: the hire undo restores Bare's week.
   await page.evaluate(k => { gwUndoable.schedule = {spec: {kind: 'schedule', title: 'x'}, text: 'x', sub: '', whose: gwWhose(), at: 1, sites: [k]}; }, B);
   await dlg.locator('.gw-foot [data-gw-b="undo"]').click();
   await phase(page, 'undone');
   assert.equal(await page.evaluate(() => !!gwUndoable.schedule), false);
-  // One at the depot, which the call never touched, stays.
   await page.evaluate(k => { gwUndoable.schedule = {spec: {kind: 'schedule', title: 'x'}, text: 'x', sub: '', whose: gwWhose(), at: 1, sites: [k]}; }, W);
   const kept = await page.evaluate(k => { hrUndoTouched(new Set([k])); return !!gwUndoable.schedule; }, G);
   assert.equal(kept, true);
@@ -2666,7 +2398,6 @@ test('the Undo strip takes back the call it was made for, whatever review opened
   await phase(page, 'done');
   assert.equal(await page.evaluate(() => hrUi.hired.ids.has('c2')), true);
   await dlg.locator('[data-gw-close]').click();
-  // Another review opens and closes: hrLast is its now.
   await page.evaluate(() => { hrReview({scope: 'site', site: 'ba:street_industry#3'}); });
   await phase(page, 'ready');
   await page.locator('dialog.gw-dlg [data-gw-close]').click();
@@ -2733,7 +2464,6 @@ test('hire only and schedule only: the pick changes what is sent and the verb of
   await dlg.locator('[data-hr-mode="week"]').click();
   await page.waitForFunction(() => document.querySelector('dialog.gw-dlg').dataset.phase === 'ready' && !window.hrWrites.at(-1).body.hires.length);
   body = await last();
-  // The weeks alone: Corner (Sam's Tuesday is not in its plan) and Works.
   assert.deepEqual(body.moves, []);
   assert.deepEqual(body.sites.map(s => s.address.number), [2, 3]);
   assert.equal(await apply.textContent(), en("co.hire.go.week", {"n":2}));
@@ -2741,7 +2471,6 @@ test('hire only and schedule only: the pick changes what is sent and the verb of
 
 test('Staff this site on a shop\'s Staffing: its hires and reassigns and its week, in place of the MyEmployees step', async (t) => {
   const d = JSON.parse(payload);
-  // Gifts waits on two people, as its plan says.
   d.staffing.find(r => r.key === G).addPeople = {assign: [], hire: [{skill: CS, role: 'Customer Service', people: 2}], people: 2, hoursUncovered: 60};
   const data = JSON.stringify(d);
   const page = await board(t, {link: ONE, data});
@@ -2751,7 +2480,6 @@ test('Staff this site on a shop\'s Staffing: its hires and reassigns and its wee
   const staff = block.locator('[data-gw="hire"][data-hr-staff]');
   assert.equal(await staff.count(), 1);
   assert.match(await staff.textContent(), new RegExp(enRe("sp.gw.staff").source + "\\s*2"));
-  // The step that sent the player to MyEmployees is gone while the button does it.
   assert.equal(await block.locator('.sp-add').count(), 0);
   await staff.click();
   await phase(page, 'ready');
@@ -2762,7 +2490,6 @@ test('Staff this site on a shop\'s Staffing: its hires and reassigns and its wee
   assert.deepEqual(body.hires.map(h => h.candidateId), ['c2']);
   assert.deepEqual(body.sites.map(s => s.address.number), [10]);
   assert.equal(await dlg.locator('.gw-foot [data-gw-b="apply"]').textContent(), en("co.hire.mode.both"));
-  // Not linked, the step stays: nothing on the board writes.
   const off = await board(t, {link: null, data});
   await off.evaluate(([G]) => openRoute('staffing/schedules', {pick: G}), [G]);
   assert.equal(await off.locator('#schDetail #sp-roster .sp-add').count(), 1);
@@ -2771,7 +2498,6 @@ test('Staff this site on a shop\'s Staffing: its hires and reassigns and its wee
 
 test('full cover picked on a shop: the Staff page hires into its 24/7 week, and only that site\'s write opens it', async (t) => {
   const d = JSON.parse(payload);
-  // Gifts on full cover: Ana 0 to 12 on Monday, 12 to 24 open.
   const gifts = d.staffing.find(r => r.key === G);
   gifts.fullCover = {openNow: false, shifts: [{d: 1, s: 0, f: 0, t: 12, p: 0}, {d: 1, s: 0, f: 12, t: 24, p: null}]};
   d.hiring.sites.find(s => s.key === G).plans.full = {spare: [], bench: [], hireWeeks: [
@@ -2779,20 +2505,17 @@ test('full cover picked on a shop: the Staff page hires into its 24/7 week, and 
   const page = await board(t, {data: JSON.stringify(d), link: ONE});
   await page.evaluate(([G]) => spPlanWrite(G, 'full'), [G]);
   const m = await model(page);
-  // Sam's reassign takes the one open week of the 24/7 plan.
   assert.deepEqual(m.weeks[0], [G, 'full', ['move:SPARE1']]);
   const body = await request(page);
   const gs = body.sites.find(s => s.address.number === 10);
   assert.equal(gs.openAllHours, true);
   assert.deepEqual(gs.days, [{d: 1, shifts: [{f: 0, t: 12, employeeId: 'AAAAemployeeAAAAAAAAAAAA', itemInstanceId: 'REG-G'},
     {f: 12, t: 24, employeeId: 'SPARE1', itemInstanceId: 'REG-G'}]}]);
-  // Every other site keeps its hours.
   assert.ok(body.sites.filter(s => s.address.number !== 10).every(s => s.openAllHours === false));
 });
 
 test('an entry the game holds past 12 hours goes back as the same hours in pieces the grid takes, and is no change on its own', async (t) => {
   const d = JSON.parse(payload);
-  // Works: Dee drives 0 to 16 on Tuesday, as an older build could leave it.
   const fac = d.factoryStaffing.cap[0];
   fac.stations.push({id: 'VAN-1', name: null, skill: null});
   fac.people.push({id: 'DRV1', name: 'Dee Driver'});
@@ -2801,7 +2524,6 @@ test('an entry the game holds past 12 hours goes back as the same hours in piece
   const works = (await request(page)).sites.find(s => s.address.number === 3);
   assert.deepEqual(works.days.find(x => x.d === 2).shifts.filter(s => s.employeeId === 'DRV1'),
     [{f: 0, t: 12, employeeId: 'DRV1', itemInstanceId: 'VAN-1'}, {f: 12, t: 16, employeeId: 'DRV1', itemInstanceId: 'VAN-1'}]);
-  // Its week with nobody hired: the same as the game's, entry for entry but the cut.
   const same = await page.evaluate(k => {
     const S = hrModel().sites.find(x => x.key === k);
     return hrDiffers(S.row, hrWeek(S, [], new Set(), new Set(), {hours: 0}), new Set());
@@ -2809,22 +2531,16 @@ test('an entry the game holds past 12 hours goes back as the same hours in piece
   assert.equal(same, false, 'Fay on Monday and Dee as she is: the cut alone is no change');
 });
 
-// --- browser QA of PR #185, 29 September 2026 ----------------------------------------
-
 test('Staff this site reassigns its own spare to the week that fits them elsewhere, and the review shows it', async (t) => {
-  // Gifts' game week has Ana on Friday too, which Gifts' own plan drops.
   const d = JSON.parse(payload);
   d.staffing.find(r => r.key === G).current.list.push({d: 5, s: 0, f: 8, t: 20, p: 0});
   d.staffing.find(r => r.key === G).open = Array.from({length: 7}, () => [[8, 20]]);
   const page = await board(t, {link: ONE, data: JSON.stringify(d)});
   const body = await page.evaluate(k => hrRequest(hrModel(), {site: k, one: true}).body, C);
   assert.deepEqual(body.moves, [{employeeId: 'SPARE1', from: addr(C), to: addr(G)}]);
-  // Gifts is outside this action: its week as the game has it, Sam's added,
-  // and none of Gifts' own plan (its other open week stays as it is).
   const ana = (day, f = 8, t = 20) => ({d: day, shifts: [{f, t, employeeId: 'AAAAemployeeAAAAAAAAAAAA', itemInstanceId: 'REG-G'}]});
   const sam = day => ({d: day, shifts: [{f: 8, t: 20, employeeId: 'SPARE1', itemInstanceId: 'REG-G'}]});
   assert.deepEqual(body.sites.find(s => s.address.number === 10).days, [ana(1), ana(2), sam(3), sam(4), ana(5)]);
-  // Nobody comes into Corner: its Staff this site counts nobody.
   assert.equal(await page.evaluate(k => hrSitePeople(k), C), 0);
   await answering(page, []);
   await page.evaluate(k => hrReview({scope: 'site', site: k}), C);
@@ -2834,9 +2550,6 @@ test('Staff this site reassigns its own spare to the week that fits them elsewhe
   assert.match(await dlg.locator('.hr-dsite.open').textContent(), new RegExp(enRe("co.hire.plan.add").source + '[\\s\\S]*Sam Spare[\\s\\S]*' + enRe('co.hire.p.from', {site:'HART. Corner'}).source));
 });
 
-// Corner's game week with Cy on Wednesday and Sam on Monday `samF` to `samT`;
-// Corner's plan moves Cy onto Monday 8 to 20, onto Sam's hours. `cy` adds to
-// Cy's row entry (his demands); `plan` replaces the plan's shifts.
 const cornerMonday = (samF, samT, {cy = {}, plan = null, data = payload} = {}) => {
   const d = JSON.parse(data);
   const corner = d.staffing.find(r => r.key === C);
@@ -2849,7 +2562,6 @@ const CY = 'CCCCemployeeCCCCCCCCCCCC';
 const cornerDays = page => page.evaluate(() => (hrRequest(hrModel(), {one: true}).body.sites.find(s => s.address.number === 2) || {}).days || null);
 
 test('a spare changes nobody\'s planned hours: the plan keeps its week, and the spare is named with no hours', async (t) => {
-  // Sam works Monday 8 to 14 now; the plan moves Cy onto all of Monday.
   const page = await board(t, {link: ONE, data: JSON.stringify(cornerMonday(8, 14))});
   await page.locator(`[data-hr-move="${C}|${G}|${CS}"]`).uncheck();
   assert.deepEqual(await cornerDays(page), [{d: 1, shifts: [{f: 8, t: 20, employeeId: CY, itemInstanceId: 'REG-C'}]}]);
@@ -2862,8 +2574,6 @@ test('a spare changes nobody\'s planned hours: the plan keeps its week, and the 
 });
 
 test('a spare left with no hours is named with the reason and what to do, never twice', async (t) => {
-  // Sam works all of Monday 8 to 20, and the plan gives Monday to Cy: Sam's
-  // hours are cut to none.
   const page = await board(t, {link: ONE, data: JSON.stringify(cornerMonday(8, 20))});
   await page.locator(`[data-hr-move="${C}|${G}|${CS}"]`).uncheck();
   await page.evaluate(src => {
@@ -2879,17 +2589,11 @@ test('a spare left with no hours is named with the reason and what to do, never 
   const dlg = page.locator('dialog.gw-dlg');
   let text = await dlg.locator('.gw-body').textContent();
   assert.match(text, new RegExp(textRe("sp.gw.left.head").source + "[\\s\\S]*Sam Spare"));
-  // The mod's own list of those left with no hours does not name him again,
-  // by id: another Sam Spare stays on it.
-  // One plain note lists them: this Sam once (the week's and the game's
-  // answer agree), the other Sam as well; no check line names either.
   const pills = dlg.locator('.gw-box .gw-pills .person');
   assert.equal(await pills.count(), 2);
   assert.deepEqual(await pills.allTextContents(), ['SSSam Spare', 'SSSam Spare']);
   assert.doesNotMatch(text, /Sam Spare: 0 h a week/);
   assert.equal(await dlg.locator('.gw-box').filter({hasText: textEn("sp.gw.left.head")}).count(), 1);
-  // Schedule only, the reassign ticked: it is not part of this, and Hire only
-  // is not the way.
   const week = await board(t, {link: ONE, data: JSON.stringify(cornerMonday(8, 20))});
   await answering(week, []);
   await week.locator(REVIEW).click();
@@ -2915,8 +2619,6 @@ test('a spare no open week fits, left with no hours, is named as such', async (t
 });
 
 test('an arriving bench member\'s hours are never cut for someone who works there now', async (t) => {
-  // Stan works Bare's cleaning station on Monday now; the plan has Bo, who
-  // arrives from the bench, there then.
   const d = JSON.parse(payload);
   const bare = d.staffing.find(r => r.key === B);
   bare.people.push({id: 'STAY1', name: 'Stan Still'});
@@ -2941,14 +2643,12 @@ test('a spare reassigned out of Staff this site: never opens the other shop 24/7
   assert.deepEqual(body.moves.map(x => x.employeeId), ['SPARE1']);
   const at = body.sites.find(s => s.address.number === 10);
   assert.equal(at.openAllHours, false, 'an additive week never opens the shop around the clock');
-  // Gifts opens 9 to 17: the week found for Sam, Wednesday 12 to 24, is not in it.
   gifts.open = Array.from({length: 7}, () => [[9, 17]]);
   page = await board(t, {link: ONE, data: JSON.stringify(d)});
   await page.evaluate(k => spPlanWrite(k, 'full'), G);
   body = await page.evaluate(k => hrRequest(hrModel(), {site: k, one: true}).body, C);
   assert.deepEqual(body.moves, []);
   assert.equal(await page.evaluate(k => hrRequest(hrModel(), {site: k, one: true}).out.get('SPARE1').why, C), 'closed');
-  // He is spare at Corner with no hours, and the review says why, in either mode.
   await answering(page, []);
   await page.evaluate(k => hrReview({scope: 'site', site: k}), C);
   await phase(page, 'ready');
@@ -2959,7 +2659,6 @@ test('a spare reassigned out of Staff this site: never opens the other shop 24/7
 });
 
 test('a spare no open week fits ends at 0 h and is named with why: Staff this site, Staff all sites, Schedule only', async (t) => {
-  // Sam asks for a four-day week and every open week is two or three days.
   const d = JSON.parse(cyWednesday());
   d.hiring.people.SPARE1.demands = ['ba:jobdemand_fourdaysweek'];
   d.hiring.demandKinds['ba:jobdemand_fourdaysweek'] = 'schedule';
@@ -2971,7 +2670,6 @@ test('a spare no open week fits ends at 0 h and is named with why: Staff this si
   assert.deepEqual(await stranded({site: C}), [[CY_MON], ['SPARE1']]);
   assert.deepEqual(await stranded({}), [[CY_MON], ['SPARE1']]);
   assert.deepEqual(await stranded({mode: 'week'}), [[CY_MON], ['SPARE1']]);
-  // The review says why, and "fewer hours than now" is Cy's from the week sent.
   await answering(page, []);
   await page.evaluate(k => hrReview({scope: 'site', site: k}), C);
   await phase(page, 'ready');
@@ -3022,7 +2720,6 @@ test('an older mod: the dialog stays applying while the weeks after the hire are
   const dlg = page.locator('dialog.gw-dlg');
   await dlg.locator('.gw-foot [data-gw-b="apply"]').click();
   await page.waitForFunction(() => typeof window.release === 'function');
-  // The hire call is answered, the week after it is not: still applying.
   assert.equal(await dlg.getAttribute('data-phase'), 'applying');
   assert.match(await dlg.locator('.gw-verdict').textContent(), enRe("co.hire.chain.writing", {"k":0,"n":1}));
   assert.equal(await dlg.locator('.gw-foot [data-gw-b="undo"]').count(), 0);
@@ -3032,9 +2729,6 @@ test('an older mod: the dialog stays applying while the weeks after the hire are
   assert.equal(await dlg.locator('.hr-st.wait').count(), 0);
 });
 
-// --- review round 7, 29 September 2026 ------------------------------------------------
-
-// Gifts opens 8 to 20 every day; `busy` adds Ana's entries to its game week.
 const giftsOpen = (busy = []) => {
   const d = JSON.parse(payload);
   const gifts = d.staffing.find(r => r.key === G);
@@ -3044,19 +2738,15 @@ const giftsOpen = (busy = []) => {
 };
 
 test('Staff this site sends its spare to the next open week it can write when the first clashes with hours worked there', async (t) => {
-  // Ana works Wednesday 10 to 14 at Gifts' register: the first week (Wednesday
-  // and Thursday) clashes; the second (Friday to Sunday) is free.
   const page = await board(t, {link: ONE, data: JSON.stringify(giftsOpen([{d: 3, s: 0, f: 10, t: 14, p: 0}]))});
   const body = await page.evaluate(k => hrRequest(hrModel(), {site: k, one: true}).body, C);
   assert.deepEqual(body.moves, [{employeeId: 'SPARE1', from: addr(C), to: addr(G)}]);
   const ana = (day, f = 8, t = 20) => ({d: day, shifts: [{f, t, employeeId: 'AAAAemployeeAAAAAAAAAAAA', itemInstanceId: 'REG-G'}]});
   const sam = day => ({d: day, shifts: [{f: 8, t: 20, employeeId: 'SPARE1', itemInstanceId: 'REG-G'}]});
-  // Ana's hours stay whole; Sam's week is the free one.
   assert.deepEqual(body.sites.find(s => s.address.number === 10).days, [sam(0), ana(1), ana(2), ana(3, 10, 14), sam(5), sam(6)]);
 });
 
 test('no week the action can write: no move, the other site\'s week untouched, and the spare named with why', async (t) => {
-  // Ana works Wednesday and Friday mornings: both of Gifts' weeks clash.
   const page = await board(t, {link: ONE, data: JSON.stringify(giftsOpen([{d: 3, s: 0, f: 10, t: 14, p: 0}, {d: 5, s: 0, f: 10, t: 14, p: 0}]))});
   const body = await page.evaluate(k => hrRequest(hrModel(), {site: k, one: true}).body, C);
   assert.deepEqual(body.moves, []);
@@ -3070,7 +2760,6 @@ test('no week the action can write: no move, the other site\'s week untouched, a
 });
 
 test('the cause says every step: closed hours in Schedule only, an unticked reassign with the mode to choose', async (t) => {
-  // Gifts opens 9 to 17: Staff this site cannot send Sam there, in any mode.
   const d = giftsOpen();
   d.staffing.find(r => r.key === G).open = Array.from({length: 7}, () => [[9, 17]]);
   let page = await board(t, {link: ONE, data: JSON.stringify(d)});
@@ -3079,7 +2768,6 @@ test('the cause says every step: closed hours in Schedule only, an unticked reas
   await phase(page, 'ready');
   let text = await page.locator('dialog.gw-dlg .gw-body').textContent();
   assert.match(text, new RegExp(textRe("sp.gw.left.head").source + "[\\s\\S]*Sam Spare"));
-  // Unticked, and ticking it would not help: still the closed hours.
   await page.locator('dialog.gw-dlg [data-gw-close]').click();
   await page.locator(`[data-hr-move="${C}|${G}|${CS}"]`).uncheck();
   await page.evaluate(k => hrReview({scope: 'site', site: k}), C);
@@ -3087,7 +2775,6 @@ test('the cause says every step: closed hours in Schedule only, an unticked reas
   text = await page.locator('dialog.gw-dlg .gw-body').textContent();
   assert.match(text, new RegExp(textRe("sp.gw.left.head").source + "[\\s\\S]*Sam Spare"));
   assert.doesNotMatch(text, /tick their reassign/);
-  // Staff all sites, Schedule only, the reassign unticked: both steps.
   page = await board(t, {link: ONE, data: JSON.stringify(giftsOpen())});
   await page.locator(`[data-hr-move="${C}|${G}|${CS}"]`).uncheck();
   await answering(page, []);
@@ -3095,7 +2782,6 @@ test('the cause says every step: closed hours in Schedule only, an unticked reas
   await phase(page, 'ready');
   assert.match(await page.locator('dialog.gw-dlg .gw-body').textContent(),
     /No hours here after this[\s\S]*Sam Spare/);
-  // Quick hire, the reassign unticked: tick it, then Staff all sites.
   await page.locator('dialog.gw-dlg [data-gw-close]').click();
   const box = page.locator('#hsQuick');
   await box.locator('[data-hq-role]').selectOption(CS);
@@ -3104,12 +2790,7 @@ test('the cause says every step: closed hours in Schedule only, an unticked reas
   assert.match(await dlg.locator('.gw-body').textContent(), new RegExp(textRe("sp.gw.left.head").source + "[\\s\\S]*Sam Spare"));
 });
 
-// --- review round 8, 29 September 2026 ------------------------------------------------
-
 test('Staff this site looks at every spare of its own: a week another site\'s spare took is free when only this site is staffed', async (t) => {
-  // Sam (Corner) and Sue (Gifts, earlier in the list) both ask for free
-  // weekends; Gifts' weeks run into the weekend, so Bare's first week is the
-  // only one that fits, and the company-wide model gives it to Sue.
   const d = JSON.parse(payload);
   d.hiring.people.SPARE1.demands = ['ba:jobdemand_freeweekends'];
   d.hiring.people.SPARE2 = {name: 'Sue Spare', skills: [{skill: CS, level: 70}], wage: 20, site: G, hours: 12, demands: ['ba:jobdemand_freeweekends']};
@@ -3125,8 +2806,6 @@ test('Staff this site looks at every spare of its own: a week another site\'s sp
   assert.deepEqual(body.moves, [{employeeId: 'SPARE1', from: addr(C), to: addr(B)}]);
 });
 
-// Corner with a second spare, Sid; Gifts opens 8 to 20 with Ana's entries
-// `busy` in its game week; Bare opens around the clock.
 const twoSpares = (busy) => {
   const d = JSON.parse(payload);
   d.hiring.people.SPARE3 = {name: 'Sid Spare', skills: [{skill: CS, level: 60}], wage: 19, site: C, hours: 0, demands: []};
@@ -3140,8 +2819,6 @@ const twoSpares = (busy) => {
 };
 
 test('a ticked spare keeps their own writable week: another spare\'s search never takes it', async (t) => {
-  // Sam's model week at Gifts (Wednesday, Thursday) clashes with Ana's hours;
-  // Sid's (Friday to Sunday) is free and stays his; Sam goes to Bare.
   const page = await board(t, {link: ONE, data: JSON.stringify(twoSpares([{d: 3, s: 0, f: 10, t: 14, p: 0}]))});
   assert.deepEqual((await model(page)).moves.filter(x => x.id !== 'BENCH1').map(x => [x.id, x.to]), [['SPARE1', G], ['SPARE3', G]]);
   const body = await page.evaluate(k => hrRequest(hrModel(), {site: k, one: true}).body, C);
@@ -3149,9 +2826,6 @@ test('a ticked spare keeps their own writable week: another spare\'s search neve
 });
 
 test('the advice names the reassign line to tick and where this action really sends them', async (t) => {
-  // Both of Gifts' weeks clash with Ana's hours: Staff this site would send
-  // Sam to Bare, though the Staff page's line says Gifts.
-  // Corner hires into one week of its own, so Hire and schedule is offered.
   const d = twoSpares([{d: 3, s: 0, f: 10, t: 14, p: 0}, {d: 5, s: 0, f: 10, t: 14, p: 0}]);
   d.hiring.sites.find(s => s.key === C).plans.demand.hireWeeks = [{skill: CS, hours: 12, days: 1, slots: [slot(0, 4, 8, 20, 'REG-C')]}];
   const page = await board(t, {link: ONE, data: JSON.stringify(d)});
@@ -3162,7 +2836,6 @@ test('the advice names the reassign line to tick and where this action really se
   const dlg = page.locator('dialog.gw-dlg');
   assert.match(await dlg.locator('.gw-body').textContent(),
     /No hours here after this[\s\S]*Sam Spare/);
-  // Schedule only: the mode to choose as well.
   await dlg.locator('[data-hr-mode="week"]').click();
   await page.waitForFunction(expected => document.querySelector('dialog.gw-dlg').dataset.phase === 'ready'
     && new RegExp(expected).test(document.querySelector('dialog.gw-dlg .gw-foot [data-gw-b="apply"]').textContent), enRe('co.hire.go.week').source);
@@ -3170,10 +2843,6 @@ test('the advice names the reassign line to tick and where this action really se
     /No hours here after this[\s\S]*Sam Spare/);
 });
 
-// --- review round 9, 29 September 2026 ------------------------------------------------
-
-// The two-source case of round 8: Sue (Gifts) holds Bare's only fitting week
-// in the model; Sam (Corner) has no model move.
 const twoSources = () => {
   const d = JSON.parse(payload);
   d.hiring.people.SPARE1.demands = ['ba:jobdemand_freeweekends'];
@@ -3214,9 +2883,6 @@ test('a spare in training is never sent, and says so', async (t) => {
 });
 
 test('an unticked spare whose own week is free is told to tick it, even when another spare\'s search may take it', async (t) => {
-  // Gifts has one week, Sam's in the model; Sid's is Bare's first. Sid's
-  // reassign is unticked; Sam's week at Gifts clashes with Ana's hours, so
-  // his search looks at Bare. Bare opens Monday to Wednesday only.
   const d = twoSpares([{d: 3, s: 0, f: 10, t: 14, p: 0}]);
   d.hiring.sites.find(s => s.key === G).plans.demand.hireWeeks.splice(1);
   d.staffing.find(r => r.key === B).open = Array.from({length: 7}, (_, i) => i >= 1 && i <= 3 ? [[0, 24]] : []);
@@ -3230,11 +2896,7 @@ test('an unticked spare whose own week is free is told to tick it, even when ano
   assert.match(await page.locator('dialog.gw-dlg .gw-body').textContent(), new RegExp(textRe("sp.gw.left.head").source + "[\\s\\S]*Sid Spare"));
 });
 
-// --- PR #187's week bands, 29 September 2026 ------------------------------------------
-
 test('a part-timer takes a part-time week and a full-timer a full-time one, by the week\'s band', async (t) => {
-  // Gifts: a 30 h full-time week, then a 24 h part-time one. Bram (first by
-  // rank) asks for part-time, Ada for full-time. Sam's reassign is unticked.
   const d = JSON.parse(payload);
   d.candidates.find(c => c.id === 'c2').demands = ['ba:jobdemand_parttime'];
   d.candidates.find(c => c.id === 'c1').demands = ['ba:jobdemand_fulltime'];
@@ -3244,7 +2906,6 @@ test('a part-timer takes a part-time week and a full-timer a full-time one, by t
     {skill: CS, hours: 24, days: 2, band: 'part', slots: [slot(5, 6, 8, 20, 'REG-G'), slot(6, 0, 8, 20, 'REG-G')]}];
   const page = await board(t, {link: ONE, data: JSON.stringify(d)});
   await page.locator(`[data-hr-move="${C}|${G}|${CS}"]`).uncheck();
-  // Part-time askers are left out of shop roles by default: let them in.
   await page.evaluate(() => { hrFilters().company.ex = []; });
   assert.deepEqual((await model(page)).weeks[0], [G, 'demand', ['hire:c1', 'hire:c2']]);
 });
@@ -3265,12 +2926,7 @@ test('a week too short for any contract is never given to a hire, and the review
   assert.doesNotMatch(text, textRe('co.hire.gap', {n:1, role:'Customer Service'}));
 });
 
-// --- review round 10: bands on the page ------------------------------------------------
-
 test('a shop with a part-time week takes a part-time candidate, the filter untouched', async (t) => {
-  // Gifts: a 36 h full-time week (Sam's reassign) and a 20 h part-time one.
-  // Bram asks for part-time; the page's default leaves such askers out of
-  // shop roles, but only from full-time weeks now.
   const d = JSON.parse(payload);
   d.candidates.find(c => c.id === 'c2').demands = ['ba:jobdemand_parttime'];
   d.hiring.demandKinds['ba:jobdemand_parttime'] = 'schedule';
@@ -3292,7 +2948,6 @@ test('a short week is no open place: the role table says its hours quietly, with
   assert.equal(await cell.getAttribute('class'), 'dim');
   assert.match(await cell.textContent(), enRe("co.hire.role.toofew", {h:"\u20136"}, {anchor:"full"}));
   assert.equal(await page.locator('#hsOpen .hs-find li', {hasText: 'Customer Service'}).count(), 0);
-  // The site's row in the review says why nobody takes it.
   await answering(page, []);
   await page.evaluate(k => hrReview({scope: 'site', site: k}), G);
   await phase(page, 'ready');
@@ -3306,7 +2961,6 @@ test('Quick hire skips a short week, and says so when only short weeks are left'
   d.hiring.sites.find(s => s.key === G).plans.demand.hireWeeks = [
     {skill: CS, hours: 6, days: 1, band: 'short', slots: [slot(2, 3, 8, 14, 'REG-G')]}];
   const page = await board(t, {link: ONE, data: JSON.stringify(d)});
-  // Sam's reassign would take the short week (a spare may): unticked.
   await page.locator(`[data-hr-move="${C}|${G}|${CS}"]`).uncheck();
   const box = page.locator('#hsQuick');
   await box.locator('[data-hq-role]').selectOption(CS);
@@ -3316,8 +2970,6 @@ test('Quick hire skips a short week, and says so when only short weeks are left'
 });
 
 test('a part-timer may take a full-time week of exactly 30 h, as the game\'s rule has it: no orange, no break', async (t) => {
-  // Gifts has one open week, 30 h and "full"; Bram asks for part-time.
-  // Sam's reassign is unticked; part-timers are let into the role.
   const d = JSON.parse(payload);
   d.candidates.find(c => c.id === 'c2').demands = ['ba:jobdemand_parttime'];
   d.hiring.demandKinds['ba:jobdemand_parttime'] = 'schedule';
@@ -3332,8 +2984,6 @@ test('a part-timer may take a full-time week of exactly 30 h, as the game\'s rul
     ['ba:jobdemand_parttime'], () => false));
   assert.deepEqual(breaks, [], 'no break line');
 });
-
-// --- review round 11: the contract first, everywhere ------------------------------------
 
 const fullPart = (extra = {}) => {
   const d = JSON.parse(payload);
@@ -3358,8 +3008,6 @@ test('Quick hire gives each their own contract\'s week: a part-timer the part we
 });
 
 test('a desk demand does not trump the contract: the part-timer takes the part week, desk or not', async (t) => {
-  // The full week is on a register with a chair Bram asks for; the part week
-  // is not. His contract comes first.
   const d = fullPart();
   d.hiring.sites.find(s => s.key === G).plans.demand.hireWeeks[0].slots.forEach(sl => { sl.station = 'REG-G2'; });
   d.hiring.sites.find(s => s.key === G).stations = {'REG-G2': ['ba:jobdemand_chair']};
@@ -3383,9 +3031,6 @@ test('a candidate ticked in by hand takes a part week before a short one listed 
 });
 
 test('across sites, a candidate goes to the first site with a week of their own contract', async (t) => {
-  // Gifts has only a 30 h full week, Bare only a 20 h part week (and its
-  // cleaning week). Bram, part-time, ranks first: he goes to Bare, and Ada,
-  // full-time, to Gifts.
   const d = fullPart();
   d.hiring.sites.find(s => s.key === G).plans.demand.hireWeeks.splice(1);
   const bare = d.hiring.sites.find(s => s.key === B).plans.open;
@@ -3397,11 +3042,8 @@ test('across sites, a candidate goes to the first site with a week of their own 
   const m = await model(page);
   assert.deepEqual(m.weeks[0], [G, 'demand', ['hire:c1']]);
   assert.equal(m.weeks[2][2][0], 'hire:c2');
-  // Bare's cleaning week goes to its cleaner, as before.
   assert.deepEqual(m.weeks[2], [B, 'open', ['hire:c2', 'hire:k1']]);
 });
-
-// --- review round 12 --------------------------------------------------------------------
 
 test('rank wins over a desk: a hand-ticked candidate takes the 36 h week, not the short one with their chair', async (t) => {
   const d = JSON.parse(payload);
@@ -3442,10 +3084,6 @@ test('the Change picks sheet counts the places the role row counts', async (t) =
 });
 
 test('Quick hire at a shop: a part-timer past the part week is left out, never given a place with no hours ahead of others', async (t) => {
-  // Bram and Ada ask for part-time, Cleo for full-time; Gifts has one 20 h
-  // part week and one 30 h full week. Three to hire: Bram takes the part
-  // week, Cleo the full one, and the third place goes to the next match,
-  // not to Ada with no hours.
   const d = fullPart();
   d.candidates.find(c => c.id === 'c1').demands = ['ba:jobdemand_parttime'];
   d.candidates.find(c => c.id === 'c3').demands = ['ba:jobdemand_fulltime'];
@@ -3463,8 +3101,6 @@ test('Quick hire at a shop: a part-timer past the part week is left out, never g
   assert.equal(await page.evaluate(() => 'nofit' in hrQuickModel(hrModel()).picks[2]), false);
 });
 
-// --- review round 13 --------------------------------------------------------------------
-
 const quickAtGifts = async (page, more = 0) => {
   const box = page.locator('#hsQuick');
   await box.locator('[data-hq-role]').selectOption(CS);
@@ -3474,9 +3110,6 @@ const quickAtGifts = async (page, more = 0) => {
 };
 
 test('Quick hire counts as matches only those it can pick: a part-timer left out is none', async (t) => {
-  // Skill 90 and up: Ada and Bram, both asking for part-time. Bram takes
-  // the part week; Ada could only join with no hours, which the shop's
-  // default does not allow.
   const d = fullPart();
   d.candidates.find(c => c.id === 'c1').demands = ['ba:jobdemand_parttime'];
   const page = await board(t, {link: ONE, data: JSON.stringify(d)});
@@ -3488,22 +3121,18 @@ test('Quick hire counts as matches only those it can pick: a part-timer left out
 });
 
 test('Quick hire: a part-timer held back by a demand gets no place with no hours once the part week is gone', async (t) => {
-  // Ada (cheaper, so first) asks for part-time and free weekends; the part
-  // week runs on the weekend, so she is held back, and Bram takes it.
   const d = fullPart();
   const ada = d.candidates.find(c => c.id === 'c1');
   ada.demands = ['ba:jobdemand_parttime', 'ba:jobdemand_freeweekends'];
   ada.wage = 20;
   const page = await board(t, {link: ONE, data: JSON.stringify(d)});
   await page.locator(`[data-hr-move="${C}|${G}|${CS}"]`).uncheck();
-  // Skill 90 and up: only the two of them; the full week stays open.
   await page.locator('#hsOpen [data-hr-min]').selectOption('90');
   await quickAtGifts(page, 2);
   assert.deepEqual((await quick(page)).picks, [['c2', 20]], 'Ada is not given a place with no hours');
 });
 
 test('a hand-ticked candidate goes to a site with a real week before one whose only week is short', async (t) => {
-  // Gifts has only a 6 h week, Bare a 36 h one (and its cleaning week).
   const d = JSON.parse(payload);
   d.hiring.sites.find(s => s.key === G).plans.demand.hireWeeks = [
     {skill: CS, hours: 6, days: 1, band: 'short', slots: [slot(2, 3, 8, 14, 'REG-G')]}];
@@ -3519,9 +3148,6 @@ test('a hand-ticked candidate goes to a site with a real week before one whose o
 });
 
 test('Quick hire\'s headline count does not drop when How many goes up', async (t) => {
-  // Two part weeks at Gifts. Bram (part-time) takes one; Cleo, who asks for
-  // no contract, takes the other only when two are asked for; Ada
-  // (part-time, ranked below them) then gets none either way.
   const d = JSON.parse(payload);
   d.candidates.find(c => c.id === 'c2').demands = ['ba:jobdemand_parttime'];
   Object.assign(d.candidates.find(c => c.id === 'c1'), {demands: ['ba:jobdemand_parttime'], level: 70, skills: [{skill: CS, level: 70}]});
@@ -3538,8 +3164,6 @@ test('Quick hire\'s headline count does not drop when How many goes up', async (
   await box.locator('[data-hq-more]').click();
   assert.equal(await count(), one);
 });
-
-// --- the owner's in-game test, 29-30 September 2026 --------------------------------------
 
 const siteBlock = async (page, key) => {
   await page.evaluate(k => openRoute('staffing/schedules', {pick: k}), key);
@@ -3558,15 +3182,12 @@ test('a site block offers Staff all sites, not a run of every planned site', asy
 });
 
 test('Staff this site is offered where the only work is the site\'s own spare moving out', async (t) => {
-  // Gifts opens 8 to 20, so Sam's week there is one Staff this site at Corner can write.
   const page = await board(t, {link: ONE, data: JSON.stringify(giftsOpen())});
   assert.equal(await page.evaluate(k => hrSitePeople(k), C), 0);
   const block = await siteBlock(page, C);
   assert.equal(await block.locator('[data-gw="hire"][data-hr-staff]').count(), 1);
 });
 
-// Gifts waits on two Customer Service people; Sam, spare at Corner, fits its
-// open week (Gifts opens 8 to 20).
 const giftsHiring = () => {
   const d = giftsOpen();
   const gifts = d.staffing.find(r => r.key === G);
@@ -3580,13 +3201,11 @@ test('before "hire N", the people elsewhere who fit come first, in every hiring 
   const block = await siteBlock(page, G);
   const text = await block.textContent();
   assert.match(text, textRe("co.hire.elsewhere", {"n":1}));
-  // The hours tile, and the headcount line's read-out, count the one hire left.
   assert.match(text, enRe('sp.ba.tohire', {n:1}));
   assert.doesNotMatch(text, new RegExp(enRe('sp.ba.tohire', {n:2}).source + '|' + addRe(2).source));
   assert.match(await block.evaluate(el => [...el.querySelectorAll('[data-read]')].map(x => x.dataset.read).join(' ')), enRe('sp.hc.here.hire', {n:1, hire:1}));
   assert.equal(await block.locator('.hr-from').count(), 1);
   assert.equal(await block.locator('.sp-step .hr-from, .hr-from.sp-step').count(), 0, 'a note, not a step');
-  // The schedule dialog says the same, and its add box counts the rest.
   await page.evaluate(() => {
     window.hrAnswer = async (kind, body, o) => ({status: 200, error: null, body: {ok: true, kind: 'schedule', dryRun: !!o.dryRun, stamp: 's',
       before: {shifts: 1, print: 'a'}, after: {shifts: 2, print: 'b'}, removed: 1, added: 2, openedHours: false, leftWithout: [], warnings: [], siteError: null, rows: []}});
@@ -3596,7 +3215,6 @@ test('before "hire N", the people elsewhere who fit come first, in every hiring 
   const dlg = await page.locator('dialog.gw-dlg').textContent();
   assert.match(dlg, textRe('co.hire.elsewhere', {n:1}));
   assert.match(dlg, textRe("sp.gw.add.from", {n:1, who:en("sp.add.hire", {hire:en("sp.add.hireone", {n:1, role:"Customer Service"})}), h:60}));
-  // Through Apply: the hours wait on both, named together.
   await page.locator('dialog.gw-dlg .gw-foot [data-gw-b="apply"]').click();
   await phase(page, 'done');
   const done = await page.locator('dialog.gw-dlg').textContent();
@@ -3616,8 +3234,6 @@ test('without a mod that hires, the full count stands and the note points at MyE
 test('an outgoing-only site with nothing of its own to schedule still offers Staff this site', async (t) => {
   for (const demandBased of [false, true]) {
     const d = giftsOpen();
-    // Both an absent proposal and an explicit zero-demand plan offer one
-    // staffing action when somebody can move out of the site.
     const row = d.staffing.find(r => r.key === C);
     Object.assign(row, {shifts: [], demandBased});
     const page = await board(t, {link: ONE, data: JSON.stringify(d)});
@@ -3628,8 +3244,6 @@ test('an outgoing-only site with nothing of its own to schedule still offers Sta
 });
 
 test('an open week says why nobody free takes it: a spare elsewhere and the candidates ask for more', async (t) => {
-  // Every Customer Service candidate asks for full time; Sam, spare at
-  // Corner, asks for a four-day week; Gifts has one 24 h week.
   const d = JSON.parse(payload);
   d.candidates.forEach(c => { if(c.skills.some(x => x.skill === CS)) c.demands = ['ba:jobdemand_fulltime']; });
   d.hiring.people.SPARE1.demands = ['ba:jobdemand_fourdaysweek'];
@@ -3645,7 +3259,6 @@ test('an open week says why nobody free takes it: a spare elsewhere and the cand
 
 
 test('an open week an unticked reassign would take says so, and Quick hire counts only matches that fit it', async (t) => {
-  // Gifts has one 24 h week; every Customer Service candidate asks for full time.
   const d = JSON.parse(payload);
   d.candidates.forEach(c => { if(c.skills.some(x => x.skill === CS)) c.demands = ['ba:jobdemand_fulltime']; });
   d.hiring.sites.find(s => s.key === G).plans.demand.hireWeeks = [
@@ -3769,9 +3382,6 @@ test("an open week's reason leaves out a spare in training", async (t) => {
 });
 
 test('a refused hire names its site and role, and its hours are not a second refusal', async (t) => {
-  // 1 October 2026: two theatres planned a hire for a locker they take nobody
-  // for. The game refused each hire (no_skill) and then every shift of theirs
-  // as somebody not assigned there: one problem shown as two.
   const page = await board(t, {link: ONE});
   await page.evaluate(src => {
     window.answerFor = eval(src);
@@ -3781,7 +3391,6 @@ test('a refused hire names its site and role, and its hours are not a second ref
       bare.days.forEach(({d, shifts}) => shifts.forEach((s, i) => {
         if(s.employeeId === 'c1') rows.push({scope: 'shift', address: bare.address, d, i, error: 'not_assigned'});
       }));
-      // Somebody else's entry the game reads as not assigned stays its own refusal.
       bare.days.some(({d, shifts}) => shifts.some((s, i) => s.employeeId && s.employeeId !== 'c1'
         && rows.push({scope: 'shift', address: bare.address, d, i, error: 'not_assigned'})));
       return {status: 200, error: null, body: window.answerFor(body, {dryRun: !!o.dryRun, ok: false, extra: {rows}})};
@@ -3798,7 +3407,6 @@ test('a refused hire names its site and role, and its hours are not a second ref
   assert.equal(texts.length, 2, texts.join(' | '));
   const hire = texts.find(x => enRe('sp.gw.hire.refuse.skill.rule').test(x));
   assert.match(hire, new RegExp(enRe('co.hire.refuse.chip', {name:'Ada Brandt', role:'Customer Service', site:'Bare'}).source.replace('Bare', '(HART\\. )?Bare')));
-  // Refreshing would plan the same hire again: the fix is to leave it out.
   assert.match(hire, enRe('sp.gw.hire.refuse.skill.fix'));
   assert.doesNotMatch(hire, enRe("nav.dlg.refresh"));
   const left = texts.find(x => enRe('nav.dlg.refuse.notassigned.rule').test(x));
@@ -3807,7 +3415,6 @@ test('a refused hire names its site and role, and its hours are not a second ref
 });
 
 test('a hire week in a role the site takes nobody for is never planned or sent', async (t) => {
-  // The planner leaves such stations out; the page holds the line too.
   const d = JSON.parse(payload);
   const gifts = d.hiring.sites.find(s => s.key === G);
   const week = gifts.plans.demand.hireWeeks[0];
@@ -3837,8 +3444,6 @@ test('hire count stays visible when the add prerequisite assigns only or states 
 
 test('Staff this site marks the hires whose demands their site does not meet, and the note names them (#563)', async (t) => {
   const d = JSON.parse(payload);
-  // Gifts hires Dario (coffee machine: none at Gifts), Edda (gold insurance:
-  // not offered) and Femi, who asks for nothing.
   d.candidates = d.candidates.filter(c => !['c1', 'c2', 'c3'].includes(c.id));
   d.hiring.bench = []; d.hiring.sites[1].plans.demand.spare = [];
   d.hiring.sites[0].plans.demand.hireWeeks.push({skill: CS, hours: 24, days: 2, slots: [slot(7, 1, 8, 20, 'REG-G'), slot(8, 2, 8, 20, 'REG-G')]});
@@ -3861,12 +3466,10 @@ test('Staff this site marks the hires whose demands their site does not meet, an
   assert.deepEqual(await rows.locator('.who small.warn').allTextContents(), [
     asks(en('co.hire.cand.unmet', {demand: 'Coffee Machine', why: en('co.hire.why.nothere', {site: 'HART. Gifts'})})),
     asks(en('co.hire.cand.unmet', {demand: 'Gold Health Insurance', why: en('co.hire.why.notoffered')}))]);
-  // The same orange as Change picks.
   const color = await rows.first().locator('.who small.warn').evaluate(e => getComputedStyle(e).color);
   assert.equal(color, await page.evaluate(() => { const s = document.createElement('span'); s.className = 'warn'; document.body.append(s);
     const c = getComputedStyle(s).color; s.remove(); return c; }));
   assert.equal(await rows.nth(2).locator('.who small').allTextContents().then(x => x.join('|')), en('co.hire.p.new'));
-  // Staff all sites opens the same list.
   await page.evaluate(() => document.querySelector('dialog.gw-dlg').close());
   await page.evaluate(() => hrReview({scope: 'all'}));
   await phase(page, 'ready');

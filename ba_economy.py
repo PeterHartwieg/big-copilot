@@ -1,9 +1,3 @@
-"""Join public companion inputs once per immutable Save.
-
-Providers validate their own contracts. This adapter selects effective inputs
-for Copilot without decoding private state, adjusting recorded statements, or
-turning missing observations into zero. It has no import-time file reads.
-"""
 from __future__ import annotations
 
 import ba_facts
@@ -48,7 +42,6 @@ def address(row):
 
 
 def index(save, provider, name, field=None, identity="address"):
-    """Linear joins, cached separately from the immutable public module data."""
     cache = context(save)["indexes"]
     key = provider, name, field, identity
     if key not in cache:
@@ -59,7 +52,6 @@ def index(save, provider, name, field=None, identity="address"):
 
 
 def planner(save):
-    """Section inputs only; the core payload carries compact status metadata."""
     state = context(save)
     if "planner" in state:
         return state["planner"]
@@ -77,8 +69,6 @@ def planner(save):
         rlo = payload["rlo"]
         rlo["modules"] = {**rlo["modules"], "footfall": {"status": "ready", "data": {
             **data(save, "rlo", "footfall"), "sites": list(footfall(save).values())}}}
-    # Registered catalogue amounts have already been joined into each section's
-    # product/furniture facts. The browser only needs the owner's price rules.
     prices = payload.get("rlo", {}).get("modules", {}).get("prices")
     if prices and prices.get("status") == "ready":
         payload["rlo"]["modules"]["prices"] = {**prices, "data": {
@@ -88,7 +78,6 @@ def planner(save):
 
 
 def footfall(save):
-    """A same-clock report must also agree with the paired promotion value."""
     cache = context(save)["indexes"]
     if "pairedFootfall" not in cache:
         regs = {(r.get("StreetName"), r.get("StreetNumber")): r for r in save.items(save.root.get("BuildingRegistrations"))
@@ -110,7 +99,6 @@ def footfall(save):
 
 
 def catalogue(save):
-    """Current registered amounts; RLO factors have already been applied once."""
     cache = context(save)["indexes"]
     if "catalogue" not in cache:
         facts = getattr(save, "facts", None) or {}
@@ -120,8 +108,6 @@ def catalogue(save):
                 row["itemId"]: {"p": ba_facts.catalogue_amount(row["defaultMarketAmount"]),
                                 "w": ba_facts.catalogue_amount(row["wholesaleAmount"])} for row in rows}
         else:
-            # Both capture the current registered fields. Failure of one reader
-            # does not invalidate an independent ready owner projection.
             prices = data(save, "rlo", "prices")
             cache["catalogue"] = (None if prices is None else {
                 row["itemId"]: {"p": ba_facts.catalogue_amount(row["defaultMarketAmount"]),
@@ -131,11 +117,9 @@ def catalogue(save):
 
 
 def price_unavailable(save, identifiers):
-    """Only requested identities are gated; a known empty catalogue is not vanilla."""
     facts = getattr(save, "facts", None) or {}
     if "nativeEconomy" not in facts and report(save, "rlo") is None:
         return []
-    # A disabled City price owner leaves the native baseline unchanged.
     if "nativeEconomy" not in facts and module(save, "rlo", "prices")["status"] == "disabled":
         return []
     current = catalogue(save)
@@ -143,7 +127,6 @@ def price_unavailable(save, identifiers):
 
 
 def tables(save, rules, prices):
-    """Detached planning tables; no global baseline or another save is changed."""
     current = catalogue(save)
     if current is None:
         return rules, prices
@@ -155,13 +138,9 @@ def tables(save, rules, prices):
 
 
 def hourly(save, employee_id, native_hourly):
-    """An ordinary wage observation; no sick pay or overtime is fabricated."""
     if report(save, "rlo") is None:
         return native_hourly, True
     if module(save, "rlo", "employment")["status"] == "disabled":
-        # This owner is off, but City can still affect salary. Without an
-        # employment observation do not infer a complete current wage from a
-        # base amount while another salary adjustment is active or unknown.
         prices = module(save, "rlo", "prices")
         if prices["status"] == "disabled":
             return native_hourly, True
@@ -173,13 +152,10 @@ def hourly(save, employee_id, native_hourly):
     observed = index(save, "rlo", "employment", identity="employeeId").get(employee_id)
     if observed is not None:
         return observed["ordinaryHourlyCents"] / 100, True
-    # The caller may display the native base, but must label it and must not
-    # claim a complete cost recommendation from it.
     return native_hourly, False
 
 
 def candidate_hourly(save, native_hourly):
-    """A new hire has no stored raise; disabled Company still permits City wages."""
     if type(native_hourly) not in (int, float) or not math.isfinite(native_hourly):
         return native_hourly, False
     if report(save, "rlo") is None:
@@ -197,8 +173,6 @@ def candidate_hourly(save, native_hourly):
             return native_hourly, False
     else:
         return native_hourly, False
-    # CompanyGame: float32 wage*100, Unity RoundToInt (ties to even), then
-    # CompanyCatalogue.Share's signed half-away rounding and saturation.
     f32 = lambda value: struct.unpack("<f", struct.pack("<f", value))[0]
     try:
         cents = round(f32(f32(native_hourly) * 100))
@@ -210,7 +184,6 @@ def candidate_hourly(save, native_hourly):
 
 
 def staffing_issues(save, addr, opening=None):
-    """Snapshot advice only. Link must still query current ownership at write."""
     if report(save, "rlo") is None:
         return []
     reasons = []
@@ -253,21 +226,18 @@ def staffing_issues(save, addr, opening=None):
 
 
 def deduction(save, label):
-    """Return recurring/once/unknown for exact owner labels, otherwise no claim."""
     rows = data(save, "rlo", "outsideStatements")
     if rows is None:
         return None
     cache = context(save)["indexes"]
     if "deductions" not in cache:
         labels = {row["label"]: row["kind"] for row in rows["recurringDeductionLabels"]}
-        # A shared localized label with mixed semantics cannot safely be extrapolated.
         labels.update((label, "unknown") for label in rows.get("unclassifiedDeductionLabels", []))
         cache["deductions"] = labels
     return cache["deductions"].get(label)
 
 
 def outside(save, addr=None):
-    """Separate bases stay separate. No invented net profit or history."""
     value = data(save, "rlo", "outsideStatements")
     if value is None:
         return None
@@ -297,7 +267,6 @@ def closures(save, addr):
 
 
 def promotion(save, addr, own):
-    """Owner Written() at captured settings, with float32 intermediate steps."""
     current = footfall(save).get(addr)
     values = data(save, "rlo", "footfall")
     if not current or current["status"] != "ready" or values is None:
@@ -320,7 +289,6 @@ def promotion(save, addr, own):
 
 
 def city_amount(save, amount, revenue=False):
-    """Standalone quote with current City factors, excluding company carried debt."""
     values = data(save, "rlo", "prices")
     if values is None:
         return amount if module(save, "rlo", "prices")["status"] == "disabled" else None

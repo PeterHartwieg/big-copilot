@@ -6,9 +6,6 @@ const {en, textRe} = require('./_i18n.cjs');
 const browser = H.suiteBrowser();
 const CS = 'ba:skill_customerservice';
 
-// Synthetic only: ordinary scheduled people are absent from hiring.people,
-// which names only spare/unassigned employees. Current and planned weeks use
-// the same indexed people/stations tables as extract() on an actual save.
 function company(mods, unknownWage) {
   const d = structuredClone(require('./fixtures/payload_snapshot/link.json'));
   const base = d.businesses[0];
@@ -22,8 +19,6 @@ function company(mods, unknownWage) {
     people: [0, 1, 2].map(p => ({id: `employee-${i}-${p}`, name: `Person ${i + 1} ${p + 1}`})),
     shifts: [1, 2, 3].map(day => ({d: day, s: 0, f: 0, t: 6, p: 0}))
       .concat([1, 2, 3].map(day => ({d: day, s: 0, f: 6, t: 18, p: 1})))
-      // As with retained office cleaning: the station has no saved role,
-      // but the employee's own skill metadata still identifies their work.
       .concat([{d: 4, s: 1, f: 8, t: 16, p: 2}]),
     current: {list: [1, 2].map(day => ({d: day, s: 0, f: 0, t: 12, p: 0}))
       .concat([3, 4, 5].map(day => ({d: day, s: 0, f: 0, t: 12, p: 1})))
@@ -31,7 +26,6 @@ function company(mods, unknownWage) {
   d.hiring = {...d.hiring, people: {}, bench: [], sites: d.businesses.map(b => ({
     key: b.key, name: b.name, kind: 'shop', planned: true, accepts: [CS],
     plans: {demand: {spare: [], bench: [], hireWeeks: []}}}))};
-  // Display metadata must not turn scheduled staff into available hires/moves.
   d.hiring.displayPeople = Object.fromEntries(d.staffing.flatMap((r, i) => r.people.map((p, j) => [p.id, {
     skills: [{skill: CS, level: 80 + i + j}], wage: 20 + i + j,
     ...(unknownWage && i === 0 && j === 0 ? {wageUnavailable: true, wageBasis: 'native-base-only'} : {}),

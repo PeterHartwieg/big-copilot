@@ -1,6 +1,4 @@
 'use strict';
-// Synthetic board regression: optional model limits must be visible where the
-// affected number/action would appear, without hiding recorded company data.
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const {suiteBrowser, openPage, renderBoard} = require('./_page.cjs');
@@ -58,7 +56,6 @@ test('unsupported marketing catalogue cannot use cached supported profits or off
     const type = 'ba:businesstype_liquorstore';
     const b = premises().buildings.find(b => D.openStore.types[type].layouts[osLayout(b)]);
     const before = osBestModel(type, b);
-    // Even a capability arriving on the same payload must beat a cached result.
     D.openStore.compatibility = {storeProfit: ['marketingUnknown'], marketing: ['marketingUnknown']};
     const site = D.businesses.find(b => b.status === 'retail');
     site.marketingPlan = {unavailable: true, on: null, needsSetup: false, visit: []};

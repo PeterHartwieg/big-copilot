@@ -1,5 +1,3 @@
-"""The release a page announces is the newest changelog entry, first listed on a tie."""
-
 import json
 import os
 import tempfile
@@ -35,9 +33,6 @@ class ReleaseLatestTest(unittest.TestCase):
 
 
 class ChangelogDialogTest(unittest.TestCase):
-    """The hosted page ships the newest entry and fetches the rest (issue #328);
-    a local page, with nothing beside it to fetch, carries every entry."""
-
     def entries(self, page):
         dialog = page[page.index('<dialog class="changelog-dialog"'):]
         return dialog[:dialog.index("</dialog>")]

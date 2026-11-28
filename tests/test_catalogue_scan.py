@@ -1,9 +1,3 @@
-"""build_web.check() scans the UI text once, and the shared inputs change nothing.
-
-check() and assemble() hand one i18n.calls() result, with its English and
-params, to both ship()s; translation_catalogue.ship() builds each language
-from one sources(). Reads the assembled web/, like tests.test_web_fresh.
-"""
 import unittest
 from unittest import mock
 
@@ -20,7 +14,6 @@ class CatalogueScan(unittest.TestCase):
             self.assertEqual(build_web.check(), [])
         self.assertEqual(calls.call_count, 1)
         self.assertEqual(passed.call_count, 1)
-        # The English once for both ship()s, the located English once for every language.
         self.assertEqual(sorted(c.kwargs.get('where', False) for c in catalogue.call_args_list), [False, True])
 
     def test_shared_inputs_build_the_same_catalogues(self):

@@ -1,12 +1,3 @@
-"""The local watch server in file mode: Board + BoardHandler over a save on disk.
-
-watch() itself blocks in serve_forever() and lowers the process priority, so
-this drives the same pieces it wires together: a Board over a synthetic .hsg,
-BoardHandler on port 0, and a poll thread that calls board.refresh() the way
-watch()'s does. The page's side is what is checked: /stamp moves when the save
-is rewritten, /data.json follows, and POST /name rebuilds with the name kept.
-Synthetic only: never a real save.
-"""
 from __future__ import annotations
 
 import http.client
@@ -24,15 +15,13 @@ import urllib.request
 import ba_cli  # noqa: E402
 from tests import es3_fixture  # noqa: E402
 
-DEADLINE = 120.0  # seconds to wait for the poll thread to see a change; never reached when it works
+DEADLINE = 120.0
 
 
 class WatchServer(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.save = os.path.join(self.tmp.name, "Link Co.hsg")
-        # Held by the poll thread while it reads and by write_save() while it
-        # rewrites, so a poll never sees a half-written save or the old mtime.
         self.lock = threading.Lock()
         self.write_save(day=34, mtime=1_700_000_000)
         self.out = os.path.join(self.tmp.name, "dashboard.html")
@@ -50,7 +39,6 @@ class WatchServer(unittest.TestCase):
         self.serving = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.serving.start()
 
-        # watch()'s poll loop, at a test's pace and with a way to stop it.
         self.stop = threading.Event()
         self.failures = []
 
@@ -59,7 +47,7 @@ class WatchServer(unittest.TestCase):
                 try:
                     with self.lock:
                         board.refresh(settle=False)
-                except Exception as exc:  # noqa: BLE001 -- reported by the test
+                except Exception as exc:  # noqa: BLE001
                     self.failures.append(exc)
                 self.stop.wait(0.05)
 
@@ -120,7 +108,6 @@ class WatchServer(unittest.TestCase):
         self.assertIn(b"<html", page[:500].lower())
         self.assertTrue(os.path.exists(self.out), "the static board was not written")
 
-        # A newer save: other bytes and a later modification time.
         self.write_save(day=35, mtime=1_700_000_100)
         second = self.wait_for_stamp_other_than(first)
         self.assertEqual(second, first.split("@")[0] + "@2#0")
@@ -151,11 +138,9 @@ class WatchServer(unittest.TestCase):
                                          headers={"Content-Type": "application/json"})
         with urllib.request.urlopen(request) as response:
             self.assertEqual(response.status, 204)
-        # name_line() rebuilds before the 204, so the revision has moved already.
         self.assertEqual(self.stamp(), first.split("@")[0] + "@2#1")
         with open(os.path.join(self.tmp.name, "market_history.json"), encoding="utf-8") as fh:
             book = json.load(fh)["characters"]
-        # The link company has no characterId, so its names file under "default".
         self.assertEqual(book["default"]["lineNames"], {"RIDaaaa": "ba:itemname_beer"})
 
     def refused(self, request) -> int:
@@ -173,12 +158,9 @@ class WatchServer(unittest.TestCase):
         self.assertEqual(self.refused(self.name_request(b'{"slug": "x"}')), 400, "no rid")
 
     def test_a_name_must_come_as_json(self):
-        """EX-4 in #110: a form or text/plain POST, which any page can send
-        without a preflight, is refused before it is read."""
         body = json.dumps({"rid": "RIDaaaa", "slug": None}).encode("utf-8")
         for ctype in ("text/plain", "application/x-www-form-urlencoded", "multipart/form-data; boundary=x"):
             self.assertEqual(self.refused(self.name_request(body, **{"Content-Type": ctype})), 415, ctype)
-        # No Content-Type at all (urllib would add a form's).
         conn = http.client.HTTPConnection("127.0.0.1", self.server.server_port)
         try:
             conn.request("POST", "/name", body=body)
@@ -200,7 +182,6 @@ class WatchServer(unittest.TestCase):
         self.assertEqual(first[first.rindex("#"):], "#0")
 
     def test_only_a_loopback_host_is_served(self):
-        """EX-4 in #110: a page on a name rebound to 127.0.0.1 sends its own Host."""
         port = self.server.server_port
         for route in ("/", "/data.json", "/stamp", "/wiki-data.min.json"):
             for host in ("attacker.example", f"attacker.example:{port}", f"127.0.0.1:{port + 1}", ""):
@@ -208,7 +189,6 @@ class WatchServer(unittest.TestCase):
                 self.assertEqual(self.refused(request), 403, (route, host))
         body = json.dumps({"rid": "RIDaaaa", "slug": "ba:itemname_beer"}).encode("utf-8")
         self.assertEqual(self.refused(self.name_request(body, Host=f"attacker.example:{port}")), 403)
-        # Both loopback names this server answers to, in any case.
         for host in (f"127.0.0.1:{port}", f"localhost:{port}", f"LocalHost:{port}"):
             request = urllib.request.Request(self.base + "/stamp", headers={"Host": host})
             with urllib.request.urlopen(request) as response:

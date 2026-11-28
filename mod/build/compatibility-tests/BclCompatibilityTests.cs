@@ -8,7 +8,6 @@ using BigCopilotLink;
 using UnityEditor;
 using UnityEngine;
 
-/// <summary>Unity SDK-only synthetic capture/ownership checks. No running game, save events, installs or external provider DLLs.</summary>
 public static class BclCompatibilityTests
 {
     const BindingFlags Any = BindingFlags.Static | BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
@@ -84,8 +83,6 @@ public static class BclCompatibilityTests
         copy = CompanionSnapshots.Capture(game);
         Check(!copy.modData.ContainsKey("hartmodpack:companion"), "Oversize report refused");
         HARTModPack.Companion.Raw = null;
-        // Distinct assembly objects exposing the same provider are ambiguous even
-        // when the old provider still works. Repeated mod instances never add a type.
         Check(CompanionSnapshots.HartProvider() == CompanionSnapshots.HartProvider(), "Same assembly provider remains unambiguous");
         var assembly = AssemblyBuilder.DefineDynamicAssembly(new AssemblyName("SyntheticDuplicateHart"), AssemblyBuilderAccess.Run);
         assembly.DefineDynamicModule("main").DefineType("HARTModPack.Companion", TypeAttributes.Public).CreateType();

@@ -1,4 +1,3 @@
-"""Plural lookup keeps all forms' placeholders without scanning the catalogue."""
 import unittest
 
 from tools import i18n

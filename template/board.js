@@ -2,12 +2,6 @@
 /*__WIKI_PAYLOAD__*/
 let D = /*__DATA__*/null;
 const LIVE = /*__LIVE__*/false;
-/* Where fresh numbers come from. By default the local server that wrote this
-   page. A page that embeds the board sets window.LEDGER_SOURCE before this
-   script runs, and then the board never touches the network. Either way the
-   contract is the same: data() resolves to a fresh data object, name() records
-   a factory-line name and resolves to the data that follows, and watch() is
-   handed the callbacks changed(data), stale(why) and lost(). */
 const SOURCE = window.LEDGER_SOURCE || {
   get label(){ return tt("nav.live", "Live"); },
   data: async () => (await fetch("data.json", {cache:"no-store"})).json(),
@@ -16,8 +10,6 @@ const SOURCE = window.LEDGER_SOURCE || {
                          body: JSON.stringify({rid, slug: slug || null})});
     return SOURCE.data();
   },
-  /* The save on disk only changes when the game writes one, so this polls a
-     cheap stamp and pulls fresh numbers only when that stamp moves. */
   watch(h){
     let stamp = null, misses = 0;
     const timer = setInterval(async () => {
@@ -27,8 +19,6 @@ const SOURCE = window.LEDGER_SOURCE || {
         const body = await res.json();
         misses = 0;
         h.stale(body.error);
-        /* A page opened before any board built (watch()'s shell) loads the
-           first one as soon as it exists. */
         if(stamp === null){ if(!D && body.stamp){ const d = await SOURCE.data(); stamp = body.stamp; h.changed(d); } else stamp = body.stamp; return; }
         if(body.stamp === stamp) return;
         stamp = body.stamp;
@@ -36,23 +26,13 @@ const SOURCE = window.LEDGER_SOURCE || {
       }catch(err){
         if(++misses >= 5){ clearInterval(timer); h.lost(); }
       }
-    }, 15000);  // the game writes a save every five minutes; this is plenty
+    }, 15000);
   }
 };
 
-/* Money: halves round away from zero, the size first and the sign put back,
-   as _half_away() rounds in Python and Intl rounds every fixed-decimal number. */
 const fmt = n => (n<0?"-":"") + "$" + num(Math.round(Math.abs(n)));
-/* Every number on the board goes through num(), in the UI's number locale, so
-   a German browser never shows "1.234 units" beside "$1,234". English is
-   always en-US; German is de-DE. The UI language is web/i18n.js's: this starts
-   at its ttNumLocale() (a --lang page carries German from the first draw) and
-   its language switch sets it again (the ttOnChange() listener beside
-   gnRedraw()). Never call a bare toLocaleString(): it follows the browser. */
 let NUM_LOCALE = typeof ttNumLocale === "function" ? ttNumLocale() : "en-US";
 const num = (n, opts) => Number(n).toLocaleString(NUM_LOCALE, opts);
-/* Compact money, "$1.25M" / "$120k" / "$75", in the UI's number locale
-   ("$1,25M" on a German board), as tt()'s {w:$c} writes it; never grouped. */
 const compact = n => {
   const a = Math.abs(n), s = n<0?"-":"", plain = {useGrouping: false};
   if(a>=1e6){
@@ -62,23 +42,11 @@ const compact = n => {
   if(a>=1e3) return s+"$"+num(Math.round(a/1e3), plain)+"k";
   return s+"$"+num(Math.round(a), plain);
 };
-/* localStorage, every access guarded: a private window or a full quota throws,
-   and a choice that cannot be kept is simply not kept. A value that is not
-   JSON reads as null. Declared as functions so a call made while the script
-   is still loading finds them. */
 function remembered(key){ try{ return localStorage.getItem(key); }catch(e){ return null; } }
 function remember(key, v){ try{ localStorage.setItem(key, v); }catch(e){} }
 function rememberedJson(key){ try{ return JSON.parse(localStorage.getItem(key)); }catch(e){ return null; } }
 function rememberJson(key, v){ try{ localStorage.setItem(key, JSON.stringify(v)); }catch(e){} }
 function forget(key){ try{ localStorage.removeItem(key); }catch(e){} }
-/* A remembered JSON record read back against a field table, `shape`: each
-   field's rule takes the stored value (and the whole stored record) and gives
-   the value the board uses, so every field decides for itself what a missing
-   or bad value becomes. A rule that gives undefined leaves its field out. A
-   stored value that is not an object reads as an empty record: every field at
-   its fallback. Without `base` the record holds the table's fields, in its
-   order; with `base` it is open: the base's fields, then every stored field as
-   it was, then the table's. rememberedRecord() reads the key itself. */
 function keptRecord(raw, shape, base = null){
   const rec = raw && typeof raw === "object" ? raw : {};
   const out = base ? Object.assign({}, base, rec) : {};
@@ -89,20 +57,14 @@ function keptRecord(raw, shape, base = null){
   return out;
 }
 function rememberedRecord(key, shape, base = null){ return keptRecord(rememberedJson(key), shape, base); }
-/* The rules a field table is written in; a field with a coercion of its own
-   takes a function of the same form, (value, record) => kept. */
 const KEEP = {
   str: (or = null) => v => typeof v === "string" ? v : or,
   num: (or = null) => v => Number.isFinite(v) ? v : or,
   bool: (or = null) => v => typeof v === "boolean" ? v : or,
   flag: () => v => !!v,
   oneOf: (allowed, or = null) => v => allowed.includes(v) ? v : or,
-  /* An object (not a list) of the entries whose value `test` passes, else {}. */
   table: test => v => v && typeof v === "object" && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).filter(([, x]) => test(x))) : {},
-  /* A record of its own, cleaned against `shape` (a bad one: every field at its fallback). */
   record: shape => v => keptRecord(v, shape),
-  /* A list, else []: the items `keep` passes, each cleaned by `item`, any it
-     gives null for dropped, then at most `max`. */
   list: (item, {keep = null, max = Infinity} = {}) => v => (Array.isArray(v) ? v : [])
     .filter(x => !keep || keep(x)).map(x => item(x)).filter(x => x != null).slice(0, max),
 };
@@ -111,23 +73,11 @@ const sign = n => n>0?"pos":n<0?"neg":"";
 const sum = (rows,key) => rows.reduce((a,b)=>a+(b[key]||0),0);
 const $ = id => document.getElementById(id);
 
-/* A percentage with the thin gauge under it, the way the design shows shelf
-   pressure and depot cover; the cell that holds it carries class "gauge".
-   Colour is the grade: accent, amber, red, or the quiet ink for a figure that
-   describes rather than grades. */
 const graded = (v, fill) => `<i><b style="--w:${Math.min(100, Math.max(v, 1.5))}%${
   fill ? `;background:var(--${fill})` : ""}"></b></i>${Math.round(v)}%`;
-/* Graded meter: red through green, for numbers where higher is better. */
 const meter = v => graded(v, v >= 85 ? "" : v >= 60 ? "warn" : "neg");
-/* Neutral gauge: for numbers that describe a situation rather than grade it,
-   like how busy a street is. */
 const gauge = v => graded(v, "ink-3");
 
-/* The tile sparkline, the generator's spark(): an area under the line, the
-   line, a point and a read-out that follow the pointer (wireTiles). x runs
-   0..100 so the wiring can find the nearest point from the pointer's share of
-   the width; the labels are what it prints, one per point, separated by "|",
-   which no number carries in any language (German money has commas). */
 function sparkHtml(values, labels){
   if(values.length < 2) return "";
   const lo = Math.min(...values), hi = Math.max(...values), span = (hi - lo) || 1;
@@ -141,12 +91,6 @@ function sparkHtml(values, labels){
     </svg><span class="scrub"></span></div>`;
 }
 
-/* --- the redesign's shared vocabulary ---------------------------------------
-   Icons are inline stroke SVG on a 24 grid, never glyphs. Every view builds
-   its section heads, chips, ? marks and segmented controls from these. */
-/* The glyphs more than one icon table draws, one name each: the tables
-   below (ICON, SP_ICON, OS_ICON, HR_P, GW_P and the rest) name them by
-   their own words and point here. Inner markup, strokes on a 24 grid. */
 const PATHS = {
   alert: '<path d="M12 4l9 16H3z"></path><path d="M12 10v4.5M12 17.5v.01"></path>',
   back: '<path d="M15 6l-6 6 6 6"></path>',
@@ -178,7 +122,6 @@ const PATHS = {
   tick: '<path d="M5 12.5l4.5 4.5L19 7"></path>',
   truck: '<path d="M2 7h11v9H2zM13 10h4l3 3v3h-7z"></path><circle cx="6.5" cy="17.5" r="1.8"></circle><circle cx="16.5" cy="17.5" r="1.8"></circle>',
 };
-/* Registry: "A view or a page" (only if: see the checklist). */
 const ICON = {
   today: `<svg viewBox="0 0 24 24">${PATHS.sun}</svg>`,
   results: `<svg viewBox="0 0 24 24">${PATHS.profit}</svg>`,
@@ -202,14 +145,9 @@ const ICON = {
   refresh: `<svg viewBox="0 0 24 24">${PATHS.refresh}</svg>`,
   more: '<svg viewBox="0 0 24 24"><circle cx="6" cy="12" r="1.4"></circle><circle cx="12" cy="12" r="1.4"></circle><circle cx="18" cy="12" r="1.4"></circle></svg>',
   estate: '<svg viewBox="0 0 24 24"><path d="M3 11.5 12 4l9 7.5"></path><path d="M5.5 9.5V20h13V9.5"></path><path d="M10 20v-5.5h4V20"></path></svg>',
-  /* A puzzle piece: what a mod adds to the game. */
   mods: '<svg viewBox="0 0 24 24"><path d="M10 4.5a2 2 0 0 1 4 0V6h4a1 1 0 0 1 1 1v4h-1.5a2 2 0 0 0 0 4H19v4a1 1 0 0 1-1 1h-4v-1.5a2 2 0 0 0-4 0V20H6a1 1 0 0 1-1-1v-4h1.5a2 2 0 0 0 0-4H5V7a1 1 0 0 1 1-1h4z"></path></svg>',
 };
 const icon = name => ICON[name] || "";
-/* The site panel's own drawings, on the same 24 grid: a section's head mark, a
-   finding's evidence, an amenity lamp, a ceiling, a demand. Kept apart from
-   ICON so the panel can name a door or a sink without crowding the board's
-   own small set. */
 const SP_ICON = {
   alert: PATHS.alert,
   standards: '<path d="M12 3l2.6 5.6 6 .7-4.5 4.1 1.3 6L12 16.4 6.6 19.4l1.3-6L3.4 9.3l6-.7z"></path>',
@@ -257,38 +195,14 @@ const SP_ICON = {
   right: PATHS.right,
 };
 const spIcon = name => SP_ICON[name] ? `<svg viewBox="0 0 24 24" aria-hidden="true">${SP_ICON[name]}</svg>` : "";
-/* Anything out of the save — a shop's name, an employee's, the game's own word
-   for a demand — is text, not markup, and has to be escaped before it is
-   composed into any of the panel's HTML. A read-out goes through two decodings
-   (attr() into the attribute, then dataset.read into innerHTML), so escaping
-   here and attr()-ing the composed string is what keeps it inert both times.
-   A data-tip is not one of those places: showTip() sets it as textContent, so
-   attr() alone carries it and escaping it here would print the entities. */
 const spEsc = s => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-/* A figure for tt() exactly as a template literal wrote it: a number stays a
-   number, and a missing one reads "undefined" as it always did. */
 const spRaw = v => typeof v === "number" ? v : String(v);
-/* The same drawing wrapped so it sits on a text line. */
 const spI = name => `<span class="sp-i">${spIcon(name)}</span>`;
-/* Every character that is not a letter, a digit or a hyphen becomes a
-   delimited hex escape, so the token is whitespace-free, safe inside a
-   data-el~= selector, and one-to-one with the identity it encodes: "A+B" and
-   "A B" stay apart, and a name in any script keeps a token of its own. */
 const spTok = s => "sp-" + String(s ?? "").replace(/[^A-Za-z0-9-]/g,
   ch => "_" + ch.codePointAt(0).toString(16) + "_");
-/* The three namespaces never meet: a line is keyed on its slug where it has
-   one and on its label only where it has none, and a machine on its list
-   position. */
 const spSlugTok = slug => spTok("s-" + slug);
 const spSlotTok = slot => spTok("m-" + slot);
 const spKeyTok = (slug, item) => slug ? spSlugTok(slug) : spTok("i-" + item);
-/* What a finding points at has to be inside the block it sends the reader to,
-   and the rows are composed in the same pass as the findings, so the check is
-   made against the finished markup rather than against a register every row
-   has to remember to sign. A token with nothing behind it is dropped; the
-   block, still worth scrolling to, is kept. Two blocks can key the same goods
-   on the same token — a shop's shelves and a factory's lines — so the search
-   is inside the named block, never across the panel. */
 function spPruneHits(panel){
   $$(".sp-find[data-hit]", panel).forEach(f => {
     const host = f.dataset.ev ? q(`[data-block="${f.dataset.ev}"]`, panel) : null;
@@ -298,38 +212,13 @@ function spPruneHits(panel){
     else f.removeAttribute("data-hit");
   });
 }
-/* The board's own two letters for each neighbourhood, by the game's key
-   (ba:neighborhood_<id>), filled in from the one table Python keeps. A place it
-   does not name wears no pill. */
 const HOOD_TAGS = /*__HOOD_TAGS__*/{};
-/* Their English names by the same keys: the fallback when the payload's own
-   `names` has none (no game text), and the way an old stored name reads back. */
 const HOOD_NAMES = /*__HOOD_NAMES__*/{};
-/* A game name by its key. Everything that identifies an item, a business type
-   or a neighbourhood carries the game's key; the words are looked up only to be
-   shown, from the payload's `names`, which the game text fills. */
 const gameName = key => key ? (gnTable && gnTable[key]) || ((D && D.names) || {})[key] || HOOD_NAMES[key] || "" : "";
-/* A key the game has no name for comes from a crafted save: its fallback keeps
-   only what ba_save._plain() keeps, so it is text wherever it lands. */
 const hoodName = key => gameName(key) || String(key || "").replace(/^ba:neighborhood_/, "").replace(/[^A-Za-z0-9 '.&-]/g, "");
 
-/* --- game names in the player's language -------------------------------
-   Python writes every name in English, and the page lays one language's table
-   (web/names/<lang>.json, keyed like `names`) over the payload once, when it
-   arrives and when the footer's "Game names" changes: D = localiseNames(the
-   English payload). Every draw then reads D as before, and a join inside the
-   payload still holds because both of its sides were swapped alike. The
-   English payload rides along on D, unenumerated; dataEn() gives it back, for
-   the search's English words, and englishName() reads a name from it. Nothing
-   Python worked out is recomputed: switching never re-runs Python. A key the
-   table lacks keeps its English name.
-   The walk is gnWalk(), and every string in the payload passes through
-   gnString() on the way, which is where a name Python wrote inside a sentence,
-   as a token (U+27E6 key|English U+27E7), becomes the name in the language on
-   screen. */
 const GN_KEY = "ba_dash_names";
 const GN_OFFER_KEY = "ba_dash_names_offer";
-/* A local page built with --lang carries its table: {lang, names}. */
 const GN_EMBED = /*__NAMES__*/null;
 const GN_SRC = typeof Symbol === "function" ? Symbol("english payload") : "__gnEnglish";
 let gnLang = "en", gnTable = null, gnSeq = 0;
@@ -337,13 +226,7 @@ const gnTables = new Map();
 if(GN_EMBED && GN_EMBED.lang && GN_EMBED.names){ gnLang = GN_EMBED.lang; gnTable = GN_EMBED.names; }
 const dataEn = () => (D && D[GN_SRC]) || D;
 const englishName = key => key ? ((dataEn() || {}).names || {})[key] || HOOD_NAMES[key] || "" : "";
-/* The name in the language picked, or "" while it is English or the table has
-   no word for it: what the wiki asks before it shows its own English. */
 const gnLocal = key => (key && gnTable && gnTable[key]) || "";
-/* One English name for every key of a kind that carries it, where every such
-   key reads the same in the language too; a name two keys share and the
-   language tells apart ("Bag of Lettuce") is left in English. For the few
-   payload fields Python sends a name in without its key. */
 function gnByName(T, EN, prefix){
   const out = new Map(), split = new Set();
   Object.keys(EN).forEach(k => {
@@ -354,41 +237,20 @@ function gnByName(T, EN, prefix){
   split.forEach(en => out.delete(en));
   return out;
 }
-/* The swap for one name beside its key. `loose` is for a field that only
-   ever holds the game's name for the key, though Python may have worded it
-   its own way (a recipe's "Apple" for the item "Bag of Apples"); any other
-   field is swapped only while it reads as the key's English name, so a
-   player's own words beside a key are never touched. */
 const gnSwap = (T, EN, key, english, loose) =>
   typeof key === "string" && typeof english === "string" && (loose || english === EN[key]) && T[key] ? T[key] : null;
-/* Which field names a key, and the fields beside it that show that key's name
-   (loose ones first, then strict ones). A field left out here stays English;
-   gnUnkeyed() takes the few with no key. */
 const GN_PAIRS = [["slug", ["item", "type", "demand"], ["name"]], ["typeSlug", ["type"], ["sub"]],
   ["skill", ["label", "role"], []], ["demand", ["label"], []], ["hood", [], ["where"]],
   ["workstationKey", ["workstation"], []]];
-/* Tables keyed by game key whose values are codes, never names:
-   hiring.demandKinds (a demand's kind) and hiring.company ("plan" where an HR
-   plan offers the cover), both read by the Staff page. */
 const GN_CODE_TABLES = new Set(["demandKinds", "company"]);
-/* Lists of names with their keys in a list beside them, index for index. */
 const GN_LISTS = [["items", "slugs"], ["fees", "feeSlugs"], ["lines", "lineSlugs"], ["uniformGaps", "uniformGapSkills"],
   ["missing", "missingSlugs"], ["waitingOn", "waitingOnSlugs"]];
-/* Every string of the payload passes here, the table or not. Python writes
-   a game name inside a sentence as a token, U+27E6 key|English U+27E7 (tok()
-   in Python), and it reads as that key's name in the language on screen, or
-   as the English Python wrote where there is no table or the table has no
-   word for it. Nothing else of the string moves, so a sentence the board
-   parses (splitFinding()) reads as it did, names swapped. */
 const GN_TOKEN = /\u27e6(ba:[^\u27e7|\s]+)(?:\|([^\u27e7]*))?\u27e7/g;
 function gnString(s, T, EN){
   if(s.indexOf("\u27e6") < 0) return s;
   return s.replace(GN_TOKEN, (m, key, english) =>
     (T && T[key]) || english || EN[key] || HOOD_NAMES[key] || prettySlug(key));
 }
-/* A copy of the English payload with its names swapped; `at` is the key the
-   value sits under, which names the thing when it is a game key itself
-   (plan.catalogue, plan.items, names, skillNames). */
 function gnWalk(v, T, EN, at){
   if(typeof v === "string") return gnString(v, T, EN);
   if(Array.isArray(v)) return v.map(x => gnWalk(x, T, EN, ""));
@@ -399,7 +261,6 @@ function gnWalk(v, T, EN, at){
   for(const [k, loose, strict] of GN_PAIRS){
     const key = typeof v[k] === "string" && /^ba:/.test(v[k]) ? v[k] : null;
     if(!key) continue;
-    /* A split role ("skill|station") is a key the board reads, not a name. */
     loose.forEach(f => { if(typeof v[f] === "string" && v[f].indexOf("|") >= 0) return;
       const s = gnSwap(T, EN, key, v[f], true); if(s) o[f] = s; });
     strict.forEach(f => { const s = gnSwap(T, EN, key, v[f]); if(s) o[f] = s; });
@@ -409,15 +270,10 @@ function gnWalk(v, T, EN, at){
   for(const [names, keys] of GN_LISTS)
     if(Array.isArray(v[names]) && Array.isArray(v[keys]))
       o[names] = v[names].map((s, i) => gnSwap(T, EN, v[keys][i], s) || o[names][i]);
-  /* A table of names by key (names, skillNames, plan.items). A table keyed
-     the same way whose values are codes the board reads, not names
-     (hiring.demandKinds: a demand's kind), is left as Python wrote it. */
   if(!GN_CODE_TABLES.has(at)) for(const k of Object.keys(v))
     if(k.startsWith("ba:")){ const s = gnSwap(T, EN, k, v[k], true); if(s) o[k] = s; }
   return o;
 }
-/* The fields Python sends a name in with no key beside it, by the kind of
-   name each holds. */
 function gnUnkeyed(o, T, EN){
   const skill = gnByName(T, EN, "ba:skill_"), item = gnByName(T, EN, "ba:itemname_"),
     type = gnByName(T, EN, "ba:businesstype_"), station = gnByName(T, EN, "ba:factoryworkstationtype_");
@@ -440,12 +296,6 @@ function gnUnkeyed(o, T, EN){
   each((supply.factories || {}).sites, f => each(f.lines, l => { l.workstation = swap(station, l.workstation); }));
   each((supply.graph || {}).nodes, n => { n.sub = swap(type, n.sub); });
 }
-/* The payload in the language picked: always a fresh copy of the English one,
-   which it carries along. Handing it a board already swapped starts from that
-   board's English, so a language change never swaps a swapped name. With a UI
-   table loaded (web/i18n.js), every sentence Python sent as a message is
-   written in the UI language too: ttPayload() swaps each field its row's
-   `i18n` names, and enOf() gives back the English it showed. */
 function localiseNames(raw){
   if(!raw || typeof raw !== "object") return raw;
   const en = raw[GN_SRC] || raw;
@@ -456,10 +306,6 @@ function localiseNames(raw){
   Object.defineProperty(out, GN_SRC, {value: en});
   return out;
 }
-/* Every board that arrives comes in through here. */
-/* Every board taken in is counted (boardSeq): a write's progress is judged
-   only on a board built after it (pgEvaluate()). The planning basis is the
-   company's own (szAdopt()). */
 var boardSeq = 0;
 function takeData(raw){
   const old = D;
@@ -472,49 +318,24 @@ function takeData(raw){
   return D;
 }
 
-/* --- sections computed on demand (docs/architecture.md, "Sections") -------
-   Python computes the core of the payload on every build, and the rest a
-   section at a time when a page needs it (SECTIONS in ba_dashboard.py, which
-   this table mirrors; tests/test_sections.py holds the two together). A board
-   whose source computes sections (LEDGER_SOURCE.section(): the in-browser
-   board) arrives without them, and a draw on screen asks for what it needs
-   through odNeed(); the CLI's page and the watch server send every section,
-   so there odReady() is always true. An arriving section is merged into the
-   English payload and localised as the board was (odTake()), never taken in
-   as a new board: no history, no board count, no progress-check turn of its
-   own. A section is asked for once per board; a newer board asks again. */
 const OD_SECTIONS = /*__SECTION_META__*/{};
-/* The build's generation, which web/app.js puts on the data it hands over. */
 const OD_GEN = Symbol.for("bigcopilot.build");
-/* Each section asked for on this board: {gen, state: "loading" | "error", error}. */
 const odAsked = new Map();
-/* Set by renderAll() while it draws a row of a view that is not on screen:
-   such a draw only reads what is there and asks for nothing, and the row is
-   left out of date (odWanted) so it asks once its view opens (drawStale()). */
 let odHidden = false, odWanted = false, odBooting = false;
 const odGen = () => { const en = D && (D[GN_SRC] || D); return en ? en[OD_GEN] : undefined; };
-/* A section and everything it needs, its needs first. */
 const odChain = name => [...(OD_SECTIONS[name] || {needs: []}).needs.flatMap(odChain), name]
   .filter((n, i, all) => all.indexOf(n) === i);
-/* Whether the board holds section `name` (and what it needs). A pure read.
-   A source that computes no section sent every one it has: a key missing
-   there is simply empty. */
 const odOnDemand = () => !!SOURCE && typeof SOURCE.section === "function";
 function odReady(name){
   const s = OD_SECTIONS[name];
   if(!D || !s) return false;
   return !odOnDemand() || (s.keys.every(k => k in D) && s.needs.every(odReady));
 }
-/* ready, loading, error, or missing (nobody has asked on this board). */
 function odState(name){
   if(odReady(name)) return "ready";
   const a = odAsked.get(name);
   return a && a.gen === odGen() ? a.state : "missing";
 }
-/* The issue's need(section): true where the board holds section `name`; else
-   asks the source for it (once a board, with what it needs) and says false.
-   Whatever reads a section and is on screen calls this; whatever only reads
-   it (a hidden draw, a count) calls odReady(). */
 function odNeed(name){
   if(odReady(name)) return true;
   if(odHidden || odBooting){ odWanted = true; return false; }
@@ -522,15 +343,9 @@ function odNeed(name){
   const gen = odGen();
   if(gen === undefined) return false;
   const a = odAsked.get(name);
-  if(a && a.gen === gen) return false;  // asked already: loading, or failed (odRetry())
+  if(a && a.gen === gen) return false;
   const chain = odChain(name).filter(n => !odReady(n));
-  /* What the board already holds of this build is not sent again (#327), nor
-     what an earlier request of this build is still bringing (#474): the
-     worker answers in order, so that reply lands first. Should it fail, the
-     section is in error and odError() offers Try again for this one too.
-     Worked out before this request marks its own chain loading. */
   const have = odChain(name).filter(n => odReady(n) || odInFlight(n, gen));
-  /* The entries this request starts, so its reply can tell what it lost. */
   const mine = new Map();
   chain.forEach(n => {
     const held = odAsked.get(n);
@@ -543,22 +358,16 @@ function odNeed(name){
   try{ asked = Promise.resolve(SOURCE.section(name, gen, have)); }catch(e){ asked = Promise.reject(e); }
   asked.then(got => {
     odTake(gen, got);
-    /* What this request alone was bringing and its reply left out would
-       otherwise wait for ever, later requests counting on it: an error. */
     const lost = [...mine].filter(([n, m]) => odAsked.get(n) === m && !odReady(n)).map(([n]) => n);
     if(lost.length && gen === odGen())
       odFailed(lost, gen, new Error(tt("nav.od.notSent", "it was left out of the answer")));
   }, err => odFailed(chain, gen, err));
   return false;
 }
-/* Asked for on board `gen` and on its way: loading, not refused as stale. */
 function odInFlight(name, gen){
   const a = odAsked.get(name);
   return !!a && a.gen === gen && a.state === "loading" && !a.stale;
 }
-/* Sections arriving for board `gen`: merged into the English payload (so a
-   language switch, which localises from it, keeps them) and localised into
-   D the way localiseNames() does it. An answer for an older board is dropped. */
 function odTake(gen, got){
   if(gen !== odGen() || !got || !got.sections || typeof got.sections !== "object") return;
   const en = D[GN_SRC] || D;
@@ -580,11 +389,6 @@ function odTake(gen, got){
   took.forEach(name => odAsked.delete(name));
   odArrived();
 }
-/* A section that could not be worked out: said where it would have been
-   drawn, with Try again. A stale refusal is no failure: the worker has
-   started a newer build, whose board asks again as it arrives, so the
-   section stays loading and what waits on it keeps waiting. Should that
-   build fail instead, odSourceFailed() says so. */
 function odFailed(chain, gen, err){
   const error = (err && err.message) || String(err || "");
   if(err && err.stale){
@@ -594,12 +398,9 @@ function odFailed(chain, gen, err){
   chain.forEach(n => { const a = odAsked.get(n); if(a && a.gen === gen) odAsked.set(n, {gen, state: "error", error}); });
   if(gen !== odGen()) return;
   odDropHeld(chain);
-  /* What waited on it is not done: it is said where it is drawn instead. */
   odThens = odThens.filter(t => t.keepOnError || !odChain(t.name).some(c => chain.includes(c)));
   odRedraw();
 }
-/* The source could not read the save again (SOURCE.watch()'s stale(why)):
-   a section left loading by a stale refusal will not come for this board. */
 function odSourceFailed(why){
   let any = false;
   odAsked.forEach((a, n) => { if(a.gen === odGen() && a.state === "loading" && a.stale){ odAsked.set(n, {gen: a.gen, state: "error", error: why || a.stale}); any = true; } });
@@ -608,8 +409,6 @@ function odSourceFailed(why){
   odThens = odThens.filter(t => t.keepOnError || odState(t.name) !== "error");
   odRedraw();
 }
-/* Held work belongs to this company and source, across its refreshes only.
-   Source.identity() also identifies file/folder choices without a game link. */
 const odSource = () => typeof SOURCE.identity === "function" ? SOURCE.identity() : (gwLink() || {}).source;
 const odScope = () => ({source: odSource(), character: D?.meta?.character, save: D?.meta?.save});
 const odSameScope = (a, b) => !!a && !!b && a.source === b.source && a.character === b.character && a.save === b.save;
@@ -623,15 +422,11 @@ function odBoard(old){
   }
   odBoardScope = scope;
   odThens = odThens.filter(t => odSameScope(t.scope, scope));
-  /* Another company's board drops a held press at once: coming back to the
-     first before its sections arrive must not revive it (odHold()). */
   if(odHeldAct && !odSameScope(odHeldAct.scope, scope)) odHeldAct = null;
   const st = gwOpenState();
   if(st && gwOpen.open && typeof st.odBoard === "function") st.odBoard();
 }
 const odError = name => odChain(name).some(n => odState(n) === "error");
-/* Keep a successfully drawn row while this company's new sections load.
-   This retains DOM only: every reader still uses the current board. */
 function odKeepRow(row, shown){
   const missing = (row[3] || []).filter(n => !odReady(n));
   if(!odDrawn.has(row) || !row[0].split(" ").includes(shown) || !missing.length || missing.some(odError)) return false;
@@ -642,23 +437,16 @@ function odKeepRow(row, shown){
 function odRowDrawn(row){
   if((row[3] || []).every(odReady)) odDrawn.add(row); else odDrawn.delete(row);
 }
-/* One held per key: a second click replaces the first. Finder restoration
-   opts into keeping its visit's question through errors, until retry arrives. */
 let odThens = [];
 function odThen(name, run, key = run, keepOnError = false){
-  // A different source may have been selected before its board arrives.
   if(odBoardScope && !odSameScope(odBoardScope, odScope())) return;
   if(odNeed(name)) return run();
   odThens = odThens.filter(t => t.key !== key).concat([{name, run, key, keepOnError, scope: odScope()}]);
 }
-/* The sections the rows of `view` declare (PAGE_DRAWS' fourth element),
-   asked for as the view opens (drawStale()) and as a board arrives on it
-   (renderAll()). */
 function odWantView(view){
   if(!hasData()) return;
   PAGE_DRAWS.forEach(row => { if(row[3] && row[0] && row[0].split(" ").includes(view)) row[3].forEach(odNeed); });
 }
-/* Navigation intent only: never run factory planning automatically. */
 function odPrefetchSections(view){
   const r = ROUTES[view];
   const host = r ? r.host.join("/") : view;
@@ -687,9 +475,6 @@ function odRetry(name){
   odNeed(name);
   odRedraw();
 }
-/* What read the board before a section arrived reads it again: the memos
-   keyed on the board, the progress checks that waited (pgEvaluate()), and
-   the page on screen (renderCalm(), as a refresh of the same company). */
 function odArrived(){
   hrSiteMemo = null;
   pgJudged = -1;
@@ -700,18 +485,12 @@ function odArrived(){
   ready.forEach(t => { if(odSameScope(t.scope, odScope())) try{ t.run(); }catch(e){ console.error(e); } });
   try{ odReplayHeld(); }catch(e){ console.error(e); }
 }
-/* A write dialog that waits for a section (gwConfirm()) paints again: it
-   plans once the section is there, and says so while it fails or loads.
-   renderAll() calls it (odThensAsk()), so every redraw after an arrival, a
-   failure or a Try again reaches it. */
 function odDialog(){
   const st = gwOpenState();
   if(!st || !gwOpen.open) return;
   if(typeof st.odCurrent === "function" && !st.odCurrent()) return;
   if(typeof st.odWait === "function"){ const again = st.odWait; st.odWait = null; again(); }
 }
-/* Work left waiting when a board arrives asks that board for its section,
-   and so does a write dialog that waits (it plans again, odDialog()). */
 function odThensAsk(){
   odThens = odThens.filter(t => odSameScope(t.scope, odScope()));
   [...new Set(odThens.map(t => t.name))].forEach(odNeed);
@@ -720,19 +499,12 @@ function odThensAsk(){
 function odRedraw(){
   if(!hasData()) return;
   const cell = demUi && demUi.isOpen() ? demPopCell : null;
-  /* renderAll() replans a waiting dialog itself (odThensAsk()); one that
-     threw before it got there still does. */
   try{ renderCalm(true); }catch(e){ console.error(e); odDialog(); }
-  /* Demand's redraw replaces the anchor. Keep only the popover that was
-     still open for this cell, without taking focus from its reader. */
   if(cell && demUi && demUi.isOpen() && demPopCell === cell){
     const anchor = cell.isConnected ? cell : q(`#market .cell[data-slug="${CSS.escape(cell.dataset.slug)}"][data-hood="${CSS.escape(cell.dataset.hood)}"]`);
     if(anchor) demCellPop(anchor, false); else demPopClose(false);
   }
 }
-/* Where a page or block would draw a section it does not have yet: the words
-   while it is worked out, or why it was not, with Try again. `small` for a
-   line inside a block. */
 function odWords(name){
   switch(name){
     case "staffing": return tt("nav.od.staffing", "Working out shop staffing…");
@@ -764,8 +536,6 @@ if(typeof document !== "undefined" && typeof document.addEventListener === "func
   const b = e.target && e.target.closest ? e.target.closest("[data-od-retry]") : null;
   if(b) odRetry(b.getAttribute("data-od-retry"));
 });
-/* Retained controls must not read missing sections as empty. Capture before
-   direct or delegated handlers; retry buttons must remain usable on errors. */
 const OD_ACTION_SECTIONS = [
   ["#secOpen, #osCtl", ["openStore"]],
   ["#secPlan, #secIngredients, #secPlanFlow, #ofCtl, #planPicker, #planFor", ["openFactory", "openStore"]],
@@ -775,16 +545,12 @@ const OD_ACTION_SECTIONS = [
   ["#secProduction", ["factoryStaffing"]],
   ["#secStreetFood, #sfCtl", ["streetFood"]],
 ];
-/* Detached controls declare the sections they read on their host (or on
-   the individual action). Close and retry do not read those sections. */
 function odActionNeeds(target){
   const needs = OD_ACTION_SECTIONS.filter(([sel]) => target.closest(sel)).flatMap(([, names]) => names);
   for(let el = target.closest("[data-od-needs]"); el; el = el.parentElement?.closest("[data-od-needs]"))
     needs.push(...el.dataset.odNeeds.split(" ").filter(Boolean));
   return [...new Set(needs)];
 }
-/* Pass actions that wait for their own data, close/retry, or read only a
-   completed result; plain navigation also needs no section. */
 function odActionBlocked(target){
   if(!target?.closest || target.closest('[data-od-retry], [data-od-close], [data-hr-staff], [data-hr-all], [data-hr-more], .gw-dlg[data-phase="done"] [data-hr-site]')) return false;
   const link = target.closest("a[href^='#']");
@@ -803,35 +569,13 @@ if(typeof document !== "undefined" && typeof document.addEventListener === "func
     }
     if(odActionBlocked(select || e.target)){
       e.preventDefault(); e.stopImmediatePropagation();
-      /* A pointer press is held for the fresh markup, not dropped (issue #435). */
       if(type === "click" && !select) try{ odHold(e.target); }catch(err){ odHeldAct = null; console.error(err); }
-      /* A key or a choice not held still supersedes a press held before it;
-         a modifier alone (Shift on the way to Shift+Tab) chooses nothing. */
       else if(type !== "mousedown" && !odModifierOnly(e)) odHeldAct = null;
-    } else if(type === "click" || (type === "keydown" && !odModifierOnly(e))) odHeldAct = null;  // a later press supersedes it
+    } else if(type === "click" || (type === "keydown" && !odModifierOnly(e))) odHeldAct = null;
   }, true));
-/* A pointer press on a retained control, held while its sections load (issue
-   #435): it was swallowed silently, so on a linked board, which reads the game
-   every half minute, staffing buttons seemed to do nothing until a refresh.
-   The page now says it is updating (odPaintUpdating()), and once the sections
-   arrive and the page is drawn again, the same control in the fresh markup is
-   pressed (odReplayHeld()). The same control: the data- attributes of the
-   control and of every ancestor up to the nearest one with an id, that id
-   included -- so a shop's block names its shop -- or the control's words where
-   it has no attributes, matching exactly one element both when held and when
-   replayed. Anything else drops the press, as the guard always did: a control
-   that is gone, ambiguous, off or behind another dialog; another company or
-   source; a section that failed; a page or view left; a later press; or one
-   older than OD_REPLAY_MS, because a click is meant for now: one game read
-   (app.js WATCH_MS), since hiring alone takes about 6 s in CPython on a 7.8 MB
-   save and several times that under Pyodide. Keys are not
-   held: their activation differs by control (Space scrolls past a link), and
-   a click is the one thing replay can repeat faithfully. */
 const OD_REPLAY_MS = 30000;
 const odModifierOnly = e => e.type === "keydown" && ["Shift", "Control", "Alt", "Meta", "AltGraph", "CapsLock"].includes(e.key);
 let odHeldAct = null;
-/* Attributes that say how a control looks or reads, not which it is: the
-   words of its tip, or numbers that move with each read. */
 const OD_KEY_SKIP = new Set(["data-tip", "data-tt", "data-tt-title", "data-tt-aria-label", "data-read"]);
 const odKeyAttrs = el => [...el.attributes].filter(a => a.name.startsWith("data-") && !OD_KEY_SKIP.has(a.name))
   .map(a => `[${a.name}="${CSS.escape(a.value)}"]`).join("");
@@ -839,7 +583,6 @@ function odReplayKey(target){
   const act = target.closest("button, a, input, label, [role='button'], [role='tab'], [role='option']");
   if(!act) return null;
   const own = act.id ? `#${CSS.escape(act.id)}` : act.tagName.toLowerCase() + odKeyAttrs(act);
-  /* A list option's id is its place in the list (hsSelOpt3): its words say which it is. */
   const words = (!act.id && own === act.tagName.toLowerCase()) || act.matches("[role='option']") ? act.textContent.trim() : null;
   if(words === "") return null;
   const chain = [own];
@@ -851,7 +594,6 @@ function odReplayKey(target){
   const key = {sel: chain.join(" "), words};
   return odKeyMatch(key) === act ? key : null;
 }
-/* The one element a key names, or null where none or several do. */
 function odKeyMatch(key){
   const all = [...document.querySelectorAll(key.sel)].filter(el => key.words === null || el.textContent.trim() === key.words);
   return all.length === 1 ? all[0] : null;
@@ -861,13 +603,9 @@ function odHold(target){
   odHeldAct = key ? Object.assign(key, {needs: odActionNeeds(target), scope: odScope(), view: viewOf(page), at: Date.now()}) : null;
   odPaintUpdating();
 }
-/* A failed or superseded section takes a press waiting on it with it: Try
-   again must not revive a press from before the failure. */
 function odDropHeld(names){
   if(odHeldAct && (!names || odHeldAct.needs.some(n => odChain(n).some(c => names.includes(c))))) odHeldAct = null;
 }
-/* Leaving the view drops it, so coming back (Back, then Forward) cannot
-   revive a press the reader walked away from. Checked once the move is done. */
 function odLeftView(){
   if(typeof queueMicrotask === "function") queueMicrotask(() => { if(odHeldAct && viewOf(page) !== odHeldAct.view) odHeldAct = null; });
 }
@@ -883,12 +621,6 @@ function odReplayHeld(){
   if(modal && !modal.contains(el)) return;
   el.click();
 }
-/* Every guarded host whose sections are being worked out says so: busy for
-   assistive technology, and a thin moving bar and a waiting cursor on screen
-   (board.html, .od-updating). Painted after every render, and as a press is
-   held. It clears only the busy mark it set (odBusyMine, kept off the markup
-   so no replay key carries it): a write dialog's own dry run marks its body
-   busy too. */
 const odBusyMine = new WeakSet();
 function odPaintUpdating(){
   if(typeof document === "undefined" || !document.querySelectorAll) return;
@@ -904,8 +636,6 @@ function odPaintUpdating(){
     else if(!on && odBusyMine.has(el)){ el.removeAttribute("aria-busy"); odBusyMine.delete(el); }
   });
 }
-/* Names sort in the language they are shown in; English keeps the order it
-   always had. */
 let gnCollator = null;
 function gnCompare(a, b){
   a = String(a); b = String(b);
@@ -917,12 +647,8 @@ function gnCompare(a, b){
   }
   return gnCollator.c.compare(a, b);
 }
-/* The languages this page can show: the picker's options, English first. */
 const gnPickers = () => [...document.querySelectorAll("[data-gn-pick]")];
-/* A picker's choices: the hidden list footer_html() writes inside it. Its
-   value is its data-value. */
 const gnOpts = p => [...p.querySelectorAll(".gn-opts [data-value]")];
-/* The open list and the picker it belongs to; gnOpen() below. */
 let gnPop = null, gnPopFor = null, gnAt = -1, gnTyped = "", gnTypedAt = 0, gnSpace = false;
 const gnLangs = () => {
   const p = gnPickers()[0];
@@ -935,8 +661,6 @@ function gnStored(){
 function gnRemember(lang){
   remember(GN_KEY, lang);
 }
-/* A language's table: fetched once beside the page, with the build stamp so a
-   deploy busts it. */
 function gnLoad(lang){
   if(gnTables.has(lang)) return gnTables.get(lang);
   const v = encodeURIComponent(window.LEDGER_BUILD || "");
@@ -946,8 +670,6 @@ function gnLoad(lang){
   got.catch(() => gnTables.delete(lang));
   return got;
 }
-/* Every picker shows `lang`: the language on screen, or one just chosen while
-   its table loads. */
 function gnPaint(lang = gnLang){
   gnPickers().forEach(p => {
     p.dataset.value = lang;
@@ -955,21 +677,12 @@ function gnPaint(lang = gnLang){
     if(!o || !cur) return;
     cur.textContent = o.textContent;
     cur.setAttribute("lang", o.getAttribute("lang") || lang);
-    /* An autonym is a name, left as it is; a choice worded in the UI's own
-       language would drop the mark. */
     if(o.getAttribute("translate") === "no") cur.setAttribute("translate", "no"); else cur.removeAttribute("translate");
   });
   gnNote();
   if(gnPopFor) gnMark();
 }
-/* The page's own words for a language picked, where Big Copilot has them
-   (TT_LANGS in web/i18n.js); English for a language that changes only the
-   game's names. */
 const gnUiLang = lang => typeof ttKnown === "function" && ttKnown(lang) ? lang : "en";
-/* One Language choice, both layers or neither: the page's words and the
-   game's names are both fetched first, and only then kept and put in force.
-   A table that will not load leaves the page, the names, the picker and the
-   kept choice as they were. The latest choice wins a race. */
 let gnSwitchSeq = 0, gnHold = 0, gnPending = false;
 async function gnSwitch(lang){
   if(!gnKnown(lang)) lang = "en";
@@ -983,7 +696,6 @@ async function gnSwitch(lang){
   }
   if(seq !== gnSwitchSeq) return false;
   gnRemember(lang);
-  /* Both layers change, and the board is drawn once, after both. */
   gnHold++;
   try{
     const [names] = await Promise.all([setGameNames(lang),
@@ -993,8 +705,6 @@ async function gnSwitch(lang){
     if(!--gnHold && gnPending){ gnPending = false; gnRedraw(); }
   }
 }
-/* "Machine-translated. Help check it" under every picker, while the page's
-   words are in a language still mostly machine-drafted (its data-drafted). */
 function gnNote(){
   if(typeof ttContributionLinks === "function") ttContributionLinks();
   const ui = typeof ttLang === "string" ? ttLang : "en";
@@ -1003,9 +713,6 @@ function gnNote(){
     if(note) note.hidden = !(p.dataset.drafted || "").split(" ").includes(ui);
   });
 }
-/* Switch the game names: the whole board is drawn again, as for another save,
-   from the English payload it already holds. A table that will not load leaves
-   the names as they were. */
 async function setGameNames(lang){
   if(!gnKnown(lang)) lang = "en";
   const seq = ++gnSeq;
@@ -1020,7 +727,6 @@ async function setGameNames(lang){
   return true;
 }
 function gnRedraw(){
-  /* While gnSwitch() puts both layers in force, one redraw waits for both. */
   if(gnHold){ gnPending = true; return; }
   if(hasData()){
     D = localiseNames(D);
@@ -1029,12 +735,7 @@ function gnRedraw(){
     wikiVisit();
   }
 }
-/* A change of the UI language (web/i18n.js): numbers follow it (English is
-   always en-US, German de-DE), and the board redraws the same way. */
 if(typeof ttOnChange === "function") ttOnChange(() => { NUM_LOCALE = ttNumLocale(); gnNote(); gnRedraw(); });
-/* The browser's languages, first to last, to the game's code: the first that
-   is English or one the game has decides, so a reader who puts English first is
-   never offered anything. */
 function gnBrowserLang(list){
   const langs = gnLangs().map(([code]) => code);
   for(const tag of list || []){
@@ -1057,11 +758,6 @@ function gnOfferClose(el, answer){
   remember(GN_OFFER_KEY, answer);
   el.remove();
 }
-/* Once, ever: a reader whose browser prefers a language the game has is asked
-   whether the page should follow it: the whole page where Big Copilot has the
-   language, else the game's names. Either answer is kept, and a choice already
-   made in the footer counts as one. The question is English, the language the
-   page is in when it is asked. */
 function gnOffer(){
   if(!gnPickers().length || gnStored() || gnOfferDone() || document.querySelector(".gn-offer")) return null;
   const lang = gnBrowserLang(navigator.languages && navigator.languages.length ? navigator.languages : [navigator.language]);
@@ -1080,9 +776,6 @@ function gnOffer(){
   document.body.appendChild(el);
   return el;
 }
-/* A language picked in the footer: the offer answered, the picker showing it
-   while its tables load, then the page's words and the game's names switched
-   and the choice kept. */
 function gnChoose(lang){
   const offer = document.querySelector(".gn-offer");
   if(offer) gnOfferClose(offer, "picked");
@@ -1095,7 +788,6 @@ function wireGameNames(){
     p.dataset.gnWired = "1";
     const btn = p.querySelector(".gn-btn");
     if(!btn) return;
-    /* Enter and Space click the button; the arrows open the list as well. */
     btn.addEventListener("click", () => { if(gnPopFor === p) gnClose(true); else gnOpen(p); });
     btn.addEventListener("keydown", e => {
       if(!["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) return;
@@ -1105,10 +797,6 @@ function wireGameNames(){
   });
   gnPaint();
 }
-/* The picker's list: one listbox hung off <body>, as #alertPop is, so no
-   section's paint containment clips it, and placed against the button that
-   opened it. Focus sits on the list and aria-activedescendant names the row
-   the keys move over: the listbox-button pattern. */
 const GN_TICK = '<svg class="sf-ic" viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
 const gnRows = () => gnPop ? [...gnPop.querySelectorAll(".gn-opt")] : [];
 function gnMark(){
@@ -1123,9 +811,6 @@ function gnActive(i, scroll = true){
   gnPop.setAttribute("aria-activedescendant", rows[gnAt].id);
   if(scroll) rows[gnAt].scrollIntoView({block: "nearest"});
 }
-/* Under the button while the list fits there, else above it (the footer is the
-   foot of the page), on whichever side has more room; the rows scroll
-   (popFit()). At least as wide as the button. */
 function gnPlace(){
   const btn = gnPopFor && gnPopFor.querySelector(".gn-btn");
   if(!btn || !btn.isConnected){ gnClose(false); return; }
@@ -1148,10 +833,6 @@ function gnPick(i){
   gnClose(true);
   if(lang !== was) gnChoose(lang);
 }
-/* Type-ahead: letters typed within half a second of each other find the next
-   row that starts with them; one letter pressed again steps through its rows. */
-/* Whether letters typed are still being gathered; past the half second the
-   gathered ones are dropped, so Space picks again. */
 function gnTyping(){
   if(gnTyped && Date.now() - gnTypedAt > 500) gnTyped = "";
   return !!gnTyped;
@@ -1176,8 +857,6 @@ function gnKey(e){
   else if(e.key === "PageDown") gnActive(gnAt + 8);
   else if(e.key === "PageUp") gnActive(gnAt - 8);
   else if(e.key === "Enter") gnPick(gnAt);
-  /* Space picks on its keyup: picked on the keydown, focus would be back on
-     the button when the key comes up, and the button would open again. */
   else if(e.key === " " && !gnTyping()) gnSpace = true;
   else if(e.key === "Escape"){ e.stopPropagation(); gnClose(true); }
   else if(e.key === "Tab"){ gnClose(true); return; }
@@ -1208,7 +887,6 @@ function gnBuild(){
     const row = e.target.closest && e.target.closest(".gn-opt"), i = gnRows().indexOf(row);
     if(row && i !== gnAt) gnActive(i, false);
   });
-  /* A press outside closes it; one on its own button is left to the click. */
   document.addEventListener("pointerdown", e => {
     if(!gnPopFor || gnPop.contains(e.target) || gnPopFor.contains(e.target)) return;
     gnClose(false);
@@ -1229,10 +907,6 @@ function gnOpen(p, key){
   const btn = p.querySelector(".gn-btn"), head = p.closest(".sf-gn") && p.closest(".sf-gn").querySelector(".sf-head");
   if(head && head.id) gnPop.setAttribute("aria-labelledby", head.id);
   gnPop.textContent = "";
-  /* The options in two groups, each named by its heading, so a screen reader
-     says which a language is: the languages the whole page comes in, then
-     those that change only the game's names. Headings are not options, so the
-     keys and type-ahead pass them by. */
   const groups = {page: tt("foot.lang.page", "Whole page"), names: tt("foot.lang.names", "Game names only")};
   let group = null, host = gnPop;
   gnOpts(p).forEach((o, i) => {
@@ -1270,51 +944,27 @@ function gnOpen(p, key){
   gnActive(key === "Home" ? 0 : key === "End" ? rows.length - 1 : on);
   gnPop.focus({preventScroll: true});
 }
-/* Width in the units shortText() counts: a wide (CJK) character is two. */
 const gnWide = ch => /[ᄀ-ᅟ⺀-꓏가-힣豈-﫿︰-﹏＀-｠￠-￦]/.test(ch)
   || (ch.codePointAt(0) >= 0x20000 && ch.codePointAt(0) <= 0x3fffd);
-/* ` lang="xx"` for a name the page uppercases, so a Turkish dotted i or a Greek
-   accent is cased by the language's own rules. */
 const gnLangAttr = () => gnLang === "en" ? "" : ` lang="${gnLang}"`;
-/* A game name inside a sentence, lowercased the way English runs one into its
-   text ("3 liquor store lines"), and left as it is in any other names
-   language, where lowercasing breaks the word (German nouns keep their capital). */
 const gnLower = s => gnLang === "en" ? String(s).toLowerCase() : String(s);
-/* A neighbourhood as a key, from either a key or an English name: what map
-   data exported by name and filters stored before keys hold. Null for neither. */
 const hoodKeyOf = v => typeof v !== "string" || !v ? null
   : Object.prototype.hasOwnProperty.call(HOOD_NAMES, v) || /^ba:neighborhood_/.test(v) ? v
   : Object.keys(HOOD_NAMES).find(k => HOOD_NAMES[k] === v) || null;
-/* Text that lands in an attribute (a tooltip, a data-id) is escaped once, here. */
 const attr = s => String(s ?? "").replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
-/* Tooltips are plain text: do not pass button/link markup into why(). */
 const why = text => `<span class="why" data-tip="${attr(text)}" tabindex="0"><i>?</i></span>`;
-/* A section head: title, optional ? mark, optional quiet aside text, and the
-   right-hand aside (a .seg, a .link, counters). `after` is raw markup that sits
-   straight after the title, like the red "7 short" chip on Supply. `icon` puts
-   one of the site panel's marks before the title, as the artboards draw it.
-   `sr` keeps the title for screen readers only, where the lit tab already
-   shows it; with nothing else in the head, the head itself goes out of sight. */
 const sechead = (title, o = {}) =>
   `<div class="sechead${o.sr && !o.icon && !o.after && !o.why && !o.quiet && !o.aside ? " nx-sr" : ""}"${o.ctl ? ` data-view-ctl="${o.ctl}"` : ""}>${o.icon ? `<span class="sp-ico${o.iconCls ? ` ${o.iconCls}` : ""}">${spIcon(o.icon)}</span>` : ""}<h2${o.sr ? ` class="nx-sr"` : ""}>${title}</h2>${o.after || ""}${o.why ? why(o.why) : ""}${
     o.quiet ? `<span class="quiet">${o.quiet}</span>` : ""}${
     o.aside ? `<div class="aside">${o.aside}</div>` : ""}</div>`;
 const chipHtml = (kind, text, tip) =>
   `<span class="chip ${kind}"${tip ? ` data-tip="${attr(tip)}"` : ""}>${text}</span>`;
-/* The neighbourhood pill: the player's [XX] prefix, or the code the building
-   table gives the address. With neither, no pill. */
-/* The code is the player's own [prefix] where there is one: text, never markup. */
-/* Colour follows the actual district, never the player's editable initials.
-   Unknown districts keep the neutral fill; keys and old English names work. */
 const hoodColorAttr = hood => {
   const key = hoodKeyOf(hood);
   return key ? ` data-hood-color="${attr(key)}"` : "";
 };
 const hoodHtml = b => b && b.code ? `<span class="hood"${hoodColorAttr(b.neighbourhood || b.hood)}>${spEsc(b.code)}</span>` : "";
-/* $3.57M, $751k, $98: the compact money the tiles and axes use. */
 const money = compact;
-/* A segmented control, the .seg of the design: options are [id, label] pairs,
-   read() gives the current id, write(id) stores it, redraw() repaints the view. */
 function seg(host, options, read, write, redraw){
   if(typeof host === "string") host = $(host);
   host.classList.add("seg");
@@ -1332,37 +982,18 @@ function seg(host, options, read, write, redraw){
   };
 }
 
-/* View state lives out here so a live refresh redraws the numbers without
-   resetting whichever tab, filter or sort order the reader had chosen. */
-/* The Daily result chart's window: 30 days, 0 for all of them, or "wd" for
-   By weekday, the company's own week. */
 let chartWindow=30;
 let view="pnl", sortKey=null, sortDir=-1, marketView="types";
-/* The demand grid sorts by one neighbourhood at a time; numbers in the cells are
-   off until asked for, the shade carries the reading. */
 let marketSortHood=null, marketSortDir=-1;
-/* Which company series By weekday reads; null is the first that clears the
-   weekly-cycle test, Revenue before Profit before Customers. */
 let weekSeries=null;
-/* Everything that is folded away by default, so a refresh does not re-fold what
-   the reader has just opened. */
 let openChains = new Set(), showMinor = false, showRhythmSites = false;
 let showAllShelves = false;
 let showAllProducts = false;
-/* Each Supply table's own order as {col, dir}: one per Checks view, one for
-   the imports, one for the top-ups. None is the order the view ranks by. */
 let supplySort = {};
-/* Which kinds of "Needs attention" finding to show, set by buildAlertSettingsPanel()
-   before the first render. */
 let alertGroupPrefs = {};
-/* No site is open until one is chosen from the portfolio or a finding. The
-   roster re-sorts by profit on every refresh, so the open site is held by
-   address — an index would silently point at a different shop after an update. */
 let siteKey = null, siteTab = -1, siteOpen = false;
 let chartRows=[];
 
-/* The five lines of the daily chart. Two are on until the reader says
-   otherwise; the choice lives in seriesState across renders. */
 const SERIES = {
   avg:     {get label(){ return tt("co.series.avg", "7-day profit"); }, colour:"var(--accent)", key:"profit7", on:true, width:2},
   net:     {get label(){ return tt("co.series.net", "Net profit"); },   colour:"var(--ink-3)",  key:"profit",  on:true, bars:true},
@@ -1372,14 +1003,12 @@ const SERIES = {
 };
 const seriesOn = id => id in seriesState ? !!seriesState[id] : !!SERIES[id].on;
 
-/* Week on week per site, keyed by address so it survives a re-sort. */
 const TREND = {};
 function indexTrends(){
   for(const k in TREND) delete TREND[k];
   (D.trends||[]).forEach(t => TREND[t.key] = t);
 }
 const pct = v => `${v>0?"+":""}${(v*100).toFixed(0)}%`;
-/* The two weeks behind the percentage sit in its tooltip. */
 const wow = (change, last7, prev7, empty) => change === null || change === undefined
   ? `<span class="sub" data-tip="${empty}">—</span>`
   : `<span class="${sign(change)}" data-tip="${attr(tt("co.wow.tip", "{now:$c} this week against {before:$c} the week before",
@@ -1389,12 +1018,6 @@ const wowCell = b => {
   return wow(t && t.ready ? t.change : null, t && t.last7, t && t.prev7, tt("co.wow.new", "Needs two full weeks of trading"));
 };
 
-/* A column is [header, cell, class, sort key, hook]. The headers are read at
-   each draw, in the UI language; the hook names a column other code looks for
-   (the search's "Why did profit move?" sorts by "wow"), whatever its header
-   says. */
-/* EE columns are inserted before Profit, keeping the three trailing columns
-   and the footer alignment shared with the vanilla statement. */
 const eeResultsOn = () => !!D?.mods?.economyExpansion;
 const eeInstallationOn = () => eeResultsOn() && (D.businesses || []).some(b=>b.economyExpansion?.installation);
 function eeComponentName(id){
@@ -1446,12 +1069,8 @@ const VIEWS = {
       [tt("co.col.theft", "Theft"), b=>b.theft?fmt(-b.theft):"—", "", b=>b.theft],
       [tt("co.col.profit", "Profit"), b=>`<span class="${sign(b.profit)}">${fmt(b.profit)}</span>`, "", b=>b.profit],
       [tt("co.col.margin", "Margin"), b=>b.margin===null?"—":tt("co.pnl.margin.v", "{x:.1f}%", {x: b.margin}), "", b=>b.margin??-999],
-      /* When the investment is earned back (paybackCell()); a cost centre's
-         counts in its chain's row, not its own. */
       [tt("co.col.payback", "Payback"), b=>paybackCell(paybackSite(b.key)), "", b=>paybackRank(paybackSite(b.key))],
     ]); },
-    /* The point of the chain row: revenue, every cost, and the margin the whole
-       operation actually runs at. */
     chain: c => eePnlValues([null, fmt(c.revenue),
                  wow(c.change, c.last7, c.prev7, tt("co.wow.chain.new", "A site here has under two weeks of trading")),
                  fmt(-c.cogs), fmt(-c.wages), fmt(-c.rent),
@@ -1472,25 +1091,19 @@ const VIEWS = {
       [tt("co.col.opened", "Opened"), b=>tt("co.ops.opened", "day {d}", {d: b.opened}), "", b=>b.opened],
       [tt("co.col.staff", "Staff"), b=>b.staff||"—", "", b=>b.staff],
       [tt("co.col.customers", "Customers"), b=>b.customers?num(b.customers):"—", "", b=>b.customers],
-      // An office's customer is an hour billed, so its spend is per hour.
       [tt("co.col.basket", "Spend / visit"), b=>b.basket===null?"—":b.status==="office"
         ? tt("co.ops.basket.hour", "${x:.2f}/hour", {x: b.basket}) : tt("co.ops.basket.visit", "${x:.2f}", {x: b.basket}), "", b=>b.basket??-1],
-      // Satisfaction and promotion are the Standards table's own columns, above this one.
       [tt("co.col.traffic", "Foot traffic"), b=>b.customers?gauge(b.traffic):"—", "gauge", b=>b.traffic],
       [tt("co.col.marketing", "Marketing"), b=>b.customers?meter(b.marketingIndex):"—", "gauge", b=>b.marketingIndex],
       [tt("co.col.security", "Security"), b=>b.security?`${b.security}%`:"—", "", b=>b.security],
     ]; },
     chain: c => [null, "", c.staff||"—", "", "", "", "", ""],
-    // Staff is the only aggregate printed here; blank columns retain chain order.
     chainKey: (c, i) => i === 2 ? c.staff : 0,
     total: null,
   },
 };
 
-/* --- the weekly cycle ------------------------------------------------- */
 const weeksOf = p => p ? Math.min(...p.map(d => d.n)) : 0;
-/* A weekday Python names in English ("Monday"), in the UI language; the
-   English stays what the code compares. coDayShort() is its three letters. */
 const coDay = name => { const i = WEEKDAY_NAMES.indexOf(name); return i < 0 ? name : ttDay(i); };
 function coDayShort(name){
   switch(WEEKDAY_NAMES.indexOf(name)){
@@ -1504,20 +1117,13 @@ function coDayShort(name){
     default: return String(name || "").slice(0, 3);
   }
 }
-/* A swing in points, "+27 pts". */
 const coPts = v => tt("co.wd.pts", "{n} pts", {n: String(v)});
 
-/* Seven columns either side of a midline. Height is distance from a normal
-   day in both directions, so a trough reads as clearly as a peak; the figure
-   sits in a pill at the bar's tip and shows on hover, the weekday spells
-   itself out, and today's column is outlined. */
 function weekHtml(profile, todayName){
   const span = Math.max(...profile.map(d => Math.abs(d.index - 100)), 12);
   return `<div class="week">${profile.map(d => {
     const off = d.index - 100, up = off >= 0, side = up ? "bottom" : "top";
-    /* 44 px keeps a downward bar's pill clear of the weekday label. */
     const h = Math.max(2, Math.round(Math.min(Math.abs(off) / span, 1) * 44));
-    /* A read-out line above the bars (By weekday has one) spells the column out. */
     const read = tt("co.wd.read", {one: "{day} {pct} of a normal day · from {n} week", other: "{day} {pct} of a normal day · from {n} weeks"},
       {day: coDay(d.day), pct: `<b>${d.index}%</b>`, n: d.n});
     return `<div class="wd${d.day === todayName ? " now" : ""}" data-read="${attr(read)}"><div class="track">
@@ -1526,7 +1132,6 @@ function weekHtml(profile, todayName){
       </div><span class="d"><span>${coDayShort(d.day).toUpperCase()}</span><b>${coDay(d.day)}</b></span></div>`;
   }).join("")}</div>`;
 }
-/* The same week at table-row size. */
 function miniWeek(profile){
   if(!profile) return `<span class="quiet">${tt("co.wd.nohistory", "not enough history")}</span>`;
   const span = Math.max(...profile.map(d => Math.abs(d.index - 100)), 12);
@@ -1541,10 +1146,6 @@ function miniWeek(profile){
   </svg>`;
 }
 
-/* By weekday: the company's week inside the Daily result chart. Each series
-   is the last four weeks of daily results against a normal day, and a series
-   that does not clear the weekly-cycle test has no chip; with none clearing it
-   the option is not offered at all. */
 const WEEK_SERIES = {
   revenue:   {get label(){ return tt("co.wd.revenue", "Revenue"); },   get what(){ return tt("co.wd.revenue.what", "Company revenue"); },
               get scope(){ return tt("co.wd.scope.sites", "every site"); }, colour:"var(--info)"},
@@ -1559,9 +1160,6 @@ const weekdaySeries = () => {
   return Object.keys(WEEK_SERIES).filter(id => Array.isArray(recent[id]) && recent[id].length)
     .map(id => [id, recent[id]]);
 };
-/* Nine rows saying the same thing is a sentence, not a table. When most sites
-   peak on the same day within a narrow band, say that; the table stays a click
-   away, "site by site", for the sites that break the pattern. */
 function rhythmVerdict(swingy){
   const byDay = {};
   swingy.forEach(b => (byDay[b.peakDay] = byDay[b.peakDay] || []).push(b));
@@ -1587,14 +1185,10 @@ function drawWeekday(series, tools){
   const [id, profile] = series.find(([k]) => k === weekSeries) || series[0];
   weekSeries = id;
   const s = WEEK_SERIES[id], weeks = weeksOf(profile);
-  /* Day 1 was a Monday, so day % 7 counts from Sunday. */
   const day = D.meta && D.meta.day;
   const today = day ? WEEKDAY_NAMES[day % 7] : null, yest = day ? WEEKDAY_NAMES[(day - 1) % 7] : null;
   const at = name => (profile.find(p => p.day === name) || {}).index;
   const swingy = D.businesses.filter(b => b.rhythm).sort((a,z) => z.swing - a.swing);
-  /* The line above the bars names the series and how much history it reads;
-     its tooltip carries what the old section's ? did: the sites' verdict, and
-     what today and yesterday are normally worth. */
   const tip = [tt("co.wd.basis.tip", {one: "{what} against a normal day, from {n} week of daily results.",
       other: "{what} against a normal day, from {n} weeks of daily results."}, {what: s.what, n: weeks}),
     rhythmVerdict(swingy),
@@ -1644,21 +1238,9 @@ function drawWeekday(series, tools){
   wireTips();
 }
 
-/* --- the chain as a picture ------------------------------------------- */
-/* The artboard's stage: 180 × 44 boxes in a column per stage (four for a
-   plain chain, across 1128 units), drawn 1:1 inside the chart box. */
 const NODE_W = 180, NODE_H = 44, ROW_GAP = 16, COL_GAP = 136;
 
-/* The map is meant to be compact: four columns, a node 180 by 44. A chain of
-   a dozen shops fits one column at a tight pitch; past what fits in ~900 px
-   the shops interleave into two sub-columns, the second one's rows sitting
-   in the gaps of the first, so a pipe to a back-row shop runs straight
-   through a gap instead of behind a box. */
 const SHOP_GAP = 8, SUB_GAP = 14, MAP_MAX_H = 900;
-/* The columns are the chain's stages in the order the goods travel
-   (flowStages(), as the narrow chain has them): a depot an importer fills
-   stands before the factory it feeds, a depot a factory fills after it. The
-   shops are the last column. Each column is headed by its kind. */
 function flowLayout(){
   const g = D.supply.graph;
   const stages = flowStages(g);
@@ -1669,12 +1251,9 @@ function flowLayout(){
   });
   const S = columns.length;
   kinds.push("shop");
-  // The shops, the busiest first.
   columns.push(g.nodes.filter(n => n.kind === "shop").sort((a, b) => b.stock - a.stock));
   const shops = columns[S].length;
   const split = shops * (NODE_H + SHOP_GAP) + 34 > MAP_MAX_H;
-  /* Two sub-columns cost width; the columns close up a little to pay for it,
-     and the svg scales to its box regardless. */
   const colGap = split ? 90 : COL_GAP;
   const pitch = split ? (NODE_H + 12) / 2 : NODE_H + SHOP_GAP;
   const spanOf = (ci, n) => ci === S
@@ -1691,8 +1270,6 @@ function flowLayout(){
       at[n.id] = {
         x: colX[ci] + (back ? NODE_W + SUB_GAP : 0),
         y: top + ri * (ci === S ? pitch : NODE_H + ROW_GAP),
-        /* Where a pipe to a back-row shop straightens out: just before the
-           front row, so its last stretch is a level run through the gap. */
         corridor: back ? colX[S] - 10 : null,
         node: n,
       };
@@ -1705,15 +1282,8 @@ function drawFlow(){
   const g = D.supply.graph;
   const svg = $("flow"), chain = $("flowChain"), box = $("sbFlowBox");
   flowWatch();
-  /* A pick outlives a re-render; one that names a node this save no longer
-     has is dropped, so nothing is dimmed and the detail shows the prompt. */
   if(flowPickId && !g.nodes.some(n => n.id === flowPickId)) flowPickId = null;
-  /* A box narrower than FLOW_CHAIN_MAX gets the chain. With no pipe at all
-     (no site, or sites no plan or import joins) the box says so at any
-     width, rather than standing empty or drawing loose boxes. */
   const narrow = flowNarrow(), empty = !flowHasPipes(g);
-  /* The chain's focus and open group are the chain's: the picture the box
-     grows into starts whole, not dimmed round a site it cannot unpick. */
   if(flowChainDrawn && !(narrow || empty)){ flowPickId = null; flowOpenGroup = null; }
   flowChainDrawn = narrow || empty;
   box.classList.toggle("sb-fc-on", flowChainDrawn);
@@ -1738,9 +1308,6 @@ function drawFlow(){
   const heads = labels.map((label, i) =>
     `<text class="col" x="${colX[i]}" y="22">${spEsc(label.toUpperCase())}</text>`);
 
-  /* One pipe per link, with its cargo riding the same path while the pipe is
-     hovered. Width is volume on a square-root scale, so the heaviest pipe is
-     a few times the thinnest rather than ten. */
   const pipes = [], cargo = [];
   g.links.forEach((l, i) => {
     const a = at[l.from], b = at[l.to];
@@ -1748,8 +1315,6 @@ function drawFlow(){
     const fwd = b.x > a.x;
     const x1 = a.x + (fwd ? NODE_W : 0), y1 = a.y + NODE_H / 2;
     const x2 = b.x + (fwd ? 0 : NODE_W), y2 = b.y + NODE_H / 2;
-    /* A back-row shop is reached through the gap in the front row: the curve
-       lands in the corridor before it and the rest is a level run. */
     const xc = fwd && b.corridor !== null ? b.corridor : x2;
     const mid = (x1 + xc) / 2;
     const w = 1 + Math.sqrt(l.perDay / heaviest) * 2.5;
@@ -1765,9 +1330,6 @@ function drawFlow(){
       (1.1 + i % 3 * .25).toFixed(2)}s" repeatCount="indefinite"><mpath href="#pipe${i}"></mpath></animateMotion></circle>`);
   });
 
-  /* A site is a box: the hood pill, the name, what it holds. The dot in the
-     corner is the worst of its facts under the sizing on screen: red for one
-     Python judged critical, amber for one worth watching. */
   const boxes = [], dots = [];
   Object.values(at).forEach(({x, y, node}) => {
     const hood = node.tag, tx = x + (hood ? 44 : 12);
@@ -1785,25 +1347,12 @@ function drawFlow(){
   });
 
   svg.innerHTML = heads.concat(pipes, boxes, dots, cargo).join("");
-  /* A redraw of the same chain keeps the camera where the reader left it;
-     another chain starts whole. */
   if(!flowDims || flowDims.width !== width || flowDims.height !== height) flowCam = null;
   flowDims = {width, height};
   flowFit();
 }
-/* --- the picture's camera: drag to move, the wheel or + and − to zoom -------
-   As on the City map (web/map.js), the svg keeps its layout's own units and
-   the camera is its viewBox, with the stage's aspect so nothing letterboxes
-   (Peter's testing, A3). The stage is as wide as the box and as tall as the
-   chain fitted to that width, at least 380 px and never over its own height;
-   the camera starts on the whole chain, no larger than 1:1. A redraw keeps
-   the camera where the reader left it (flowCam), the ⌂ button brings the
-   whole chain back, and a newly followed site is centred, at a size its
-   names read at. The stage takes the keyboard too: arrows move, + and −
-   zoom, 0 fits. */
 const FLOW_ZOOM_MIN = 0.3, FLOW_ZOOM_MAX = 2.5, FLOW_READ = 0.9;
 let flowDims = null, flowCam = null, flowCamFor = null, flowDragged = false, flowAt = {};
-/* The stage's size in screen px, and the scale of the camera on it. */
 const flowStage = () => { const sc = $("sbFlowScroll"); return sc ? {w: sc.clientWidth, h: sc.clientHeight} : {w: 0, h: 0}; };
 const flowScale = () => { const st = flowStage(); return flowCam && flowCam[2] ? st.w / flowCam[2] : 1; };
 function flowFitCam(){
@@ -1812,7 +1361,6 @@ function flowFitCam(){
   const w = st.w / s, h = st.h / s;
   return [(width - w) / 2, (height - h) / 2, w, h];
 }
-/* A camera of scale `s` with its middle on (cx, cy). */
 function flowCamAt(cx, cy, s){
   const st = flowStage(), w = st.w / s, h = st.h / s;
   return [cx - w / 2, cy - h / 2, w, h];
@@ -1820,7 +1368,6 @@ function flowCamAt(cx, cy, s){
 function flowPaintCam(){
   const svg = $("flow");
   if(!svg || !flowCam) return;
-  /* The picture is never pushed wholly out of the stage. */
   const {width, height} = flowDims, [x, y, w, h] = flowCam;
   flowCam[0] = Math.min(Math.max(x, -w * .6), width - w * .4);
   flowCam[1] = Math.min(Math.max(y, -h * .6), height - h * .4);
@@ -1837,13 +1384,12 @@ function flowFit(){
   if(!svg || !sc || !flowDims || flowChainDrawn) return;
   flowZoomer();
   const {width, height} = flowDims, room = sc.clientWidth;
-  if(!room) return;  // a box waiting at home is fitted when it is shown
+  if(!room) return;
   const fit = Math.min(1, room / width);
   const was = flowCam ? {cx: flowCam[0] + flowCam[2] / 2, cy: flowCam[1] + flowCam[3] / 2, s: flowScale()} : null;
   sc.style.height = `${Math.round(Math.min(height, Math.max(380, height * fit)))}px`;
   svg.style.width = "100%"; svg.style.height = "100%";
   if(flowPickId && flowPickId !== flowCamFor){
-    /* A newly followed site: in the middle, readable. */
     const node = flowAt[flowPickId];
     flowCam = node ? flowCamAt(node.x + NODE_W / 2, node.y + NODE_H / 2, Math.max(FLOW_READ, was ? was.s : 0, Math.min(1, flowStage().w / width)))
       : flowFitCam();
@@ -1851,7 +1397,6 @@ function flowFit(){
   flowCamFor = flowPickId;
   flowPaintCam();
 }
-/* Zoom by `f` (under 1 is in) about a point of the picture, the middle by default. */
 function flowZoom(f, p){
   if(!flowCam) return;
   const s = Math.min(FLOW_ZOOM_MAX, Math.max(FLOW_ZOOM_MIN, flowScale() / f));
@@ -1860,12 +1405,10 @@ function flowZoom(f, p){
   flowCam = [at.x - (at.x - x) * k, at.y - (at.y - y) * k, w * k, h * k];
   flowPaintCam();
 }
-/* A screen point in the picture's units. */
 function flowPoint(e){
   const r = $("flow").getBoundingClientRect(), s = flowScale();
   return {x: flowCam[0] + (e.clientX - r.left) / s, y: flowCam[1] + (e.clientY - r.top) / s};
 }
-/* The + − ⌂ buttons, made once, their words in the UI language (the map's). */
 function flowZoomer(){
   const sc = $("sbFlowScroll");
   if(!sc || $("sbFlowZoom")) return;
@@ -1894,15 +1437,12 @@ function flowZoomWords(){
   flowPaintCam();
 }
 if(typeof ttOnChange === "function") ttOnChange(flowZoomWords);
-/* Drag to move and pinch to zoom, as on the map; a drag is no click, so it
-   never opens a site's rows. */
 function flowWirePan(sc){
   const svg = $("flow"), pointers = new Map();
   let prev = null, origin = null;
   const mid = () => { const p = [...pointers.values()];
     return {clientX: p.reduce((s, a) => s + a.x, 0) / p.length, clientY: p.reduce((s, a) => s + a.y, 0) / p.length,
       d: p.length === 2 ? Math.hypot(p[1].x - p[0].x, p[1].y - p[0].y) : 0}; };
-  /* No text selection or native drag of the drawing, as on the map. */
   svg.addEventListener("dragstart", e => e.preventDefault());
   sc.addEventListener("selectstart", e => e.preventDefault());
   svg.addEventListener("pointerdown", e => {
@@ -1911,9 +1451,6 @@ function flowWirePan(sc){
     pointers.set(e.pointerId, {x: e.clientX, y: e.clientY});
     prev = mid(); origin = prev; flowDragged = false;
   });
-  /* The moves are followed on the window while a button is down, so a drag
-     that leaves the picture's edge keeps going; nothing is captured, so a
-     still click keeps its target, the site it lands on. */
   window.addEventListener("pointermove", e => {
     if(!pointers.has(e.pointerId)) return;
     pointers.set(e.pointerId, {x: e.clientX, y: e.clientY});
@@ -1947,13 +1484,6 @@ function flowWirePan(sc){
   });
 }
 
-/* --- the chain on a narrow screen (#148) ----------------------------------
-   Below FLOW_CHAIN_MAX px of box the four columns shrink past reading, so
-   drawFlow() draws #flowChain instead: the stages down the page in the order
-   the goods travel, pipes between them, and a tap follows one site (its
-   focus is flowPickId, which the desktop picture lights as its pick). 900
-   keeps the picture in a 1280 px window beside the full sidebar, where it
-   shrinks or scrolls inside its box as on any desk. */
 const FLOW_CHAIN_MAX = 900, FLOW_FOLD = 4, FLOW_GUT = 36, FLOW_LANE = 20, FLOW_BACK_LANE = 4;
 const FLOW_KIND_ORDER = {import: 0, factory: 1, depot: 2, shop: 3};
 const SB_FC_ICON = {
@@ -1968,18 +1498,12 @@ const SB_FC_ICON = {
   book: '<path d="M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3z"></path><path d="M5 17a3 3 0 0 1 3-3h11"></path>',
 };
 const fcIcon = k => `<svg class="sb-fc-i" viewBox="0 0 24 24" aria-hidden="true">${SB_FC_ICON[k] || ""}</svg>`;
-/* The group that is open under the chain ("unfed" for the shops no pipe
-   reaches), whether the focus's own shop group is folded, and what the last
-   drawFlow() drew: the chain (true), the picture (false) or nothing yet. */
 let flowOpenGroup = null, flowFocusFolded = false, flowChainDrawn = null, flowChainPipeList = [];
 function flowNarrow(){
   const box = $("sbFlowBox");
   const w = box ? box.getBoundingClientRect().width : 0;
   return (w || document.documentElement.clientWidth || window.innerWidth) < FLOW_CHAIN_MAX;
 }
-/* The box's width decides which drawing it gets, so a turn of the phone or a
-   resized window past the breakpoint redraws, and a width change inside the
-   chain re-lays its pipes. A box waiting at home (width 0) is left alone. */
 let flowObs = null;
 function flowWatch(){
   const box = $("sbFlowBox");
@@ -1992,17 +1516,13 @@ function flowWatch(){
     last = w;
     const narrow = flowNarrow() || !flowHasPipes(D.supply.graph);
     if(turned && narrow !== flowChainDrawn){ drawFlow(); if(!narrow) applyFlow(); return; }
-    /* The picture meets the new width: the camera keeps its middle and scale. */
     if(turned && !narrow){ flowFit(); return; }
-    /* Any other tick (a card grew a line at the same width, say) re-lays
-       the pipes, so their ends stay on the cards. */
     if(narrow){ box.classList.toggle("sb-fc-wide", w >= 600); flowChainPipes(); }
   });
   flowObs.observe(box);
   if(document.fonts && document.fonts.ready) document.fonts.ready.then(() => { if(flowChainDrawn) flowChainPipes(); });
 }
 const flowHasPipes = g => !!((g && g.links) || []).length;
-/* A site's flag on the chain: the worst of its facts, in words. */
 function flowFlag(node){
   const facts = flowFacts(node);
   const bad = facts.filter(f => f.lvl === "critical"), watch = facts.filter(f => f.lvl === "warn");
@@ -2012,28 +1532,12 @@ const flowBaseName = node => String(node.name || "").replace(/^\[[^\]]*\]\s*/, "
 const FLOW_BAND = kind => ({import: tt("sb.flow.col.importers", "Importers"), factory: tt("sb.flow.col.factories", "Factories"),
   depot: tt("sb.flow.col.depots", "Depots"), shop: tt("sb.flow.col.shops", "Shops")}[kind] || "");
 
-/* The stages. Each site is ranked by its longest path from a source over the
-   pipes, so the Import Hub sits between the piers and the factories it feeds
-   (a depot can appear twice). Shops go to one band at the bottom; a rank
-   holding two kinds splits into one band per kind. A feeder's shops fold into
-   one group card from FLOW_FOLD up, and shops no pipe reaches wait for the
-   line under the chain. Ties keep Python's node order, which is fixed. */
 function flowStages(g){
   const byId = new Map(g.nodes.map((n, i) => [n.id, {n, i}]));
   const links = (g.links || []).filter(l => byId.has(l.from) && byId.has(l.to) && l.from !== l.to);
   const linked = new Set();
   links.forEach(l => { linked.add(l.from); linked.add(l.to); });
-  /* Back edges (a factory sending its output to the depot that feeds it, a
-     common round trip) are found by a depth-first walk from the sources in
-     node order, and left out of the ranking; they are still drawn. */
-  /* The walk goes by stage role, then node order, so which link of a cycle
-     is the way back never depends on how the save lists its sites: importer,
-     a depot an importer fills, factory, any other depot, shop. In a depot's
-     round trip with its factory the factory's return is the back edge. */
   const order = id => byId.get(id).i;
-  /* A factory's return to a depot that feeds it is no way in to that depot:
-     a depot filled by a wholesale contract or by hand has no importer on the
-     diagram, and its round trip with the factory must not make it downstream. */
   const kindIs = (id, k) => byId.get(id).n.kind === k;
   const ret = l => kindIs(l.from, "factory") && kindIs(l.to, "depot") && links.some(r => r.from === l.to && r.to === l.from);
   const imported = new Set(links.filter(l => kindIs(l.from, "import")).map(l => l.to));
@@ -2048,9 +1552,6 @@ function flowStages(g){
   outOf.forEach(ls => ls.sort((a, b) => byRole(a.to, b.to)));
   const hasIn = fedBy;
   const starts = g.nodes.filter(n => linked.has(n.id)).sort((a, b) => (hasIn.has(a.id) ? 1 : 0) - (hasIn.has(b.id) ? 1 : 0) || byRole(a.id, b.id));
-  /* The rule first: every return (a factory's output going back to a depot
-     that feeds it) is a way back, drawn but never ranked. The walk then only
-     breaks whatever cycles are left. */
   const back = new Set(links.filter(ret)), seen = new Set(), onPath = new Set(), post = [];
   const walk = id => {
     seen.add(id); onPath.add(id);
@@ -2063,7 +1564,6 @@ function flowStages(g){
   };
   starts.forEach(n => { if(!seen.has(n.id)) walk(n.id); });
   const rank = new Map(post.map(id => [id, 0]));
-  // Longest path over what is left, a DAG, in topological order.
   post.slice().reverse().forEach(id => (outOf.get(id) || []).forEach(l => {
     if(!back.has(l)) rank.set(l.to, Math.max(rank.get(l.to), rank.get(id) + 1));
   }));
@@ -2076,15 +1576,12 @@ function flowStages(g){
   g.nodes.forEach(n => {
     if(linked.has(n.id)) return;
     if(n.kind === "shop"){ unfed.push(n); return; }
-    /* A site on no pipe goes to its own kind's stage: the last one of its
-       kind, or else right after the kinds that come before it. */
     const same = linkedRanks.filter(([id]) => kindOf(id) === n.kind).map(([, r]) => r);
     const before = linkedRanks.filter(([id]) => (kindRank[kindOf(id)] ?? 9) < (kindRank[n.kind] ?? 9)).map(([, r]) => r);
     rank.set(n.id, same.length ? Math.max(...same) : before.length ? Math.max(...before) : 0);
   });
   const bandKey = id => rank.get(id) * 10 + (FLOW_KIND_ORDER[kindOf(id)] ?? 9);
   const keys = [...new Set([...rank.keys()].map(bandKey))].sort((a, b) => a - b);
-  // Which shops fold: by the feeder that sends each the most.
   const feeder = new Map();
   links.forEach(l => {
     if(kindOf(l.to) !== "shop") return;
@@ -2102,7 +1599,6 @@ function flowStages(g){
     shops.forEach(id => cardOf.set(id, gid));
   });
   const card = id => cardOf.get(id) || id;
-  // Each band's cards, in the order of what feeds them (so pipes cross less).
   const pos = new Map(), bands = [];
   keys.forEach((key, bi) => {
     const ids = [...rank.keys()].filter(id => bandKey(id) === key).sort((a, b) => byId.get(a).i - byId.get(b).i);
@@ -2117,7 +1613,6 @@ function flowStages(g){
     cards.forEach((c, i) => pos.set(c, (i + .5) / cards.length));
     bands.push({kind: kindOf(ids[0]), cards: cards.map(c => groups.get(c) ? {id: c, group: groups.get(c)} : {id: c, node: byId.get(c).n})});
   });
-  // One pipe per pair of cards: a feeder's pipes to its group add up.
   const pipes = new Map();
   links.forEach(l => {
     const a = card(l.from), b = card(l.to), k = `${a}\u0000${b}`;
@@ -2131,9 +1626,6 @@ function flowStages(g){
   return {bands, unfed, groups, pipes: [...pipes.values()], card};
 }
 
-/* What a pipe carries that the judged site is short of: its worst fact among
-   the products the pipe brings. A payload from before links carried their
-   products colours a pipe only when it is the site's one way in. */
 function flowPipeProblem(links, node, only){
   const facts = flowFacts(node), items = node.items || [];
   const known = links.some(l => Array.isArray(l.slugs));
@@ -2151,8 +1643,6 @@ function flowPipeProblem(links, node, only){
     words: tt("sb.flow.chain.carries", "{item} {word}", {item: worst.it.item, word: SZ_WORD[worst.f.st] || worst.f.st})} : null;
 }
 
-/* A site's card. `o.sub` and `o.flag` replace what it holds and its own flag
-   (the focus writes the pipe's figures there); `o.here` is the site followed. */
 function fcCard(id, node, o = {}){
   const flag = o.flag !== undefined ? o.flag : flowFlag(node);
   const sub = o.sub !== undefined ? o.sub : node.stock ? spEsc(tt("sb.flow.held", "{n:,} held", {n: node.stock})) : spEsc(flowSub(node));
@@ -2163,8 +1653,6 @@ function fcCard(id, node, o = {}){
   return o.here ? `<div class="sb-fc-node sb-fc-here" data-fc-card="${attr(id)}">${inner}</div>`
     : `<button type="button" class="sb-fc-node" data-fc-card="${attr(id)}" data-fc-id="${attr(node.id)}">${inner}</button>`;
 }
-/* A group of shops: their type when they share one (a game name), a count,
-   and what the feeder sends them a day. */
 function fcGroupCard(grp, perDay, open, sub){
   const types = [...new Set(grp.shops.map(n => n.sub || ""))];
   const name = types.length === 1 && types[0] ? spEsc(types[0]) : tt("sb.flow.chain.shops", "Shops");
@@ -2174,7 +1662,6 @@ function fcGroupCard(grp, perDay, open, sub){
     <span class="sb-fc-top">${fcIcon("shop")}${lvl ? `<span class="sb-fc-d ${lvl}" aria-hidden="true"></span>` : ""}<span class="sb-fc-n">${grp.shops.length}</span><span class="sb-fc-chev">${fcIcon("chev")}</span></span>
     <span class="sb-fc-nm">${name}</span><span class="sb-fc-sub">${sub || spEsc(tt("sb.flow.chain.perDay", "{n:,} a day", {n: perDay}))}</span></button>`;
 }
-/* A group's shops, listed under the band: each a tap to follow it. */
 function fcRows(gid, shops, headL, headR, perDayOf){
   return `<div class="sb-fc-rows" data-fc-rows="${attr(gid)}"><div class="sb-fc-rhead"><span class="sb-fc-lab">${headL}</span><span class="sb-fc-lab">${headR}</span></div>${
     shops.map(n => {
@@ -2190,8 +1677,6 @@ const fcBand = (label, cards) =>
   `<div class="sb-fc-band"><span class="sb-fc-rail">${label}</span><div class="sb-fc-cards">${cards}</div></div>`;
 const FC_GUT = `<div class="sb-fc-gut" aria-hidden="true"></div>`;
 
-/* The whole chain: worth a look, the stages and their pipes, an open group's
-   shops, the shops no pipe reaches. */
 function drawFlowChain(){
   const g = D.supply.graph, st = flowStages(g), chain = $("flowChain");
   if(flowPickId){ drawFlowFocus(g, st, g.nodes.find(n => n.id === flowPickId)); return; }
@@ -2232,8 +1717,6 @@ function drawFlowChain(){
   flowChainPipes();
 }
 
-/* One site followed: what comes in above it, what goes out below, the facts
-   worth a look in words, and the way to its rows and its own page. */
 function drawFlowFocus(g, st, node){
   const chain = $("flowChain"), links = g.links || [];
   const byId = new Map(g.nodes.map(n => [n.id, n]));
@@ -2251,8 +1734,6 @@ function drawFlowFocus(g, st, node){
   const pipes = [], parts = [];
   if(ins.size){
     const cards = [...ins].map(([id, ls]) => {
-      /* Keyed by side: a depot that feeds a factory and takes its output is
-         in both bands, and each copy has its own pipe. */
       const p = flowPipeProblem(ls, node, ins.size === 1);
       pipes.push({from: `in:${id}`, to: "here", perDay: sum(ls), cadence: cad(ls), paused: paused(ls), cls: p ? p.lvl : "lit"});
       return fcCard(`in:${id}`, byId.get(id), {sub: pipeSub(ls), flag: p, dot: false});
@@ -2286,7 +1767,6 @@ function drawFlowFocus(g, st, node){
     });
     parts.push(fcBand(tt("sb.flow.chain.out", "Goes out"), cards.join("")));
   }
-  // Worth a look: every fact that is not fine, worst first, then what is covered.
   const facts = flowFacts(node), items = node.items || [];
   const pairs = items.map((it, i) => [it, facts[i]]).filter(([, f]) => f);
   const bad = pairs.filter(([, f]) => !["covered", "made", "new"].includes(f.st)).sort((a, b) => szRank(a[1]) - szRank(b[1]));
@@ -2306,10 +1786,6 @@ function drawFlowFocus(g, st, node){
   flowChainPipes();
 }
 
-/* The pipes, laid over the drawn cards: measured, so they follow the cards
-   wherever the layout puts them. A pipe between two neighbouring stages is
-   one curve; one that skips a stage, or runs back up (a factory's output
-   returning to the depot that feeds it), takes the lane beside the cards. */
 function flowChainPipes(){
   const host = q("#flowChain .sb-fc-chain");
   const svg = host && q(".sb-fc-pipes", host);
@@ -2323,15 +1799,9 @@ function flowChainPipes(){
     at.set(el.dataset.fcCard, {cx: r.left - base.left + r.width / 2, top: r.top - base.top, bottom: r.bottom - base.top, band: bi});
   }));
   const list = flowChainPipeList.filter(p => at.has(p.from) && at.has(p.to) && p.from !== p.to);
-  /* A pipe back up (a factory's output returning to its depot) runs down the
-     right-hand side with an arrowhead, apart from the left lane the forward
-     pipes that skip a stage take; one leaving the last stage needs room
-     under it. */
   const isBack = p => at.get(p.to).band <= at.get(p.from).band;
   const last = bandsEl.length - 1;
   const room = list.some(p => isBack(p) && at.get(p.from).band === last) ? `${FLOW_GUT}px` : "";
-  /* Pipes back up each take their own lane on the right, 3 px apart; past
-     what the box's padding holds, the chain gives up that much width. */
   const backs = list.filter(isBack);
   const wider = `${Math.max(0, FLOW_BACK_LANE + 3 * (backs.length - 1) - 10)}px`;
   const padR = wider === "0px" ? "" : wider;
@@ -2343,7 +1813,6 @@ function flowChainPipes(){
   const spread = (key, other) => {
     const off = new Map(), by = new Map();
     list.forEach(p => { if(!by.has(p[key])) by.set(p[key], []); by.get(p[key]).push(p); });
-    /* A pipe back up lands rightmost on its card, beside its lane. */
     by.forEach(ps => ps.sort((a, b) => (isBack(a) - isBack(b)) || at.get(a[other]).cx - at.get(b[other]).cx)
       .forEach((p, i) => off.set(p, (i - (ps.length - 1) / 2) * 7)));
     return off;
@@ -2352,8 +1821,6 @@ function flowChainPipes(){
   const f = v => v.toFixed(1), G = FLOW_GUT;
   svg.setAttribute("width", f(base.width));
   svg.setAttribute("height", f(base.height));
-  /* Each pipe back up its own lane, 3 px apart, kept inside the box's
-     padding; its arrowhead a fixed size, in the pipe's own colour. */
   const backLane = p => base.width - (parseFloat(padR) || 0) + FLOW_BACK_LANE + 3 * backs.indexOf(p);
   const arrow = st => `<marker id="sbFcArrow-${st}" class="${st}" viewBox="0 0 8 8" refX="7" refY="4" markerUnits="userSpaceOnUse" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L8,4 L0,8 z"></path></marker>`;
   const arrowOf = p => p.cls === "bad" || p.cls === "warn" || p.cls === "lit" ? p.cls : p.paused ? "bad" : "plain";
@@ -2369,7 +1836,6 @@ function flowChainPipes(){
     return `<path class="${p.cadence}${p.paused ? " paused" : ""}${back ? " back" : ""}${p.cls ? ` ${p.cls}` : ""}" data-a="${attr(p.from)}" data-b="${attr(p.to)}" data-lane="${back ? lx : b.band === a.band + 1 ? "" : FLOW_LANE}" stroke-width="${f(w)}" d="${d}"${back ? ` marker-end="url(#sbFcArrow-${arrowOf(p)})"` : ""}></path>`;
   }).join("");
 }
-/* No pipe yet: say so, and where the first one comes from. */
 function flowEmptyHtml(){
   const href = typeof wikiHref === "function" ? wikiHref({kind: "page", id: "importers-overview"}) : "#wiki/importers-overview";
   return `<div class="sb-fc-empty"><div class="sb-fc-pic" aria-hidden="true"><span></span><u></u><span></span><u></u><span></span></div>
@@ -2377,8 +1843,6 @@ function flowEmptyHtml(){
     <p>${tt("sb.flow.empty.body", "An import contract or a logistics manager's delivery plan draws the first pipe here.")}</p>
     <a class="sb-fc-btn" href="${attr(href)}">${fcIcon("book")}${tt("sb.flow.empty.wiki", "How imports work")}</a></div>`;
 }
-/* Follow a site (null: back to the whole chain), and bring the box's top
-   into view when the tap sat further down. */
 function flowFocus(id){
   flowPickId = id || null;
   flowOpenGroup = null;
@@ -2388,28 +1852,22 @@ function flowFocus(id){
   if(box && box.getBoundingClientRect().top < 0) box.scrollIntoView({block: "start"});
 }
 
-/* The line under a box: a site's type (a game name), or an importer's state,
-   which Python writes in English and the board says in the UI language. */
 function flowSub(node){
   const sub = node.sub || "";
   if(node.kind !== "import") return sub;
   return sub === "Weekly import" ? tt("sb.flow.sub.weekly", "Weekly import")
     : sub === "Import paused" ? tt("sb.flow.sub.paused", "Import paused") : sub;
 }
-/* A site's facts, one per item it holds (graph items carry the slug). An
-   import node is no site and has none. */
 function flowFacts(node){
   const s = Number.isInteger(node.site) ? node.site : D.businesses.findIndex(b => b.key === node.id);
   return s < 0 ? [] : (node.items || []).map(i => szFact(s, i.slug));
 }
-/* "2 short, 1 paused": a set of facts counted by their status word. */
 function flowCountText(facts){
   const n = new Map();
   facts.forEach(f => n.set(f.st, (n.get(f.st) || 0) + 1));
   return sbList([...n].sort((a, b) => SZ_RANK.indexOf(a[0]) - SZ_RANK.indexOf(b[0]))
     .map(([st, k]) => szCount(st, k)));
 }
-/* A count and its status word, as one message each: "2 short". */
 function szCount(st, n){
   switch(st){
     case "covered": return tt("sb.count.covered", {one: "{n} covered", other: "{n} covered"}, {n});
@@ -2424,9 +1882,6 @@ function szCount(st, n){
     default: return `${n} ${st}`;
   }
 }
-/* A list as one message: the last pair is its own key (sb.list.last), so a
-   translation can join it with its "and"; in English every pair is joined
-   with a comma. sbAnd() is the same for a list English joins with "and". */
 function sbList(items){
   if(items.length < 2) return items.length ? items[0] : "";
   if(items.length === 2) return tt("sb.list.last", "{a}, {b}", {a: items[0], b: items[1]});
@@ -2436,8 +1891,6 @@ function sbAnd(items){
   if(items.length < 2) return items.length ? items[0] : "";
   return tt("sb.and", "{a} and {b}", {a: items[0], b: sbAnd(items.slice(1))});
 }
-/* Python's English weekday name ("Friday") in the UI language, whole or
-   short ("Fri"); a name it does not know is shown as it came. */
 const sbDayIndex = name => {
   const d = WEEKDAY_NAMES.indexOf(name);
   return d >= 0 ? d : WEEKDAY_NAMES.findIndex(w => w.slice(0, 3) === name);
@@ -2458,11 +1911,7 @@ function sbDayShort(name){
     default: return String(name).slice(0, 3);
   }
 }
-/* A reason read mid-sentence: English lowercases it, as it always has;
-   another language keeps its own capitals (a German noun keeps its). */
 const sbLow = s => typeof ttLang === "undefined" || ttLang === "en" ? s.toLowerCase() : s;
-/* Clauses of one sentence, each a message of its own: "a; b; c", and
-   sentences after one another, "a. b". */
 function sbSemi(items){
   if(items.length < 2) return items.length ? items[0] : "";
   return tt("sb.semi", "{a}; {b}", {a: items[0], b: sbSemi(items.slice(1))});
@@ -2470,14 +1919,11 @@ function sbSemi(items){
 const sbThen = (a, b) => tt("sb.then", "{a}. {b}", {a, b});
 const sbCap = s => String(s).replace(/^./, c => c.toUpperCase());
 
-/* A node's name cut to fit its box: n is a width in Latin letters, and a wide
-   (CJK) character takes two of them. */
 const shortText = (t, n, ellipsis = false) => {
   const s = String(t || "").replace(/^\[[^\]]*\]\s*/, "");
   const width = ch => gnWide(ch) ? 2 : 1;
   let w = 0, out = "";
   for(const ch of s) w += width(ch);
-  /* Cut with an ellipsis, the ellipsis takes one unit of the width itself. */
   const room = ellipsis && w > n ? n - 1 : n;
   w = 0;
   for(const ch of s){
@@ -2488,21 +1934,7 @@ const shortText = (t, n, ellipsis = false) => {
   return ellipsis && out.length < s.length ? `${out.trimEnd()}\u2026` : out;
 };
 
-/* --- one verdict per supply fact ---------------------------------------
-   Python judges every (site, item) the company holds, needs or plans once,
-   in D.supply.facts[s][slug], and every supply view reads that verdict here.
-   The board works none out of its own. The base fields are the 24/7 sizing;
-   `dem` holds only what the Demand sizing changes, merged in by the one
-   accessor, so the switch needs no new extract. */
 const SIZING_KEY = "ba_dash_sizing";
-/* The planning basis: cap (Full production, the default) or dem (Shop
-   demand), kept per character under SIZING_KEY + ":" + character. The
-   device-wide SIZING_KEY is what every board used before, and stays as it
-   was: the fallback for a character that has no choice of its own yet, never
-   written again, so one company's pick can never become another's. Without a
-   character id the pick lasts as long as the page (szMem), and storage that
-   refuses leaves the page's pick in place. szAdopt() reads it for every board
-   taken in (takeData()). */
 const szMem = {};
 const szDevice = () => remembered(SIZING_KEY) === "dem" ? "dem" : "cap";
 const szWho = () => (D && D.meta && D.meta.character) || "";
@@ -2518,7 +1950,6 @@ function szPick(v){
 }
 let sizing = szDevice();
 function szAdopt(){ sizing = szRead(); }
-/* The basis in words: its name, and the name as a sentence says it. */
 const szName = (v = sizing) => v === "dem" ? tt("sb.basis.dem", "Shop demand") : tt("sb.basis.cap", "Full production");
 const szNameLow = (v = sizing) => v === "dem" ? tt("sb.basis.dem.low", "shop demand") : tt("sb.basis.cap.low", "full production");
 function supplyFact(s, slug){
@@ -2527,25 +1958,17 @@ function supplyFact(s, slug){
   if(!fact) return null;
   return szDemandApproxFact(sizing === "dem" && fact.dem ? {...fact, ...fact.dem} : fact);
 }
-/* Unverified figures remain visible, but stale verdicts cannot become changes. */
 const szDemandApproxFact = f => f && f.demandApproximate
   ? {...f, st: "new", why: "demandApproximate", lvl: "info", setTo: null, lower: null, raise: null, catchUp: null, lowers: false,
       ...(f.import ? {import: szDemandApproxFact({...f.import, demandApproximate: true})} : {})} : f;
-/* What a row reads when Python sent no fact for it: a recipe named in this
-   browser since the last extract, whose figures only the next refresh (a new
-   save on the web, a re-run or --watch here) can judge. */
 const SZ_NEW = {st: "new", why: "named", lvl: "info", use: null, need: null, have: null, setTo: null,
                 parts: {lines: 0, sites: 0, route: 0}};
-/* And what it reads when Python judged nothing for it at all. */
 const SZ_NONE = {...SZ_NEW, why: "unjudged"};
 const szFact = (s, slug) => supplyFact(s, slug) || SZ_NONE;
-/* The import rows walked under the sizing on screen: Demand's own walk
-   (supply.importsDem) where Python sent one, else 24/7's (supply.imports). */
 function supplyImports(){
   const s = ((D || {}).supply || {});
   return (sizing === "dem" && s.importsDem) || s.imports || [];
 }
-/* The nine words, and the chip colour from the fact's severity. */
 const SZ_WORD = {
   get covered(){ return tt("sb.word.covered", "covered"); }, get tight(){ return tt("sb.word.tight", "tight"); },
   get short(){ return tt("sb.word.short", "short"); }, get noplan(){ return tt("sb.word.noplan", "no plan"); },
@@ -2553,14 +1976,8 @@ const SZ_WORD = {
   get idle(){ return tt("sb.word.idle", "idle"); }, get made(){ return tt("sb.word.made", "made here"); },
   get new(){ return tt("sb.word.new", "new"); }};
 const SZ_CHIP = {critical: "bad", warn: "warn", info: "dim", ok: "ok"};
-/* Worst first: the order a view ranks rows in and a site's read-out picks. */
 const SZ_RANK = ["paused", "noplan", "short", "stalled", "idle", "tight", "new", "covered", "made"];
 const szRank = f => { const i = SZ_RANK.indexOf(f.st); return i < 0 ? SZ_RANK.length : i; };
-/* Why, in a line: the chip's tip, by status word and reason, since one
-   reason reads differently under two words (a target short of a day's need,
-   or no target at all). Every (st, why) pair _supply_status() can send has a
-   line here; `named` and `unjudged` are the board's own, for SZ_NEW and
-   SZ_NONE. */
 const SZ_WHY = {
   get "new:demandApproximate"(){ return sbDemandUnsettled(); },
   get "new:streetFood"(){ return tt("sb.streetFood.limited", "Street Food commissary demand is not yet included, so supply and production recommendations for its suppliers are withheld."); },
@@ -2608,43 +2025,28 @@ const SZ_STATE = {
   get new(){ return tt("sb.state.new", "Too young to judge"); },
 };
 const szTip = f => SZ_WHY[`${f.st}:${f.why}`] || SZ_STATE[f.st] || "";
-/* A fact's figures (use, need, have, setTo, lower) are a week's where `cad`
-   is weekly (an import brings the item, or a wholesale delivery) and a day's
-   where a daily top-up does (a shelf, a depot fed only by a route from your
-   own site, a factory input topped up each morning). `parts` is always a
-   week's. */
 const szWeekly = f => !!f && f.cad === "weekly";
 const szDaily = (f, fallback) => f && Number.isFinite(f.use) ? (szWeekly(f) ? f.use / 7 : f.use) : fallback;
 const szWeekOf = (f, fallback) => f && Number.isFinite(f.use) ? (szWeekly(f) ? f.use : f.use * 7) : fallback;
 const szChip = (f, word) => chipHtml(SZ_CHIP[f.lvl] || "dim", f.demandApproximate
   ? tt("sb.line.demandApproximate", "Approximate demand") : word || SZ_WORD[f.st] || f.st, szTip(f));
-/* Under Demand, a figure built on a shop open under a week is its coming
-   week's straight-line average, and says so beside the figure; the tip names
-   the shops. */
 function szRamp(f){
   if(sizing !== "dem" || !f || !(f.ramp || []).length) return "";
   const names = f.ramp.map(s => D.businesses[s] ? shortName(D.businesses[s]) : null).filter(Boolean);
   return ` <span class="sz-ramp" data-tip="${attr(tt("sb.ramp.tip", "Open under a week, so its use is the coming week's straight-line average: {shops}",
     {shops: sbList(names)}))}">${tt("sb.ramp", "may still be ramping")}</span>`;
 }
-/* Used / week, split the way Python summed it up the routes. */
 function szParts(p){
   if(!p) return "";
   return [p.lines ? tt("sb.parts.lines", "Factory lines {n:,}", {n: p.lines}) : "",
     p.sites ? tt("sb.parts.shops", "shops {n:,} a week", {n: p.sites}) : "",
     p.route ? tt("sb.parts.route", "a route from your own site brings {n:,}", {n: p.route}) : ""].filter(Boolean).join(" · ");
 }
-/* Idle stock under the sizing on screen. A factory input's draw follows the
-   sizing, so a holding can be idle under one and not the other (`modes`);
-   `dem` holds what Demand changes of a row idle under both. */
 const idleRows = () => ((D.supply || {}).idle || [])
   .filter(r => !r.modes || r.modes.includes(sizing))
   .map(r => sizing === "dem" && r.dem ? {...r, ...r.dem} : r);
-/* Today's findings for the sizing on screen: Python runs the list twice. */
 const alertLines = () => (sizing === "dem" && D.alertsDemand ? D.alertsDemand.lines : D.alerts) || [];
 const alertMinor = () => (sizing === "dem" && D.alertsDemand ? D.alertsDemand.minor : D.minor) || {};
-/* The sizing switch. The page redraws whole, since every supply figure and
-   Today's list follow it. */
 const SZ_SWITCH_TIP = () => tt("sb.size.tip.plan", "What factory lines and the imports behind them are planned for. Full production: every line at its rated output, round the clock. Shop demand: what the shops at the end of each chain use, plus the margin. Kept for this company.");
 function szSwitch(host){
   if(typeof host === "string") host = $(host);
@@ -2654,58 +2056,34 @@ function szSwitch(host){
   host.classList.add("sz-switch");
   host.setAttribute("aria-label", tt("sb.size.label.plan", "Plan for"));
   host.dataset.tip = SZ_SWITCH_TIP();
-  /* Each basis says what it plans for on its own tip; the margin is the
-     chain's own figure (D.supply.margin). */
   const pct = D && D.supply && Number.isFinite(D.supply.margin) ? Math.round(D.supply.margin * 100) : null;
   const cap = host.querySelector('[data-id="cap"]'), dem = host.querySelector('[data-id="dem"]');
   if(cap) cap.dataset.tip = tt("sb.size.tip.cap", "Every factory line at its rated output, round the clock.");
   if(dem) dem.dataset.tip = pct !== null ? tt("sb.size.tip.dem.pct", "What the shops at the end of each chain use, plus {pct}%.", {pct})
     : tt("sb.size.tip.dem", "What the shops at the end of each chain use, plus the margin.");
 }
-/* Whether the planning basis changes a figure: only a company with a factory
-   line has one planned differently for full production and shop demand. */
 const szMatters = () => !!(D && D.supply && ((D.supply.factories || {}).sites || []).some(s => (s.lines || []).length || (s.unnamed || []).length));
-/* Run `fn` with the other basis on the page's global, and put everything the
-   supply rows leave behind back as it was. */
 function szWith(mode, fn){
   const was = sizing, rows = gwImportRows;
   sizing = mode;
   try{ return fn(); } finally { sizing = was; if(rows !== null) gwImportRows = rows; }
 }
 
-/* --- supply chain ---------------------------------------------------- */
-/* Sortable Supply tables. A table's columns are [label, key, class, tip]:
-   key reads what the column sorts on, and a column without one does not
-   sort. A left-aligned column is a name and reads A to Z first; a number
-   reads high to low first. A second click turns the column round, and
-   "usual order" puts the rows back the way the view ranks them. */
 const bySite = r => D.businesses[r.s] ? shortName(D.businesses[r.s]) : null;
 function supplySorted(rows, cols, state){
   const key = state && cols[state.col]?.[1];
   if(!key) return rows;
-  // A cell with nothing to sort on stays at the bottom whichever way the
-  // column points: it is not the smallest value, it is no value at all. The
-  // sort is stable, so equal rows keep the usual order among themselves.
   return rows.slice().sort((a, b) => {
     const x = key(a), y = key(b);
     if(x == null || y == null) return (x == null) - (y == null);
     return (typeof x === "string" ? gnCompare(x, y) : (x > y) - (x < y)) * state.dir;
   });
 }
-/* A sortable column header, for every sortable table on the board: the
-   button inside lets the keyboard reach it and keeps the cell a column header,
-   and aria-sort says which way the column is sorted. `dir` is "asc", "desc",
-   or null for a column that sorts but is not sorted now; `attrs` carries the
-   table's own data attributes, which its click handler reads off the cell. */
 function sortTh(label, {cls = "", tip = "", attrs = "", dir = null} = {}){
   return `<th class="${cls}"${tip ? ` data-tip="${attr(tip)}"` : ""}${attrs} aria-sort="${
     dir === "desc" ? "descending" : dir === "asc" ? "ascending" : "none"}"${dir ? ` data-dir="${dir}"` : ""}>`
     + `<button type="button" class="supply-sort">${label}${dir ? SORT_ICON : ""}</button></th>`;
 }
-/* Clicks on the th[data-i] headers under host sort by that column, through
-   sortBy(i). A table redrawn from the keyboard hands focus back to the header
-   it left; a redraw may replace the host itself, and `live` finds the one now
-   on screen. */
 function wireSortHeads(host, sortBy, redraw, live = () => host){
   host.querySelectorAll("thead th[data-i]").forEach(th => th.onclick = () => {
     const button = th.querySelector("button.supply-sort");
@@ -2722,7 +2100,6 @@ function supplyHead(cols, state){
     return sortTh(label, {cls: cls || "", tip, attrs: ` data-i="${i}"`, dir: on ? (state.dir < 0 ? "desc" : "asc") : null});
   }).join("")}</tr></thead>`;
 }
-/* What order the rows are in, and the way back to the usual one. */
 function supplySortNote(cols, state){
   const col = state && cols[state.col];
   if(!col || !col[1]) return "";
@@ -2732,8 +2109,6 @@ function supplySortNote(cols, state){
   return `<span class="quiet">${tt("sb.sort.by", "Sorted by {col}, {way}", {col: col[0], way})} · <a class="link" href="#" data-usual>${
     tt("sb.sort.usual", "usual order")}</a></span>`;
 }
-/* The headers and the note under host share one order, kept in supplySort[id].
-   A table redrawn from the keyboard hands focus back to the header it left. */
 function wireSupplySort(host, id, cols, redraw, live = () => host){
   wireSortHeads(host, i => {
     const s = supplySort[id];
@@ -2741,24 +2116,15 @@ function wireSupplySort(host, id, cols, redraw, live = () => host){
   }, redraw, live);
   host.querySelectorAll("[data-usual]").forEach(a => a.onclick = e => {
     e.preventDefault();
-    // Only a keyboard activation moves the focus: a click reports how many
-    // presses made it, a key reports none, and a reader who clicked the note
-    // has not asked to be carried back up to the table.
     const at = e.detail === 0 ? supplySort[id]?.col : null;
     supplySort[id] = null; redraw();
     if(at == null) return;
     const now = live();
-    /* The header of the column it un-sorted, where it is open to read; in a
-       folded object block, that block's own head instead of the page. Focus is
-       not held back from scrolling: a header out of view is brought in. */
     ([...now.querySelectorAll(`thead th[data-i="${at}"] button`)]
       .find(b => !b.closest("details:not([open])"))
       || now.closest("details")?.querySelector("summary"))?.focus();
   });
 }
-/* A column of a Supply table, [label, key, class, tip], whose label and tip
-   are read in the UI language each time the table is drawn. The Status
-   column says so (`status`): its sort reads worst first. */
 function sbCol(label, key, cls, tip){
   const c = [null, key, cls, null];
   Object.defineProperty(c, 0, {get: label, enumerable: true});
@@ -2770,15 +2136,11 @@ function sbStatusCol(key){
   c.status = true;
   return c;
 }
-/* How many rows of a view stand at each status word. */
 function szTally(rows, factOf){
   const n = {};
   rows.forEach(r => { const st = factOf(r).st; n[st] = (n[st] || 0) + 1; });
   return n;
 }
-/* What to do about a factory input, after its chip, in the input's own
-   words: the figure is the fact's, the rest is what the row already knows
-   (the depot it comes from, what arrives, the lines it feeds). */
 function szSays(f, r, depot){
   const pct = r.perDay ? Math.round((r.arrives || 0) / r.perDay * 100) : 0;
   const lines = r.lines || [];
@@ -2806,22 +2168,14 @@ function szSays(f, r, depot){
     default: return sbLow(szTip(f));
   }
 }
-/* An input's fact: its own, or new while its recipe was named in this browser. */
 const szNeed = (site, n) => n.named ? SZ_NEW : szDemandApproxFact({
   ...szFact(site ? site.s : n.s, n.slug), ...(sizing === "dem" && n.demandApproximate ? {demandApproximate: true} : {})});
-/* The view's figures under the sizing on screen; a row with no fact keeps its own. */
 const szUse = (f, fallback) => szDaily(f, fallback);
 const szWeek = (f, fallback) => szWeekOf(f, fallback);
-/* Where a line's machines sit in the factory's workstation list, so a row
-   here can be matched to a machine on the game screen. */
 const slotText = r => r.slots && r.slots.length
   ? ` · ${tt("sb.slots", {one: "list position {slots}", other: "list positions {slots}"}, {n: r.slots.length, slots: r.slots.join(", ")})}` : "";
 
-/* --- naming unresolved recipe IDs by hand ----------------------------
-   Table identities arrive from Python. Local choices apply only to unnamed
-   rows whose workstation offers that recipe, including static HTML output. */
 const LINE_NAMES_KEY = "ba_line_names";
-/* An input's lines by key (lineSlugs), each named by the label beside it. */
 function factoryLineText(site, need){
   return sbList((need.lineSlugs || []).map((slug, i) => {
     const item = need.lines[i];
@@ -2837,18 +2191,12 @@ function nameLine(rid, slug){
   const names = localNames();
   if(slug) names[rid] = slug; else delete names[rid];
   rememberJson(LINE_NAMES_KEY, names);
-  /* The site panel reads the same overlaid view, so the open factory has to
-     be redrawn with the tables. */
   const again = () => { sbStamp++; drawSupplyStrip(); drawSupplyView(sub.supply); drawSite(); wireAll(); };
   if(!LIVE){ again(); return; }
   SOURCE.name(rid, slug)
     .then(data => { if(data){ takeData(data); renderCalm(); } else again(); })
-    /* A name is a rebuild: one that fails leaves no build for a section. */
     .catch(err => { odSourceFailed(err && err.message); again(); });
 }
-/* A name kept in this browser that the live board does not yet have — the
-   watcher was down when it was picked, or it was picked on the published copy
-   — is sent across once, so the alerts and the tables agree with the page. */
 const syncedNames = new Set();
 function syncLocalNames(view){
   if(!LIVE) return;
@@ -2861,11 +2209,6 @@ function syncLocalNames(view){
     .catch(err => odSourceFailed(err && err.message));
 }
 
-/* The factories as Python sent them, plus any line named in this browser.
-   A named line joins its factory's lines and its inputs join the inputs,
-   marked `named`: Python is the only judge, so they read "new" (SZ_NEW) until
-   the next refresh has judged them. The figures are the recipe's own, at
-   full rate, so the tables are not blank meanwhile. */
 function factoryView(){
   const f = D.supply.factories;
   if(!f || !f.sites) return {sites: [], machines: 0, unnamed: 0};
@@ -2898,7 +2241,6 @@ function factoryView(){
           s.needs.push(row);
         }
         row.perDay += perDay; row.perWeek += perDay * 7;
-        // The line by its key, its name beside it, as _factories() writes them.
         row.lineSlugs = row.lineSlugs || [];
         if(!row.lineSlugs.includes(slug)){ row.lineSlugs.push(slug); row.lines.push(rec.item); }
         row.named = true;
@@ -2910,10 +2252,6 @@ function factoryView(){
   return view;
 }
 
-/* --- chrome, wired up once ----------------------------------------- */
-// changed for growth: the market views are a .seg; "Everything" went, being the
-// union of "What I sell" and "Not yet", and the numbers are always in the cells.
-/* Its labels are written once here, so a language switch writes them again. */
 function grMarketTools(){
   seg($("marketTools"), [["types", tt("gr.view.types", "By type")], ["mine", tt("gr.view.mine", "What I sell")],
     ["new", tt("gr.view.new", "Not yet")]],
@@ -2922,8 +2260,6 @@ function grMarketTools(){
 grMarketTools();
 if(typeof ttOnChange === "function") ttOnChange(grMarketTools);
 
-/* --- draw ----------------------------------------------------------- */
-/* A weekday's short name, 0 Monday (the masthead counts from day 1, a Monday). */
 function navShortDay(i){
   switch(i){
     case 0: return tt("nav.wd.mon", "Mon");
@@ -2935,9 +2271,6 @@ function navShortDay(i){
     default: return tt("nav.wd.sun", "Sun");
   }
 }
-/* A modded save names the mods the board adapts to (D.mods, ba_mods.py):
-   one flag on the clock's flags line, its sentences in the tip. A vanilla
-   save has no D.mods and no flag. */
 function mdSeasonName(id){
   return ({spring: tt("nav.mast.mods.spring", "Spring"), summer: tt("nav.mast.mods.summer", "Summer"),
     autumn: tt("nav.mast.mods.autumn", "Autumn"), winter: tt("nav.mast.mods.winter", "Winter")})[id] || id;
@@ -2996,30 +2329,16 @@ function mdFlag(m){
 
 function drawMast(){
   const m = D.meta, k = D.kpi;
-  /* The save name is the player's own text: set it as text, never as markup.
-     The green dot after it is the brand's one flourish (and the coin). */
   $("title").textContent = m.save.trim();
   $("title").title = m.save.trim();
-  /* Day 1 was a Monday; the year comes from the save's own calendar. */
   const wd = navShortDay(((m.day - 1) % 7 + 7) % 7);
   const year = ((m.cityDate || "").match(/Year (\d+)/) || [])[1];
-  /* Two things the reader should know before trusting a number: whether the
-     game's own text was available (without it names are slugs and recipes and
-     station capacities are unknown), and whether the save comes from a newer
-     game build than the one every figure here was checked against. */
-  /* Written in capitals, as the artboard has it, so the rule carries no
-     text-transform. */
   const bits = [];
-  /* The sites and the staff are counted by Businesses and Staffing (declutter S7). */
   if(year) bits.push(tt("nav.mast.year", "YEAR {y}", {y: year}));
-  /* The flags go on a line of their own so the first line stays short enough
-     for the sphere to rest between the nav and the clock. */
   const flags = [];
   if(m.locale === false)
     flags.push(`<span class="flag" data-tip="${attr(tt("nav.mast.namesonly.tip", "Load the game's en.json for recipes and station capacities; without it the factory and capacity views cannot be filled"))}">${
       tt("nav.mast.namesonly.text", "NAMES ONLY")}</span>`);
-  /* The running executable, when the link sends one, can be newer than the
-     stamp in the save. The flag names whichever is ahead of the check. */
   const liveBuild = footRunning();
   const seenBuild = Math.max(m.build || 0, liveBuild || 0);
   if(m.verifiedBuild && seenBuild > m.verifiedBuild)
@@ -3027,15 +2346,10 @@ function drawMast(){
       tt("nav.mast.unchecked.text", "BUILD {b} UNCHECKED", {b: seenBuild})}</span>`);
   const modded = mdFlag(D.mods);
   if(modded) flags.push(modded);
-  /* Live and well is the dot alone; Stale and Not live say so (declutter S9). */
   if(LIVE) flags.push(`<span class="live" id="live"><b></b><em></em></span>`);
   const clock = $("clock");
   clock.innerHTML =
     `<b>${tt("nav.mast.day", "Day {d}", {d: m.day})}<i>·</i>${wd} ${String(m.hour).padStart(2,"0")}:${String(m.minute).padStart(2,"0")}</b>`
-    /* The difficulty chip (fold-views, R15) ends the clock's last line: the
-       flags line when there is one, else the sites and staff. A line of its
-       own made the sticky masthead taller wherever it wraps. The line's text
-       carries the glow; the chip has its own ground. */
     + [bits.join(" · "), ...(flags.length ? [flags.join(" · ")] : [])].map((line, i, all) => {
       const chip = i === all.length - 1 ? fvDiffChip(m.houseRules, "mast", m.difficulty) : "";
       return chip ? `<small class="fv-diffline"><span class="fv-glow">${line}</span>${chip}</small>` : `<small>${line}</small>`;
@@ -3044,8 +2358,6 @@ function drawMast(){
     + (k.vacant ? " " + tt("nav.clock.vacant", {one: "{n} lease vacant on top of the {b}.",
         other: "{n} leases vacant on top of the {b}."}, {n: k.vacant,
         b: tt("nav.clock.sites", {one: "{n} site", other: "{n} sites"}, {n: k.businesses})}) : "");
-  /* The rail's clock, short: the day, the time, the year. The flags and the
-     live dot stay the full clock's (the footer carries the difficulty). */
   const clk = $("sdClk");
   if(clk){
     clk.innerHTML = `<b>${tt("nav.mast.dayshort", "D{d}", {d: m.day})}</b><b>${String(m.hour).padStart(2,"0")}:${String(m.minute).padStart(2,"0")}</b>${
@@ -3057,8 +2369,6 @@ function drawMast(){
 
 function drawKpis(){
   const k = D.kpi;
-  /* This is the change in average daily profit, not the change in net worth —
-     it belongs under Profit and it says so. */
   const trend = k.profitAvg7 - k.profitPrev7;
   const cf = D.cashFlow;
   /* Four tiles: what the day made, what it took, what is in the bank, and the
@@ -3066,20 +2376,12 @@ function drawKpis(){
      Site and staff counts sit in the masthead; debt only appears when there is any. */
   const fixedKnown = !D.staff.wageUnavailable && Number.isFinite(D.staff.dailyCost);
   const fixed = fixedKnown ? k.rentBill + D.staff.dailyCost + (eeResultsOn() ? k.economyExpansionBill || 0 : 0) : null;
-  /* A clause of its own after the chip's note, set off by a middle dot. */
   const owed = k.debt > 0
     ? ` · ${tt("today.kpi.owed", {one: "{debt:$} owed on {n} loan", other: "{debt:$} owed on {n} loans"},
         {n: D.loans.length, debt: k.debt})}` : "";
-  /* A tile is a number, one chip, a short sub line and the whole daily history
-     as a sparkline. The sentence the tile used to print is the chip's tooltip.
-     The arrow chips read ▲/▼ with the size of the move; the dim ones carry a
-     plain fact. */
   const hist = key => D.daily.map(key);
-  /* Debt earns the sub line only once it outweighs a week of profit; below
-     that it stays in the chip's note. */
   const heavyDebt = k.debt > 0 && k.debt > Math.max(0, k.profitSum7 || 0);
   const vs7 = k.profitAvg7 ? (k.profitYesterday - k.profitAvg7) / Math.abs(k.profitAvg7) : 0;
-  /* A rise carries its "+"; a fall's "-" comes with the money. */
   const plus = n => n >= 0 ? "+" : "";
   const cashTile = cf
     ? {chip: chipHtml(cf.cashChange >= 0 ? "ok" : "bad", `${cf.cashChange >= 0 ? "▲" : "▼"} ${compact(Math.abs(cf.cashChange))}`,
@@ -3095,8 +2397,6 @@ function drawKpis(){
     : {chip: chipHtml("dim", tt("today.kpi.cash.chip.profit", "{w:$c} profit", {w: k.profitSum7}),
          tt("today.kpi.cash.tip.none", "{w:$} profit over 7 days; no cash history yet, it starts building today", {w: k.profitSum7}) + owed),
        sub: tt("today.kpi.cash.none", "no cash history")};
-  /* Each tile has an id (data-kpi): the search palette finds Cash on hand by
-     it, whatever language its label is in. */
   const tiles = [
     {id: "profit", l: tt("today.kpi.profit", "Profit yesterday"), v: fmt(k.profitYesterday),
      chip: D.daily.length
@@ -3108,13 +2408,11 @@ function drawKpis(){
      sub: D.daily.length ? tt("today.kpi.profit.vs", "vs 7-day") : tt("today.kpi.profit.noDay", "no finished day"),
      spark: hist(d => d.profit),
      neg: k.profitYesterday < 0,
-     /* The day's result has a page of its own; the tile is the way in. */
      go: "secDaily", goTip: tt("today.kpi.profit.go", "Open Businesses › Results, the daily result")},
     {id: "revenue", l: tt("today.kpi.revenue", "Revenue yesterday"), v: fmt(k.revenue),
      chip: chipHtml("dim", num(k.customers), tt("today.kpi.revenue.tip",
        {one: "{n:,} customer served yesterday", other: "{n:,} customers served yesterday"}, {n: k.customers})),
      sub: tt("today.kpi.revenue.sub", "customers"), spark: hist(d => d.revenue)},
-    /* Cash has no day-by-day history in the save, so this tile has no line. */
     {id: "cash", l: tt("today.kpi.cash", "Cash on hand"), v: fmt(k.cash), chip: cashTile.chip,
      sub: heavyDebt ? `${cashTile.sub} · ${tt("today.kpi.cash.debt", "{debt:$c} owed on loans", {debt: k.debt})}` : cashTile.sub},
     k.netWorth === null
@@ -3122,11 +2420,7 @@ function drawKpis(){
          chip: chipHtml("dim", tt("today.kpi.fixed.chip", "rent {w:$c}", {w: k.rentBill}),
            fixedKnown ? eeResultsOn() ? tt("today.kpi.fixed.ee.tip", "{rent:$} rent, {payroll:$} payroll, {ee:$} Economy Expansion recurring bills on the last recorded day", {rent:k.rentBill,payroll:D.staff.dailyCost,ee:k.economyExpansionBill || 0}) : tt("today.kpi.fixed.tip", "{rent:$} rent, {payroll:$} payroll", {rent: k.rentBill, payroll: D.staff.dailyCost}) : tt("co.mod.wageUnknown", "Current hourly wages could not be verified.")),
          sub: fixedKnown ? eeResultsOn() ? tt("today.kpi.fixed.ee.sub", "payroll {w:$c} · Economy Expansion {ee:$c}", {w:D.staff.dailyCost,ee:k.economyExpansionBill || 0}) : tt("today.kpi.fixed.sub", "payroll {w:$c}", {w: D.staff.dailyCost}) : tt("co.mod.wageUnknown", "Current hourly wages could not be verified."),
-         /* What the days actually paid in rent and wages; the number above is
-            today's contracted rate, which is why the last point can sit below it. */
          spark: hist(d => (d.rent || 0) + (d.wages || 0) + (eeResultsOn() ? d.economyExpansionBill || 0 : 0))}
-      /* Build 3672 stopped reporting net worth. Rather than quietly showing a
-         stale number as if it were today's, the tile says which day it is from. */
       : {id: "worth", l: tt("today.kpi.worth", "Net worth"), v: fmt(k.netWorth),
          chip: k.netWorthAsOf
            ? chipHtml("dim", tt("today.kpi.worth.day", "day {day}", {day: k.netWorthAsOf}),
@@ -3141,10 +2435,8 @@ function drawKpis(){
            : cf && cf.netWorthChange !== null ? tt("today.kpi.worth.over", {one: "over {n} day", other: "over {n} days"}, {n: cf.days})
            : tt("today.kpi.worth.none", "no history yet")},
   ];
-  /* The Rivals leaderboard is a fifth figure, unless Preferences hide it. */
   if(rlShown()) tiles.push(rlKpiTile(D.rivalry));
   $("kpis").classList.toggle("ov-k5", tiles.length === 5);
-  /* The tiles are rebuilt on every render; the entrance plays only the first time. */
   const seen = !!q("#kpis .kpi.in");
   const tag = t => t.go ? "a" : "div";
   $("kpis").innerHTML = tiles.map(t => `
@@ -3161,10 +2453,6 @@ function drawKpis(){
   });
   drawKpiLine();
 }
-/* On a phone the four figures fold into one line -- profit and cash, the
-   game day being the masthead's clock right above -- so Needs attention is on
-   the first screen; the line opens the four figures (revenue and net worth
-   among them) in place. */
 function drawKpiLine(){
   const host = $("ovCtx");
   if(!host || !hasData()) return;
@@ -3175,52 +2463,6 @@ function drawKpiLine(){
     + `<button type="button" class="ov-kmore" aria-expanded="${open}" aria-controls="kpis">${tt("today.ctx.all", "All figures")}${nxIcon("chevd")}</button>`;
 }
 
-/* --- the finding kinds -------------------------------------------------------
-   Every "group" a finding in the Needs attention panel can carry, one record
-   each, in the order the kinds panel lists them. Python emits the group (note()
-   or _finding() in a helper _alerts() runs, such as _idle_notes(), or an
-   AMENITY_DEMANDS row); the two sides share only the group key.
-   - label, note: the kinds panel's words, read in the UI language every time
-     (keep them literal getters: a copy would freeze one language);
-   - on: switched on by default; keep a noisy kind off;
-   - link: where a click lands, {sec, view?, site?, port?}. A supply finding
-     lands on its Supply view, on its row, lit: an import on Imports (a depot's
-     and a factory's own contract alike), a delivery on Deliveries, a factory's
-     line or input on Production; view "route" is the view of the finding's
-     route. A site kind opens the site's own page; the rest reveal `sec`;
-   - route: the route the finding's action names, where it is fixed, and the
-     words on its button, {route, act, pick?}; `pick(a)` returns another
-     {route, act} for some of its findings, by their site or sentence. The
-     link is the landing inside it;
-   - evidence: the block of the site's own panel to light, {block, hit?}, and
-     (named by their data-el) the things inside it that carry the evidence.
-     This is the shop and office panel's answer; spEvidence() drops a block
-     the open kind does not draw. A kind with no site panel has none;
-   - evidenceAt (only if): where a depot or a factory keeps it instead, by
-     panel kind. Both are `support` sites, so an import, idle-stock or
-     staffing finding can carry one of their keys: stock standing still is a
-     shelf on a shop, a line on a depot, and at a factory an input it eats or
-     something it makes; an import finding is about the depot's own holding,
-     and about a factory's inputs when the factory imports directly; a `feed`
-     finding is attributed to the import site by _feed_notes(), so on a depot
-     it is about that depot's stock; `staff` on a factory is a machine nobody
-     is posted to; neither draws a profit chart, so a trend lands on the tiles;
-   - evidenceHit (only if): the hit, when it depends on the site;
-   - landsOnRow (only if): about one line of a site's shelves, Stock or
-     Inputs; once the link targets the site, it lands on that line's row, lit.
-     The kinds that link to a Supply view today are marked so they behave
-     alike the moment they do;
-   - syn (only if): the words players use for it, for search;
-   - sitePick (only if): a kind about the company as a whole carries no site,
-     yet it is still shown on one: `site` picks the site where it bites
-     hardest, `otherwise` is where the link goes when no site has it. */
-/* Registry: "A finding kind" (docs/architecture.md, Registries). Every kind
-   needs: its group, emitted by note() or _finding() in a helper _alerts() runs,
-   such as _idle_notes() (or an AMENITY_DEMANDS row); its FINDING_KINDS record
-   with id, label, note, on, link, route and evidence (or NO_EVIDENCE in
-   tests/alert_kinds.test.cjs); ALERT_UNITS if its worth is money, else
-   NOT_MONEY there; its line under "What counts as a finding" in
-   docs/dashboard-reference.md. The checklist has the only-if fields. */
 const FINDING_KINDS = [
   {id:"notrading", get label(){ return tt("nav.kind.notrading.label", "Not trading yet"); }, get note(){ return tt("nav.kind.notrading.note", "Temporarily closed, or open but with no staff, no prices, no stock or no trading day"); }, on:true,
    link: {sec:"secDetail", site:true},
@@ -3236,8 +2478,6 @@ const FINDING_KINDS = [
    syn: ["loss", "losing"]},
   {id:"staff", get label(){ return tt("nav.kind.staff.label", "Nobody staffed"); }, get note(){ return tt("nav.kind.staff.note", "A shop or office with nobody working, or a machine nobody staffs"); }, on:true,
    link: {sec:"secProduction", view:"production"},
-   /* Nobody on a factory's machine is a Production plan; nobody at a shop or
-      an office is its schedule. */
    route: {route: "staffing/schedules", act: "schedule", pick: a => ovAtFactory(a) ? {route: "supply/production", act: "factoryHours"} : null},
    evidence: {block: "crew"},
    evidenceAt: {factory: "lines"},
@@ -3255,8 +2495,6 @@ const FINDING_KINDS = [
   {id:"uniform", get label(){ return tt("nav.kind.uniform.label", "Uniforms / locker"); }, get note(){ return tt("nav.kind.uniform.note", "Missing uniform locker or staff uniforms"); }, on:true,
    link: {sec:"secDetail", site:true},
    route: {route: "businesses/standards", act: "uniforms"},
-   /* The hit depends on the site (evidenceHit): the locker while there is
-      none, the roles once there is one. */
    evidence: {block: "standards", hit: "uniform"},
    evidenceHit: b => b.missingUniformLocker ? "locker" : "uniform"},
   {id:"bathroom", get label(){ return tt("nav.kind.bathroom.label", "No customer bathroom"); }, get note(){ return tt("nav.kind.bathroom.note", "Customers here expect a bathroom and there is none"); }, on:true,
@@ -3289,12 +2527,6 @@ const FINDING_KINDS = [
    route: {route: "staffing/needs", act: "demand"},
    evidence: {block: "crew", hit: "company"},
    syn: ["insurance", "health insurance", "hr manager"],
-   /* Never on a site's own list. Health insurance and a happy boss are asked
-      for at each site and settled company-wide, so the link picks the Crew
-      with the most people lacking one of them, lands on its crew block and
-      pulses the company-wide demand chips. A tie keeps the first site in the
-      save's order. With no site lacking it, Staffing › Staff needs lists it as
-      company-wide. */
    sitePick: {otherwise: "secNeeds", site: () => {
      let best = null, most = 0;
      D.businesses.forEach(b => {
@@ -3321,8 +2553,6 @@ const FINDING_KINDS = [
    evidence: {block: "shelves", hit: "noplan"},
    landsOnRow: true},
   {id:"unsourced", get label(){ return tt("nav.kind.unsourced.label", "Nothing upstream supplies it"); }, get note(){ return tt("nav.kind.unsourced.note", "Goods a shelf is topped up with or prices, or a depot sends on, that nothing brings in"); }, on:true,
-   /* A shelf nothing upstream supplies is a delivery; a depot nothing brings
-      its goods to is an import (its route's pick decides). */
    link: {sec:"secDeliveries", view:"route"},
    route: {route: "supply/deliveries", act: "delivery", pick: a => { const b = alertSite(a); return b && b.status !== "retail" ? {route: "supply/imports", act: "import"} : null; }},
    evidence: {block: "shelves", hit: "noplan"},
@@ -3356,16 +2586,12 @@ const FINDING_KINDS = [
    route: {route: "supply/production", act: "recipe"},
    evidence: {block: "lines", hit: "unset"}},
   {id:"shortfall", get label(){ return tt("nav.kind.shortfall.label", "Import shortfall"); }, get note(){ return tt("nav.kind.shortfall.note", "A depot that runs dry before the next import or route round"); }, on:true,
-   /* A route-fed depot's shortfall is a delivery (its route's pick decides):
-      a depot a route feeds runs dry before the route's round, so its fix is
-      the route, not an import (f.shortfall.route*). */
    link: {sec:"secImports", view:"route"},
    route: {route: "supply/imports", act: "import", pick: a => /^f\.shortfall\.route(\.|$)/.test(ovKey(a)) ? {route: "supply/deliveries", act: "delivery"} : null},
    evidence: {block: "stock"},
    evidenceAt: {depot: "stock", factory: "inputs"},
    landsOnRow: true},
   {id:"topup", get label(){ return tt("nav.kind.topup.label", "Depot top-up too low"); }, get note(){ return tt("nav.kind.topup.note", "A depot fed only by a route from your own site, whose busiest day outruns its daily top-up"); }, on:true,
-   /* A depot only a route from your own site feeds: Deliveries, on the row. */
    link: {sec:"secDeliveries", view:"deliveries"},
    route: {route: "supply/deliveries", act: "delivery"},
    evidence: {block: "stock"},
@@ -3373,8 +2599,6 @@ const FINDING_KINDS = [
    landsOnRow: true,
    syn: ["top-up", "route too low", "depot top-up"]},
   {id:"wholesale", get label(){ return tt("nav.kind.wholesale.label", "Wholesale delivery too low"); }, get note(){ return tt("nav.kind.wholesale.note", "A shop or depot a wholesale store delivers to each week, whose delivery brings less than a week's use or runs out before the next one"); }, on:true,
-   /* A wholesale store's weekly delivery to a shop or a depot: Deliveries, on
-      the row. On a shop the evidence is its shelves; on a depot, its Stock. */
    link: {sec:"secDeliveries", view:"deliveries"},
    route: {route: "supply/deliveries", act: "delivery"},
    evidence: {block: "shelves"},
@@ -3399,7 +2623,6 @@ const FINDING_KINDS = [
    syn: ["overstaffed", "idle staff", "too many staff", "hire"]},
   {id:"dead", get label(){ return tt("nav.kind.dead.label", "Idle stock"); }, get note(){ return tt("nav.kind.dead.note", "Goods sitting in a depot no line draws from"); }, on:true,
    link: {sec:"secDeliveries", view:"deliveries"},
-   /* Idle stock at a factory is read on Production, where the factory is. */
    route: {route: "supply/deliveries", act: "idle", pick: a => ovAtFactory(a) ? {route: "supply/production", act: "idle"} : null},
    evidence: {block: "shelves"},
    evidenceAt: {depot: "stock", factory: "lines"},
@@ -3407,8 +2630,6 @@ const FINDING_KINDS = [
   {id:"notrouted", get label(){ return tt("nav.kind.notrouted.label", "Not routed"); }, get note(){ return tt("nav.kind.notrouted.note", "Stock a depot or factory holds that no plan sends on, while your own sites sell or need it"); }, on:true,
    link: {sec:"secDeliveries", view:"deliveries"},
    route: {route: "supply/deliveries", act: "routes"},
-   /* About the depot that holds the stock; its shelves-to-be are named in the
-      sentence. */
    evidence: {block: "stock"},
    evidenceAt: {depot: "stock"},
    landsOnRow: true,
@@ -3419,9 +2640,6 @@ const FINDING_KINDS = [
    evidence: {block: "shelves"},
    evidenceAt: {depot: "stock", factory: "lines"},
    syn: ["overstock"]},
-  /* Real estate (mockup/real-estate): neither has a business of its own, so
-     neither has a site panel to light (NO_EVIDENCE); the row's place is
-     Real estate, drawn by reFindSite(). */
   {id:"rentprice", get label(){ return tt("nav.kind.rentprice.label", "Rent price"); }, get note(){ return tt("nav.kind.rentprice.note", "Buildings priced over market rent lose tenants; one cent under keeps them and fills to 100%. The gain comes after the game's 7-day wait and the weeks the buildings take to fill."); }, on:true,
    link: {sec:"secEstate"},
    route: {route: "estate/buildings", act: "rent"},
@@ -3431,11 +2649,6 @@ const FINDING_KINDS = [
    route: {route: "estate/buy", act: "taxeve"},
    syn: ["tax", "taxes", "deduction", "tax day", "buy a building"]},
 ];
-/* The tables the board reads, each a view of FINDING_KINDS keyed by kind id:
-   a kind without the field has no entry. Never add to them; add to the
-   record. ALERT_GROUPS keeps the records' order and reads label and note
-   through, so they stay in the language on screen. The others iterate in
-   that order too; their readers only look a kind up by id. */
 const findingKindsWith = field => Object.fromEntries(FINDING_KINDS.filter(k => k[field] !== undefined).map(k => [k.id, k[field]]));
 const ALERT_GROUPS = FINDING_KINDS.map(k => ({id: k.id, get label(){ return k.label; }, get note(){ return k.note; }, on: k.on}));
 const ALERT_LINKS = findingKindsWith("link");
@@ -3447,21 +2660,6 @@ const SP_EVIDENCE_HIT = findingKindsWith("evidenceHit");
 const ALERT_LANDS_ON_ROW = new Set(FINDING_KINDS.filter(k => k.landsOnRow).map(k => k.id));
 const SS_KIND_SYN = findingKindsWith("syn");
 const ALERT_SITE_PICK = findingKindsWith("sitePick");
-/* Which page, and which view on it, each section lives on. A finding's link
-   opens that page first, then scrolls; the reader never lands on a hidden
-   section. */
-/* Registry: "A view or a page" (docs/architecture.md, Registries). Author
-   shared identity in VIEW_META; navigation labels/items, every SEC_PAGE row,
-   area views, route identity, route needs, the draw rows' sections, search's
-   default entries and HOST_ROUTES derive from it. Keep markup, draw rows,
-   search's own words, aliases and route hooks explicit. */
-/* Shared canonical view identity: host, primary `section`, the sections
-   `also` on it (a block a finding or an old link reveals), the payload
-   sections it reads (`needs`, the one place they are declared: the route asks
-   for them, and its host's PAGE_DRAWS rows read them unless a row says it
-   reads none) and its translated navigation label. Route hooks, legacy
-   aliases and draw rows keep their distinct behaviour; search entries fill in
-   from here (ssViews()). */
 const VIEW_META = [
   {route: "overview", host: ["today"], also: ["alertSection", "secMoves"], needs: ["staffing"], label: () => tt("nav.area.overview", "Overview")},
   {route: "businesses/results", host: ["company", "results"], section: "secDaily", also: ["secPortfolio", "secDetail"], label: () => tt("nav.view.results", "Results")},
@@ -3490,20 +2688,13 @@ const VIEW_META = [
   {route: "wiki", host: ["wiki"], needs: ["products"], label: () => tt("nav.ref.wiki2", "Wiki")},
 ];
 const viewMetaForRoute = id => VIEW_META.find(v => v.route === id);
-/* Sections that have gone, and the section that took their place: an old
-   link opens the view that holds the new one. secRhythm was Weekly rhythm,
-   folded into Daily result's By weekday, and reveal() lands it on the chart;
-   the others are the R13 tabs, and Supply's Orders and Checks before them. */
-/* Registry: "A view or a page" (only if: see the checklist). */
 const SEC_MOVED = {secRhythm: "secDaily", secLogistics: "secImports", secStock: "secDeliveries", secShops: "secDeliveries",
   secWarehouses: "secImports", secFactories: "secProduction", sbStrip: "secChanges"};
-/* The view an old section's replacement is on, by its section or one `also` on it. */
 function secMovedHost(was, now){
   const v = VIEW_META.find(m => m.section === now || (m.also || []).includes(now));
   if(!v) throw new Error(`SEC_MOVED target not in VIEW_META: ${was} -> ${now}`);
   return v.host;
 }
-/* Registry: "A view or a page" (every row derived from VIEW_META and SEC_MOVED). */
 const SEC_PAGE = Object.fromEntries([
   ...VIEW_META.flatMap(v => [v.section, ...(v.also || [])].filter(Boolean).map(sec => [sec, v.host])),
   ...Object.entries(SEC_MOVED).map(([was, now]) => [was, secMovedHost(was, now)]),
@@ -3520,9 +2711,6 @@ function settleScroll(el, frames = 12){
   let at = null;
   const step = () => {
     const top = Math.round(el.getBoundingClientRect().top + scrollY);
-    /* Where it sits in the document, not on the screen: that stops changing
-       the moment the sections above it have painted, and scrolling again after
-       that would only fight a player who has started scrolling themselves. */
     if(top === at) return;
     at = top;
     el.scrollIntoView({block: "start"});
@@ -3530,25 +2718,14 @@ function settleScroll(el, frames = 12){
   };
   requestAnimationFrame(step);
 }
-/* `into` is a block within the section to land on instead of its top. */
 function reveal(secId, historyMode = "push", into = null){
   let [p, sv] = SEC_PAGE[secId] || ["today"];
-  /* A section on more than one view (data-sub="results standards") opens on
-     the view the route being opened asks for, where it is one of them: a
-     promotion finding reveals the portfolio on Standards, not Results. */
   const want = routeNext ? ROUTES[routeNext] : null;
   if(want && want.host[0] === p && want.host[1] && sv && want.host[1] !== sv){
     const el = $(SEC_MOVED[secId] || secId);
     if(el && el.dataset && String(el.dataset.sub || "").split(" ").includes(want.host[1])) sv = want.host[1];
   }
-  /* The open site's own section keeps its page up; every other one is
-     somewhere else. The view is set before the page, so the address the page
-     writes is the route that view stands for. */
   if(secId !== "secDetail") siteShut();
-  /* Another view of the page on screen (a Changes row opening Imports, a
-     search landing on Milestones from Results) is a new visit: the route is
-     named for the call, so showSub() does not rewrite the entry on screen
-     and showPage() adds one, and Back returns to the view left. */
   const named = routeNext === null && sv && page === p && sub[p] !== sv ? HOST_ROUTES[`${p}/${sv}`] || null : null;
   if(named) routeNext = named;
   if(sv) showSub(p, sv);
@@ -3559,19 +2736,11 @@ function reveal(secId, historyMode = "push", into = null){
   if(target) settleScroll(target);
   else requestAnimationFrame(() => sec.scrollIntoView({behavior:"smooth", block:"start"}));
 }
-/* The business a finding is about: by its site key, which survives a rename
-   and tells namesakes apart. A synthetic site ("3 shops", "2 leases") carries
-   no key and resolves to nothing, so its row never wears another shop's pill
-   and never opens one. The name is only a fallback for a row with no key
-   field at all. */
 function alertSite(a){
   if(a.siteKey) return D.businesses.find(x => x.key === a.siteKey) || null;
   if(a.siteKey === undefined) return D.businesses.find(x => x.name === a.site) || null;
   return null;
 }
-/* A finding's landing, under the route its action names (FINDING_ROUTES):
-   whichever page the landing below opens, the shell shows that route, and a
-   site's page keeps it in its history entry. */
 function goToAlert(a){
   const link = ALERT_LINKS[a.group];
   if(!link) return;
@@ -3579,7 +2748,6 @@ function goToAlert(a){
   try{ alertLanding(a, link); } finally { routeNext = null; arrivalNext = null; }
 }
 function alertLanding(a, link){
-  /* Real estate's two findings: the view lit, under the finding's arrival. */
   if(reIsFind(a)){
     const kind = a.group === "taxeve" ? "tax" : "rent";
     reLandOn(a, kind);
@@ -3588,17 +2756,10 @@ function alertLanding(a, link){
     if(reLand) reLand.fresh = false;
     return;
   }
-  /* Nobody staffed at a shop or an office: its own schedule, on its page;
-     only a factory machine's hours are on the Factories tab. */
   if((a.group === "staff" && !ovAtFactory(a)) || a.group === "idlestaff"){
     const b = alertSite(a);
     if(b){ openRoute("staffing/schedules", {pick: b.key, arrival: arrivalNext}); return; }
   }
-  /* A supply kind lands on its view, on the row it is about, lit, with a
-     crumb back: the view the route names. */
-  /* Idle stock at a factory: Production holds the factory, and the row where
-     the item is one of its lines or inputs; stock no line of its own draws
-     on has no row, so the factory itself is lit. */
   if(a.group === "dead" && ovAtFactory(a)){
     const b = alertSite(a), s = D.businesses.indexOf(b), slug = (a.ev || {}).slug || null;
     const site = ((D.supply.factories || {}).sites || []).find(f => f.s === s) || {};
@@ -3610,8 +2771,6 @@ function alertLanding(a, link){
   }
   if(link.view){
     const b = alertSite(a);
-    /* A finding across several shops (a target set too high in each) has no
-       site of its own; Python names the shop holding most of it (`ev.s`). */
     const at = (a.ev || {}).s;
     const s = b ? D.businesses.indexOf(b) : Number.isInteger(at) && D.businesses[at] ? at : -1;
     const view = link.view === "route" ? findingRoute(a).route.split("/")[1] : link.view;
@@ -3621,31 +2780,21 @@ function alertLanding(a, link){
     return;
   }
   if(link.port){
-    /* The Operations comparison is Standards' (routeStdWas keeps what
-       Results showed, for when the reader goes back to it). */
     if(link.port === "ops" && view !== "ops") routeStdWas = view;
     view = link.port; sortKey = null;
     drawPortfolio();
   }
-  /* A synthetic site has nothing to open; the section still shows. The
-     finding's id goes along, so the panel can mark the row it came from. */
   if(link.site){
     const b = alertSite(a);
     const pick = !b ? ALERT_SITE_PICK[a.group] || null : null;
     const picked = pick ? pick.site(a) : null;
-    /* A picked site does not list the finding, so there is no row of its own
-       to mark: the link lands on the block that shows it instead. Every site
-       is opened through ssOpenSite(), the one way into a site. */
     const ev = ALERT_EVIDENCE[a.group];
     if(picked && ev){ ssOpenSite(picked.key, `#sp-${ev.block}`, {finding: a.id, hit: ev.hit || ""}); return; }
-    /* A kind about one row of the site's own stock or shelves lands on that
-       block with the row lit, as a finding row on the site's page does. */
     if(b && ALERT_LANDS_ON_ROW.has(a.group)){
       const {block, hit} = spEvidence(a, b, spKind(b));
       if(block){
         const slug = (a.ev || {}).slug;
         const line = slug ? (b.lines || []).find(l => l.slug === slug) : null;
-        /* A drink or a bag sits among the folded odds and ends: open the fold. */
         if(block === "shelves" && line && spShelfFolded(b, line)) showAllShelves = true;
         ssOpenSite(b.key, `#sp-${block}`, {finding: a.id, hit}); return;
       }
@@ -3654,7 +2803,6 @@ function alertLanding(a, link){
     if(pick){ reveal(pick.otherwise); return; }
   }
   reveal(link.sec);
-  /* Findings can reach this section through reveal(), without route.enter. */
   if(link.port){
     if($("portMore")) $("portMore").open = true;
     if($("portMoreLabel")) $("portMoreLabel").hidden = route !== "businesses/standards";
@@ -3662,8 +2810,6 @@ function alertLanding(a, link){
 }
 const alertPage = a => (SEC_PAGE[(ALERT_LINKS[a.group] || {}).sec] || ["today"])[0];
 
-/* The three severities of the list: the alert levels Python assigns, in the
-   design's words, as each counter's tooltip says them. */
 const SEV_KIND = {critical: "crit", warn: "watch", info: "opp"};
 const sevTip = (kind, n) => kind === "crit"
   ? tt("today.sev.crit", {one: "{n} urgent; click to hide or show it", other: "{n} urgent; click to hide or show them"}, {n})
@@ -3671,17 +2817,8 @@ const sevTip = (kind, n) => kind === "crit"
   ? tt("today.sev.watch", {one: "{n} watch; click to hide or show it", other: "{n} watch; click to hide or show them"}, {n})
   : tt("today.sev.opp", {one: "{n} opportunity; click to hide or show it", other: "{n} opportunity; click to hide or show them"}, {n});
 
-/* A finding is a short verb phrase; the rest of the sentence unfolds on hover.
-   Python's sentences often lead with the site, which the row already names, so
-   that is dropped (with a following "is"/"are"); then the first colon,
-   semicolon or full stop splits the headline from the detail. A condensed row
-   (three of a kind at one site) carries its worst member's sentence as detail. */
 const HEADLINE_MAX = 60;
 const escapeRe = s => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-/* The game names in the language on screen that hold a mark a finding is cut
-   at (a comma, a bracket, a colon, a stop): "Kleidung (klassisch, günstig,
-   Damen)", "Blume (günstig)". A finding is never cut inside one of them. Read
-   off the names the board shows, so it holds in every language. */
 const FINDING_CUT_MARKS = /[,(:;.]/;
 let findingNamesFor = null, findingNamesList = [];
 function findingNames(){
@@ -3694,7 +2831,6 @@ function findingNames(){
   }
   return findingNamesList;
 }
-/* Where in `t` a game name stands, as [from, to) pairs. */
 function findingNameSpans(t){
   const spans = [];
   if(!FINDING_CUT_MARKS.test(t)) return spans;
@@ -3711,8 +2847,6 @@ function splitFinding(a){
   if(a.site && t.startsWith(a.site)){
     t = t.slice(a.site.length).replace(/^[\s,:;-]+/, "").replace(/^(is|are)\s+/, "");
   }
-  /* A colon between digits is a time of day, not a break, and a mark inside
-     a game name is part of the name. */
   const whole = findingNameSpans(t);
   let what = t, more = "";
   for(const m of t.matchAll(/(?<!\d):(?!\d)|;|\.\s/g)){
@@ -3721,13 +2855,8 @@ function splitFinding(a){
     more = t.slice(m.index + m[0].length).replace(/^\s+/, "");
     break;
   }
-  /* "at <site>" inside the headline is the pill again. */
   if(a.site) what = what.replace(new RegExp(`\\s+at ${escapeRe(a.site)}\\b`), "");
   const lead = rest => { more = more ? `${rest.replace(/[.\s]+$/, "")}. ${more}` : rest; };
-  /* Two sentences lead with a list. The list is detail; the verb is the
-     headline: "3 machines run a recipe the board cannot name", "Top-up target
-     of 3,000 is 43x daily sales in 1 shop". Both are Python's English, so
-     they are only looked for while the row is shown in English (enOf()). */
   const english = typeof enOf !== "function" || enOf(a, "text") === a.text;
   let r;
   if(english && (r = what.match(/^(\d+) (machines?) at (.+?) (runs? a recipe the board cannot name.*)$/))){
@@ -3736,21 +2865,12 @@ function splitFinding(a){
       && [...r[1].matchAll(/, /g)].some(c => !inFindingName(findingNameSpans(r[1]), c.index))){
     what = r[2]; lead(r[1]);
   }
-  /* Still long: the last comma or bracket inside the limit ends the headline
-     and the rest unfolds on hover, so the row keeps to the design's one line. */
-  /* A bracket that opens on a capital is part of a name the game gives,
-     "Fabric (Expensive)" or "Clothing (Classic Cheap Female)", and a headline
-     cut there named the item without its variant: two rows read "Fabric".
-     Only a bracket of words ("(important)", "(3 at peak)") is a place to cut. */
   if(what.length > HEADLINE_MAX){
     const cuts = [], names = findingNameSpans(what);
     for(const m of what.matchAll(/, | \((?![A-Z])/g)) if(!inFindingName(names, m.index)) cuts.push(m.index);
     let at = Math.max(-1, ...cuts.filter(i => i <= HEADLINE_MAX));
     if(at < 20) at = Math.min(...cuts.filter(i => i > 0));
     if(isFinite(at) && at > 0){
-      /* Cut at a bracket, the detail starts inside it, so the ")" that closes
-         that bracket goes too. Cut at a comma, every bracket in the rest is
-         whole, a variant's included, and stays. */
       let rest = what.slice(at).replace(/^[,\s]+/, "");
       if(rest.startsWith("(")){
         rest = rest.slice(1);
@@ -3768,15 +2888,6 @@ function splitFinding(a){
   if(a.detail) more = more ? `${more.replace(/[.\s]+$/, "")}. ${a.detail}` : a.detail;
   return {what, more};
 }
-/* The figure on the right: the finding's worth in its unit, whole dollars up
-   to a million and compact beyond it. A row with no money still carries a
-   number worth reading — the units an order is short, the machines on an
-   unnamed line, the multiple a target is over — which Python sends beside the
-   sentence as `amt` (_amt()), in its unit; only a row with no number at all
-   leaves the column empty. A condensed row with no money shows how many
-   findings it stands for. */
-/* The unit under an `amt` figure, in the UI language; a word this does not
-   know is shown as it came. */
 function amtUnit(u){
   switch(u){
     case "findings": return tt("today.amt.findings", "findings");
@@ -3805,34 +2916,22 @@ function amtUnit(u){
 const amtHtml = (n, unit) => `${n}<small>${unit ? amtUnit(unit) : ""}</small>`;
 function findingAmount(a){
   if(typeof a.worth === "number")
-    /* Python's unit (ALERT_UNITS) is a message of its own (f.unit.*), already
-       in the UI language. */
     return `${Math.abs(a.worth) >= 1e6 ? money(a.worth) : fmt(a.worth)}<small>${a.unit || ""}</small>`;
   const m = a.amt;
   if(!m || typeof m.n !== "number" || !isFinite(m.n)) return "";
-  /* `dp`: the decimals the sentence writes, kept ("1.0 days early"). */
   let n = m.sign === "$" ? fmt(m.n) : num(m.n, m.dp ? {minimumFractionDigits: m.dp, maximumFractionDigits: m.dp} : undefined);
   if(typeof m.of === "number") n += `/${num(m.of)}`;
   if(m.sign === "%" || m.sign === "x") n += m.sign;
   return amtHtml(n, m.unit);
 }
-/* A finding whose kind is switched off still shows, under the list, wearing
-   its kind's name so it is clear why it is down there. */
 const kindLabel = id => (ALERT_GROUPS.find(g => g.id === id) || {}).label || id;
 const kindOff = a => alertGroupPrefs[a.group] === false;
-/* --- where each kind of finding is fixed ------------------------------------
-   The route a finding's action names (its kind's `route`, FINDING_ROUTES),
-   and the words on its button. The route is where the finding is fixed; the
-   kind's `link` (ALERT_LINKS) is the landing inside it. `pick` decides between
-   two homes by the finding's own site or sentence. */
 const ovKey = a => (a && a.i18n && a.i18n.text && a.i18n.text[0]) || "";
 const ovParams = a => (a && a.i18n && a.i18n.text && a.i18n.text[1]) || {};
 function ovAtFactory(a){
   const b = alertSite(a);
   const s = b ? D.businesses.indexOf(b) : -1;
   if(s >= 0 && D.supply && sbTabOf(s) === "factories") return true;
-  /* Without the supply facts a factory is still known: a finding about one
-     of its machines names the machine, and the site names its type. */
   return !!(a.ev && a.ev.slot !== undefined) || !!(b && b.typeSlug === "ba:businesstype_factory");
 }
 function ovActLabel(act){
@@ -3861,8 +2960,6 @@ function ovActLabel(act){
     default: return tt("today.act.open", "Open");
   }
 }
-/* {route, act, label} for a finding; a kind the table does not know opens the
-   route its landing stands for. */
 function findingRoute(a){
   const f = FINDING_ROUTES[a.group];
   if(!f) return {route: "overview", act: "", label: ovActLabel("")};
@@ -3870,20 +2967,13 @@ function findingRoute(a){
   return {route: picked.route, act: picked.act, label: ovActLabel(picked.act)};
 }
 
-/* --- the Overview's list: its order, its pictures, and the way back ---------
-   The list keeps the order the reader saw while they are working in it: rows
-   already on screen keep their places when a refresh arrives, new ones go to
-   the end of their group, marked new, with a line that says so. A fresh visit
-   to the Overview (the nav, a task) ranks them again. */
-let ovShowAll = false;            // "Show N more" is open
-const ovOpen = new Set();         // the findings whose Details are open
-let ovOrder = null;               // {company, D, ids: Map(id -> place)}
-let ovFresh = new Set();          // the ids that arrived with the last refresh
-const OV_FIRST = 5;               // warnings and opportunities before "Show N more"
+let ovShowAll = false;
+const ovOpen = new Set();
+let ovOrder = null;
+let ovFresh = new Set();
+const OV_FIRST = 5;
 const ovCompany = () => hasData() && D.meta ? `${D.meta.character || ""}|${D.meta.save || ""}` : "";
 function ovForget(){ ovOrder = null; ovFresh = new Set(); }
-/* The three groups, each in Python's ranking, the rows already shown first in
-   their places. */
 function ovArrange(list){
   const known = ovOrder && ovOrder.company === ovCompany() ? ovOrder : null;
   const bands = {crit: [], watch: [], opp: []};
@@ -3893,8 +2983,6 @@ function ovArrange(list){
     const at = new Map(bands[k].map((a, i) => [a, i]));
     const place = a => known.ids.has(a.id) ? known.ids.get(a.id) : 1e6 + at.get(a);
     bands[k].sort((x, y) => place(x) - place(y));
-    /* Only numbers that moved on make a row new; a switch or a filter the
-       reader flipped only shows what was there. */
     if(known.D !== D) bands[k].forEach(a => { if(!known.ids.has(a.id)) fresh.add(a.id); });
   });
   const rows = [...bands.crit, ...bands.watch, ...bands.opp];
@@ -3905,8 +2993,6 @@ function ovArrange(list){
   ovOrder = {company: ovCompany(), D, ids};
   return {bands, rows, fresh: ovFresh};
 }
-/* The row the reader is looking at and where it stands, so a redraw that
-   adds or drops rows above it leaves it where it was. */
 function ovHold(){
   if(page !== "today" || !(window.scrollY > 0)) return null;
   const top = nxTopLine();
@@ -3920,7 +3006,6 @@ function ovKeepHold(hold){
   const moved = row.getBoundingClientRect().top - hold.top;
   if(Math.abs(moved) > 1) window.scrollBy(0, moved);
 }
-/* "1 of 4 critical": a finding's place in its group, as the list shows it. */
 function ovPos(a){
   const band = SEV_KIND[a.level] || "opp";
   const rows = $$(`#alerts .find.${band}[data-id]`).map(f => f.dataset.id);
@@ -3931,21 +3016,14 @@ function ovPos(a){
     : band === "watch" ? tt("today.pos.watch", {one: "{i} of {n} warning", other: "{i} of {n} warnings"}, {i: at, n})
     : tt("today.pos.opp", {one: "{i} of {n} opportunity", other: "{i} of {n} opportunities"}, {i: at, n});
 }
-/* The finding in a few words for the arrival strip: its item and place, and
-   its kind. */
 function ovWhere(a){
   if(reIsFind(a)) return reFindWhere(a);
   const b = alertSite(a);
   const site = b ? shortName(b) : String(a.site || "");
   const slug = (a.ev || {}).slug;
   const item = slug ? gameName(slug) : "";
-  // The landed view's card names the kind; the strip names the place.
   return [item, site].filter(Boolean).join(" · ") || kindLabel(a.group);
 }
-/* The Overview as the reader leaves it, kept on its own history entry (nxOv),
-   so Back, Forward, a reload and the arrival strip's way back all find it. */
-/* Every finding row on the Overview: the list and the rows under it (below
-   the line, switched off). */
 const ovRows = () => $$("#alerts .find[data-id], #alertMinor .find[data-id]");
 function ovSnapshot(focus = null){
   const row = focus ? ovRows().find(f => f.dataset.id === focus) : null;
@@ -3955,7 +3033,6 @@ function ovSnapshot(focus = null){
     open: [...ovOpen], focus, top: at ? Math.round(at.getBoundingClientRect().top) : null,
     below: showMinor, off: showSwitchedOff};
 }
-/* Set by ovRemember() for the departure it was called for. */
 let ovLeft = false;
 function ovRemember(focus){
   const snap = ovSnapshot(focus);
@@ -3963,9 +3040,6 @@ function ovRemember(focus){
   try{ if(page === "today") history.replaceState({...(history.state || {}), nxOv: snap}, "", location.hash); }catch(e){}
   return snap;
 }
-/* The Overview back as it was left: its filters, the list opened or not,
-   the Details open, and the row the reader left from, outlined a moment where
-   it stood. A row gone with the latest numbers is said, not faked. */
 function ovArrive(snap){
   if(!snap || typeof snap !== "object" || !hasData()) return;
   if(Array.isArray(snap.sev)){ sevOff.clear(); snap.sev.forEach(k => sevOff.add(k)); }
@@ -3981,8 +3055,6 @@ function ovArrive(snap){
     if(at && typeof snap.top === "number") window.scrollBy(0, at.getBoundingClientRect().top - snap.top);
     else if(at) at.scrollIntoView({block: "center"});
     else window.scrollTo(0, snap.y || 0);
-    /* The keyboard comes back to where it left: the finding's action, the
-       tool directory, or -- the finding gone -- the line that says so. */
     if(row){
       row.classList.add("ov-lit");
       setTimeout(() => row.classList.remove("ov-lit"), 2400);
@@ -4002,7 +3074,6 @@ function ovArrive(snap){
   };
   requestAnimationFrame(() => requestAnimationFrame(land));
 }
-/* A finding's action: the route it names, with the way back to this row. */
 function ovFollow(a){
   const snap = ovRemember(a.id);
   arrivalNext = {what: ovWhere(a), pos: ovPos(a), back: "overview", backLabel: tt("nav.from.overview", "Needs attention"),
@@ -4010,21 +3081,16 @@ function ovFollow(a){
   goToAlert(a);
   arrivalNext = null;
 }
-/* A task in All tools: its route, with the way back to the directory. */
 function ovTool(id, label, o = {}){
   const snap = page === "today" ? ovRemember("tools") : null;
   openRoute(id, {...o, arrival: snap ? {what: label, pos: "", back: "overview", backLabel: tt("today.tools.back", "All tools"), depth: 1, ov: snap} : null});
 }
-/* The counts the shell shows on every page: the critical findings on the
-   Overview's link, and a view's count in the area's row. Drawn on every
-   refresh, where the Overview's own list waits for its visit. */
 function drawShellCounts(){
   if(!hasData()) return;
   const {list} = partitionFindings(alertLines(), alertMinor().rows || [], alertGroupPrefs);
   ovCritBadge(list.filter(a => (SEV_KIND[a.level] || "opp") === "crit").length);
   paintLocal();
 }
-/* The critical count on the Overview's link in the masthead and the phone's bar. */
 let ovCrit = 0;
 function ovCritBadge(n = ovCrit){
   ovCrit = n;
@@ -4036,18 +3102,12 @@ function ovCritBadge(n = ovCrit){
   });
 }
 
-/* The small pictures a finding carries on the Overview: only what its own
-   sentence says, drawn -- two amounts on one scale, a share of the hours, a
-   week of stock, the missing amenities as lamps. A finding with nothing to
-   draw shows its figure. */
 function ovBars(rows, fmtN = num){
   const max = Math.max(1, ...rows.map(r => r[1]));
   return `<div class="ov-cmp" role="img" aria-label="${attr(rows.map(([l, v]) => `${l}: ${fmtN(v)}`).join(", "))}">${rows.map(([l, v, c]) =>
     `<span>${spEsc(l)}</span><span class="bar"><i class="${c || ""}" style="width:${Math.max(0, Math.min(100, v / max * 100)).toFixed(1)}%"></i></span><span class="n">${spEsc(fmtN(v))}</span>`).join("")}</div>`;
 }
 const ovPct = v => `${num(v, {maximumFractionDigits: 1})}%`;
-/* A week of stock from today: whole days full, the day it runs out half, the
-   rest dry. */
 function ovCover(days){
   const d0 = hasData() && D.meta ? ((D.meta.day - 1) % 7 + 7) % 7 : 0;
   const cells = Array.from({length: 7}, (_, i) => days >= i + 1 ? "" : days > i ? "half" : "dry");
@@ -4058,7 +3118,6 @@ function ovCover(days){
 const OV_AMENITY = {bathroom: ["toilet", () => tt("today.lamp.bathroom", "Bathroom")], toiletprivacy: ["door", () => tt("today.lamp.privacy", "Privacy")],
   sink: ["sink", () => tt("today.lamp.sink", "Sink")], music: ["music", () => tt("today.lamp.music", "Music")],
   interior: ["interior", () => tt("today.lamp.interior", "Interior")], uniform: ["shirt", () => tt("today.lamp.uniform", "Uniforms")]};
-/* Every amenity the site is missing, from all its findings, not only this one. */
 function ovLamps(b){
   const kinds = [...new Set([...alertLines(), ...(alertMinor().rows || [])].filter(x => OV_AMENITY[x.group] && alertSite(x) === b).map(x => x.group))];
   if(!kinds.length) return "";
@@ -4082,8 +3141,6 @@ function ovPicture(a, b){
       if(ok(p.hours) && ok(p.week)) return ovBars([[tt("today.pic.staffed", "Hours staffed"), p.hours, p.hours ? "w" : "n"], [tt("today.pic.hoursWeek", "Hours in the week"), p.week, "a"]]);
       break;
     case "feed":
-      /* An import that feeds the line, the depot's daily top-up, or what
-         arrives: each against what the machines need. */
       if(ok(p.order) && ok(p.use)) return ovBars([[tt("today.pic.ordered", "Ordered a week"), p.order, ""], [tt("today.pic.used", "Used a week"), p.use, "w"]]);
       if(ok(p.target) && ok(p.per)) return ovBars([[tt("today.pic.topup", "Daily top-up"), p.target, ""], [tt("today.pic.needed", "Needed a day"), p.per, "w"]]);
       if(ok(p.arrives) && ok(p.per)) return ovBars([[tt("today.pic.arrives", "Arrives a day"), p.arrives, ""], [tt("today.pic.needed", "Needed a day"), p.per, "w"]]);
@@ -4095,7 +3152,6 @@ function ovPicture(a, b){
       if(ok(p.units) && ok(p.rate) && p.rate > 0) return ovCover(p.units / p.rate);
       break;
     case "rentprice": {
-      /* Rent now against at the best prices, company-wide. */
       const now = (a.ev || {}).now, full = (a.ev || {}).full;
       if(ok(now) && ok(full)) return ovBars([[tt("today.pic.rentNow", "Rent now a day"), now, ""], [tt("today.pic.rentBest", "At best prices"), full, "w"]], fmt);
       break;
@@ -4104,10 +3160,6 @@ function ovPicture(a, b){
   if(OV_AMENITY[a.group] && b) return ovLamps(b);
   return "";
 }
-/* A finding's Details: the change it proposes and the places beside its
-   action. The row says what the board read; the site's name is its page; the
-   kind is the sentence's tip; where it is fixed is the action's tip. Empty
-   when there is none of that, and the row then has no Details. */
 function ovDetails(a, b, fr){
   if(a.group === "rentprice") return reFindDetails(a);
   const links = [];
@@ -4118,10 +3170,7 @@ function ovDetails(a, b, fr){
     links.push(`<a href="#supply/production" data-ov-route="supply/production" data-ov-into="#sbStaff">${icon("go")}${spEsc(tt("today.det.factoryStaff", "Staffing for factory lines"))}</a>`);
   return plan + (links.length ? `<div>${links.join("")}</div>` : "");
 }
-/* A finding's mark, where its change has one: Marked by you, Applied or
-   Confirmed, so the reader who comes back sees what they did. */
 function ovStatePill(a, b){
-  /* A uniform finding: the shop's uniform write, where there was one. */
   if(a.group === "uniform" && b){
     const u = pgUniformState(b.key);
     return u ? ` <span class="ov-pg">${pgPill(u.state, u.rec)}</span>` : "";
@@ -4131,8 +3180,6 @@ function ovStatePill(a, b){
   const st = pgStateAt(b.key, slug);
   return st ? ` <span class="ov-pg">${pgPill(st)}</span>` : "";
 }
-/* A supply finding's proposed change in its Details: the same checklist row
-   Supply shows, its figure, unit, basis and state. */
 function ovPlanHtml(a, b){
   const slug = (a.ev || {}).slug;
   if(!b || !slug || !hasData() || !D.supply || routeArea(findingRoute(a).route) !== "supply") return "";
@@ -4145,42 +3192,21 @@ function ovPlanHtml(a, b){
     r.kind === "imports" && r.basis && r.edited ? ` · ${tt("today.det.own", "your figure, planned for {basis}", {basis: szNameLow(r.basis)})}` : r.review ? ` · ${tt("today.det.review", "your figure, basis unknown: review it")}` : ""}</span> ${
     pgPill(r.review ? "review" : pgState(d, r), pgOf(r.key))}</p>`).join("")}</div>`;
 }
-/* Numbers the ids that name a finding's button after its site. */
 let ssFindSeq = 0;
-/* A finding on the Overview: the place and the problem, with its kind; for a
-   critical one what matters now and a small picture, for the others the
-   figure; a labelled Details that opens in place; and the action, which opens
-   the finding's route. `o.rich` draws the two-line critical row, `o.later` a
-   row folded behind "Show N more", `o.isNew` one that arrived with the last
-   refresh. */
 function findingRow(a, o = {}){
   const b = alertSite(a);
   const {what, more} = splitFinding(a);
-  /* In linked mode a shop's missing uniforms can be set from here; one row,
-     picked by drawAlerts(), also offers every shop at once. */
   const writes = gwDressable(a) ? gwUniformButtons(b, a.id === gwUniformAllId)
-    /* A promotion line: the cheapest mix at exactly the sites it names. */
     : (line => line ? gwMkAll("mix", false, line) : "")(a.group === "promotion" && gwMkLineOf(a));
-  /* Three shops can share a name; the pill already tells them apart, so the
-     neighbourhood shortName() would add is only spelt out when there is no pill. */
-  /* The name is a way to the site's own page; the rest of the row still opens
-     the finding. A synthetic site ("3 shops") has no page and stays text. The
-     finding's own sentence is the row's button, so a keyboard reaches every
-     finding -- a synthetic one too -- without going through the name; it says
-     whose finding it is to a screen reader, as the row shows it to the eye,
-     through a hidden copy of the name (the name cell itself also holds the
-     map button, whose own label would ride along). */
   const site = reIsFind(a) ? reFindSite(a) : !b ? spEsc(a.site) : `${hoodHtml(b)}${siteLink(b, b.code ? baseName(b) : shortName(b))}${mapButton(b.key,b.name)}`;
   const n = ++ssFindSeq;
   const band = SEV_KIND[a.level] || "opp";
   const fr = findingRoute(a);
   const pic = o.rich || a.group === "rentprice" ? ovPicture(a, b) : "";
-  /* The figure column adds a number, never the sentence's own again. */
   const amt = ovEcho(findingAmount(a), `${what} ${more || ""}`) ? "" : findingAmount(a);
   const details = ovDetails(a, b, fr);
   const open = ovOpen.has(a.id) && !!details;
   const det = `ov-x${n}`;
-  /* The kind and what it means ride on the sentence, as its tip. */
   const g = ALERT_GROUPS.find(x => x.id === a.group);
   const kindTip = `${kindLabel(a.group)}${g && g.note ? `. ${g.note}` : ""}`;
   return `<div class="find ${band} ov-f${o.rich ? "" : " ov-one"}${o.later ? " ov-later" : ""}${o.isNew ? " ov-new" : ""}" data-id="${attr(a.id)}" data-kind="${attr(a.group)}">
@@ -4190,8 +3216,6 @@ function findingRow(a, o = {}){
     <button type="button" class="what" id="ss-fw${n}" aria-labelledby="ss-fn${n} ss-fw${n}" data-tip="${attr(kindTip)}">${spEsc(what)}${kindOff(a) ? ` ${chipHtml("dim", kindLabel(a.group), tt("today.find.off", "This kind is switched off in the list; it is counted here instead"))}` : ""}</button>
     ${o.isNew ? `<span class="ov-k" data-new="${attr(tt("today.find.new", "new"))}"></span>` : ""}${ovStatePill(a, b)}</span>${
       o.rich && more ? `<span class="ov-now">${spEsc(more)}</span>` : ""}</div>${
-      /* The game link's buttons sit under the sentence, beside the row's own
-         button rather than inside it. */
       writes ? `
     <span class="gw-acts gw-find">${writes}</span>` : ""}
     <div class="ov-vz">${pic || (amt ? `<span class="amt">${amt}</span>` : "")}</div>
@@ -4201,10 +3225,6 @@ function findingRow(a, o = {}){
     <span class="more">${spEsc(more)}</span>` : ""}
     ${details ? `<div class="ov-x" id="${det}" role="region" aria-labelledby="ss-fw${n}"${open ? "" : " hidden"}>${details}</div>` : ""}</div>`;
 }
-/* The findings on screen, in the order they are drawn: the list's bands, less
-   a band the severity filters hide and the rows folded behind "Show N more"
-   (a filter unfolds the rows it keeps), then the smaller findings whose
-   "show" is open. */
 function ovShownRows(bands, below, switchedOff){
   const shown = [];
   let k = 0;
@@ -4215,32 +3235,22 @@ function ovShownRows(bands, below, switchedOff){
   }));
   return shown.concat(showMinor ? below : [], showSwitchedOff ? switchedOff : []);
 }
-/* The rows drawAlerts() last gave the all-sites buttons, asked again. */
 let ovAllPicks = () => [gwUniformAllId];
-/* When a row carrying one is silenced, filtered or brought back, the list is
-   drawn again; true when it was. */
 function ovMovePicks(){
   const [u] = ovAllPicks();
   if(u === gwUniformAllId) return false;
   drawAlerts();
   return true;
 }
-/* Whether a figure only repeats a number of the sentence beside it: "1 staff"
-   beside "1 staff with unmet demands", "64%" beside "at 64.0%". */
 function ovEcho(amt, sentence){
   const m = String(amt || "").replace(/<[^>]*>/g, " ").match(/\d[\d,]*(?:\.\d+)?/);
   if(!m) return false;
   const v = +m[0].replace(/,/g, "");
   return (String(sentence).match(/\d[\d,]*(?:\.\d+)?/g) || []).some(x => +x.replace(/,/g, "") === v);
 }
-/* The action, the sentence and the row's own ground open the finding's route;
-   Details, its pane, the game link's buttons and a site's name do their own
-   thing. A click on the mark is stopped in the capture phase by wireFinds()
-   and never reaches this. A modified click on the action is the browser's. */
 function bindFindingRows(host, list){
   $$(".find", host).forEach((node, i) => {
     node.onclick = e => {
-      /* A site's name inside the row is its own link, to the site's page. */
       if(inSiteLink(e)) return;
       if(e.target.closest(".ov-det, .ov-x, .gw-acts")) return;
       if(e.target.closest("a.ov-act") && (e.button > 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey)) return;
@@ -4248,16 +3258,6 @@ function bindFindingRows(host, list){
     };
   });
 }
-/* Where a finding shows is decided twice over, by the materiality gate and by
-   its kind's switch, and neither drops it. `list` is every above-gate finding
-   whose kind is still on. `below` is what the gate set aside of the kinds that
-   are on; `switchedOff` is every finding whose kind is switched off, from
-   either side of the gate, so a switch visibly moves its own findings, even the
-   ones that were below the gate already. They are two lines under the list,
-   because "too small to read out" and "a kind you turned off" are two different
-   reasons (issue #51). `smaller` and `off` are the two together, as the site
-   page and the older callers count them.
-   DOM-free and self-contained, so the switches can be tested without a page. */
 function partitionFindings(alerts, minorRows, prefs){
   const off = a => prefs[a.group] === false;
   const below = minorRows.filter(a => !off(a));
@@ -4265,11 +3265,6 @@ function partitionFindings(alerts, minorRows, prefs){
   const smaller = below.concat(switchedOff);
   return {list: alerts.filter(a => !off(a)), below, switchedOff, smaller, off: switchedOff.length};
 }
-/* The switched-off line names each kind it holds, in the order the kinds
-   popover lists them, with how many and, where they carry money, what they are
-   worth: "At capacity (3, $136k/day), Overstaffed hours (15)". `label` turns a
-   kind id into its name; `money` prints a sum; `order` is the popover's kind
-   ids, first to last (ALERT_GROUPS), and a kind it does not list goes last. */
 function switchedOffKinds(rows, label, money, order = []){
   const by = new Map();
   rows.forEach(r => {
@@ -4282,9 +3277,6 @@ function switchedOffKinds(rows, label, money, order = []){
     ? tt("today.minor.offKind.worth", "{kind} ({n}, {worth}/day)", {kind: label(id), n: k.n, worth: money(k.worth)})
     : tt("today.minor.offKind", "{kind} ({n})", {kind: label(id), n: k.n})));
 }
-/* A list as one message, as Python's _msg_list() writes one: the last pair is
-   its own key (today.list.last), so a translation can join it with its "and";
-   in English every pair is joined with a comma. */
 function todayList(items){
   if(items.length < 2) return items.length ? items[0] : "";
   if(items.length === 2) return tt("today.list.last", "{a}, {b}", {a: items[0], b: items[1]});
@@ -4292,13 +3284,11 @@ function todayList(items){
 }
 
 let showSwitchedOff = false;
-/* A severity's word beside its count, and its group's heading. */
 function sevWord(k, n){
   return k === "crit" ? tt("today.sev.word.crit", {one: "critical", other: "critical"}, {n})
     : k === "watch" ? tt("today.sev.word.watch", {one: "warning", other: "warnings"}, {n})
     : tt("today.sev.word.opp", {one: "opportunity", other: "opportunities"}, {n});
 }
-/* The band's heading is a divider: the severity filter above holds its count. */
 function bandLabel(k){
   return k === "crit" ? tt("today.band.crit2", "Critical")
     : k === "watch" ? tt("today.band.watch2", "Warnings") : tt("today.band.opp2", "Opportunities");
@@ -4312,10 +3302,6 @@ function drawAlerts(){
   const hold = ovHold();
   const {bands, rows, fresh} = ovArrange(list);
 
-  /* The head: the title, the threshold behind the ?, the three severity
-     filters, Customize checks and the jump to All tools. The Customize checks
-     button is bound once at boot, so it is carried over into the fresh head
-     rather than rebuilt. */
   const tune = $("alertKindsToggle");
   $("alertHead").innerHTML = `<div class="ov-head"><h2 id="ovTitle">${tt("today.alerts.title", "Needs attention")}</h2>${
     why(tt("today.alerts.why", "A site that is not trading always makes the list. Everything else needs to be worth {gate:$}/day; smaller findings are counted below, and so are the kinds switched off.",
@@ -4324,17 +3310,11 @@ function drawAlerts(){
     ).join("")}<div class="aside"><span id="alertTuneSlot"></span></div></div>`;
   $("alertTuneSlot").replaceWith(tune);
 
-  /* "Set for all" rides on the first row shown that can set uniforms and is
-     not silenced, the smaller findings included, so it is on the page once.
-     A severity filter that hides that row draws the list again (bindSev).
-     Each promotion line carries its own button (findingRow()). */
   ovAllPicks = () => {
     const pick = pred => (ovShownRows(bands, below, switchedOff).find(x => pred(x) && !silencedIds.has(x.id)) || {}).id ?? null;
     return [pick(gwDressable)];
   };
   [gwUniformAllId] = ovAllPicks();
-  /* Every critical finding shows; the warnings and opportunities after them
-     show five and fold the rest behind "Show N more", counted. */
   let html = "", k = 0;
   const folded = {watch: 0, opp: 0};
   ["crit", "watch", "opp"].forEach(band => {
@@ -4346,8 +3326,6 @@ function drawAlerts(){
       html += findingRow(a, {rich: band === "crit" || a.group === "taxeve", later, isNew: fresh.has(a.id)});
     });
   });
-  /* An empty list is only healthy when nothing was filtered away: it says what
-     it checked, and the lines under it say what it set aside. */
   $("alerts").innerHTML = list.length ? html + `<p class="quiet ov-filtered" id="ovFiltered" hidden>${tt("today.alerts.filtered", "Every finding is hidden by the severity filters above.")}</p>`
     : `<div class="ov-empty"><b>${tt("today.alerts.none", "No urgent issues found in this snapshot")}</b><p>${
       tt("today.alerts.none.sub2", "Nothing above the threshold in the kinds switched on.")}</p></div>`;
@@ -4371,10 +3349,6 @@ function drawAlerts(){
       tt("today.news.rank", "Rank the list again")}</button>` : "";
   }
 
-  /* Nothing leaves the screen: under the list, one line counts what the
-     materiality gate set aside and one names the kinds switched off, each with
-     its own "show" that lays its rows out like the list above. A switched-off
-     row still wears its kind's name as a dim chip. */
   const host = $("alertMinor");
   const block = (rows, open, toggle, line) => !rows.length ? "" :
     `<p class="quiet td-count">${line} &nbsp;<a class="link" href="#" data-td-toggle="${toggle}" aria-expanded="${open}">${
@@ -4398,20 +3372,12 @@ function drawAlerts(){
   ovCritBadge(counts.crit);
   ovStickyPaint(list.length);
   ovKeepHold(hold);
-  /* The kinds switches and the "show" link redraw this view outside
-     renderAll(), so the sticky state (filtered severities, silenced ids) is
-     re-applied here; both calls are idempotent. */
   wireSev(); wireFinds();
 }
-/* The checks that could not run on this save, said under the list rather
-   than passed over: without the game's text the factory and capacity checks
-   have no recipes or station capacities to read. */
 function ovWaiting(){
   if(!hasData() || !D.meta || D.meta.locale !== false) return "";
   return `<p class="quiet td-count">${tt("today.minor.waiting", "Factory and capacity checks wait for the game's text (the clock in the sidebar says NAMES ONLY).")}</p>`;
 }
-/* The long queue's slim bar: once the heading has scrolled away and before All
-   tools is in sight, it keeps the jump there and the way back to the top. */
 function ovStickyPaint(n){
   const bar = $("ovSticky");
   if(!bar) return;
@@ -4429,8 +3395,6 @@ function ovStickyCheck(){
   bar.inert = !on;
 }
 
-/* A round step for the y axis: 1, 2, 2.5 or 5 times a power of ten, so about
-   `ticks` gridlines cover the span. */
 function niceStep(span, ticks){
   const raw = span / ticks, mag = Math.pow(10, Math.floor(Math.log10(raw))), f = raw / mag;
   return (f <= 1.2 ? 1 : f <= 2 ? 2 : f <= 2.5 ? 2.5 : f <= 5 ? 5 : 10) * mag;
@@ -4438,17 +3402,12 @@ function niceStep(span, ticks){
 
 function drawChart(){
   const weekly = weekdaySeries();
-  /* A save that stops clearing the test (a reload, another save) falls back to
-     the default window rather than keeping an option that is not offered. */
   if(chartWindow === "wd" && !weekly.length) chartWindow = 30;
   const tools = [[30,tt("co.daily.tool.30", "30 days")],[0,tt("co.daily.tool.all", "All")]]
     .concat(weekly.length ? [["wd",tt("co.daily.tool.wd", "By weekday")]] : []);
   if(chartWindow === "wd"){ chartRows = []; drawWeekday(weekly, tools); return; }
   chartRows = chartWindow ? D.daily.slice(-chartWindow) : D.daily;
   const rows = chartRows, n = rows.length;
-  /* A save on its first day has no finished day to plot yet. The web shell
-     reloads saves in place, so the last save's chart is cleared rather than
-     left standing. */
   if(!n){
     chartRows = [];
     ctlRelease($("dailyHead"));
@@ -4458,9 +3417,6 @@ function drawChart(){
     return;
   }
   const first = rows[0], last = rows[n - 1];
-  /* Daily profit swings by a million between a weekend and a Tuesday purely
-     because that is when the week's goods are paid for. The rolling line is the
-     one that says whether trading moved. */
   ctlRelease($("dailyHead"));
   $("dailyHead").innerHTML = sechead(tt("co.daily.title2", "Company results"), {sr: true, ctl: "businesses/results",
     why: tt("co.daily.why", "Daily profit follows the purchase calendar, so the 7-day line is the trend. Day {first} to {last}. Click a legend chip to add or drop a line.",
@@ -4470,18 +3426,15 @@ function drawChart(){
   seg($("chartTools"), tools, () => chartWindow, v => chartWindow = v, drawChart);
 
   const W = 1140, H = 260, L = 56, R = 12, T = 16, B = 28;
-  /* The axis fits every series, on or off, so a legend click never moves it. */
   let min = 0, max = 0;
   rows.forEach(r => Object.values(SERIES).forEach(s => { min = Math.min(min, r[s.key]); max = Math.max(max, r[s.key]); }));
   const step = niceStep((max - min) || 1, 5), fine = step / 5;
   const hi = Math.max(Math.ceil((max + step * .05) / fine) * fine, fine);
-  /* Whole steps below zero, so even a small loss gets a labelled line. */
   const lo = min < 0 ? -Math.ceil((-min + step * .05) / step) * step : 0;
   const X = i => L + (n > 1 ? i / (n - 1) : .5) * (W - L - R);
   const Y = v => T + (hi - v) / (hi - lo) * (H - T - B);
 
   const out = [];
-  /* From the lowest step at or above lo, so a loss day has a scale too. */
   for(let k = Math.ceil(lo / step - 1e-9); k * step <= hi + 1e-9; k++){
     const v = k * step || 0, yy = Y(v).toFixed(1);
     out.push(`<line x1="${L}" x2="${W - R}" y1="${yy}" y2="${yy}" stroke="var(--rule-soft)"></line>`
@@ -4525,22 +3478,11 @@ function drawChart(){
   wireChart(); wireTips();
 }
 
-/* A shop, its depot and the factory behind it are one operation. Reading them
-   apart puts a 98% shop margin next to a factory at -80% and neither number
-   means anything, so the chain total comes first and the sites fold underneath. */
 const CHEV = () => `<span class="chev">${icon("chev")}</span>`;
-/* A site in a table: its neighbourhood pill, its short name, and the type and
-   address underneath. With `chev`, the arrow that says the row opens; with
-   `link`, the name is also a link to the site's own page. */
 const siteLabel = (b, chev, link) => `${hoodHtml(b)}${b.code ? "&nbsp; " : ""}${link ? siteLink(b) : spEsc(shortName(b))}${chev ? ` ${CHEV()}` : ""}
   ${mapButton(b.key,b.name)}<span class="sub">${spEsc(b.type)} · ${spEsc(b.address)}</span>`;
 const kidCell = b => siteLabel(b, true, true);
 
-/* What a chain is made of, in words: "7 shops, 1 warehouse, 1 factory". A
-   chain is named after its shops but carries the depots and factories that
-   mostly supply them, and a bare "9 sites" under "Clothing Stores" read as
-   nine shops. A support site says what the game calls it (Warehouse,
-   Headquarters), a factory is one because it has lines. */
 const XL_KIND_ORDER = ["shop", "office"];
 function xlMembers(c){
   const factories = new Set((((D.supply || {}).factories || {}).sites || []).map(r => r.s));
@@ -4551,9 +3493,6 @@ function xlMembers(c){
     if(!b) return;
     const word = b.status === "retail" ? "shop" : b.status === "office" ? "office"
       : b.status === "vacant" ? "vacant lease"
-      /* The English is pluralised in English, so the kind is the type's
-         English name whatever language the names are shown in; another UI
-         language has the type's game name, {type}, beside its count. */
       : factories.has(i) ? "factory" : String(englishName(b.typeSlug) || b.type || "site").toLowerCase();
     const had = counts.get(word);
     counts.set(word, {n: had ? had.n + 1 : 1, slug: had ? had.slug : b.typeSlug});
@@ -4563,7 +3502,6 @@ function xlMembers(c){
   return [...counts].sort((a, z) => rank(a[0]) - rank(z[0]) || z[1].n - a[1].n || a[0].localeCompare(z[0]))
     .map(([w, {n, slug}]) => xlKind(w, n, slug)).join(", ");
 }
-/* "7 shops", "1 warehouse": one kind of site in a chain, counted. */
 function xlKind(w, n, slug){
   switch(w){
     case "shop": return tt("co.chain.shops", {one: "{n} shop", other: "{n} shops"}, {n});
@@ -4575,10 +3513,6 @@ function xlKind(w, n, slug){
   const type = /^ba:[a-z0-9_]+$/i.test(slug || "") ? `\u27e6${slug}|${w}\u27e7` : w;
   return tt("co.chain.kind", {one: "{n} {kind}", other: "{n} {kinds}"}, {n, kind: w, kinds: many, kind_name: type});
 }
-/* --- payback: the investment against the profit so far ----------------------
-   _payback() sends every site's and chain's outcome in both install modes;
-   the reader picks the mode, kept per character. The installation firm is the
-   default: the higher, more careful figure. */
 const PAYBACK_KEY = "ba_dash_payback";
 const paybackStore = () => `${PAYBACK_KEY}:${(D && D.meta && D.meta.character) || "default"}`;
 function paybackMode(){
@@ -4589,12 +3523,8 @@ function paybackSetMode(mode){
   remember(paybackStore(), mode);
 }
 const paybackSite = key => ((D.payback || {}).sites || {})[key] || null;
-/* A chain is filed under its first site's key. */
 const paybackChain = c => ((D.payback || {}).chains || {})[(c.sites || [])[0]] || null;
-/* The outcome in the mode on screen; null for a cost centre and a vacant lease. */
 const paybackOf = row => row && row[paybackMode()] || null;
-/* Python sends it: the opening plus the payback period for a site, and for a
-   chain the first day its members, each from its own opening, pay it back. */
 const paybackWindowDay = o => o && o.state === "window" && Number.isFinite(o.day) ? o.day : null;
 function paybackSentence(o, row){
   switch(o && o.state){
@@ -4618,7 +3548,6 @@ function paybackSentence(o, row){
   }
   return "";
 }
-/* The column's short form; the sentence is the cell's tip. */
 function paybackShort(o){
   switch(o && o.state){
     case "reached": return tt("co.payback.cell.reached", "day {day}", {day: o.day});
@@ -4629,16 +3558,12 @@ function paybackShort(o){
   }
   return "—";
 }
-/* What the figure rests on, for a tip: the investment and its parts in the
-   mode on screen, the profit so far, the recent rate. */
 function paybackTip(row, chain){
   const c = row.cost || {}, mode = paybackMode(), w = c[mode] || 0;
   const cost = chain ? tt("co.payback.cost.chain", "Invested {w:$} across the chain's sites, deposits included.", {w})
     : c.billed && mode === "firm" ? tt("co.payback.cost.billed", "Invested {w:$}: the installation firm's bill {bill:$} and the deposit {dep:$}.", {w, bill: c.billed, dep: c.deposit})
     : mode === "self" ? tt("co.payback.cost.self", "Invested {w:$}: furniture {f:$}, walls and floors {m:$}, deposit {dep:$}.", {w, f: c.furniture, m: c.materials, dep: c.deposit})
     : tt("co.payback.cost.firm", "Invested {w:$}: furniture {f:$}, the installation firm's fee {fee:$}, deposit {dep:$}.", {w, f: c.furniture, fee: c.fee, dep: c.deposit});
-  /* A depot's or a factory's own vehicles, at their price and any delivery
-     paid, are part of the investment too. */
   const vehicles = c.vehicles > 0
     ? tt("co.payback.cost.vehicles", "Vehicles {v:$} of it, at their price plus any delivery paid.", {v: c.vehicles}) : "";
   const profit = row.since === null || row.since === undefined ? ""
@@ -4651,7 +3576,6 @@ function paybackTip(row, chain){
   const ee = c.economyExpansion ? tt("co.payback.ee", "Economy Expansion setup investment: {w:$}; internet installation is added back to statement profit, while software and CloudHarbor setup are cash-only purchases.", {w:c.economyExpansion}) : "";
   return [row.basis === "statement-profit" ? tt("co.payback.statement", "Payback uses recorded statement profit; costs outside those statements are shown separately.") : "", cost, vehicles, ee, profit, rate, kept].filter(Boolean).join(" ");
 }
-/* A table cell: the short form, the whole sentence and its basis on hover. */
 function paybackCell(row, chain){
   const o = paybackOf(row);
   if(!o) return "—";
@@ -4659,7 +3583,6 @@ function paybackCell(row, chain){
     return `<span class="pb-cell quiet" data-tip="${attr(tt("co.payback.tip", "{what}. {basis}", {what: paybackSentence(o, row), basis: paybackTip(row, chain)}))}" tabindex="0">—</span>`;
   return `<span class="pb-cell${o.state === "never" ? " neg" : ""}" data-tip="${attr(tt("co.payback.tip", "{what}. {basis}", {what: paybackSentence(o, row), basis: paybackTip(row, chain)}))}" tabindex="0">${paybackShort(o)}</span>`;
 }
-/* Sorting: the day it paid back or will, the ones that never will last. */
 function paybackRank(row){
   const o = paybackOf(row);
   if(!o) return -1;
@@ -4668,8 +3591,6 @@ function paybackRank(row){
   if(paybackWindowDay(o) !== null) return paybackWindowDay(o);
   return o.state === "never" ? 1e9 : -1;
 }
-/* Arrived from search: the table may be wider than the page, so the Payback
-   column is scrolled into sight. */
 function paybackIntoView(){
   const t = $("portfolio"), wrap = t && t.parentElement;
   if(wrap && wrap.scrollWidth > wrap.clientWidth) wrap.scrollLeft = wrap.scrollWidth;
@@ -4682,24 +3603,12 @@ function chainRow(c, v){
     : c.suppliedBy.length ? tt("co.chain.supplied", "supplied from {sites}", {sites: c.suppliedBy.map(spEsc).join(", ")}) : "";
   const name = `${CHEV()}${spEsc(c.name)}<span class="sub" style="padding-left:16px">${xlMembers(c)}${
     note ? ` · ${note}` : ""}</span>`;
-  /* A chain is known by its English name, so the chains a reader opened stay
-     open when the UI language changes the name on screen. */
   return `<tr class="chain" data-chain="${attr(enOf(c, "name"))}">${
     cells.map((cell, i) => `<td class="${i ? "" : "l"}">${i === 0 ? name : cell}</td>`).join("")}</tr>`;
 }
 
 const SORT_ICON = `<svg class="sort" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"></path></svg>`;
 
-/* The sites' profits differ from what the company made: loan payments,
-   health insurance, the player's homes and parking are booked to the company,
-   not to any site, and so are real estate income and the player's salary.
-   Lines under the total say so, the costs on one and each income on its own,
-   and end on the figure Today's Profit tile shows. Read off the last finished
-   day, whose `business` is the sites' sum. A site whose business opened today
-   shows none of yesterday's statement, which the game still counts in
-   `business` (the lease's rent while it stood empty, or an earlier business
-   there): `profitBefore` carries it onto a row of its own. So does a site
-   given up or sold that day, which has no row at all (`sitesGone`). */
 function outsideRows(span){
   const days = D.daily || [];
   const last = days[days.length - 1];
@@ -4725,7 +3634,6 @@ function outsideRows(span){
     : tt("co.outside.other", "other {w:$}", {w});
   const tip = tt("co.outside.tip", "Day {day}: {parts}. The company pays these, no site does.",
     {day: last.day, parts: parts.map(([id, n]) => part(id, n)).join(", ")});
-  /* The profit column is the third from the end, before Margin and Payback. */
   const row = (label, n, cls, t) => `<tr class="td-outside${cls}"><td class="l" colspan="${span - 3}"${
     t ? ` data-tip="${attr(t)}" tabindex="0"` : ""}>${label}</td><td><span class="${sign(n)}">${fmt(n)}</span></td><td></td><td></td></tr>`;
   const day = last.day;
@@ -4749,7 +3657,6 @@ function outsideRows(span){
 
 function drawPortfolio(){
   const v = VIEWS[view];
-  /* Profit & loss carries the Payback column, and with it the install mode. */
   const payback = view === "pnl" && !!D.payback;
   $("portHead").innerHTML = sechead(tt("co.port.title", "Portfolio"), {
     why: tt("co.port.why", "{note}. Click a chain to open its sites, a site to open its detail. Click a column to sort chains and their sites by it.",
@@ -4758,17 +3665,12 @@ function drawPortfolio(){
   });
   if(payback) seg("paybackMode", [["firm", tt("co.payback.mode.firm", "Installation firm")], ["self", tt("co.payback.mode.self", "Self-installation")]],
     paybackMode, paybackSetMode, () => { drawPortfolio(); if(siteOpen) drawSite(); });
-  /* Profit & loss on Results, Operations on Standards: the view's tab is the
-     switch (ROUTES["businesses/standards"]). */
   const byKey = {};
   D.businesses.forEach(b => byKey[b.key] = b);
-  /* The columns once per draw: each read of v.cols words its headers afresh. */
   const cols = v.cols;
   const sorter = (sortKey !== null && cols[sortKey] && cols[sortKey][3])
     ? (a,z) => (cols[sortKey][3](a) - cols[sortKey][3](z)) * sortDir : null;
 
-  /* Every site row is in the table; wirePortfolio() shows the ones whose
-     chain is open, from the openChains set, so a refresh keeps them open. */
   const body = [];
   const chains = (D.chains || []).slice();
   if(sorter) chains.sort((a, z) => (v.chainKey(a, sortKey) - v.chainKey(z, sortKey)) * sortDir);
@@ -4798,13 +3700,8 @@ function drawPortfolio(){
   wirePortfolio(); wireTips();
 }
 
-/* --- one business at a time ------------------------------------------ */
 const baseName = b => b.name.replace(/^\[[^\]]*\]\s*/, "");
-/* The bracket prefix moves into the bullet, but three shops can still share a
-   name — those get their neighbourhood back so the tabs stay tellable apart. */
 let NAME_USES = {}, NAME_USES_FOR = null;
-/* Counted on demand, and again whenever the data object is replaced, so a
-   page that receives its numbers after loading is counted too. */
 const nameUses = () => {
   if(NAME_USES_FOR !== D){
     NAME_USES = {};
@@ -4817,14 +3714,8 @@ const shortName = b => nameUses()[baseName(b)] > 1 && b.neighbourhood
   ? `${baseName(b)} · ${hoodName(b.neighbourhood)}`
   : baseName(b);
 
-/* A warehouse has no customers, no basket and no shelves worth reading; it is a
-   pipe. Trading sites lead the picker, the rest sit in their own group. */
 const trades = b => b.status !== "vacant" && b.revenue > 0;
 
-/* A site opens from its portfolio row or from a finding; nothing is open until
-   someone asks. The picker moves between sites without the trip back up: the
-   previous and next site are a click away, the whole roster is in the list
-   between them. Trading sites lead, the support sites sit in their own group. */
 function drawSitePicker(){
   const host = $("sitePick");
   if(!host) return;
@@ -4833,13 +3724,9 @@ function drawSitePicker(){
   const order = trading.concat(support);
   const at = order.findIndex(b => b.key === siteKey);
   const prev = at > 0 ? order[at - 1] : null, next = at >= 0 && at < order.length - 1 ? order[at + 1] : null;
-  /* A site's name is the player's own text: it is escaped here, as everywhere
-     else the panel composes it into markup. */
   const opt = b => `<option value="${attr(b.key)}"${b.key === siteKey ? " selected" : ""}>${spEsc(shortName(b))}</option>`;
   const href = b => attr(siteHref(b.key) || "#");
   const step = b => b ? `<span><a href="${href(b)}" data-key="${attr(b.key)}">${spEsc(shortName(b))}</a>${mapButton(b.key,b.name)}</span>` : "";
-  /* A phone has no room for the neighbours' names: two arrows stand in for
-     them, either side of the list (the stylesheet swaps one for the other). */
   const arrow = (b, words, path) => `<a class="ibtn"${b ? ` href="${href(b)}" data-key="${attr(b.key)}" aria-label="${
     attr(words.to(shortName(b)))}"` : ` aria-disabled="true" aria-label="${attr(words.none())}"`}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${path}"></path></svg></a>`;
   const prevWords = {to: name => tt("sp.pick.prev", "Previous site: {name}", {name}), none: () => tt("sp.pick.noprev", "No previous site")};
@@ -4850,12 +3737,6 @@ function drawSitePicker(){
   host.onclick = e => { const a = e.target.closest("a[data-key]"); if(a && !inSiteLink(e)){ e.preventDefault(); openSite(a.dataset.key); } };
   q("select", host).onchange = e => openSite(e.target.value);
 }
-/* The row above a site's head: the way back, where the site sits, and the
-   picker. The way back is the portfolio, or -- arrived at from a finding, a
-   search or a question -- the page it was asked on, or the other site's page
-   it was asked on (siteHereFrom()), and then it is the browser's own Back. The
-   trail names the chain the portfolio files the site under, which opens that
-   chain there. A home is in no chain and no picker. */
 const SS_BACK = `<span class="ss-i"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"></path></svg></span>`;
 function siteCrumbs(key, name, picker){
   const back = siteFrom
@@ -4865,7 +3746,6 @@ function siteCrumbs(key, name, picker){
   const trail = [
     siteFrom ? `<a href="#secPortfolio" data-ss="portfolio">${tt("sp.crumb.portfolio", "Portfolio")}</a>` : "",
     chain ? `<a href="#secPortfolio" data-ss="chain" data-chain="${attr(enOf(chain, "name"))}">${spEsc(chain.name)}</a>` : "",
-    // The page's own title says its name.
     `<span class="nx-sr" aria-current="page">${spEsc(name)}</span>`].filter(Boolean).join("<i>›</i>");
   return `<nav class="ss-crumbs" aria-label="${attr(tt("sp.crumb.where", "Where this page sits"))}">${back}<span class="ss-trail">${trail}</span>${
     picker ? `<div class="ss-pick" id="sitePick"></div>` : ""}</nav>`;
@@ -4878,39 +3758,23 @@ function wireSiteCrumbs(){
     if(!a || e.button > 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
     e.preventDefault();
     if(a.dataset.ss === "back"){
-      /* The entry before this one is where the finding, search or question
-         was: a page, or another site's page. */
       if(siteStateFrom()){ history.back(); return; }
       if(openHash(a.getAttribute("href").slice(1), "push")) return;
     }
     closeSite(a.dataset.ss === "chain" ? a.dataset.chain : null);
   };
 }
-/* The site's page stands on its own: Results' other sections and the Company
-   views step aside while it is up. */
 function paintSiteUp(on){
   const host = $("pageCompany");
   if(host) host.classList.toggle("ss-siteup", on);
   if(on) ssMeasureMast();
 }
-/* On a phone the crumb row sticks to the top of the window (under the app's
-   update banner, when one is up): the sidebar is a drawer there. */
 function ssMeasureMast(){
   document.documentElement.style.setProperty("--ss-mast", `${nxTopLine()}px`);
 }
 window.addEventListener("resize", () => { if(siteOpen) ssMeasureMast(); });
-/* The one address the panel knows that is not a business. A home is reached
-   from its map card alone, so it never enters the picker and the portfolio
-   never lists it. */
 const spHome = key => key === null ? null : (D.homes || []).find(h => h.key === key) || null;
-/* openSite() and closeSite() live with the routes, beside openHash(): opening
-   a site is going to its address. */
 
-/* A small area chart for one site's history: same grammar as the big one,
-   without the axes it does not have room for. */
-/* `o.bands` shades the two seven-day windows the site panel's trend compares
-   and draws each one's daily average across it; `o.dash` is the line a site
-   with under a fortnight behind it gets, because there is no trend to read. */
 function miniChart(series, key, colour, o = {}){
   if(series.length < 2) return `<p class="quiet">${tt("sp.chart.nohistory", "Not enough history yet.")}</p>`;
   const W = 540, H = 108, P = {t:8, r:6, b:16, l:4};
@@ -4944,20 +3808,7 @@ function miniChart(series, key, colour, o = {}){
   </svg>`;
 }
 
-/* --- the shop's week, hour by hour ------------------------------------
-   Three numbers meet here. Customers are measured an hour at a time over the
-   fortnight the save keeps. The capacity is whatever staff were rostered that
-   hour, at the rate of the stations they were posted to; an office's are the
-   professionals posted at its computers, and a site asking for several skills
-   is only as fast as its slowest role. The door cap is the building's own
-   limit. Shade is how busy against the site's own busiest hour; a red outline
-   is an hour spent at the ceiling that was on (a neutral one where the
-   building's own capacity held it). The sentence under the grid
-   says which, and when capacity stood idle. */
 const HOUR_ROWS = [1,2,3,4,5,6,0];
-/* A weekday (0 = Sunday) as a short label in the UI language, for the site
-   panel's own labels. WEEKDAY_NAMES stays English: spIdleWeek() reads Python's
-   English weekday off it. */
 function spWd(wd){
   switch(((Math.trunc(Number(wd)) % 7) + 7) % 7){
     case 0: return tt("sp.wd.0", "Sun");
@@ -4969,18 +3820,10 @@ function spWd(wd){
     default: return tt("sp.wd.6", "Sat");
   }
 }
-/* A weekday's hour as the grid's read-outs head it: "Monday 09:00". */
 const spWhen = (wd, h) => tt("sp.hour.when", "{d:day} {h}:00", {d: wd, h: String(h).padStart(2, "0")});
-/* The same with the short weekday: "Mon 09:00". */
 const spWhenShort = (wd, h) => tt("sp.hour.whenshort", "{d} {h}:00", {d: spWd(wd), h: String(h).padStart(2, "0")});
-/* Mirrors AT_CAP in the Python: this close to the ceiling is at the ceiling,
-   so the outlined cells are the ones capHours counts. */
 const AT_CAP = 0.95;
 
-/* The roles holding this hour back: every one standing at the site's own
-   minimum, short of its stations or fully manned. The same filter
-   _hour_findings() applies in the Python, so the cell and the alert name the
-   same roles, and a tie names both of them. */
 function hourRoles(g, wd, h){
   const roles = g.roles || [];
   if(!roles.length) return [];
@@ -4989,11 +3832,7 @@ function hourRoles(g, wd, h){
   return at.length ? at : roles;
 }
 
-/* A singular game label for translations; the English plurals remain data
-   for the English sentences and comparisons against Python's limits. */
 const spRoleStationName = r => gnLocal(r.stationKey) || tt("sp.hour.stations", "stations");
-/* One role's stations that hour, furniture and throughput kept apart: how many
-   of them were manned, then what they were worth an hour. */
 function roleRead(r, wd, h){
   const n = r.posts ? r.posts[wd][h] : 0;
   const many = r.many || r.noun || tt("sp.hour.stations", "stations");
@@ -5001,7 +3840,6 @@ function roleRead(r, wd, h){
     {n, of: r.stationCount, noun: r.stationCount === 1 ? (r.one || many) : many, noun_name: spRoleStationName(r), rate: r.staffed[wd][h]});
 }
 
-/* The station description in the Customers by hour header. */
 function spHoursWhat(grid){
   return grid.office
     ? tt("sp.hours.what.desks", {one: "{n} workstation, each billing {rate} an hour when staffed",
@@ -5015,26 +3853,18 @@ function spHoursWhat(grid){
             {n: grid.stationCount, rate: grid.counters});
 }
 
-/* The hour the grid's read-out opens on before one is pointed at: the busiest
-   hour at a ceiling other than the building's, or with none, the busiest hour. */
 function hourLeadCell(g){
   let best = null;
   HOUR_ROWS.forEach(wd => {
     for(let h = 0; h < 24; h++){
       const seen = g.customers[wd][h], cap = g.effective[wd][h];
       if(seen === null) continue;
-      /* An hour held by the building's own capacity is a busy hour, not a
-         bad one: it competes on its customers like any other, so the worst
-         hour is one with something to fix. */
       const atCap = !!(!g.thin[wd] && cap && seen >= cap * AT_CAP) && spCellLimit(g, wd, h) !== "door";
       if(!best || atCap > best.atCap || (atCap === best.atCap && seen > best.seen)) best = {wd, h, seen, atCap};
     }
   });
   return best;
 }
-/* `lead`, when given, gets the read of hourLeadCell()'s cell and its label.
-   `idle` is the overstaffed week's [weekday, hour] pairs (spIdleWeek()); those
-   cells carry the `idle` token its chip and its finding light. */
 function hourGrid(g, todayWd, lead = null, idle = []){
   const peak = Math.max(g.peak, 1);
   const top = lead ? hourLeadCell(g) : null;
@@ -5049,19 +3879,11 @@ function hourGrid(g, todayWd, lead = null, idle = []){
       const a = seen ? 6 + Math.round(Math.min(seen / peak, 1) * 70) : 0;
       const bg = seen ? `color-mix(in oklab, var(--accent) ${a}%, var(--surface))` : "var(--raised)";
       const atCap = !g.thin[wd] && cap && seen >= cap * AT_CAP;
-      /* A role idle while another holds the site back is still idle: judge
-         each role on its own roster, the way the Python findings do, and say
-         which one it was. A grid without roles is an old one, so it keeps the
-         site-wide test. */
       const roles = g.roles || [];
       const idle = roles.filter(r => r.onShift[wd][h] >= 2 && r.staffed[wd][h] > Math.max(seen, .5) * 2);
       const slack = roles.length
         ? idle.length > 0
         : cap && g.onShift[wd][h] >= 2 && cap > Math.max(seen, .5) * 2;
-      /* A single-role shop keeps the register sentence it has always had. Once
-         more than one role is in play the site's own numbers say nothing -- its
-         capacity is the minimum and its stations are all of them at once -- so
-         the binding roles speak for themselves. */
       const binding = g.office ? [] : hourRoles(g, wd, h);
       const on = g.office
         ? tt("sp.hour.desks", "{n} of {of} workstations staffed", {n: Math.round(g.staffed[wd][h] / g.postRate), of: g.stationCount})
@@ -5073,15 +3895,10 @@ function hourGrid(g, todayWd, lead = null, idle = []){
       const idleWord = roles.length > 1 && idle.length
         ? tt("sp.hour.idle.roles", "{roles} idle", {roles: idle.map(r => (r.shared && (gnTable ? spRoleStationName(r) : r.many)) || r.label || tt("sp.hour.capacity", "capacity")).join(", ")})
         : tt("sp.hour.idle", "capacity idle");
-      /* The ceilings this hour stood at, as `<kind>:<skill>` tokens, so a chip
-         can ask for its own hours by kind and role together. */
       const held = atCap ? spCellLimit(g, wd, h) : "";
-      /* Held by the building's own capacity: a busy hour, not a bad one. */
       const bcap = held === "door";
       const read = `${when} ${tt("sp.hour.customers", {one: "{n} customer", other: "{n} customers"}, {n: Math.round(seen)})} · ${on}${
         atCap ? ` · <b>${bcap ? tt("sp.hour.atdoor", "at building capacity") : tt("sp.hour.atceiling", "at the ceiling")}</b>` : slack ? ` · ${idleWord}` : ""}`;
-      /* The lead read-out: "Worst hour" says the ceiling, and an office's
-         staffed workstations are the Desks block's to say. */
       if(top && top.wd === wd && top.h === h){
         lead.read = `${when} ${tt("sp.hour.customers", {one: "{n} customer", other: "{n} customers"}, {n: Math.round(seen)})}${g.office ? "" : ` · ${on}`}${
           atCap ? (bcap ? ` · <b>${tt("sp.hour.atdoor", "at building capacity")}</b>` : "") : slack ? ` · ${idleWord}` : ""}`;
@@ -5094,39 +3911,18 @@ function hourGrid(g, todayWd, lead = null, idle = []){
   return `<div class="hours">${cells}</div>`;
 }
 
-/* A vending-machine side item earns a rounding error next to a store's real
-   line — this is the cutoff, as a share of the best-selling line's revenue. */
 const SHELF_MAIN_SHARE = 0.02;
-/* The bag, by its key: a name is only ever shown, never matched. */
 const PAPER_BAG = "ba:itemname_paperbag";
-/* Whether a shelf sits among the folded odds and ends: a bag, or a line
-   selling under SHELF_MAIN_SHARE of the best-selling listed shelf. One rule
-   for drawSite(), a finding's landing and the Products link. */
 const spShelfPeak = b => Math.max(0, ...((b && b.lines) || [])
   .filter(l => spShelfListed(b, l) && l.slug !== PAPER_BAG).map(l => l.revenue || 0));
 function spShelfFolded(b, line, peak = spShelfPeak(b)){
   return line.slug === PAPER_BAG || (line.revenue || 0) < peak * SHELF_MAIN_SHARE;
 }
-/* Whether a line gets a row in a site's Shelves block at all (folded or not):
-   an office lists the fees it prices or bills, and not the phones and monitors
-   boxed up in its cargo; a shop lists what it sells or holds. drawSite() draws
-   by it and the Products link (xlSellers) picks by it, so a link never lands
-   on a row that is not there. */
 const spShelfListed = (b, l) => b.status === "office" ? l.price > 0 || l.rate > 0 : !l.retired && (l.rate > 0 || l.units > 0);
 const SMALL = `style="font-size:12px;color:var(--ink-3);margin-left:6px"`;
 const CLOSE_ICON = `<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"></path></svg>`;
-/* Two letters for a role: the initials of its first two words. */
 const roleCode = role => { const w = role.trim().split(/\s+/); return (w.length > 1 ? w[0][0] + w[1][0] : (w[0] || "??").slice(0, 2)).toUpperCase(); };
 
-/* --- the site panel's own vocabulary -----------------------------------------
-   The lookups its blocks read, the findings about the one site that is open,
-   and the wiring that makes a block read out what is under the pointer. The
-   panel forks on a kind: a shop, an office, a depot and a factory each draw
-   their own blocks and no others, and a home keeps the plainer panel it has
-   until its own is drawn. */
-
-/* Which panel this site draws: a shop, an office, a factory (it has a line in
-   the factory table), a depot (any other support or overhead site) or a home. */
 function spKind(b){
   if(b.status === "retail") return "retail";
   if(b.status === "office") return "office";
@@ -5136,14 +3932,9 @@ function spKind(b){
   return "home";
 }
 
-/* The findings about this site, out of the loud list and the counted-away one
-   beneath it, in the order the list reads them out. */
 const spSiteFindings = key => [].concat(alertLines(), alertMinor().rows || [])
   .filter(a => a.siteKey && a.siteKey === key);
 
-/* Where this site stands by the profit of its last seven series entries,
-   among the sites that trade: a depot books no sale, so counting it would
-   always read last. Under seven entries there is no place to have. */
 function spRank(key){
   const peers = D.businesses.filter(b => b.status === "retail" || b.status === "office");
   const week = b => b.series.slice(-7).reduce((t, s) => t + s.profit, 0);
@@ -5152,8 +3943,6 @@ function spRank(key){
   const mine = week(me);
   return {place: peers.filter(b => b.series.length >= 7 && week(b) > mine).length + 1, of: peers.length};
 }
-/* The chip by the name, with the ladder the place sits on: one rung a trading
-   site, tallest first, the site's own rung picked out. */
 const spLadder = rank => `<span class="ladder">${
   [...Array(rank.of).keys()].map(k => `<i${k === rank.place - 1 ? ` class="me"` : ""} style="--t:${
     rank.of > 1 ? (1 - k / (rank.of - 1)).toFixed(2) : 1};--k:${k}"></i>`).join("")}</span>`;
@@ -5162,24 +3951,9 @@ const spRankHtml = rank => rank.place === null
   : `<span class="sp-rank${rank.place <= 3 ? " top" : ""}" data-tip="${attr(tt("sp.rank.tip", "{place} of the {of} sites that trade, by profit over the last 7 days", {place: rank.place, of: rank.of}))}"><span>${
       rank.place}<small>/${rank.of}</small></span>${spLadder(rank)}</span>`;
 
-/* This site's week on week, the limit its busiest hours ran into, and its
-   wave, each one lookup a block reads. */
 const spTrend = key => (D.trends || []).find(t => t.key === key) || null;
-/* Every ceiling this site's busy hours ran into. _hour_findings() writes one
-   row per limit — a roster that runs one person at night and a full floor by
-   day is held by staffing then and by the door later — so the panel lights
-   each of them and draws a chip apiece. */
 const spCapNotes = key => (D.hourFindings || []).filter(f => f.key === key && f.kind === "cap");
-/* Whether a cap finding is the building's own capacity: _hour_findings()
-   writes ["door"] as its `heldBy` then. */
 const spAtDoor = n => ((n.heldBy || [])[0] || [])[0] === "door";
-/* This site's overstaffed week, in the words of its Today line (_alerts() in
-   the Python): the spare staff-hours of every idle run, their wages summed,
-   who was on and when, and the weekday-hours named. A finding written before
-   `week` existed is a week of its one run, as _alerts() reads it. The parts
-   are said as _idle_parts() says them: the SP_IDLE_PARTS with the most spare
-   staff-hours, in the week's order, apart by "; ", then "(and N more)"; every
-   hour of the week is still lit. */
 const SP_IDLE_PARTS = 2;
 function spIdleParts(parts, noun){
   const named = parts.map((p, i) => i)
@@ -5199,23 +3973,6 @@ function spIdleWeek(n){
   return {spare: w.spare, worth: w.worth, seen: w.seen, cells: w.cells || [],
           runs: spIdleParts(w.parts || [], noun)};
 }
-/* Which ceiling held one capped hour, by the same rule _hour_findings() uses:
-   the building if its fixed capacity was reached; cinema equipment can tie
-   with understaffed roles. Otherwise every role standing at the site's own
-   minimum that hour, each of them short of people where it has stations
-   standing empty and short of stations where they are all manned. An hour two
-   roles are tied on is held by both at once and says both.
-
-   The answer is a kind AND a role, not a kind alone. A gym held by "Gym
-   Trainer staffing" at ten and by its cashiers' plain "staffing" at noon has
-   two findings of one kind, and a cell saying only "short of people" would be
-   claimed by both chips at once. So the token is `<kind>:<skill>`. The door's
-   is `door` alone, because a door belongs to the building rather than to
-   anybody's role. A grid with no roles is an old one and keeps the site-wide
-   rule under a nameless role. */
-/* A role's own key: its skill, or the split key a skill whose stations do
-   different work gives each of them -- a hairdresser's chairs and head wash
-   (_station_roles()). Tokens name the role, so the two queues light apart. */
 const spRoleKey = r => r.key || r.skill;
 const spRoleToken = (kind, skill) => `${kind}:${String(skill || "").replace(/\s+/g, "")}`;
 const SP_CELL_ORDER = {staff: 0, post: 1};
@@ -5235,74 +3992,31 @@ const spCellLimit = (g, wd, h) => {
       || a.localeCompare(b))
     .join(" ");
 };
-/* The cells one cap chip is about, in the cells' own tokens, from the
-   finding's `heldBy`. A finding held by two tied answers -- "Gym Trainer
-   staffing and registers" -- is about the hours where both held at once, so it
-   asks for both and the grid lights the overlap alone. */
 const spLimitShow = n => (n.heldBy || []).map(([kind, role]) =>
   kind === "door" || kind === "furniture" ? kind : spRoleToken(kind, role)).join(" ");
-/* the roster ------------------------------------------------------------------
-   docs/dashboard-reference.md's `staffing` row: the week the player would
-   otherwise drag out by hand in BizMan, drawn on the hour grid's own 24
-   columns. Everything from here to spRosterBlock() is pure -- it takes the
-   payload row and gives back numbers and small objects -- so the shapes can be
-   checked without a page in front of them. */
 const SP_ROSTER_STORE = "ba_dash_roster:";
 const spRosterRow = key => (D.staffing || []).find(r => r.key === key) || null;
-/* Whether the plan rests on a measured hour at all. Every serving role thin
-   all week means the planner cut no serving shifts, and there is nothing
-   honest to put on the strip: the game's own arrival ceiling counts everyone
-   who may walk in, not the customers served, so it is never shown as demand. */
 const spRosterMeasured = row => !!row && !row.failed && Object.keys(row.basis || {}).some(
   skill => (row.basis[skill] || []).some(day => (day || []).some(b => b && b !== "none")));
-/* Whether the doors are open that hour. The game keeps a list of slots a day,
-   and the hour between two of them is the shop shut, not trade dipping. */
 const spOpenAt = (slots, h) => (slots || []).some(s => s[0] <= h && h < s[1]);
-/* One list of shifts per station per weekday, each in the order they run. `d`
-   and `s` come out of a save, so a row pointing outside the tables is dropped
-   rather than drawn against the wrong station. */
-/* Whether a row reaches the page at all. `p: null` is a line the plan wants
-   and has nobody for, which is a real state worth drawing. An index pointing
-   outside either table is not that: it is a row we cannot read, and drawing it
-   would put an hour against the wrong station, or tell the player nobody may
-   work an hour somebody probably does. */
 const spNobody = p => p === null || p === undefined;
 const spDrawn = (row, s) => s.d >= 0 && s.d < 7 && !!(row.stations || [])[s.s]
   && (spNobody(s.p) || !!(row.people || [])[s.p]);
-/* And whether it is a line the player can tick off: one with somebody on it,
-   at a station and for a person the save names. A hiring line is drawn but
-   there is nothing to enter for it yet, and a record with no id of its own has
-   nothing for a tick to be about -- its bar is drawn and can still be typed
-   into the game, it just cannot be marked done. */
 const spHasId = v => typeof v === "string" ? v !== "" : v !== null && v !== undefined;
 const spTickable = (row, s) => spDrawn(row, s) && !spNobody(s.p)
   && spHasId(((row.stations || [])[s.s] || {}).id)
   && spHasId(((row.people || [])[s.p] || {}).id);
 const spTickableRows = row => (row.shifts || []).filter(s => spTickable(row, s));
-/* Hours, not blocks: the week as the game counts it, on both sides of every
-   comparison here. How many blocks those hours come in is a separate question
-   -- it is the dragging, not the week. */
 const spHoursOf = list => (list || []).reduce((n, s) => n + Math.max(0, s.t - s.f), 0);
-/* The hours a plan asks for: the ones somebody can be put on, or -- on a shop
-   whose every block waits on a hire -- the hours it wants and has nobody for.
-   The two are never added, because a week half of which cannot be set yet is
-   not a week the player can act on. */
 const spPlanHours = row => {
   const drawn = (row.shifts || []).filter(s => spDrawn(row, s));
   const on = drawn.filter(s => !spNobody(s.p));
   return spHoursOf(on.length ? on : drawn);
 };
-/* People to hire, which is not the number of nameless entries in the grid.
-   The planner sizes a hire at the game's own full-time week, 30 to 50 hours,
-   so fourteen unnamed entries can be three people. */
 const spPlanPosts = row => {
   const n = Object.values(row.headcount || {}).reduce((k, h) => k + (h.hire || 0), 0);
-  /* Where people from other sites take the entries, the reduced count stands. */
   return n || (row.fromOthers ? 0 : spRosterCounts(row).hire);
 };
-/* What a skill is called on the page. A serving role has its own label; a
-   cleaning station and a security locker are not roles, so they are named by
-   the station itself. */
 const spSkillLabel = (row, stations, skill) =>
   ((row.roles || []).find(r => r.skill === skill) || {}).label
   || ((stations || []).find(st => st.skill === skill) || {}).name
@@ -5318,14 +4032,8 @@ function spRosterRows(row, list){
   days.forEach(day => day.forEach(shifts => shifts.sort((a, b) => a.f - b.f || a.t - b.t)));
   return days;
 }
-/* One weekday as a string, people and all, so two days can be compared. */
 const spDaySig = day => day.map(shifts => shifts.map(
   s => `${s.f}-${s.t}:${s.p === null || s.p === undefined ? "?" : s.p}:${s.k || ""}`).join(",")).join("|");
-/* The weekday each day is a copy of, or null. BizMan copies a schedule day and
-   pastes it, so a day identical to an earlier one is two clicks rather than a
-   morning of typing; a day with nothing on it is nobody's copy. Earlier is the
-   order the tabs run in, Monday to Sunday (HOUR_ROWS), not the weekday index,
-   where Sunday is 0: a hint never points at a tab still to come. */
 function spSameDays(days){
   const out = days.map(() => null), source = new Map();
   HOUR_ROWS.forEach(d => {
@@ -5337,30 +4045,11 @@ function spSameDays(days){
   });
   return out;
 }
-/* What a tick means: this exact line is entered in the game. So its identity
-   is the line the player typed -- the weekday, the station, the hours from and
-   to, and the person -- and nothing else. A plan that changes any of those has
-   changed the line, and the tick stops matching, which is the whole
-   invalidation the block needs: no fingerprint, no version, no migration.
-
-   The station and the person go in by their save ids rather than by their
-   index into this row's tables, because those tables are rebuilt every run:
-   buying one more register or hiring one more cashier renumbers everybody
-   after it, and a tick that followed the index would land on somebody else's
-   shift. An id may hold any character, so the tuple is serialised as JSON,
-   which keeps the boundary between one part and the next. */
 const spTickId = (row, s) => {
   const post = ((row.stations || [])[s.s] || {}).id;
   const who = ((row.people || [])[s.p] || {}).id;
-  /* No id, no tick: there is nothing here to tell this line apart from the
-     next one, and two of them would share whatever stood in for the missing
-     part. The bar is drawn anyway -- see spTickable(). */
   return spHasId(post) && spHasId(who) ? JSON.stringify([s.d, post, s.f, s.t, who]) : null;
 };
-/* The ticks are a convenience, kept per site in the browser. Storage can be
-   missing or refuse to answer -- a private window, site data blocked, the
-   board opened from a file -- and every path here ends with the block drawing
-   anyway, with nothing ticked. */
 const spTicksRead = key => {
   if(!key) return new Set();
   const kept = rememberedJson(SP_ROSTER_STORE + key);
@@ -5368,28 +4057,11 @@ const spTicksRead = key => {
 };
 const spTicksWrite = (key, ticks) => {
   if(!key) return;
-  /* Storage that refuses leaves nothing to do: the plan is still on the page. */
   if(ticks.size) rememberJson(SP_ROSTER_STORE + key, [...ticks]);
   else forget(SP_ROSTER_STORE + key);
 };
-/* How much of *this* plan is typed. A tick left over from an older plan
-   counts for nothing, so the ring never promises more than is there, and the
-   next write drops it. */
 const spTyped = (row, shifts, ticks) => (shifts || []).reduce(
   (n, s) => n + (ticks.has(spTickId(row, s)) ? 1 : 0), 0);
-/* --- the two plans ----------------------------------------------------------
-   Every retail row carries two plans from the same placer: the demand plan,
-   cut from the measured hours, and `fullCover`, every station staffed every
-   hour as a two-week demand test; a shop with complete data offers its
-   `openCover` as a third, every station every hour it opens (spOffersOpen()).
-   The block shows one at a time, the demand
-   plan unless the player picked another for this site, and remembers the
-   pick in this browser, per company: every character plays the same map, so
-   an address alone would carry one company's pick into another's. Storage can
-   be missing or refuse, and a board with no character id keeps nothing; the
-   pick then lasts as long as the page does. A pick made on this page wins over
-   a stored one, so a browser that reads storage and refuses to write it still
-   switches on the click. */
 const SP_PLAN_STORE = "ba_dash_plan:";
 const spCharacter = () => (D && D.meta && D.meta.character) || null;
 const spPlanKey = key => `${spCharacter() || ""}:${key}`;
@@ -5405,31 +4077,18 @@ const spPlanWrite = (key, which) => {
   const at = spPlanKey(key);
   spPlanMem[at] = which === "full" || which === "open" ? which : "demand";
   hrStale();
-  /* Staffing › Schedules summarises the plan shown (spShownRow()). */
   nxSchedStale();
   if(!spCharacter()) return;
-  /* Storage that refuses: spPlanMem holds the pick for as long as the page is open. */
   if(which === "full" || which === "open") remember(SP_PLAN_STORE + at, which);
   else forget(SP_PLAN_STORE + at);
 };
-/* An office's plan (spOfficeRoster()): its own row, and the pick between
-   that row and its optional Every open hour plan (`openCover`), which
-   shares the shops' remembered "open" pick. */
 const spOfficeBase = key => (Array.isArray(D.officeStaffing) ? D.officeStaffing : [])
   .find(r => r.key === key && !r.failed) || null;
 const spOfficePlanOf = key => spPlanRead(key) === "open" && spOfficeBase(key)?.openCover
   && !spOfficeBase(key).openCover.failed ? "open" : "office";
 const spOfficeReplaces = row => !!row && (row.demandBased || row.variant === "open");
-/* A demand test needs a serving station to test. A site with none has
-   cleaning and security alone, and both plans would be the same week. */
 const spOffersFull = row => !!(row && !row.failed && row.fullCover
   && (row.roles || []).some(r => (r.stations || []).length));
-/* The full-cover plan as a row the block draws like any other: the site's
-   tables, schedule and readings, with the plan's own fields laid over them.
-   The tables are shared, so every index in it points where it should. Its
-   need is every station of every role, every hour, so the payload leaves it
-   out and it is read off the role's station list here; the demand plan's own
-   need must not show through. */
 const spFullNeed = row => {
   const need = {}, basis = {};
   (row.roles || []).forEach(r => {
@@ -5441,47 +4100,21 @@ const spFullNeed = row => {
 };
 const spFullRow = row => Object.assign({}, row, spFullNeed(row), row.fullCover,
   {fullCover: null, full: true});
-/* Whether the other choice to full cover is the open-hours plan (`openCover`)
-   rather than the demand plan: a shop whose demand data is not complete, or
-   that nobody works at yet. Its demand plan staffs no hour it has not read,
-   so the open-hours plan puts every station on every hour it opens and
-   nothing has read, and never opens it longer (_open_need()). */
 const spOpenFirst = base => {
   if(!base || base.failed || !base.openCover) return false;
   if(!base.openCover.complete) return true;
   const b = (D.businesses || []).find(x => x.key === base.key);
   return !!b && !b.staff;
 };
-/* A third choice beside the demand plan and full cover (issue #436): every
-   station every hour the shop opens now, whatever the demand, and never an
-   hour longer. It is the open-hours plan of a shop with complete data
-   (_open_need()), offered where that plan is not already the first choice,
-   and not where it would repeat another plan's week: a shop already open 0
-   to 24 every day, where it is full cover's (_open_is_full()), or one whose
-   demand plan already serves as many hours, where it is the demand plan's. */
 const spServingHours = shifts => (shifts || []).filter(s => !s.k).reduce((n, s) => n + s.t - s.f, 0);
 const spOffersOpen = base => !!(base && !base.failed && (base.openCover || {}).complete
   && (base.openCover.shifts || []).length && !(base.fullCover || {}).openNow && !spOpenFirst(base)
   && spServingHours(base.openCover.shifts) > spServingHours(base.shifts));
-/* The plan a shop is on: "full" where the reader picked the 24/7 test and the
-   shop offers it, "open" where the other choice is the open-hours plan
-   (spOpenFirst()) or the reader picked it (spOffersOpen()), else "demand"; null with no plan. The shop's Staffing
-   block, its write, Staffing › Schedules, the Staff page (hrVariant()) and
-   Staff with no hours (hrIdleHtml()) all read this one, so none of them
-   describes or writes a different week. */
 const spPlanOf = base => !base || base.failed ? null
   : spOffersFull(base) && spPlanRead(base.key) === "full" ? "full"
   : spOpenFirst(base) || spOffersOpen(base) && spPlanRead(base.key) === "open" ? "open" : "demand";
-/* The open-hours plan's own need, which the payload leaves out as it does
-   full cover's (_open_need()): with complete data every station of every
-   role the hours the shop opens; without, the demand plan's need, with
-   every open hour nothing has read (`none`) given every station of the
-   role. Those hours read `open` on the strip: the demand plan's need there
-   is nothing, and showing it beside a week that staffs them said no hour
-   was needed. */
 const spOpenNeed = row => {
   const need = {}, basis = {}, complete = !!(row.openCover || {}).complete;
-  /* Picked beside the demand plan on a staffed shop rather than its first choice. */
   const picked = spOffersOpen(row);
   (row.roles || []).forEach(r => {
     const key = spRoleKey(r), n = (r.stations || []).length;
@@ -5497,20 +4130,9 @@ const spOpenNeed = row => {
   });
   return {need, basis};
 };
-/* The open-hours plan as a row the block draws like any other, as spFullRow()
-   does for full cover. It keeps the shop's own opening hours. */
 const spOpenRow = row => Object.assign({}, row, spOpenNeed(row), row.openCover,
   {openCover: null, full: false, variant: "open", openComplete: !!(row.openCover || {}).complete});
-/* The people a site has with no hours in the game's week (`staffIdle`,
-   _job_demands()) whom the plan on screen gives no week either: the ones to
-   move elsewhere or let go. Somebody the plan does use is a week to write
-   (hrIdleHtml()), not a person to let go. A site with no plan keeps them all. */
-/* A shop the game opens no hour, read off its own plan row (eager) while the
-   Staff page's key (a section) is not on the board: the test _hiring() makes
-   for `noHours`, a row that could be built with no opening hours on any day.
-   With the key there, its `noHours` decides (spSpareIds()). */
 const spNoHours = row => !!row && !row.failed && !(row.open || []).some(day => day && day.length);
-/* A site the factory staffing plans (a factory with lines, Supply's sites). */
 const spIsFactory = b => ((((D.supply || {}).factories || {}).sites) || []).some(s => (D.businesses || [])[s.s] === b
   || ((D.businesses || [])[s.s] || {}).key === b.key);
 const spSpareIds = b => {
@@ -5519,15 +4141,8 @@ const spSpareIds = b => {
   const ids = Array.isArray(b.staffIdle) ? b.staffIdle : [];
   if(!ids.length) return ids;
   const base = spRosterRow(b.key);
-  /* A shop the game opens no hour: nobody there has a week yet, and the
-     people just hired for it are not to be let go -- unless it is on full
-     cover, which plans every hour anyway. */
   const noHours = odReady("hiring") ? ((D.hiring || {}).sites || []).some(s => s.key === b.key && s.noHours) : spNoHours(base);
   if(noHours && spPlanOf(base) !== "full") return [];
-  // An office's plan, or a factory's at its rated capacity, the one its
-  // Staffing block draws first.
-  /* A factory's plan is a section: until the board has it, nobody there is
-     called spare. */
   const office = base ? null : [...(Array.isArray(D.officeStaffing) ? D.officeStaffing : []),
     ...(((D.factoryStaffing || {}).cap) || [])].find(r => r.key === b.key);
   const row = base && !base.failed ? spShownRow(base) : b.status === "office" ? gwOfficeRow(b.key) : office;
@@ -5541,20 +4156,10 @@ const spShownRow = base => {
   const plan = spPlanOf(base);
   return plan === "full" ? spFullRow(base) : plan === "open" ? spOpenRow(base) : base;
 };
-/* The ticks of each plan are kept apart: an entry ticked on one is not an
-   entry typed for the other. The full-cover ticks are kept per company as
-   well, and not at all on a board with no character id; so are the picked
-   open-hours plan's (spOffersOpen()). The demand plan's, and the open-hours
-   plan's where it is the first choice, keep the key they have always had. */
 const spTickKey = row => row.variant === "open" && spOffersOpen(spRosterRow(row.key))
   ? (spCharacter() ? `open:${spCharacter()}:${row.key}` : "")
   : !row.full ? row.key
   : spCharacter() ? `full:${spCharacter()}:${row.key}` : "";
-/* Who the player has to add before the plan can be filled, as one sentence:
-   "assign ANA, BEN (unassigned) and hire 2 Customer Service". The planner uses
-   the unassigned staff and new hires to reach its best week, but assigning and
-   hiring are the player's to do, and a week can only be set for people
-   already working here. */
 function spAddWords(add, nameHtml = r => spEsc(r.name || "?")){
   const assign = (add.assign || []).length ? add.assign.map(nameHtml).join(", ") : "";
   const hire = (add.hire || []).length
@@ -5563,17 +4168,6 @@ function spAddWords(add, nameHtml = r => spEsc(r.name || "?")){
     : assign ? tt("sp.add.assign", "assign {assign} (unassigned)", {assign})
     : hire ? tt("sp.add.hire", "hire {hire}", {hire}) : "";
 }
-/* What the week costs to type, against what is in the game now. `fragments`
-   is how much of what is there now is a two-hour scrap.
-
-   `plan` is every line the planner produced and `staffed` is the ones with
-   somebody on them; the difference is `hire`, the lines waiting on somebody
-   being hired first. `staffed` is the week of typing, and it is the number the
-   tile and the Next-moves card have to agree on -- a shop with an unstaffed
-   locker otherwise showed 42 struck through against 42 while the ring beside
-   it counted 35. `tickable` is narrower again and belongs to the ring alone:
-   it drops a line whose station or person the save gives no id to, which is a
-   line to type and not a line the board can mark. */
 function spRosterCounts(row){
   const drawn = (row.shifts || []).filter(s => spDrawn(row, s));
   const hire = drawn.filter(s => spNobody(s.p)).length;
@@ -5581,20 +4175,9 @@ function spRosterCounts(row){
   return {
     plan: (row.shifts || []).length,
     tickable: drawn.filter(s => spTickable(row, s)).length,
-    /* Everything with somebody on it, which is the whole of `drawn` but the
-       hiring lines. `tickable` is narrower -- it drops a line whose station or
-       person the save gives no id to, which is a line the player can still
-       type and the board simply cannot mark -- so the question "is there
-       anything here to enter?" is this one. */
     staffed: drawn.length - hire,
     hire,
     now: cur.shifts || 0,
-    /* The part of the schedule this plan would really replace. A measured
-       shop's plan replaces the whole thing, but a shop with no hour reports
-       gets cleaning and security cover alone, and its serving shifts stay
-       exactly where they are -- so `now` is not the number that plan is
-       shorter than, and a card or a tile that subtracted it would promise a
-       saving of shifts the player still has to work out for themselves. */
     nowCover: (cur.cleaning || 0) + (cur.security || 0),
     fragments: cur.fragments || 0,
     /* And how much of that half is a two-hour scrap: the same thing `fragments`
@@ -5605,23 +4188,10 @@ function spRosterCounts(row){
       s => s.k && s.t - s.f <= 2).length,
   };
 }
-/* Whether this plan is cleaning and security and nothing else. Read off the
-   plan rather than off the readings, because the two can disagree: a shop that
-   traded a fortnight and served nobody is `measured` in every hour and still
-   gets no serving line, and on that shop every sentence below -- what to
-   clear, what the numbers compare, whether a day may be pasted -- has to be
-   the careful one. A serving shift is the one that carries no kind; see
-   _shift_row(). */
 const spCoverOnly = row => !row.demandBased && !(row.shifts || []).some(s => !s.k);
-/* What a plan is honestly measured against: the whole schedule where it
-   replaces the whole schedule, the cover shifts alone where cover is all of
-   it. */
 const spRosterNow = row => spCoverOnly(row)
   ? spRosterCounts(row).nowCover : spRosterCounts(row).now;
 
-/* Role hues from SkillData.associatedColorGradient.key0 in the installed game's
-   defaultlocalgroup_assets_skills bundle (2026-10-04). Keep text in the theme's
-   ink; these colors identify roles, while dashed/checked bars still show status. */
 const SP_SKILL_COLORS = {
   "ba:skill_actor": "#e754e7",
   "ba:skill_cleaning": "#28bfaa",
@@ -5646,17 +4216,10 @@ const SP_SKILL_COLORS = {
   "ba:skill_travelagent": "#7b5251",
 };
 const spSkillColor = skill => SP_SKILL_COLORS[skill] || "var(--ink-3)";
-/* Cleaning has one stable code, independent of the translated furniture name.
-   Customer Service can then keep CS in the headcount line. */
 const spScheduleCode = (label, skill) => skill === "ba:skill_cleaning" ? "CL" : roleCode(label);
-/* Sort display indices only: plan/current entries and tick ids refer to the
-   original station indices. Preserve the game's order within each group. */
 const spStationOrder = stations => stations.map((_, i) => i).sort((a, b) =>
   Number(stations[b].skill === "ba:skill_cleaning") - Number(stations[a].skill === "ba:skill_cleaning"));
 
-/* Two letters and a number for a station, the way the player picks it out of
-   BizMan's list: the initials of its name, numbered only where more than one
-   station shares them. */
 function spStationCodes(stations){
   const total = {}, seen = {};
   stations.forEach(s => { const c = spScheduleCode(s.name || "??", s.skill); total[c] = (total[c] || 0) + 1; });
@@ -5666,20 +4229,13 @@ function spStationCodes(stations){
     return total[c] > 1 ? `${c}${seen[c]}` : c;
   });
 }
-/* Keep other colliding role labels distinct without changing cleaning's code. */
 function spNameCodes(labels, skills = []){
   const short = labels.map((l, k) => spScheduleCode(l, skills[k]));
   return labels.map((l, k) => skills[k] !== "ba:skill_cleaning" && short.some((c, j) => j !== k && c === short[k])
     ? (String(l).trim().split(/\s+/)[0] || "??").slice(0, 3).toUpperCase()
     : short[k]);
 }
-/* What a station is for, so a shift bar and an empty row can wear it. The
-   payload says it per skill, because a cleaning station and a security locker
-   are covered every open hour rather than from a measured need. */
 const spStationKind = (row, st) => ((row.headcount || {})[st.skill] || {}).kind || "serve";
-/* One hour of the need strip: how many stations the measured hours ask for,
-   and the least certain basis among the roles asking. An hour nobody has a
-   reading for is not drawn at all -- an unknown is never a zero. */
 const SP_BASIS_CLASS = {closed: "", censored: "sp-cens", scaled: "sp-scaled", measured: ""};
 const SP_BASIS_READ = {
   get censored(){ return " · " + tt("sp.basis.censored", "<b>measured at the ceiling</b>: the hour was full, so this is a floor, not a target"); },
@@ -5688,8 +4244,6 @@ const SP_BASIS_READ = {
   get full(){ return " · " + tt("sp.basis.full", "<b>full cover</b>: every station, every hour, to measure demand"); },
   get open(){ return " · " + tt("sp.basis.open", "<b>every station</b>: no customers read for this hour yet"); },
   get openall(){ return " · " + tt("sp.basis.openall", "<b>every station</b>, every hour the shop opens, while nobody works here yet"); },
-  /* The same week picked on a staffed shop (spOffersOpen()), where "nobody
-     works here yet" is not true. */
   get openpick(){ return " · " + tt("sp.basis.openpick", "<b>every station</b>, every hour the shop opens, whatever the demand"); },
 };
 function spNeedAt(row, wd, h){
@@ -5713,15 +4267,6 @@ const spHypeRow = key => {
   return null;
 };
 
-/* The six pre-flight checks, in the order a shop needs them: doors open (the
-   game's temporarily-closed switch off), then the five that make it ready. Red
-   is failing (b.notTrading, the same list the not-trading finding reads out);
-   grey was never checked, because the alert stops at the first of prices,
-   stock and shelves that fails; green is in place. An office has nothing to
-   stock, shelve or deliver, so it shows three, and so does a cinema or theater
-   that prices only its issued tickets. Only a site the not-trading
-   finding looked at has the list at all, and an empty one means every check
-   passed and the site simply has not booked a day yet. */
 function spPreflight(b){
   const failed = b.notTrading;
   const chain = ["prices", "stock", "shelves"];
@@ -5738,28 +4283,18 @@ const SP_CHECK_WORD = {
   get prices(){ return tt("sp.check.prices", "prices set"); }, get stock(){ return tt("sp.check.stock", "stock on the shelves"); },
   get shelves(){ return tt("sp.check.shelves", "shelves filled"); }, get plan(){ return tt("sp.check.plan", "delivery plan"); },
 };
-/* A failing check that reads better as its own words than as "missing: ". */
 const SP_CHECK_NO = {get closed(){ return tt("sp.check.closed.no", "temporarily closed"); }};
-/* What the lamp's own state adds to that word, and the drawing it wears. */
 const spCheckTip = (state, what) => state === "no" ? tt("sp.check.no", "missing: {what}", {what})
   : state === "unk" ? tt("sp.check.unk", "not checked yet: {what}", {what}) : what;
 const SP_CHECK_ICON = {closed: "door", staff: "person", prices: "tag", stock: "crate", shelves: "shelves", plan: "route"};
-/* Mirrors _demand_priority() in the Python, which reads it off the game. */
 const SP_PRIORITY = {get 0(){ return tt("sp.pri.0", "nice to have"); }, get 1(){ return tt("sp.pri.1", "important"); },
   get 2(){ return tt("sp.pri.2", "critical"); }};
-/* Mirrors TREND_MIN_DAYS in the Python: two full weeks make a trend. */
 const SP_TREND_MIN = 14;
-/* What a demand is about, read off its own slug: when they work, what they
-   want at the desk, what the company settles for everyone. */
 const spDemandIcon = slug => /insurance/.test(slug) ? "heart"
   : /nocleaning|time|days|weekend|morning|afternoon|evening|night/.test(slug) ? "clock"
   : /clean|peaceful/.test(slug) ? "sparkle"
   : "desk";
 
-/* The fortnight the Profit section averages, over the same day numbers
-   _site_trends() compares: days today-7 to today-1 against today-14 to
-   today-8. A series entry exists only for a day the board has a statement for,
-   so counting by position would happily call days 1-7 and 30-36 "two weeks". */
 const spSevens = (series, today) => {
   const window = (from, to) => {
     const days = series.filter(s => s.day >= from && s.day <= to);
@@ -5771,17 +4306,10 @@ const spSevens = (series, today) => {
   return {last: window(today - 7, today - 1), prev: window(today - 14, today - 8)};
 };
 
-/* The three bars a demand chip carries are the game's own priority, highest
-   last and lit up to it. */
 const spPri = p => `<span class="sp-pri${p >= 2 ? " hi" : ""}">${
   [0, 1, 2].map(k => `<i${k <= p ? ` class="on"` : ""}></i>`).join("")}</span>`;
 
-/* The head line of a finding, and the row: severity dot, headline, amount, an
-   arrow to its evidence, and the rest of the sentence folded under it. */
 let spFindsAll = false, spArrived = null;
-/* Which blocks each kind of panel actually draws. A finding pointing anywhere
-   else gets no data-ev at all, rather than dimming the page and scrolling
-   nowhere; an office draws `pull` under its `desks`. */
 const SP_BLOCKS = {
   retail: ["tiles", "standards", "pull", "hours", "crew", "shelves", "profit", "week"],
   office: ["tiles", "standards", "desks", "pull", "hours", "crew", "shelves", "profit", "week"],
@@ -5789,27 +4317,15 @@ const SP_BLOCKS = {
   factory: ["tiles", "lines", "inputs", "crew"],
   home: [],
 };
-/* The block a finding points at on the open kind of panel, and the things
-   inside it to pulse. What it is about comes off the finding's own `ev` — the
-   item's slug, a machine's list position — because _condense() drops `rank`
-   and `subject` from every row before the payload is written, and a label
-   would be the wrong key anyway: a recipe's "Bag of Tomatoes" is the depot's
-   "Tomatoes", and only the slug says they are the same goods. */
 function spEvidence(a, b, kind){
   const ev = ALERT_EVIDENCE[a.group] || {};
   const about = a.ev || {};
   let block = (SP_EVIDENCE_KIND[kind] || {})[a.group] || ev.block;
-  /* A factory eats some items and makes others; the finding follows its own. */
   if(kind === "factory" && (a.group === "dead" || a.group === "target") && about.slug){
     const site = spFactorySite();
     if(site && (site.needs || []).some(n => n.slug === about.slug)) block = "inputs";
   }
   if(!(SP_BLOCKS[kind] || []).includes(block)) block = null;
-  /* An item and a machine are only rows of the blocks that draw rows: the
-     same finding on a shop's Crew block has nothing there to pulse. */
-  /* Whatever is pulsed sits inside the block; with no block there is nothing
-     to point at. These are candidates — spPruneHits() drops the ones the
-     block turns out not to hold. */
   const hit = !block ? "" : [
     SP_EVIDENCE_HIT[a.group] ? SP_EVIDENCE_HIT[a.group](b) : ev.hit,
     about.slug ? spSlugTok(about.slug) : "",
@@ -5827,8 +4343,6 @@ const spFindRow = (a, b, kind) => {
     <span class="amt">${ovEcho(findingAmount(a), `${what} ${more || ""}`) ? "" : findingAmount(a)}</span><span class="go">${spIcon("down")}</span>${
     more ? `<span class="more">${spEsc(more)}</span>` : ""}</a>`;
 };
-/* The drawing a finding wears is the one on the head of the block it points
-   at, so the row and its evidence read as the same thing. */
 const SP_BLOCK_ICON = {tiles: "alert", profit: "profit", week: "week", hours: "hours", crew: "crew",
                        standards: "standards", pull: "magnet", shelves: "shelves", stock: "crate",
                        inputs: "pipe", lines: "gear"};
@@ -5837,35 +4351,23 @@ const spFinds = (finds, b, kind) => {
   if(!finds.length) return "";
   const shown = spFindsAll ? finds : finds.slice(0, SP_FINDS_TOP);
   const rest = finds.length - shown.length;
-  /* The list itself carries no data-block: it must stay lit while one of its
-     own rows dims everything else. */
   return `<div class="sp-finds rv">${shown.map(a => spFindRow(a, b, kind)).join("")}</div>${
     rest > 0 ? `<p class="sp-findmore">${tt("sp.finds.more", "{n} more", {n: rest})} · <a class="link" href="#" data-allfinds>${
       tt("sp.finds.all", "show all")}</a></p>` : ""}`;
 };
 
-/* What customers find when they walk in: one lamp an amenity the type asks
-   for, lit when the game cached the demand as fulfilled and struck when it was
-   looked for and missed. A site the game has not scored yet — no revenue —
-   draws every lamp dashed and none lit, which is the whole never-scored rule;
-   data-amenity and data-state carry the reading so the markup stays plain. */
 const SP_SAT_PARTS = [["service", "person"], ["pricing", "tag"], ["cleanliness", "sparkle"], ["facility", "building"]];
 const SP_SAT_WORD = {get service(){ return tt("sp.sat.service", "Service"); }, get pricing(){ return tt("sp.sat.pricing", "Pricing"); },
   get cleanliness(){ return tt("sp.sat.cleanliness", "Cleanliness"); }, get facility(){ return tt("sp.sat.facility", "Facility"); }};
 const SP_AMENITY_WORD = {get bathroom(){ return tt("sp.amenity.bathroom", "Bathroom"); },
   get toiletprivacy(){ return tt("sp.amenity.toiletprivacy", "Bathroom stall or door"); }, get sink(){ return tt("sp.amenity.sink", "Sink"); },
   get music(){ return tt("sp.amenity.music", "Music"); }, get interior(){ return tt("sp.amenity.interior", "Interior design"); }};
-/* The same words inside a sentence, lower case as the language writes them. */
 const SP_AMENITY_LOWER = {get bathroom(){ return tt("sp.amenity.lc.bathroom", "bathroom"); },
   get toiletprivacy(){ return tt("sp.amenity.lc.toiletprivacy", "bathroom stall or door"); }, get sink(){ return tt("sp.amenity.lc.sink", "sink"); },
   get music(){ return tt("sp.amenity.lc.music", "music"); }, get interior(){ return tt("sp.amenity.lc.interior", "interior design"); }};
-/* The four parts as an equaliser against the 80 line the game marks good at,
-   and the overall score beside it. An unscored part draws an empty dashed
-   column, never a full one. */
 const spBand = v => v < 60 ? "bad" : v < 80 ? "low" : "";
 function spStandards(b){
   const sat = b.satisfaction || {};
-  /* A shop the game has not scored has no revenue: nothing here is known. */
   const unknown = !b.revenue;
   const bars = SP_SAT_PARTS.map(([key, ic]) => {
     const v = sat[key], label = SP_SAT_WORD[key];
@@ -5879,7 +4381,6 @@ function spStandards(b){
     overall === null || overall === undefined ? "—" : `${overall}<small>%</small>`}</div>`;
   const eq = `<div class="sp-std">${big}<div class="sp-eq"><span class="th"></span>${bars}</div>`;
   if(b.status !== "retail"){
-    /* The part furthest below the line reads out until a bar is pointed at. */
     const low = unknown ? null : SP_SAT_PARTS.filter(([key]) => Number.isFinite(sat[key]))
       .reduce((w, p) => !w || sat[p[0]] < sat[w[0]] ? p : w, null);
     return `${eq}</div><div class="sp-read sp-readout">${low
@@ -5895,35 +4396,23 @@ function spStandards(b){
       attr(label)}">${spIcon(SP_AMENITY_ICON[slug])}</span>`;
   };
   const roles = b.uniformGaps || [];
-  /* The locker is a thing in the room, not a score: the game does not need a
-     customer to have walked in to know whether one is installed. Only the
-     amenity lamps above go unknown. */
   const lockerState = b.missingUniformLocker ? "miss" : "ok";
-  /* Two rows, as the artboard draws them: what the shop offers customers, and
-     under it what it dresses its staff in. */
   const lamps = `<div class="sp-lamprow">${
     ["bathroom", "toiletprivacy", "sink", "music", "interior"].map(s => lamp(s, SP_AMENITY_WORD[s])).join("")}</div><div class="sp-lamprow">`
     + `<span class="sp-lampb ${lockerState} locker" data-el="locker" data-state="${lockerState}" data-read="${attr(
         b.missingUniformLocker ? tt("sp.locker.miss", "<b>No uniform locker</b> installed") : tt("sp.locker.ok", "Uniform locker installed"))}" role="img" aria-label="${attr(tt("sp.locker.label", "Uniform locker"))}">${
         spIcon("locker")}</span>`
-    /* Without the locker there is nowhere to set a uniform, so the shirt was
-       never looked for: dashed, not struck. */
     + (roles.length ? `<span class="sp-lampb ${b.missingUniformLocker ? "unk" : "miss"} shirt" data-el="uniform" data-state="${
         b.missingUniformLocker ? "unk" : "miss"}" data-read="${attr(b.missingUniformLocker
         ? tt("sp.uniform.locker", "Uniforms <b>need the locker first</b>")
         : tt("sp.uniform.none", {one: "<b>No uniform</b> set for {n} role", other: "<b>No uniform</b> set for {n} roles"}, {n: roles.length}))}" role="img" aria-label="${attr(tt("sp.uniform.label", "Uniforms"))}">${
         spIcon("shirt")}</span>` : "");
-  /* What the read line says when nothing is under the pointer. */
   const asked = Object.keys(amenities).length;
   const met = Object.values(amenities).filter(Boolean).length;
   const read = unknown ? tt("sp.sat.none", "Not scored yet")
     : `${tt("sp.amenity.read", "{asked} asked · <b>{unmet} unmet</b>", {asked, unmet: asked - met})}${roles.length
       ? ` · ${tt("sp.uniform.count", {one: "{n} role without a uniform", other: "{n} roles without a uniform"}, {n: roles.length})}` : ""}`;
-  /* In linked mode, the write that dresses them. */
   const writes = roles.length && !b.missingUniformLocker && (b.uniformGapSkills || []).length ? gwUniformButtons(b, false) : "";
-  /* A uniform write made here or on Standards: its progress, beside the
-     write (docs/architecture.md, "Progress: marked, applied, confirmed"), as
-     Standards shows it. */
   const u = pgUniformState(b.key);
   const pill = u ? `<span class="sp-unipg">${pgPill(u.state, u.rec)}</span>` : "";
   return `${eq}
@@ -5934,13 +4423,9 @@ function spStandards(b){
 const SP_AMENITY_ICON = {bathroom: "toilet", toiletprivacy: "door", sink: "sink",
                          music: "music", interior: "interior"};
 
-/* The pull of the street: promotion against the game's own 100 cap, the two
-   figures behind it, and the wave riding over the shop if one is running. */
 function spPull(b){
   const hype = spHypeRow(b.key);
   const traffic = b.traffic || 0, marketing = b.marketingIndex || 0;
-  /* The game's own total: marketing counts at the neighbourhood's strength
-     (half of it in Midtown), so the two figures need not add up to it. */
   const total = Math.min(100, Number.isFinite(b.promotion) ? b.promotion : traffic + marketing);
   return `<div class="sp-promorow">
       <div class="sp-promo">
@@ -5967,8 +4452,6 @@ function spPull(b){
       : tt("sp.pull.read", "Foot traffic <b>{traffic}</b> + marketing <b>{marketing}</b> · <b>{short}</b> short of the cap", {traffic, marketing, short: 100 - total})}</div>${spMkLine(b)}`;
 }
 
-/* The crew of a big site: one row a role, one dot a person, the pills one
-   click away. The dots carry the names so the row reads without opening. */
 function spRoster(people, gaps, pairs){
   const roles = [];
   people.forEach(p => {
@@ -5982,28 +4465,18 @@ function spRoster(people, gaps, pairs){
       <span class="sp-dots">${r.people.map((p, k) => `<i class="sp-dot${p.absent ? " off" : ""}" style="--k:${k}" data-read="${attr(
         `<b>${spEsc(p.name)}</b> · ${spEsc(p.role)}${p.absent ? ` · ${tt("sp.crew.offtoday", "off today")}` : ""}`)}"></i>`).join("")}</span>
       <span class="sp-rcount"><b>${r.people.length}</b>${
-        /* No-break before each dot: a count that wraps never starts a line on one. */
         r.people.some(p => p.absent) ? `&nbsp;· ${tt("sp.crew.off", "{n} off", {n: r.people.filter(p => p.absent).length})}` : ""}${
         r.people.every(p => !p.wageUnavailable && typeof p.daily === "number") ? `&nbsp;· ${tt("sp.crew.perday", "{w:$}/day", {w: r.people.reduce((t, p) => t + p.daily, 0)})}` : ""}</span>
       <div class="sp-rpeople"><div class="crew">${r.people.map(p => spPersonPill(p, gaps, pairs)).join("")}</div></div>
     </div>`).join("")}</div><div class="sp-read sp-readout">${spCrewRead(people, roles.length)}</div></div>`;
 }
-/* A big crew's read-out before a dot is pointed at: who is off today, the
-   thing a row of dots hides, or that nobody is. */
 function spCrewRead(people, roles){
   const off = people.filter(p => p.absent);
-  /* English says "people" whatever the count; the plural is there for a
-     language that does not. */
-  // The heading counts the people; only who is off today is news.
   if(!off.length) return "&nbsp;";
   const named = off.slice(0, 2).map(p => `<b>${spEsc(p.name)}</b>`).join(", ");
   return off.length > 2 ? tt("sp.crew.offmore", "Off today · {names} and {n} more", {names: named, n: off.length - 2})
     : tt("sp.crew.offread", "Off today · {names}", {names: named});
 }
-/* Name → the roster's index for that person, for the names that pick out
-   exactly one person on each side. A save permits two people with one name,
-   and _people() invents "Cashier 2" for a nameless one, so both lists can
-   hold a name twice; those names are left out and their pills do not light. */
 function spRosterPairs(b, people){
   const row = spRosterRow(b.key);
   if(!row || row.failed) return {};
@@ -6017,8 +4490,6 @@ function spRosterPairs(b, people){
   (row.people || []).forEach((p, k) => { if(here[p.name] === 1 && there[p.name] === 1) out[p.name] = k; });
   return out;
 }
-/* Saved failures, attributed by employee id in Python, independent of the
-   planned week and of the name matching used to light schedule hours. */
 function spPersonDemands(p){
   return (p.unmetDemands || []).map(d => {
     const why = d.workedOver ? tt("sp.dem.worked.all", "worked over {max} {unit} this week", {max: d.workedOver.max, unit: d.workedOver.unit})
@@ -6029,23 +4500,14 @@ function spPersonDemands(p){
     return tt("co.hire.cand.unmet", "{demand} ({why})", {demand: d.demand, why});
   }).join(" · ");
 }
-/* A person, with their unmet demands and any missing role uniform. */
 const spPersonPill = (p, gaps, pairs) => `<span class="person${p.absent ? " off" : ""}${p.unmetDemands?.length ? " sp-demand-warn" : ""}"${
   p.unmetDemands?.length ? ` tabindex="0" data-tip="${attr(spPersonDemands(p))}"` : ""}${
   pairs && pairs[p.name] !== undefined ? ` data-p="${pairs[p.name]}"` : ""}><i>${spEsc(roleCode(p.role))}</i>${spEsc(p.name)}<small>${
   spEsc(p.role)}${p.absent ? ` · ${tt("sp.crew.offtoday", "off today")}` : ""}</small>${
   (gaps || []).includes(p.role) ? `<span class="sp-i" data-el="uniform" data-tip="${attr(tt("sp.crew.nouniform", "No uniform set for this role"))}">${spIcon("shirt")}</span>` : ""}</span>`;
 
-/* The tiles' second line ------------------------------------------------------
-   A fortnight of the figure above, the week before it in grey and the last
-   seven days in ink; the costs that ate yesterday's takings, as one bar the
-   width of them; and the three ceilings a busy hour can run into, the binding
-   one lit. Each reads out on the tile's own line rather than in a tooltip. */
 const spSpark = (series, key, money, tone) => {
   const days = series.slice(-14);
-  /* A day the save has no reading for draws a stub, not a zero: the customer
-     history is shorter than the takings history, so the older bars of the
-     customer spark are simply not known. */
   const read = d => d[key] === null || d[key] === undefined;
   const vals = days.filter(d => !read(d)).map(d => d[key]);
   if(vals.length < 2) return "";
@@ -6058,10 +4520,7 @@ const spSpark = (series, key, money, tone) => {
       {d: d.day, v: money ? fmt(d[key]) : num(Math.round(d[key]))}))}"></i>`;
   }).join("")}</div><div class="sp-tread sp-readout"></div></div>`;
 };
-/* How dark each cost sits in the bar: the big ones darkest, so the shape of a
-   day's spending reads without a legend. */
 const SP_COST_SHADE = {economyExpansion: 28, eeInstallation: 20, goods: 62, wages: 46, rent: 32, marketing: 24, theft: 18, licensing: 14};
-/* Each cost's word, capitalised for the bar and lower case inside the tip. */
 const SP_COST_WORD = {
   get economyExpansion(){ return tt("nav.ee.title", "Economy Expansion"); },
   get eeInstallation(){ return tt("co.ee.installation", "EE installation"); },
@@ -6078,8 +4537,6 @@ const SP_COST_LOWER = {
   get theft(){ return tt("sp.cost.lc.theft", "theft"); }, get licensing(){ return tt("sp.cost.lc.licensing", "licensing"); },
 };
 const spCostBar = (costs, profit) => {
-  /* A depot and a factory book no sale of their own, so their bar is the
-     spending alone: there is no profit to close it with. */
   const parts = costs.concat(profit === null ? []
     : [[profit < 0 ? "loss" : "profit", Math.abs(profit)]]).filter(([, v]) => v > 0);
   const total = parts.reduce((t, [, v]) => t + v, 0);
@@ -6089,13 +4546,8 @@ const spCostBar = (costs, profit) => {
       (v / total).toFixed(4)} 0 0;--k:${SP_COST_SHADE[id] || 40}%" data-read="${attr(
       tt("sp.cost.read", "{what} <b>{w:$}</b>", {what: SP_COST_WORD[id], w: v}))}"></i>`).join("")}</div><div class="sp-tread sp-readout"></div></div>`;
 };
-/* The limits a cap finding's hours are held by, drawn from its `heldBy`: the
-   building for its fixed capacity, a screen for cinema equipment, people for
-   a role short of staff, and the site's station for a role short of stations. */
 const spLimitIcons = (n, office) => [...new Set((n.heldBy || []).map(([kind]) =>
   kind === "door" ? "door" : kind === "furniture" ? "monitor" : kind === "staff" ? "person" : office ? "monitor" : "counter"))];
-/* An office's desks: one square a workstation, filled while somebody is
-   posted at it, at the hour the office was busiest over the fortnight. */
 function spDesks(grid){
   let best = null;
   for(let wd = 0; wd < 7; wd++)
@@ -6109,22 +4561,12 @@ function spDesks(grid){
     : `<span class="sp-m sp-z" data-read="${attr(tt("sp.desk.off", "Workstation {n} · <b>nobody scheduled</b>", {n: k + 1}))}">${spIcon("monitor")}</span>`).join("");
   return {manned, html: `<div class="sp-mach">${squares}</div>`};
 }
-/* --- the roster block --------------------------------------------------------
-   A week of shifts on the hour grid's own 24 columns, one row a station, with
-   the measured need above them: what the player would type into BizMan ›
-   Schedule, and a tick per line once they have. */
 
-/* The empty state. A shop too new to have been measured is not given a guess:
-   the game's own arrival ceiling counts everyone who may walk in, not the
-   customers served, and a roster cut from that would be a fiction with a shift
-   count on it. */
 function spRosterNone(row, pick, key){
   const stations = (row && row.stations) || [];
   const codes = spStationCodes(stations);
   const rows = spStationOrder(stations).map(k => `<div class="sp-grow sp-skill" style="--sp-skill:${spSkillColor(stations[k].skill)}"><span class="lab" tabindex="0" data-tip="${attr(stations[k].name || "?")}">${spEsc(codes[k])}</span></div>`).join("");
   const failed = !!(row && row.failed);
-  /* A shop with no cover station and nothing measured still has its demand
-     test to offer, so the pick sits here too and the section carries its site. */
   return `<section class="sec rv" data-block="roster" id="sp-roster"${pick ? ` data-site="${attr(row.key)}"` : ""}>
     ${sechead(tt("sp.roster.title", "Staffing"), {icon: "roster", why: row?.unavailable === "modCompatibility" ? mcStaffText(row) : row?.unavailable === "streetFood"
       ? SZ_WHY["new:streetFood"] : failed
@@ -6139,26 +4581,10 @@ function spRosterNone(row, pick, key){
   </section>`;
 }
 
-/* One weekday of the grid: the need strip, then a row per station carrying
-   this week's plan and, behind it, the fragments the schedule holds today. */
 function spRosterDay(c, wd, on){
-  /* Nothing measured means no bar at all, not a bar of zero and certainly not
-     one cut from the arrival ceiling. The strip keeps its lane so the rows
-     below still line up against the hours, and the chip beside it says why it
-     is empty. */
-  /* An empty strip is an unknown or a nothing, and the words have to say
-     which: a shop with one report on file has not measured this weekday, and a
-     shop measured all fortnight may simply have served nobody. Either way the
-     lane keeps its dashed baseline so the rows below still line up, and the
-     label says which of the two it is. The note above the grid counts the
-     reports. */
   const cells = [];
   const slots = (c.row.open || [])[wd] || [];
   for(let h = 0; c.measured && h < 24; h++){
-    /* The doors decide before the measurement does. A weekday with two
-       opening slots has an hour in the middle when the shop is shut, and a
-       scaled need can land in it; demand nobody could have walked through is
-       not demand. */
     if(!spOpenAt(slots, h)) continue;
     const need = spNeedAt(c.row, wd, h);
     if(!need) continue;
@@ -6166,12 +4592,6 @@ function spRosterDay(c, wd, on){
     cells.push(`<i class="sp-need ${SP_BASIS_CLASS[need.basis] || ""}" style="grid-column:${h + 2};--n:${
       need.n}" data-read="${attr(read)}"></i>`);
   }
-  /* What *this* weekday rests on, which is not what the shop rests on: a thin
-     weekday the day curve could not scale keeps its own `none` while the rest
-     of the row is measured, and one it could is a reading of another weekday
-     rather than of this one. */
-  /* Open hours no report has measured yet, on the demand plan: marked on the
-     strip, since the plan reads them as no customers. */
   const unmeasured = [];
   if(!c.full && c.row.variant !== "open") ((c.row.unmeasured || [])[wd] || []).forEach(h => {
     unmeasured.push(`<i class="sp-unmh" style="grid-column:${h + 2}" data-read="${attr(
@@ -6186,9 +4606,6 @@ function spRosterDay(c, wd, on){
         ? tt("sp.need.openall", "Every station, the hours the shop opens, {d:day}", {d: wd})
         : tt("sp.need.open", "Stations the plan asks for, {d:day}: what the measured hours ask for, and every station in the hours nothing is read yet", {d: wd}))
       : cells.length ? tt("sp.need.asks", "Stations the measured hours ask for, {d:day}", {d: wd})
-      /* The doors decide before the measurement does, here as everywhere else
-         in the block: a shop shut on Sunday has not measured nothing, it has
-         measured no Sunday. */
       : !slots.length ? tt("sp.need.shut", "The doors do not open on {d:day}", {d: wd})
       : readDay === "measured"
         ? tt("sp.need.nobody", "Measured, and these hours need nobody on the serving stations")
@@ -6196,8 +4613,6 @@ function spRosterDay(c, wd, on){
           ? tt("sp.need.scaled", "Read off the best measured weekday through the game's day curve, and it needs nobody here")
           : tt("sp.need.thin", "Not enough hour reports to read this weekday yet, so nothing is asked for"))}">${
     spI("person")}</span>${cells.join("")}${unmeasured.join("")}</div>`;
-  /* The hours the doors are shut, marked once and reused down the lanes: a
-     two-slot day used to paint the whole 00-24 lane as trading. */
   let shutMarks = "", run = null;
   for(let h = 0; h <= 24; h++){
     const open = h < 24 && spOpenAt(slots, h);
@@ -6210,15 +4625,10 @@ function spRosterDay(c, wd, on){
   spStationOrder(c.stations).forEach(si => {
     const st = c.stations[si];
     const kind = spStationKind(c.row, st);
-    /* The lane is labelled with two letters and a number, which says nothing
-       on its own, so the station's own name is on the label both ways: as a
-       tooltip under the pointer and in the read-out for a keyboard. */
     const what = st.rate ? tt("sp.station.serves", "{name} · serves {n} an hour", {name: spEsc(st.name || "?"), n: st.rate})
       : tt("sp.station.cover", "{name} · covered every open hour", {name: spEsc(st.name || "?")});
     out += `<div class="sp-grow sp-skill${slots.length ? "" : " sp-shut"}" style="--sp-skill:${spSkillColor(st.skill)}"><span class="lab" tabindex="0" data-tip="${
       attr(what)}" data-read="${attr(what)}">${spEsc(c.codes[si])}</span>${shutMarks}`;
-    /* The schedule as it stands, behind the plan: one block a fragment, so
-       the toggle shows what typing this week actually replaces. */
     (c.now[wd][si] || []).forEach((s, k) => {
       out += `<i class="sp-frag" style="grid-column:${s.f + 2}/${s.t + 2};--k:${Math.min(k, 40)}"></i>`;
     });
@@ -6228,10 +4638,6 @@ function spRosterDay(c, wd, on){
   return `<div class="sp-day${on ? " sp-on" : ""}" data-d="${wd}">${out}</div>`;
 }
 
-/* One shift. A line with nobody to give it to is an anticipated hire: it is
-   part of the week the plan wants, drawn dashed and in its own hours with no
-   name on it, and it cannot be ticked off because there is nobody to enter
-   into the game for it yet. */
 function spShiftBar(c, s, st, kind){
   const span = `grid-column:${s.f + 2}/${s.t + 2}`;
   const hrs = `${String(s.f).padStart(2, "0")}–${String(s.t).padStart(2, "0")}`;
@@ -6250,9 +4656,6 @@ function spShiftBar(c, s, st, kind){
     + (benched ? spI("bench") : "");
   const body = `${marks}<span class="sp-lbl">${spEsc(who)}</span><small>${hrs}</small>`;
   const cls = `sp-shift${kind === "serve" ? "" : ` sp-${kind}`}`;
-  /* A station or a person the save gives no id to has nothing for a tick to
-     hang on, and two of them would share the same empty one. The line is real
-     and still worth typing, so it is drawn -- it simply cannot be marked. */
   if(!spTickable(c.row, s))
     return `<span class="${cls}" style="${span}" data-p="${s.p}" data-read="${attr(
       `${read} · ${tt("sp.shift.noid", "<b>no id to tick against</b>: set it in the game, but the board cannot mark it done")}`
@@ -6263,21 +4666,11 @@ function spShiftBar(c, s, st, kind){
     attr(read)}"><span class="sp-i sp-tick">${spIcon("tick")}</span>${body}</button>`;
 }
 
-/* The headcount line: one entry a role, a dot a person, then the staff
-   demands this plan would fail. A security locker nobody staffs is money
-   the player is not spending yet, so it is marked as new spending rather
-   than folded in with the rest. */
 function spRosterCount(c){
   const dots = (n, cls) => [...Array(Math.max(0, Math.min(n, 40))).keys()].map(() =>
     `<i class="sp-dot${cls ? ` ${cls}` : ""}"></i>`).join("");
-  /* A bench member is counted in `headcount.have` under every skill they
-     hold, so they have to come off it under every one of those too -- taking
-     them off under their first skill alone showed a two-skill bench member as
-     somebody already here under their second role. */
   const benchOf = skill => (c.row.bench || []).filter(
     r => (r.skills || [r.skill]).includes(skill)).length;
-  /* A serving role names itself; cleaning and security are not roles in the
-     payload, so they are named by the furniture they cover. */
   const labelOf = skill => spSkillLabel(c.row, c.stations, skill);
   const skills = Object.keys(c.row.headcount || {}).sort((a, b) =>
     Number(b === "ba:skill_cleaning") - Number(a === "ba:skill_cleaning"));
@@ -6286,37 +4679,17 @@ function spRosterCount(c){
     const h = c.row.headcount[skill] || {};
     const label = labelOf(skill);
     const bench = benchOf(skill), have = Math.max(0, (h.have || 0) - bench);
-    /* A locker the plan hires for is new wages, in hours, whatever the game's
-       week holds. "Nobody covers this locker today" is said only where no
-       locker the hires stand at has a guard in the game's own week. */
     const isNew = h.kind === "security" && h.hire;
     const hiredAt = new Set((c.row.shifts || []).filter(s => spNobody(s.p)
       && (c.stations[s.s] || {}).skill === skill).map(s => s.s));
     const nobodyNow = isNew && !((c.row.current || {}).list || []).some(
       s => hiredAt.has(s.s) && !spNobody(s.p));
-    /* The band is the fewest people who could cover the hours to the most who
-       could still be given a full week, and on a thin role the second is the
-       smaller of the two: 56 hours of security needs two people, because
-       nobody may work more than fifty, and has a full week for only one of
-       them. Printed as a range it read "2 to 1", which looks like a fault in
-       the board rather than the shape of the job. */
     const band = h.max > h.min ? tt("sp.hc.band.range", "{min} to {max} people", {min: h.min, max: h.max})
       : h.max === h.min ? tt("sp.hc.band", {one: "{n} person", other: "{n} people"}, {n: h.min})
       : tt("sp.hc.band.thin", {one: "{n} person, with a full week for {max} of them", other: "{n} people, with a full week for {max} of them"},
         {n: h.min, max: h.max || tt("sp.hc.none", "none")});
-    // The hires are the task above the grid's to say (declutter T3).
     const words = [`${have}`, bench ? tt("sp.hc.bench", "{n} bench", {n: bench}) : "",
       h.spare ? tt("sp.hc.spare", "{n} spare", {n: h.spare}) : ""].filter(Boolean).join(" · ");
-    /* `spare` is the people here this week has no hours for. It earns a word of
-       its own because an employee works one business: the plan cannot hand them
-       a few hours and leave another site to make up their thirty, so the answer
-       is to post them somewhere that has the hours or to let them go. */
-    /* The band counts hours and the hiring line counts people, so the second
-       can be the larger: a cleaning station open around the clock is fourteen
-       twelve-hour shifts, one person may take only one of them a day, and four
-       people are needed for hours that would pay three of them a full week.
-       Side by side with nothing said, "want 3 people ... 4 to hire" reads as
-       the board contradicting itself. */
     const here = bench && h.hire ? tt("sp.hc.here.both", "{n} here, {bench} from the bench, {hire} to hire", {n: have, bench, hire: h.hire})
       : bench ? tt("sp.hc.here.bench", "{n} here, {bench} from the bench", {n: have, bench})
       : h.hire ? tt("sp.hc.here.hire", "{n} here, {hire} to hire", {n: have, hire: h.hire})
@@ -6333,11 +4706,6 @@ function spRosterCount(c){
       spEsc(codes[si])}</span><span class="sp-dots">${dots(have)}${dots(bench, "sp-bench")}${
       dots(h.hire, "sp-hire")}</span>${words}${isNew ? ` · <b>${tt("sp.hc.newshort", "+{n} h/wk", {n: h.hireHours})}</b>` : ""}</span>`;
   }).join("");
-  /* Nobody works two businesses, so a week short here is short full stop.
-     Somebody the plan gives nothing is not short of anything: they are the
-     role's spare above, a person to post elsewhere or let go, and no demand
-     of theirs is a warning (Peter, 30 September 2026). So only a partial
-     week gets a chip, and the plan could not do better for them. */
   const hoursWords = r => [`${r.hours}`, tt("sp.hc.h", "{n} h", {n: r.min}),
     tt("sp.short.hours", {
       one: "<b>{name}</b> is given {n} hour here; their demand asks for {min}. They work one business, so there is nowhere to make the rest up, and the plan could not rearrange this week to reach {min}. Moving them would only uncover the hours they do work",
@@ -6348,19 +4716,7 @@ function spRosterCount(c){
       one: "<b>{name}</b> works {n} day here; their demand asks for {want}, and the game counts exactly that, not at least. The plan could not share this week's hours into {want} days for them",
       other: "<b>{name}</b> works {n} days here; their demand asks for {want}, and the game counts exactly that, not at least. The plan could not share this week's hours into {want} days for them"},
       {name: spEsc(c.name(r.p)), n: r.days, want: r.want})];
-  /* On a shop with no measured hour those answers are only right for somebody
-     the plan could have used: a guard with no shifts in a cover week it really
-     did work out is spare, and "post them elsewhere, or let them go" is what to
-     do about it. For the rest -- the crew of a role the board cannot read yet
-     -- the same words would charge the board's own ignorance to the player, so
-     they are one chip that says so. */
   if(c.cover){
-    /* Three answers, because a row can say three things. `planned` true is
-       somebody this plan really could have used, and the chips above are the
-       right advice for them. `planned` false is somebody it could not, and
-       spShortNew() says so. A row that says neither -- an older payload than
-       this board -- is not put in either bucket: the named chip offers to let
-       people go, and the board will not do that on a guess. */
     out += spShortChips(c, (c.row.shortHours || []).filter(r => r.planned === true && r.hours), hoursWords);
     out += spShortChips(c, (c.row.shortDays || []).filter(r => r.planned === true && r.days), daysWords);
     return `<div class="sp-hc">${out}${spShortNew(c)}</div>`;
@@ -6370,22 +4726,9 @@ function spRosterCount(c){
   return `<div class="sp-hc">${out}</div>`;
 }
 
-/* The one chip a cover-only plan gets in place of those. With no measured
-   hour there are no serving shifts to hand out, so the plan leaves most of a
-   shop's crew with nothing and none of the answers above fits: a shop five
-   days old was naming seventeen cashiers one by one, each with "post them to
-   a site with the hours, or let them go" behind it.
-
-   Only the ones no role here could have used: a guard with no hours in a
-   cover week the plan really did work out is spare, and keeps the chip of
-   their own that says so. */
 function spShortNew(c){
   const short = [...(c.row.shortHours || []), ...(c.row.shortDays || [])]
     .filter(r => r.planned === false);
-  /* Counted by who they are, not by what they are called: two cashiers with
-     the same name are two people, and this number has to agree with the Crew
-     list. The set is only here to stop somebody short of both their hours and
-     their days being counted twice. */
   const names = [...new Set(short.map(r => r.p))].map(p => c.name(p));
   if(!names.length) return "";
   const p = {n: names.length, names: names.map(spEsc).join(", ")};
@@ -6400,8 +4743,6 @@ function spShortNew(c){
       : tt("sp.new.chip", "{n} waiting on the shop's first measured week", p)}</span></span>`;
 }
 
-/* The first three of a demand the plan would fail, then a count of the rest:
-   a busy shop can leave a dozen people short and the line is not a list. */
 const SP_SHORT_SHOWN = 3;
 function spShortChips(c, rows, words){
   if(!rows || !rows.length) return "";
@@ -6416,26 +4757,11 @@ function spShortChips(c, rows, words){
     tt("sp.short.more", "+{n} more", {n: rest})}</span>` : "");
 }
 
-/* A shop with no hour reports of its own, in the three things a player needs
-   before they touch the game: how new it is and when its own week arrives;
-   that the plan below it is cleaning and security cover alone; and -- the
-   expensive one -- that clearing the whole schedule would throw away serving
-   shifts the board has nothing to cut replacements from. The two-word "Not
-   measured" chip this replaces said the first of those, in a tooltip.
-   docs/dashboard-reference.md says why a guess from the arrival ceiling would
-   be worse than the gap. */
 function spRosterNew(c, counts){
   const m = c.row.measure || {};
   const need = m.need || 2;
-  /* A shop is new until it has had the time to be measured; past that, one
-     with no reports is simply a shop that has not traded, and calling it new
-     would be the board telling the player to wait for something that is not
-     coming. A shop that has been measured and still gets no serving line is a
-     third thing again: its hours are known and they ask for nobody. */
   const fresh = m.open == null || m.open <= need * 7;
   const kept = counts.now - counts.nowCover;
-  /* How new and how measured, or nothing: a row that does not say has not said
-     the shop is new, and the note must not answer for it. */
   const reports = m.days ? tt("sp.new.reports", {one: "{n} hour report", other: "{n} hour reports"}, {n: m.days}) : "";
   const ageSeen = m.open
     ? m.days === undefined ? tt("sp.new.age", {one: "Open {n} day", other: "Open {n} days"}, {n: m.open})
@@ -6444,8 +4770,6 @@ function spRosterNew(c, counts){
     : m.days === undefined ? ""
     : reports ? tt("sp.new.seen", "This shop has {reports} on file", {reports})
     : tt("sp.new.seennone", "This shop has no hour reports on file");
-  /* The lines to type, and the ones there is nobody to type yet: a shop with
-     no staff at all had twenty-one hiring lines under the words "0 lines". */
   const lines = counts.staffed
     ? counts.hire
       ? tt("sp.new.lines.hire", {one: "{n} entry, and {hire} more waiting on a hire", other: "{n} entries, and {hire} more waiting on a hire"},
@@ -6459,13 +4783,7 @@ function spRosterNew(c, counts){
     : counts.nowCover
       ? tt("sp.new.cover.until.now", "Until then this is <b>cleaning and security cover only</b>: {lines}, against the {now} in the game. The registers stay yours to set.", {lines, now: counts.nowCover})
       : tt("sp.new.cover.until", "Until then this is <b>cleaning and security cover only</b>: {lines}. The registers stay yours to set.", {lines});
-  /* Four states, and the wrong words for any of them cost the player a week of
-     their own typing. "Nothing to enter yet" comes first: it is true whatever
-     else is in the schedule, and a week nobody can be put on is not a week to
-     delete anything for. Then shifts the plan cannot replace, then a schedule
-     it replaces whole, then no schedule at all. */
   const keptHead = tt("sp.care.keep.head", "<b>Do not clear the whole schedule.</b>");
-  /* Waiting on people from other sites alone: no hire to wait for. */
   const fromOnly = !!c.row.fromOthers && !spPlanPosts(c.row);
   const care = counts.now && !counts.staffed && fromOnly
     ? `${counts.nowCover
@@ -6491,19 +4809,9 @@ function spRosterNew(c, counts){
               other: "Everything scheduled here is cleaning or security, so clearing it loses nothing this week does not put back, once the {n} hires are made."}, {n: spPlanPosts(c.row)})
           : tt("sp.care.cover", "Everything scheduled here is cleaning or security, so clearing it loses nothing this week does not put back.")
         : tt("sp.care.empty", "Nothing is scheduled here yet, so there is nothing to lose by clearing.");
-  /* Three states, three labels and three reasons: measured and asking for
-     nobody, too new to be read yet, and old enough but never traded. */
   const label = c.measured ? tt("sp.new.label.cover", "Cover only")
     : m.open == null ? tt("sp.new.label.unmeasured", "Not measured")
     : fresh ? tt("sp.new.label.new", "New shop") : tt("sp.new.label.never", "Never measured");
-  /* Each row opens on the words that carry it, so the bold alone reads as the
-     whole note: when the shop's own week arrives, what to do until then, what
-     the plan below is, and what clearing would cost. */
-  /* The days since the shop's first customer that make the demand data
-     complete, and how many it has, where the payload says. Counted from the
-     first customer, not from the day the shop was rented, so the "Open N
-     days" chip beside it is a different number and the words must not pretend
-     otherwise. */
   const days = (c.row.fullCover || {}).daysNeeded || 9;
   const so_far = (c.row.fullCover || {}).daysMeasured;
   const progress = Number.isFinite(so_far)
@@ -6515,14 +4823,9 @@ function spRosterNew(c, counts){
         : tt("sp.new.why.arrives", "<b>Its own week arrives {days} days after its first customer, closed days included.</b> Until then a weekday's hours are only read once the save holds {need} reports of that same weekday.", {days, need})],
        ["crew", `${tt("sp.new.why.staff", "<b>Staff every station for those {days} days</b>, around the clock where the doors allow it. An hour with nobody on a station teaches the board nothing.", {days})}${
          spOffersFull(c.row) ? ` ${tt("sp.new.why.full", "Full cover 24/7, above, is that week.")}` : ""}`]];
-  /* The border marks a note the player has to read before they touch the
-     game's own schedule, which is either of the two warnings above. */
   const care_ = kept || (counts.now && !counts.staffed);
   const rows = why.concat([["list", cover], [care_ ? "alert" : "tick", care]])
     .map(([ico, text]) => `<li>${spI(ico)}<span>${text}</span></li>`).join("");
-  /* What stays on the page: what the plan is, and the one thing not to do. The
-     reasons and the longer instructions fold away under them, because a note
-     that has to be read in full is a note that is not read. */
   const sum = c.measured
     ? tt("sp.new.sum.measured", "No serving hours to suggest yet, so this plan is <b>cleaning and security only</b>.")
     : progress
@@ -6545,10 +4848,6 @@ function spRosterNew(c, counts){
     <details class="sp-nmore"><summary>${tt("sp.new.more", "Why, and what to do")}</summary><ul class="sp-nrows">${rows}</ul></details></div>`;
 }
 
-/* The fortnight, drawn: a weekday is read once it has `need` hour reports, so
-   each one gets that many pips and lights them as its reports arrive. Off the
-   hour grid's own `weeks`, and nothing at all for a shop the grid does not
-   carry: the count beside the label has already said how many there are. */
 function spRosterWeekdays(key, need){
   const grid = (D.hours || []).find(h => h.key === key);
   if(!grid || !Array.isArray(grid.weeks)) return "";
@@ -6560,16 +4859,6 @@ function spRosterWeekdays(key, need){
       [...Array(need).keys()].map(k => `<i${k < (grid.weeks[wd] || 0) ? ` class="on"` : ""}></i>`).join("")}</span>`).join("")}</div>`;
 }
 
-/* The pick between the site's two plans, with the one line each needs. The
-   first choice is named by what it is: "Cover only" on a shop whose plan is
-   cleaning and security alone, "Demand plan" on one measured enough to cut
-   serving hours. The demand test is offered on both and pushed on neither.
-   Once the demand data is complete, one line says so, and on the test's own
-   view it switches back. */
-/* Hours as the player reads them, several runs by commas. With `wrap`, a run
-   crosses midnight ("22-8" for 22:00 to 08:00), which is right for hours that
-   hold every day; within one weekday it would read as running into the next,
-   so there the day's own runs are listed ("0-2, 22-24"). */
 function spHourRanges(hours, wrap = true){
   const on = new Set(hours);
   if(!on.size) return "";
@@ -6586,11 +4875,6 @@ function spHourRanges(hours, wrap = true){
   }
   return runs.map(([a, b]) => `${a}-${b}`).join(", ");
 }
-/* The hours the schedule opens with no report behind them, on a shop whose
-   demand plan counts them as no customers, as one line. Worded as what is
-   known: the game files no report for an hour nobody came, so an hour with
-   none may be an empty hour or one the shop was shut, and either way it is
-   counted as none. Weekdays with the same hours share one entry. */
 function spUnmeasuredLine(row){
   const days = HOUR_ROWS.map(wd => [wd, (row.unmeasured || [])[wd] || []])
     .filter(([, hours]) => hours.length);
@@ -6601,15 +4885,11 @@ function spUnmeasuredLine(row){
     const same = groups.find(g => g.key === key);
     if(same) same.days.push(wd); else groups.push({key, hours, days: [wd]});
   });
-  /* Only hours that hold every day may run across midnight. */
   const words = groups.map(g => g.days.length === 7 ? tt("sp.unm.every", "every day {hours}", {hours: spHourRanges(g.hours)})
     : `${g.days.map(spWd).join(", ")} ${g.key}`).join("; ");
   return `<p class="sp-unmline">${spI("clock")}<span>${tt("sp.unm.line", "<b>No customers on file: {words}.</b> Counted as none.", {words})}</span></p>`;
 }
 
-/* Stations here this business type takes nobody for (`unstaffable`): the
-   game places any item anywhere, but nobody can be assigned to work it, so
-   no plan staffs or hires for it. One line, each station named once. */
 function spRosterStray(row){
   const list = (row && row.unstaffable) || [];
   if(!list.length) return "";
@@ -6619,31 +4899,20 @@ function spRosterStray(row){
 }
 
 function spPlanPick(base, full){
-  /* The open-hours plan where it is the other choice (spOpenFirst()). */
   const first = spOpenFirst(base) ? tt("sp.pick.open", "Open hours")
     : spCoverOnly(base) ? tt("sp.new.label.cover", "Cover only") : tt("sp.pick.demand", "Demand plan");
-  /* Progress, on the test's own view: finished days since the shop first
-     opened, against the days that make the data complete. */
   const fc = base.fullCover || {};
   const measured = fc.daysMeasured, needed = fc.daysNeeded || 9;
   const complete = Number.isFinite(measured) && measured >= needed;
   const serving = rows => (rows || []).filter(s => !s.k).reduce((n, s) => n + s.t - s.f, 0);
-  /* Full cover of the shop's own open hours now: every serving station, every
-     hour the schedule opens. The test's 24/7 is not the measure, or a shop shut
-     some hour would seem to save the hours it is shut. */
   const openHours = (base.open || []).reduce((n, day) => n + new Set((day || []).flatMap(
     ([a, b]) => [...Array(Math.max(0, Math.min(24, b) - Math.max(0, a))).keys()].map(k => a + k))).size, 0);
   const ownFull = openHours * (base.roles || []).reduce((n, r) => n + (r.stations || []).length, 0);
-  /* With the demand plan on screen there is nothing to switch to: the
-     hand-over says so only beside the full cover it hands over from. */
   const done = !full ? ""
     : base.demandDataComplete
     ? `<span class="sp-handover" data-tip="${attr(tt("sp.pick.done.tip", "Read from the days since the shop's first customer, as they were staffed. An hour with no customers files no report and counts as none."))}">${spI("tick")}<span>${
       tt("sp.pick.done", "<b>Demand data complete:</b> {switch}", {switch:
         `<a href="#" data-plan="demand">${tt("sp.pick.switch", "switch to the demand plan")}</a>`})}</span></span>`
-    /* Complete data and no hand-over: either the demand plan wants every
-       station every open hour too, or the game does not staff every station
-       every open hour, so the count was taken with stations empty. */
     : complete && fc.inGame && serving(base.shifts) >= ownFull
       ? `<span class="sp-pickwhy">${tt("sp.pick.keep", "The demand plan also needs every station every hour: keep this staffing.")}</span>`
     : complete && !fc.inGame
@@ -6658,10 +4927,6 @@ function spPlanPick(base, full){
     seg("full", tt("sp.pick.full", "Full cover 24/7"))}</span>${done}</div>`;
 }
 
-/* An office's Staffing: demand or the office default (officeStaffing) against the
-   week in the game, and its write -- the same review, confirm and undo as a
-   shop's, which never changes the office's opening hours. The hour grid of
-   the week is the Staff page's and the game's; here it is the numbers. */
 function spOfficeRoster(b){
   if(!odNeed("officeStaffing")) return odWaitHtml("officeStaffing");
   const row = gwOfficeRow(b.key);
@@ -6673,14 +4938,12 @@ function spOfficeRoster(b){
     ? `<div class="sp-pick"><span class="seg sp-plans" role="group" aria-label="${attr(tt("sp.pick.plan", "Plan"))}">${
       seg("demand", base.demandBased ? tt("sp.pick.demand", "Demand plan") : tt("sp.gw.plan.office", "Office default"))}${
       seg("open", `${tt("sp.pick.openall", "Every open hour")}<span class="feature-new" data-new-feature="office-open-hours" hidden>${tt("nav.new", "New")}</span>`)}</span></div>` : "";
-  /* No office default to add: Staff this site still, where people move in or out. */
   if(!row || (!spOfficeReplaces(row) && !(row.shifts || []).length && !pick)){
     const staff = gwLink() ? gwStaffButton(b.key, true) : "";
     return staff ? `<section class="sec rv" data-block="roster" id="sp-roster" data-site="${attr(b.key)}">
     ${sechead(tt("sp.roster.title", "Staffing"), {icon: "roster"})}${staff}</section>` : "";
   }
   const comp = gwOfficeComputers(row);
-  /* The demand plan replaces computer hours; the fallback only adds. */
   const now = ((row.current || {}).list || []).filter(s => comp.has(s.s)), after = spOfficeReplaces(row) ? (row.shifts || []).filter(s => comp.has(s.s) && !spNobody(s.p)) : now.concat(gwRosterWeek(row).added);
   const people = list => new Set(list.map(s => s.p).filter(p => p !== null && p !== undefined)).size;
   const open = (row.shifts || []).filter(s => spNobody(s.p));
@@ -6701,11 +4964,6 @@ function spRosterBlock(b){
   const row = spRowLess(spShownRow(base));
   const full = offer && !!row.full;
   const pick = offer ? spPlanPick(base, full) : "";
-  /* A week with nothing in it is the only empty state. A shop too new to have
-     been measured still has cleaning and security cover to type -- and that is
-     where the block earns its keep, because an unmeasured shop is exactly the
-     one whose schedule is 182 two-hour scraps -- so it gets the whole block
-     with the need strip in its not-measured state, rather than nothing. */
   if(!row || row.failed || !(row.shifts || []).length) return spRosterNone(row, pick, b.key);
   const stations = row.stations || [], people = row.people || [];
   const placed = {};
@@ -6724,81 +4982,32 @@ function spRosterBlock(b){
   const counts = spRosterCounts(row);
   const slack = row.slack || {};
   const cost = row.cost || {};
-  /* What the plan really replaces, and what it leaves exactly where it is. A
-     plan with serving shifts in it is the whole week. A cover-only plan leaves
-     the serving shifts already in the game exactly where they are -- so they
-     belong on neither side of any number here, and the first step is not
-     "clear the schedule". */
   c.cover = spCoverOnly(row);
   const kept = c.cover ? counts.now - counts.nowCover : 0;
   const against = c.cover ? counts.nowCover : counts.now;
-  /* The same two sides in hours, which is what the player is really setting:
-     a schedule is dragged out in hours and days, and the block count beside
-     them is only how much of that dragging the plan saves. */
   const drawnHere = (row.shifts || []).filter(s => spDrawn(row, s));
   const planHours = spHoursOf(drawnHere.filter(s => !spNobody(s.p)));
-  /* Counted off the rows the counts above are counted off -- the whole
-     schedule, or its cleaning and security half -- so the hours and the
-     blocks beside them are about the same week. */
   const nowList = (row.current || {}).list || [];
   const againstHours = spHoursOf(c.cover ? nowList.filter(s => !!s.k) : nowList);
-  /* Never cost.current on an unmeasured shop, not even as a fallback: that is
-     the whole schedule's bill, and half of it is shifts this plan leaves
-     exactly where they are. The planner writes currentCover for every row it
-     writes cost for. */
   const againstCost = c.cover ? cost.currentCover : cost.current;
-  /* A figure the row does not carry is unknown. Falling back to the whole
-     schedule's bill would be the lie currentCover exists to stop, and $NaN is
-     not an improvement on it, so the tile says nothing instead. */
   const costKnown = Number.isFinite(againstCost);
   const keptWords = kept
     ? ` · ${tt("sp.ba.kept", {one: "the {n} serving entry in the game is not in this plan and stays as it is",
       other: "the {n} serving entries in the game are not in this plan and stay as they are"}, {n: kept})}`
     : "";
-  /* "5 entries", the count phrase the tiles and read-outs share. */
   const entries = n => tt("sp.n.entries", {one: "{n} entry", other: "{n} entries"}, {n});
-  /* A number struck out beside the same number reads as a fault in the board.
-     Where the plan lands on the figure the schedule already has -- the same
-     198 cover hours, re-cut into 42 shifts, cost the same wages -- the old one
-     is left out and the read-out says they match. */
-  /* Nothing is struck through where the figure beside it is nothing: on a week
-     whose every line waits on a hire, "56" struck out beside "0" offers the
-     saving the note under it is warning the player away from. */
   const spWas = (was, now) => was === now || !now ? "" : `<s>${tt("sp.hc.h", "{n} h", {n: was})}</s>`;
-  /* Wages are struck through on the figures rather than on what they render
-     as: at $1,600 against $2,400 both read "$2k", and dropping the strike
-     would say they match when the tooltip beside it says they do not. */
   const wasCost = (was, now) => Math.round(was) === Math.round(now) || !counts.staffed
     ? "" : `<s>${money(was)}</s>`;
-  /* Two wage bills of nothing are not "the same bill either way": a shop with
-     no schedule and nobody hired has no bill to compare. The test is on the
-     figures rather than on what they render as, because money() rounds to
-     whole thousands and would call $1,600 and $2,400 the same bill. */
   const sameCost = costKnown && !!cost.weekly
     && Math.round(againstCost) === Math.round(cost.weekly);
   const same = spSameDays(c.plan);
-  /* What the player can actually tick: the lines that reach the page with
-     somebody on them. A hiring line has nobody to enter yet, and a row the
-     tables cannot read is not drawn at all, so neither belongs in the
-     progress -- and both halves of that progress, the first render and every
-     retally after it, have to count the same set or the ring and the words
-     disagree. `data-tickable` is that one number. */
   c.tickable = spTickableRows(row);
   const typed = spTyped(row, c.tickable, c.ticks);
-  /* The week opens on the first day that has anything on it, so a shop shut
-     on Sunday does not open on an empty grid. With nothing anywhere -- every
-     row dropped as unreadable -- it opens on Monday rather than on no day at
-     all, which would leave the tabs with none of them selected. */
   const first = HOUR_ROWS.find(wd => c.plan[wd].some(s => s.length)) ?? HOUR_ROWS[0];
-  /* Whether *this* day has anybody on it. The week may have plenty and this
-     day none, and it is this day the tab offers to copy. */
   const dayStaffed = wd => c.plan[wd].some(shifts => shifts.some(s => !spNobody(s.p)));
   const tabs = HOUR_ROWS.map(wd => {
     const copy = same[wd];
-    /* Copy and paste is the whole day, so it is only a shortcut where the plan
-       is the whole day too. On a shop whose serving shifts the board is asking
-       the player to keep, pasting over them would undo the warning above -- and
-       on one whose every line waits on a hire there is nothing to copy yet. */
     const read = copy === null
       ? tt("sp.tab.read", {one: "<b>{d:day}</b> · {n} entry", other: "<b>{d:day}</b> · {n} entries"}, {d: wd, n: c.plan[wd].reduce((n, s) => n + s.length, 0)})
       : kept
@@ -6808,52 +5017,26 @@ function spRosterBlock(b){
         : !dayStaffed(wd)
           ? tt("sp.tab.empty", "<b>{d:day}</b> · the same as {c:day}. Something to copy and paste once there is somebody on it", {d: wd, c: copy})
           : tt("sp.tab.copy", "<b>{d:day}</b> · the same as {c:day}, people and all: copy schedule, paste schedule", {d: wd, c: copy});
-    /* The dash is the offer of a copy and a paste of the whole day, so it
-       waits until there is a line on the day to copy -- and stays away
-       entirely from a shop whose serving shifts that paste would overwrite. */
     return `<a href="#" class="${wd === first ? "sp-on" : ""}" data-day="${wd}" data-read="${attr(read)}">${
       copy === null || kept || !dayStaffed(wd) ? "" : "<u></u>"}${spWd(wd).toUpperCase()}</a>`;
   }).join("");
   const hours = `<div class="sp-grow sp-needrow" style="min-height:0;margin:0"><span></span>${
     [...Array(24).keys()].map(h => `<div class="hh" style="grid-column:${h + 2}">${h % 3 === 0 ? h : ""}</div>`).join("")}</div>`;
-  /* The steps in the order they can actually be done. Hiring comes before
-     clearing whenever there is a schedule to lose, because a shift cannot be
-     entered for somebody who has not been hired: clear first and the hours the
-     dashed bars cover stand empty until they are. Where every line waits on a
-     hire there is no clearing step at all yet -- it would leave the shop with
-     neither the cover it has nor the week below.
-
-     The hiring line counts people, not bars: the headcount below is what the
-     player acts on, and fourteen twelve-hour shifts are four people. */
   const step = (label, sub, tip) => `<button type="button" class="sp-step"${
     tip ? ` data-tip="${attr(tip)}"` : ""}><span class="sp-box">${
     spIcon("tick")}</span>${label}<small>${sub}</small></button>`;
   const posts = spPlanPosts(row);
-  /* Which station each hire is for. "3 posts" named nothing the player could
-     go and look at, and the hires are sized at the game's full-time week
-     rather than at the hours drawn without a name. */
   const hireFor = Object.keys(row.headcount || {})
     .filter(skill => (row.headcount[skill] || {}).hire)
     .map(skill => tt("sp.step.hirefor", "{n} for the {role}", {n: row.headcount[skill].hire,
       role: spEsc(spSkillLabel(row, c.stations, skill))})).join(", ");
-  /* One step for everybody the plan counts on who does not work here yet: the
-     unassigned staff it draws on and the people to hire, in one sentence. The
-     week's entries for them can only be set once they are assigned here, so
-     the hours that wait on them are in the tip. A payload older than
-     `addPeople` is read off the bench list and the headcount instead. */
   const add = row.addPeople || {
     assign: (row.bench || []).map(r => ({p: r.p, name: c.name(r.p)})),
     hire: Object.keys(row.headcount || {}).filter(skill => (row.headcount[skill] || {}).hire)
       .map(skill => ({people: row.headcount[skill].hire, role: spSkillLabel(row, c.stations, skill)})),
   };
-  /* People elsewhere who fit come first: the row's counts are less them
-     already (spRowLess()); the note says so. */
   const adding = (add.assign || []).length + (add.hire || []).reduce((n, h) => n + (h.people || 0), 0);
-  /* Who can come from other sites is the Staff page's plan (a section): the
-     block asks for it, and says it is being worked out until it arrives. */
   const fromStep = odNeed("hiring") ? hrFromCall(row) : odWaitHtml("hiring", true);
-  /* Linked, and the Staff page's plan has people for this site: its "Staff
-     this site" (gwRosterButtons()) does this step, so it is not a tick. */
   const addStep = adding && !(hrCanHire() && hrSitePeople(b.key))
     ? `<button type="button" class="sp-step sp-add"${add.hoursUncovered || counts.hire ? ` data-tip="${attr(
       `${add.hoursUncovered ? `${tt("sp.step.empty", "{n} h a week stay empty until they are added: a week can only be set for people already working here.", {n: add.hoursUncovered})} ` : ""}${
@@ -6866,8 +5049,6 @@ function spRosterBlock(b){
     ? step(kept ? tt("sp.step.clear.cover", "Clear the cleaning and security hours") : tt("sp.step.clear", "Clear entire schedule"),
       kept ? tt("sp.step.where.rest", "BizMan › Schedule · leave the rest") : tt("sp.step.where", "BizMan › Schedule"))
     : "";
-  /* The demand test measures only the hours the doors are open, so opening
-     around the clock is its first step wherever the shop is not already. */
   const openStep = c.full && !row.openNow
     ? step(tt("sp.step.open", "Open every day 0 to 24"), tt("sp.step.where", "BizMan › Schedule"),
       tt("sp.step.open.tip", "An hour the shop is closed is an hour the test never measures."))
@@ -6881,16 +5062,14 @@ function spRosterBlock(b){
         : tt("sp.roster.why.demand", "A week to copy into BizMan › Schedule, one day at a time.")} ${
         tt("sp.roster.why.entries", "One entry is one person at one station for a run of hours. Nobody is given more than the 12 hours a day the game allows, and nobody is put inside a window they asked to keep free. Tick an entry once it is in the game. The ticks stay in this browser and change nothing in the save.")}${c.full ? ""
         : ` ${tt("sp.roster.why.keep", "The need above the week is read from customers already served, so keep every station staffed until 9 days after the shop's first customer, and the count stops being a count of what you turned away.")}`}`})}
-    ${/* Which shop it is about rides in the heading: the Optimize staffing
-          card lands here with the shop's own heading scrolled off the top. */""}
+    ${
+""}
     ${pick}
     ${spRosterStray(base)}
     ${c.full || row.variant === "open" ? "" : spUnmeasuredLine(row)}
     ${c.cover ? spRosterNew(c, counts) : ""}
     <div class="sp-ba">
       <div tabindex="0" data-read="${attr(`${(() => {
-        /* The scraps on the side of the schedule this plan replaces: the whole
-           schedule's, or the cleaning and security half of it. */
         const frag = c.cover ? counts.coverFragments : counts.fragments;
         const p = {h: planHours, entries: entries(counts.staffed), was: againstHours, wasEntries: entries(against), frag};
         return c.cover
@@ -6927,25 +5106,23 @@ function spRosterBlock(b){
         tt("sp.ba.lab.slack", "Overstaffed hours")}</span><div class="v" style="font-size:14px">${
         slack.hours}<small style="color:var(--ink-3)">${tt("sp.ba.slack.of", "/ {n} h", {n: slack.budget})}</small><span class="sp-meter"><i style="--w:${
         Math.min(100, slack.budget ? slack.hours / slack.budget * 100 : 0).toFixed(0)}%"></i></span></div></div>`}
-      ${/* The ring counts the narrower set: a line whose station or person the
-            save does not name is a line to type and not a line the board can
-            mark, so it is in the week above and not in the progress here. */""}
-      ${/* No live count in the read-out: retally() moves the ring and the
-            figure beside it and does not redraw the block, so a number in here
-            would be the one thing on the widget that never changed. */""}
-      ${/* The ticks are their own count: no "n of m copied" beside them (Peter's
-            testing, A9). Nothing to clear until something is ticked. */""}
+      ${
+""}
+      ${
+""}
+      ${
+""}
       <div class="sp-typed"><a href="#" class="sp-clear"${typed ? "" : " hidden"}>${tt("sp.ba.clear", "clear ticks")}</a></div>
     </div>
-    ${/* The switch sits on the week it switches: up in the heading it changed
-          a grid that had often scrolled off the bottom of the screen. */""}
+    ${
+""}
     ${mcOrdinaryWageNote(row)}
     <div class="sp-steps">${steps}<span class="seg sp-nowplan" style="margin-left:auto"><a href="#" data-view="now">${tt("sp.view.now", "now")}</a><a href="#" class="sp-on" data-view="plan">${tt("sp.view.plan", "plan")}</a></span><span class="seg sp-daytabs">${tabs}</span></div>
     ${gwRosterButtons(b.key)}
     <div class="chartbox sp-gantt">${hours}${
       HOUR_ROWS.map(wd => spRosterDay(c, wd, wd === first)).join("")}</div>
     ${spRosterCount(c)}
-    <div class="sp-read sp-readout">${/* The head holds the week's figures; this waits for an entry to be pointed at. */""}&nbsp;</div>
+    <div class="sp-read sp-readout">${""}&nbsp;</div>
   </section>`;
 }
 
@@ -6956,33 +5133,9 @@ const spCeiling = (office, capNotes) => {
       `<span class="sp-i${lit.includes(k) ? ` on${k === "door" ? " sp-bcap" : ""}` : ""}">${spIcon(k)}</span>`).join("")}</div>`;
 };
 
-/* --- the depot and the factory ----------------------------------------------
-   A depot is a pipe: what it holds, what draws on it, and the day the next
-   truck lands. A factory is a row of machines: what each line makes while
-   somebody is posted to it, and what those lines eat. Both read their rows out
-   of the same supply payload the Supply page is built from, so nothing new is
-   extracted for them.
-
-   Everything here matches on a line's slug, never on its label: a recipe calls
-   an input "Bag of Tomatoes" where the depot line is "Tomatoes", and
-   _factories() reconciles the two through the slug. */
-
-/* Mirrors STAFF_HOURS in the Python: a machine posted every hour of the week. */
 const SP_STAFF_HOURS = 168;
 const SP_RAIL_DAYS = 7;
 
-/* The seven days from today, left to right: a cell a day, filled while the
-   holding covers it, hatched once it is dry, and the truck sitting on the day
-   the delivery lands. A line nothing draws on has no cover to run out and
-   sleeps instead.
-
-   Whether the days past the cover are dry is a different question from where
-   the truck sits. A paused contract keeps the delivery day it had when it was
-   stopped, and an order can be due beyond the seven days the rail draws:
-   either way the line is dry to the end of the week, with no truck on it.
-   Without any delivery at all — a line made in-house, or bought off plan —
-   those days are unknown rather than dry: nothing says when it is topped up
-   again. */
 function spRail(cover, truck, held, dead, early, known){
   if(dead) return `<span class="sp-rail">${"<i></i>".repeat(SP_RAIL_DAYS)}</span> <span class="sp-zz" data-tip="${attr(tt("sp.rail.idle", "Idle stock: nothing draws on this"))}">zzz</span>`;
   const c = Math.max(0, Math.min(SP_RAIL_DAYS, Math.floor(cover || 0)));
@@ -6997,32 +5150,20 @@ function spRail(cover, truck, held, dead, early, known){
 }
 const spDays = today => `<span class="sp-days">${[...Array(SP_RAIL_DAYS).keys()].map(k =>
   `<b class="${k ? "" : "sp-now"}">${spWd(((today || 0) + k) % 7)[0]}</b>`).join("")}</span>`;
-/* What a figure should be set to, beside what it is now. */
 const spUp = (now, to, bad) => `<span class="sp-up${bad ? " bad" : ""}">${spEsc(now)} ${
   spIcon("right")} <b>${spEsc(to)}</b></span>`;
 const spMeter = (pct, bad) => `<div class="sp-meter${bad ? " bad" : ""}"><i style="--w:${
   Math.max(0, Math.min(100, Math.round(pct || 0)))}%"></i></div>`;
-/* A figure the payload does not carry is a dash, never a nought. */
 const spNum = n => Number.isFinite(n) ? num(Math.round(n)) : "—";
-/* The same figure as a param: the whole number for {n:,} (which prints it as
-   spNum() does, and picks the plural by it), or the dash. */
 const spWhole = n => Number.isFinite(n) ? Math.round(n) : "—";
-/* The total of one key over some rows, or nothing at all when no row carries
-   it: a factory whose every machine runs a recipe the board cannot name has an
-   unknown output, not an output of zero. */
 const spSum = (rows, key) => {
   const vals = (rows || []).map(r => r[key]).filter(v => Number.isFinite(v));
   return vals.length ? vals.reduce((t, v) => t + v, 0) : null;
 };
-/* A tile of the depot and factory panels: the label, the figure, and whatever
-   line sits under it. */
 const spTile = (label, value, extra, flag) => `<div class="sstat">${
   flag ? `<i class="sp-flag"></i>` : ""}<span class="lab">${label}</span><div class="v">${value}</div>${extra || ""}</div>`;
-/* A block with nothing in it says so in two words; the sentence is its ?. */
 const spNone = label => `<p class="quiet">${label}</p>`;
 
-/* Everything that draws on this depot, one row a site: the shops' shelves and
-   the factory lines' inputs, which are the same trucks leaving the same door. */
 function spFeedRows(){
   const by = new Map();
   const add = (s, perDay) => {
@@ -7034,12 +5175,8 @@ function spFeedRows(){
     (site.needs || []).forEach(n => { if(n.from === siteTab) add(site.s, n.perDay); }));
   return [...by.entries()].map(([s, perDay]) => ({s, perDay})).sort((a, b) => b.perDay - a.perDay);
 }
-/* One row of the chain and one line of this depot are the same goods when
-   their slugs agree; a row from an older payload with no slug falls back to
-   its label. */
 const spSameItem = (row, slug, item) =>
   row.slug !== undefined && row.slug !== null && slug ? row.slug === slug : row.item === item;
-/* Who draws one line out of this depot, and how much of it a day. */
 function spItemDraw(slug, item){
   const sites = new Set();
   let perDay = 0;
@@ -7052,23 +5189,18 @@ function spItemDraw(slug, item){
     }));
   return {sites: sites.size, perDay};
 }
-/* The factory that makes a line, where one of this company's does. */
 function spMadeAt(slug, item){
   for(const site of spFactorySites() || [])
     if((site.lines || []).some(l => spSameItem(l, slug, item))) return D.businesses[site.s] || null;
   return null;
 }
 
-/* Which day of the seven a delivery falls on, or nothing when it is not in
-   the week ahead — a paused contract's delivery day is usually in the past. */
 const spTruckDay = (arrives, today) => {
   if(!Number.isFinite(arrives) || !Number.isFinite(today)) return null;
   const away = arrives - today;
   return away >= 0 && away < SP_RAIL_DAYS ? away : null;
 };
 
-/* A Smart Delivery setting on the panel: the level kept in stock, and any
-   plain amount delivered after it, which comes on top. */
 const spKeeps = (level, after, before) => {
   const p = {level: spNum(level), before: spNum(before), after: spNum(after)};
   const head = !before ? tt("sp.keeps", "Smart Delivery keeps <b>{level}</b> in stock", p)
@@ -7079,13 +5211,9 @@ const spKeeps = (level, after, before) => {
 };
 const spLevelCell = (level, after, small) => `${spNum(level)}<small ${small}>${after
   ? tt("sp.level.plus", "in stock +{n}/wk", {n: spNum(after)}) : tt("sp.level", "in stock")}</small>`;
-/* What a week asks of the import: all of the draw, or what is left of it after
-   the route from the company's own site. */
 const spImportWeek = r => r.routed
   ? tt("sp.import.routed", "The import's week is <b>{n}</b>, after <b>{route}</b> a day by route", {n: spNum(r.weekNeed), route: spNum(r.routed)})
   : tt("sp.import.week", "A week draws <b>{n}</b>", {n: spNum(r.weekNeed)});
-/* The mark a row carries for a fact, in the words the finding hits and the
-   read-outs have always used: what the fact says is wrong, or nothing. */
 function szEl(f){
   switch(f.st){
     case "noplan": return "noplan";
@@ -7098,9 +5226,6 @@ function szEl(f){
     default: return "";
   }
 }
-/* The depot's Stock table: an import row knows its cover and its next truck; a
-   holding that nothing draws on knows only that it is standing still. Every
-   verdict is the line's fact (supplyFact); the rail and the days are figures. */
 function spStockRows(b){
   const supply = D.supply || {};
   const today = supply.day;
@@ -7110,25 +5235,15 @@ function spStockRows(b){
   const rows = [];
   imports.filter(take).forEach(r => {
     const f = szFact(siteTab, r.slug);
-    /* A route from the company's own site that brings everything that leaves
-       makes a paused import a backup: its fact is covered, nothing to warn
-       about. The rail still draws no truck for it, since the contract is
-       paused. */
     const paused = f.st === "paused";
     const dry = f.why === "shortfall" && f.st === "short";
     const close = f.why === "shortfall" && f.st === "tight";
     const order = f.why === "order" && (f.st === "short" || f.st === "tight");
     const covered = f.st === "covered" && f.why === "route";
-    /* cover, runsOut and catchUp are about the delivery _scheduled_import_gap()
-       projected through — the last upcoming drop, not necessarily the first —
-       so that is the truck the rail puts them beside. Where an earlier drop
-       falls in the week too it rides along, quietly, as what it is. */
     const due = Number.isFinite(r.coverageUntil) ? r.coverageUntil : r.arrives;
     const truck = spTruckDay(due, today);
     const first = spTruckDay(r.arrives, today);
     const early = !r.paused && first !== null && first !== truck ? first : null;
-    /* A delivery is coming even when it lands past the seven days the rail
-       draws, and the days before it are still dry. */
     const known = !r.paused && Number.isFinite(due) && Number.isFinite(today) && due >= today;
     const el = [spKeyTok(r.slug, r.item), szEl(f)].filter(Boolean);
     const act = paused
@@ -7136,10 +5251,6 @@ function spStockRows(b){
       : dry && r.catchUp > 0
         ? spUp(`+${spNum(r.catchUp)}`, r.runsOut ? tt("sp.stock.by", "by {day}", {day: r.runsOut}) : tt("sp.stock.now", "now"), true)
         : "";
-    /* A paused contract orders nothing this week; what it used to bring is the
-       only figure there is, and the chip beside it says it is not coming. A
-       Smart Delivery figure is its stock level, not a week's delivery, and
-       says so beside the number; the figure to raise it to is the fact's. */
     const plainAfter = r.smart ? r.plainAfter || 0 : 0;
     const shown = r.smart && Number.isFinite(r.target) ? r.target : r.weekly;
     const orderCell = (paused ? spNum(r.smart && Number.isFinite(r.target) ? r.target : r.weekly || r.lastWeek)
@@ -7165,7 +5276,6 @@ function spStockRows(b){
       : Number.isFinite(r.cover) && r.cover >= SP_RAIL_DAYS ? tt("sp.stock.read.week", "Covered through the week")
       : tt("sp.stock.read.days", {one: "<b>{n:,}</b> day on hand", other: "<b>{n:,}</b> days on hand"}, {n: spWhole(r.cover)});
     const draw = spItemDraw(r.slug, r.item);
-    // The order cell's chip says paused or short; the name carries no second one.
     rows.push({slug: r.slug, chip: paused || (order && Number.isFinite(f.setTo)) ? "" : spWord(r.slug), item: r.item, hand: r.stock, draw: spNum(r.perDay),
                cover: paused || !Number.isFinite(r.cover) ? null : r.cover,
                short: dry,
@@ -7185,10 +5295,6 @@ function spStockRows(b){
         : tt("sp.stock.read.weeks", {one: "<b>Idle stock</b> · <b>{n:,}</b> week on hand", other: "<b>Idle stock</b> · <b>{n:,}</b> weeks on hand"}, {n: spWhole(r.weeks)}),
     });
   });
-  /* Everything else on the floor. A line nothing imports is made in-house or
-     bought elsewhere, and has no truck to draw. What leaves a day is what the
-     plans from here carry (a figure: a route-fed line's fact uses nothing of
-     an import), else the fact's use; the verdict is the fact's. */
   ((b && b.lines) || []).filter(take).forEach(l => {
     const f = supplyFact(siteTab, l.slug);
     const perDay = spItemDraw(l.slug, l.item).perDay || szDaily(f, 0);
@@ -7204,7 +5310,6 @@ function spStockRows(b){
       order: made ? `<span class="quiet">${tt("sp.stock.madeat", "made at {site}", {site: spEsc(shortName(made))})}</span>`
         : f && f.wholesale && Number.isFinite(f.have) ? `${spNum(f.have)}<small ${SMALL}>${tt("sp.stock.wholesale", "/wk wholesale")}</small>` : "—",
       el: [spKeyTok(l.slug, l.item), f ? szEl(f) : ""].filter(Boolean),
-      /* No fact is no verdict: the next refresh judges the line. */
       read: !f ? tt("sp.stock.read.unjudged", "Not judged yet")
         : f.st === "idle" && !perDay ? tt("sp.stock.read.still", "<b>Idle stock</b> · nothing draws on these")
         : f && f.st !== "covered" && f.st !== "made" ? tt("sp.stock.read.fact", "<b>{word}</b> · {tip}", {word: spEsc(SZ_WORD[f.st] || f.st), tip: spEsc(szTip(f))})
@@ -7212,14 +5317,6 @@ function spStockRows(b){
         : tt("sp.stock.read.days1", "<b>{n:.1f}</b> days on hand", {n: cover}),
     });
   });
-  /* And what the depot is expected to hold and does not. A factory input
-     routed from here with nothing on the floor is in none of the three lists
-     above — no import, no idle pile, no holding — and its absence is the
-     finding. The name is the recipe's, because the depot has no line of its
-     own to name it. Why there is none of it here is the depot line's own
-     fact, never an assumption: a contract signed before its first delivery
-     has a live weekly order and no row on the floor, and goods made in one
-     of this company's factories are never imported at all. */
   (spFactorySites() || []).forEach(site => (site.needs || []).forEach(n => {
     if(n.from !== siteTab || !(n.perDay > 0)) return;
     if(!take({slug: n.slug, item: n.item})) return;
@@ -7250,9 +5347,6 @@ function spStockRows(b){
       order, el: [spKeyTok(n.slug, n.item)], read,
     });
   }));
-  /* And every other line the depot has a fact for: planned, a route or a
-     wholesale contract behind it, with nothing on the floor. A finding about
-     it lands on this row. */
   const own = ((D.supply || {}).facts || {})[siteTab] || {};
   Object.keys(own).forEach(slug => {
     const f = supplyFact(siteTab, slug);
@@ -7271,22 +5365,12 @@ function spStockRows(b){
   rows.sort((x, y) => (y.feeds || 0) - (x.feeds || 0));
   return rows;
 }
-/* A line's word on a site page, as Checks says it: a chip where Python judged
-   the line, nothing where it did not. */
-/* A stock row's word, where it is not the default: a covered line says nothing. */
 const spWord = slug => { const f = supplyFact(siteTab, slug); return f && f.st !== "covered" ? szChip(f) : ""; };
-/* Whether a line's figures here differ between full production and shop
-   demand: the sizing switch is drawn only where one does. */
 function spBasisMoves(s, slug){
   const a = szFactFor(s, slug, "cap"), z = szFactFor(s, slug, "dem");
   if(!a || !z) return false;
   return ["use", "need", "setTo", "st"].some(k => a[k] !== z[k]);
 }
-/* The factories as the Supply page reads them: the board's own rows with the
-   recipes the player named in this browser laid over them, so a line named
-   there is named here too. factoryView() copies the whole payload, and the
-   panel asks for it once a row, so one draw keeps one answer; drawSite() and
-   nameLine() are the only two things that can change it. */
 let spViewCache = null;
 const spFactorySites = () => {
   if(spViewCache) return spViewCache;
@@ -7298,11 +5382,7 @@ const spFactorySites = () => {
   }catch(e){ spViewCache = own; }
   return spViewCache;
 };
-/* A factory's own row, or nothing where the lines could not be read at all. */
 const spFactorySite = () => spFactorySites().find(r => r.s === siteTab) || null;
-/* One square a machine, filled by the share of the week somebody is posted to
-   it: full unless the line lists it among its gaps. Each square carries its
-   own list position, which is what a staffing finding names. */
 function spMachineRead(slot, gap){
   const hours = gap ? gap.hours : SP_STAFF_HOURS;
   const p = {slot: spEsc(slot), hours, of: SP_STAFF_HOURS, off: gap && gap.off ? spEsc(gap.off) : ""};
@@ -7312,9 +5392,6 @@ function spMachineRead(slot, gap){
     : p.off ? tt("sp.mach.unknown.off", "Machine {slot} · hours <b>not known</b>: nobody on it {off}", p)
       : tt("sp.mach.unknown", "Machine {slot} · hours <b>not known</b>", p);
 }
-/* The Lines block's read-out before a machine is pointed at: one staffed and
-   rented that makes nothing, else the machine rostered for the fewest hours,
-   else the word that every one runs around the clock. */
 function spLinesRead(site){
   const note = (site.lines || []).some(l => l.demandApproximate) ? spEsc(sbDemandUnsettled()) : "";
   const idle = (site.unnamed || []).find(u => u.idle);
@@ -7337,15 +5414,11 @@ function spLinesRead(site){
   if(worst) return tt("sp.lines.least", "Least staffed · <b>{item}</b> · {read}", {item: spEsc(worst.l.item), read: spMachineRead(worst.slot, worst.g)}) + (note ? ` · ${note}` : "");
   return ((site.lines || []).length ? tt("sp.lines.all2", "Every machine is staffed all <b>{n} h</b> of the week", {n: SP_STAFF_HOURS}) : "&nbsp;") + (note ? ` · ${note}` : "");
 }
-/* The Inputs block's read-out before a row is pointed at: the input whose
-   fact is worst, by how soon it stops the line. */
 function spInputsRead(site){
   const worst = (site.needs || []).reduce((w, n) => !w || szRank(szNeed(site, n)) < szRank(szNeed(site, w)) ? n : w, null);
   if(!worst) return "&nbsp;";
   const f = szNeed(site, worst);
   if(f.st === "covered" || f.st === "made"){
-    /* Covered because Produce up to or the roster holds the machines back
-       says so: the inputs arrive as the lines make, not as they could. */
     const held = (site.needs || []).map(n => [n, szNeed(site, n)])
       .find(([, g]) => g.st === "covered" && (g.why === "limit" || g.why === "staffing"));
     if(!held) return tt("sp.inputs.step", "Every input arrives in step");
@@ -7365,8 +5438,6 @@ function spMachines(count, gaps, slots){
     : [...Array(Math.max(Number.isFinite(count) ? count : 0, 0)).keys()].map(k => k + 1));
   return `<div class="sp-mach">${posts.map((slot, k) => {
     const gap = bySlot.get(slot) || (slots && slots.length ? null : (gaps || [])[k]);
-    /* A machine listed among the gaps is not fully rostered by definition, so
-       one whose hours did not come through is unknown, never full. */
     const hours = gap ? gap.hours : SP_STAFF_HOURS;
     const read = spMachineRead(slot, gap);
     return Number.isFinite(hours)
@@ -7375,8 +5446,6 @@ function spMachines(count, gaps, slots){
       : `<span class="sp-m sp-u" data-el="${attr(spSlotTok(slot))}" data-read="${attr(read)}"></span>`;
   }).join("")}</div>`;
 }
-/* A line's production and ingredient statuses on the factory page, as the
-   Supply page draws them (sbProdFact(), sbLineInputsFact()), each a chip. */
 function spLineChips(site, l){
   const p = sbProdFact(l, site.s), g = sbLineInputsFact(site, l);
   return (p ? " " + chipHtml(SZ_CHIP[p.lvl] || "warn", szShortWord(p), sbMachinesTip(p)) : "")
@@ -7384,9 +5453,6 @@ function spLineChips(site, l){
 }
 const spLineHead = () => `<div class="sp-line sp-head"><span>${tt("sp.lines.col.line", "Line")}</span><span>${tt("sp.lines.col.machines", "Machines")}</span><span></span>${
   [tt("sp.lines.col.makes", "Makes / day"), tt("sp.lines.col.sold", "Sold / day"), tt("sp.lines.col.ships", "Ships / day"), tt("sp.lines.col.onhand", "On hand")].map(t => `<span class="sp-n">${t}</span>`).join("")}</div>`;
-/* The lines, then the machines the board cannot read: one running a recipe it
-   cannot name, which the player can name here as on the Supply page, and one
-   with no recipe set at all. */
 function spLines(site){
   const where = r => `${spEsc(r.workstation)}${(r.slots || []).length
     ? ` · ${r.slots.map(s => `#${spEsc(s)}`).join(" ")}` : ""}`;
@@ -7412,8 +5478,6 @@ function spLines(site){
       `<span class="sp-m ${idle ? "sp-z" : "sp-q"}" data-el="${attr(spSlotTok(slot))}" data-read="${attr(idle
         ? tt("sp.mach.idle", "Machine {slot} · staffed and rented, <b>making nothing</b>", {slot: spEsc(slot)})
         : tt("sp.mach.unnamed", "Machine {slot} · running a recipe <b>the board cannot name</b>", {slot: spEsc(slot)}))}">${idle ? "zz" : "?"}</span>`).join("")}</div>`;
-    /* The picker is offered on the same terms the Supply page offers it: a
-       recipe id to attach the choice to, and candidates to choose from. */
     const pick = !idle && u.rid && (u.candidates || []).length
       ? `<select class="linepick sp-pick" data-rid="${attr(u.rid)}" aria-label="${attr(tt("sp.lines.name", "Name this line"))}"><option value="">${tt("sp.lines.which", "Which recipe is this?")}</option>${
           u.candidates.map(c => `<option value="${attr(c.slug)}">${spEsc(c.item)}</option>`).join("")}</select>`
@@ -7425,9 +5489,6 @@ function spLines(site){
   });
   return `<div class="sp-lines">${html}</div>`;
 }
-/* What the machines eat, against the top-up set to feed them. The input's
-   fact decides the mark and the read-out; hovering a row lights the lines
-   that draw on it. */
 function spNeedRead(n, f){
   const use = szUse(f, n.dailyNeed ?? n.perDay);
   switch(f.st){
@@ -7451,8 +5512,6 @@ function spNeedRead(n, f){
     default: return spEsc(szTip(f));
   }
 }
-/* An input's lines by key (lineSlugs), matched to the site's line rows by
-   the same key; the label beside each is only its fallback token. */
 function spNeedLines(site, n){
   return (n.lineSlugs || []).map((slug, i) => {
     const line = (site.lines || []).find(l => l.slug === slug);
@@ -7469,8 +5528,6 @@ function spInputs(site){
       : !n.target ? `<span class="sp-noplan">${spIcon("route")}${tt("sp.noplan", "no plan")}</span>`
       : Number.isFinite(f.setTo) ? spUp(spNum(n.target), spNum(f.setTo), f.st === "short")
       : spNum(n.target);
-    /* Nothing arrived is only a reading where the delivery log is long enough
-       to be read; otherwise the column is blank, not zero. */
     const arrived = !n.known ? "—"
       : n.arrives ? spNum(n.arrives) : `<span class="sp-red">0</span>`;
     const from = n.directImport ? tt("sp.inputs.direct", "direct import")
@@ -7481,11 +5538,6 @@ function spInputs(site){
   }).join("");
 }
 
-/* --- a home -------------------------------------------------------------
-   A flat is not a business: nothing is sold there and nothing is measured, so
-   the panel is a drawing of the block beside the four figures the save and the
-   building table between them can answer. The lit windows are decoration, not
-   a reading; they are the same every night. */
 const SP_HOUSE_ON = ["0,1", "2,0", "3,2"], SP_HOUSE_LATE = ["1,1", "2,2"];
 function spHouse(){
   let wins = "";
@@ -7507,10 +5559,6 @@ function spHouse(){
     <path class="sp-ground" d="M20 210h320" fill="none"></path>
   </svg>`;
 }
-/* Rent is billed daily: the day is the tile, and a week would only be seven
-   of it. Per m² divides the unrounded rent: it is a rate, not a second
-   reading of the tile beside it. A floor the building table does not carry is
-   a dash, and the rate it would divide is left out rather than guessed. */
 function spHomePanel(home){
   const m = Number.isFinite(home.m) && home.m > 0 ? home.m : null;
   const rent = home.rent || 0;
@@ -7531,29 +5579,14 @@ function spHomePanel(home){
     </div>`;
 }
 
-/* --- cross-links -------------------------------------------------------------
-   From the thing on screen to the page that answers the next question about
-   it. A business type's Wiki guide is reached by the type slug the save
-   carries; a build without the wiki module draws no link rather than a dead
-   one. */
 const xlGuideLink = (typeSlug, label, section = "") => {
   const href = typeof wikiTypeHref === "function" ? wikiTypeHref(typeSlug, section) : "";
   return href ? `<a class="link xl-guide" href="${attr(href)}">${label} ›</a>` : "";
 };
-/* The stores carrying a product, the biggest seller yesterday first: the same
-   lines, by item key, that _products() adds up for the Products table. A line
-   stocked but not sold yet is on that table too, so a store that only stocks
-   it follows the sellers, the most units on the shelf first, and a newly
-   stocked product still opens somewhere. Only a shop or an office draws a
-   Shelves block to land on: a depot or a factory holding the goods is never
-   the answer, and with no such store the product is not a link. */
 const xlSellers = slug => D.businesses.filter(b => b.status === "retail" || b.status === "office")
   .map(b => ({b, line: (b.lines || []).find(l => l.slug === slug && (l.revenue || l.units) && spShelfListed(b, l))}))
   .filter(x => x.line)
   .sort((x, y) => ((y.line.revenue || 0) - (x.line.revenue || 0)) || ((y.line.units || 0) - (x.line.units || 0)));
-/* Open that store on its Shelves with the product's row pulsing. A bag or a
-   drink sits among the folded odds and ends (drawSite's SHELF_MAIN_SHARE
-   rule), so the fold is opened first or the row would not be there. */
 function xlOpenSeller(slug){
   const top = xlSellers(slug)[0];
   if(!top) return;
@@ -7562,28 +5595,18 @@ function xlOpenSeller(slug){
   openSite(b.key, false);
   xlArrive("#sp-shelves", spKeyTok(line.slug, line.item));
 }
-/* Land on a block of the open site's panel and say so: the block rings once,
-   the way the Roster does when Optimize staffing lands on it, and the rows the
-   link was about pulse for a few seconds. `hit` names them by data-el, as a
-   finding's evidence does. */
 function xlArrive(sel, hit = ""){
   reveal("secDetail", "push", sel);
   const block = q(sel);
   if(!block) return;
   block.classList.remove("xl-arrived");
-  void block.offsetWidth;  // restart the ring on a second click
+  void block.offsetWidth;
   block.classList.add("xl-arrived");
   const lit = hit.split(" ").filter(Boolean).flatMap(h => $$(`[data-el~="${CSS.escape(h)}"]`, block));
   lit.forEach(el => el.classList.add("sp-hit"));
   setTimeout(() => lit.forEach(el => el.classList.remove("sp-hit")), 3200);
 }
 
-/* Shop expansions: one-product what-ifs for a shop, in the Shelves table's
-   idiom. Each character's shop keeps its own state for the session, never a
-   saved plan. Only the body is repainted, so the block's .rv reveal never
-   starts over. A cost still being typed when a refresh redraws the same shop
-   is put back, focused (spExpansionDrawn.draft), even after a wait for the
-   facts in between. */
 const spExpansionStates = new Map();
 let spExpansionState = null, spExpansionDrawn = {scope: "", wait: false, draft: null};
 function spExpansionResult(b){
@@ -7595,7 +5618,6 @@ function spExpansionResult(b){
   return {rows, reasons: model.diagnostics(b.typeSlug, building)};
 }
 function spExpansionRows(b){ return spExpansionResult(b).rows; }
-/* What one addition earns a day, and what it takes to buy, vendor by vendor. */
 function spExpansionDetail(r){
   const F = osFacts(), vendors = F.vendors || {}, items = F.items || {};
   const line = (label, value, cls = "") => `<div class="spx-line${cls}"><span>${label}</span><b>${value}</b></div>`;
@@ -7655,8 +5677,6 @@ function spExpansionBody(b, draft = null){
     <div class="sp-read">${tt("sp.expand.read", "One product at a time. Check floor space, register capacity, staffing and supply in game before buying.")}</div>`;
 }
 function spExpansion(b){
-  /* The draft is the focused field's value, or the one a wait for the facts
-     is holding while focus has gone nowhere else. */
   const scope = JSON.stringify([D.meta.character, b.key]), prev = spExpansionDrawn, input = document.activeElement;
   const typing = input?.id === "spExpansionCost", held = prev.wait && (!input || input === document.body);
   spExpansionDrawn = {scope, wait: false, draft: scope !== prev.scope ? null : typing ? input.value : held ? prev.draft : null};
@@ -7692,9 +5712,6 @@ function wireSpExpansion(b){
   });
   const wireBody = (restore = false) => {
     const input = $("spExpansionCost");
-    /* A restored draft was never committed, and leaving the field without
-       another edit fires no change, so its first blur commits it. The change
-       and blur a redraw's removal fires are not the reader's. */
     const kept = restore && drawn.draft !== null;
     let pending = kept && drawn.draft !== String(st.extraCost);
     const commit = () => {
@@ -7730,8 +5747,6 @@ function wireSpExpansion(b){
   featureDiscovery.refresh();
 }
 
-/* The site's payback in the install mode the portfolio shows, one line under
-   its tiles; its basis on hover. A cost centre has none of its own. */
 function spPayback(b){
   const row = paybackSite(b.key), o = paybackOf(row);
   if(!o) return "";
@@ -7742,18 +5757,9 @@ let odSiteDrawn = null;
 function drawSite(){
   const sec = $("secDetail");
   spViewCache = null;
-  /* A save of another character arrived under an open site's page. A
-     business of its own may stand at the same address, but it is not the site
-     that was open, and the way back and the finding that brought the reader
-     here belong to the other company: the page goes back to the portfolio. */
   if(siteOpen && siteFor !== undefined && siteFor !== siteCharacter()) siteKey = null;
   siteTab = siteKey === null ? -1 : D.businesses.findIndex(x => x.key === siteKey);
   const b = siteTab >= 0 ? D.businesses[siteTab] : null;
-  /* A flat is the one address that is not a business, so it is answered where
-     the business lookup came back empty — never before it. extract() bills an
-     address as a residence or as a business and never as both, but a key that
-     does turn up in both lists is a business: that is the panel with something
-     to say. */
   const home = !b && siteOpen ? spHome(siteKey) : null;
   const siteSection = b && (b.status === "office" ? "officeStaffing" : "staffing");
   const keptSchedule = b && odSiteDrawn === b.key && !odReady(siteSection) && !odError(siteSection) ? $("sp-sched") : null;
@@ -7767,9 +5773,6 @@ function drawSite(){
   }
   if(!b || !siteOpen){
     sec.hidden = true; $("sitePanel").innerHTML = ""; paintSiteUp(false);
-    /* The site this page was for has gone from the save -- given up since the
-       last refresh. Its address answers nothing now, so the page becomes the
-       portfolio it would have been reached from. */
     if(siteOpen){
       siteOpen = false; spArrived = null; siteFrom = null; siteFor = undefined;
       drawPortfolio();
@@ -7789,34 +5792,19 @@ function drawSite(){
   D.supply.shops.forEach(r => { if(r.s === siteTab) targets[r.slug] = r; });
   const feeds = D.supply.shops.find(r => r.s === siteTab && r.from !== null);
   const depot = feeds ? D.businesses[feeds.from] : null;
-  /* An office sells billed hours, not goods: its line is a fee with nothing to
-     stock or top up, and its registers are staffed computers. */
   const office = b.status === "office";
-  /* The shop and office panel; then the depot's and the factory's. */
   const kind = spKind(b);
   const sp = kind === "retail" || kind === "office";
   const dep = kind === "depot", fac = kind === "factory";
-  /* A depot and a factory carry their own tiles and no shelves at all, so the
-     shop and office blocks are not composed for them. This only saves the
-     work: what keeps a finding from pointing into a block that is not there
-     is spPruneHits(), which reads the finished markup. */
   const shelved = !dep && !fac;
-  /* Only a shop and an office are measured hour by hour, so the grid never
-     belongs to the other kinds. */
   const grid = sp ? (D.hours || []).find(h => h.key === b.key) : null;
-  /* Every kind but a home leads with its own findings. */
   const spAny = sp || dep || fac;
   const todayName = D.rhythm && D.rhythm.today ? D.rhythm.today.day : null;
   const finds = spAny ? spSiteFindings(b.key) : [];
   const rank = sp ? spRank(b.key) : null;
   const trend = sp ? spTrend(b.key) : null;
-  /* The sentences the hour grid used to carry in its ?; on the shop and office
-     panel they are the chips under the grid instead — one per ceiling the busy
-     hours ran into, and one for idle capacity. */
   const capNotes = sp ? spCapNotes(b.key) : [];
   const idleNote = (D.hourFindings || []).find(f => f.key === b.key && f.kind !== "cap");
-  /* The building's own capacity is no warning: plenty of good sites run at it,
-     and there is nothing to fix, so its sentence only says how much. */
   const capSentence = n => spAtDoor(n)
     ? tt("sp.cap.door", "At the building's capacity {hours} hours a week ({when}); {w}/day of sales in those hours.",
       {hours: n.hours, when: n.when, w: fmt(n.throughput)})
@@ -7824,17 +5812,13 @@ function drawSite(){
       one: "Full {hours} hours a week ({when}); {limit} is the limit; the fix is {fix}. {w}/day of sales in those hours; the save does not record customers turned away.",
       other: "Full {hours} hours a week ({when}); {limit} are the limit; the fix is {fix}. {w}/day of sales in those hours; the save does not record customers turned away."},
       {n: n.limits > 1 ? 2 : 1, hours: n.hours, when: n.when, limit: n.limit, fix: n.fix, w: fmt(n.throughput)});
-  /* The idle chip reads the whole week, as the site's Today line does: the
-     same staff-hours, the same hours and the same wages. */
   const idleWeek = idleNote ? spIdleWeek(idleNote) : null;
   const idleSentence = idleWeek ? tt("sp.idle.sentence", "{n} staffed hours a week more than the customers need: {runs}, at {seen} customers an hour; about {w}/day of wages.",
     {n: idleWeek.spare, runs: idleWeek.runs, seen: idleWeek.seen, w: fmt(idleWeek.worth)}) : "";
   const idleRead = idleWeek ? tt("sp.idle.read", "<b>{n} staff-hours a week</b> · {runs} · {w}/day of wages",
     {n: idleWeek.spare, runs: spEsc(idleWeek.runs), w: fmt(idleWeek.worth)}) : "";
-  /* Arrived from that line, the hours block opens on the week it names. */
   const idleArrived = !!idleWeek && finds.some(a => a.id === spArrived && a.group === "idlestaff");
 
-  /* The costs behind the profit tile, on hover. */
   const costs = [
     ["goods", b.cogs], ["wages", b.wages], ["rent", b.rent],
     ["marketing", b.marketing], ["theft", b.theft], ["licensing", b.licensing],
@@ -7844,19 +5828,11 @@ function drawSite(){
     ? tt("sp.cost.tip", "Yesterday's costs: {items}.", {items: costs.map(([id, v]) =>
       tt("sp.cost.tipitem", "{what} {w}", {what: SP_COST_LOWER[id], w: fmt(v)})).join(", ")})
     : tt("sp.cost.none", "No costs recorded yesterday.");
-  /* An office is not held by a door but by the workstations it has, so its
-     fourth tile counts those instead. */
   const capLabel = sp && office ? tt("sp.tile.desks", "Workstations") : tt("sp.tile.door", "Building capacity");
   const capTile = !grid ? "—"
-    /* The hours at the ceiling are the chips' under the hour grid to say. */
     : sp && office ? `${grid.stationCount}`
     : grid.cap ? `${grid.cap}<small ${SMALL}>${tt("sp.tile.cap2", "/h")}</small>`
     : `—<small ${SMALL}>${tt("sp.tile.nodoor", "no building capacity")}</small>`;
-  /* Week on week when two full weeks stand behind it. A ready trend whose
-     previous week took nothing has no percentage to show, as wow() has it, so
-     it reads as a dash. Not ready: how far into the fortnight this site is
-     while it is still ramping up (SP_TREND_MIN mirrors the Python), and a
-     bare dashed chip once it is older than that but its history is not. */
   const ready = trend && trend.ready;
   const trendChip = !sp ? ""
     : ready && trend.change !== null && trend.change !== undefined
@@ -7868,11 +5844,7 @@ function drawSite(){
       ? chipHtml("none", tt("sp.trend.ramp", "day {n} of {of}", {n: b.daysOpen, of: SP_TREND_MIN}),
           tt("sp.trend.ramp.tip", "A trend needs two full weeks. The first days are a ramp, not a trend."))
       : chipHtml("none", "—", tt("sp.trend.none", "No full fortnight of trading history here yet"));
-  /* On the shop and office panel the tiles carry their own second line: two
-     fortnight sparks, the cost bar that replaces the profit tooltip, and the
-     ceilings. A day in the red flags the profit tile. */
   const tone = ready && trend.change ? (trend.change < 0 ? "dn" : "up") : "";
-  /* A depot and a factory carry their own tiles inside spBody. */
   const stats = !shelved ? "" : `
     <div class="sstat"><span class="lab">${tt("sp.tile.revenue", "Revenue yesterday")}</span><div class="v">${fmt(b.revenue)}${trendChip}</div>${
       sp ? spSpark(b.series, "revenue", true, tone) : ""}</div>
@@ -7887,10 +5859,6 @@ function drawSite(){
     <div class="sstat"><span class="lab">${capLabel}</span><div class="v">${capTile}</div>${
       sp ? spCeiling(office, capNotes) : ""}</div>`;
 
-  /* One pill a person, as on the canvas: the name, the role under it, dimmed
-     when they are off today. A big site keeps to a dozen and a "+n more"
-     pill; the roles with their headcount and daily cost are the section's ?.
-     A save built before people were named falls back to the role groups. */
   const CREW_MAX = 12;
   const people = b.people || [];
   const offToday = people.filter(p => p.absent).length;
@@ -7900,24 +5868,12 @@ function drawSite(){
         c.absent ? ` (${tt("sp.crew.off", "{n} off", {n: c.absent})})` : ""}`).join("; ")}.${offToday
         ? ` ${tt("sp.crew.tip.offtoday", {one: "{n} person off today.", other: "{n} people off today."}, {n: offToday})}` : ""}`
     : "";
-  /* The Crew heading's aside: how many, and what they cost a day. */
-  // With nobody, the block's own line says so once.
   const crewQuiet = b.staff ? tt("sp.crew.quiet", {one: "{n} person · {w}/day", other: "{n} people · {w}/day"}, {n: b.staff, w: mcWageMoney(b,b.staffCost)}) : "";
   const uniformGaps = sp ? b.uniformGaps : null;
-  /* The Crew pills and the Roster's people are two different lists out of the
-     save -- one folded into roles for the page, the other indexed for the
-     shifts -- and the only thing they share is the name. So a pill is tied to
-     a roster person only where the name picks out exactly one of each; an
-     ambiguous name simply does not light, rather than lighting the wrong
-     person's shifts. */
   const rosterPeople = spRosterPairs(b, people);
   const personPill = p => spPersonPill(p, uniformGaps, rosterPeople);
-  /* The pills sit in a wrapping flex row; the folded roster is a grid of full
-     rows, so it replaces that row rather than becoming one item inside it. */
   const folded = spAny && people.length > CREW_MAX;
   const pills = !spAny && people.length > CREW_MAX
-    /* A tip is set as textContent, so attr() alone carries it: escaping the
-       name for markup first would show the entities. */
     ? people.slice(0, CREW_MAX).map(personPill).join("") + `<span class="person more" data-tip="${attr(people.slice(CREW_MAX).map(p => p.absent
         ? tt("sp.crew.more.off", "{name} ({role}, off today)", {name: p.name, role: p.role})
         : tt("sp.crew.more.person", "{name} ({role})", {name: p.name, role: p.role})).join(", "))}"><i>+</i>${
@@ -7931,24 +5887,13 @@ function drawSite(){
         : `<span class="quiet">${tt("sp.crew.nobody", "Nobody assigned.")}</span>`;
   const crew = folded ? spRoster(people, uniformGaps, rosterPeople) : `<div class="crew">${pills}</div>`;
 
-  /* A store's real shelves are what its type is built around; the paper bag
-     handed out at every checkout and the odd soda/coffee machine are amenities
-     the save logs as sales too, at a sliver of what the real lines move. They
-     stay out of the main table and fold into a "show more" rather than
-     vanishing outright.
-
-     A depot and a factory draw no shelves, so none of this is composed for
-     them: `shelved` is what says so. */
   const shelvesAll = shelved ? b.lines.filter(l => spShelfListed(b, l)) : [];
   const shelfPeak = spShelfPeak(b);
   const isMainShelf = l => !spShelfFolded(b, l, shelfPeak);
   const sideShelves = shelvesAll.filter(l => !isMainShelf(l));
-  /* An office bills fees; the phones and monitors boxed up in its cargo are
-     furniture, not lines. Every fee it prices or bills is listed, idle or not. */
   const shelves = !shelved ? []
     : office ? shelvesAll
     : showAllShelves ? shelvesAll : shelvesAll.filter(isMainShelf);
-  /* The shelf's verdict is its fact: short is the red gauge, tight the amber. */
   const shelfFact = l => szFact(siteTab, l.slug);
   const gauge = (t, f) => {
     if(!t || t.pressure === null) return "—";
@@ -7968,17 +5913,10 @@ function drawSite(){
         <th>${tt("sp.shelf.col.topup", "Top-up")}</th><th>${tt("sp.shelf.col.pressure", "Pressure")}</th><th>${tt("sp.shelf.col.onhand", "On hand")}</th></tr></thead>
       <tbody>${shelves.map(l => {
         const t = targets[l.slug], f = shelfFact(l);
-        /* A top-up the fact says to raise is the shelf emptying before the
-           next drop: red, with the fact's figure to change it to. Nothing
-           planned is a chip, not a dash, because it is a fix the player
-           still owes. */
         const over = sp && t && (t.target || t.wholesale) && Number.isFinite(f.setTo) && (f.st === "short" || f.st === "tight");
-        /* A wholesale store's weekly delivery feeds the shelf where no top-up does. */
         const deal = t && !t.target && t.wholesale ? t.wholesale : null;
-        /* Python names the day in English: shown as the UI's own short weekday. */
         const peakWd = t && t.peakDay ? WEEKDAY_NAMES.indexOf(t.peakDay) : -1;
         const busiest = t && t.peakDay ? `${peakWd >= 0 ? spWd(peakWd) : t.peakDay.slice(0, 3)} ${num(t.peakSold)}` : "—";
-        /* The shelf's word, as Checks says it; a shelf Python did not judge has none. */
         const word = sp && supplyFact(siteTab, l.slug) && f.st !== "covered" ? ` ${szChip(f)}` : "";
         return `<tr data-el="${attr(spKeyTok(l.slug, l.item))}${over ? " outruns" : ""}">
           <td class="l">${spEsc(l.item)}${word}<span class="sub">${l.price ? tt("sp.shelf.price", "${x:.2f}", {x: l.price}) : tt("sp.shelf.noprice", "no price")}</span></td>
@@ -7999,11 +5937,6 @@ function drawSite(){
     <p class="quiet" style="margin:12px 0 0"><a class="link" href="#" id="shelfToggle" aria-expanded="${showAllShelves}">${
       showAllShelves ? tt("sp.shelf.hide", "hide the odds and ends") : tt("sp.shelf.show", "show {n} more: bags, drinks, odds and ends", {n: sideShelves.length})}</a></p>` : "";
 
-  /* The staff's own demands the site does not meet, each with how many hold it;
-     health insurance and a happy boss are among them, settled company-wide.
-     The panel reads the game's own priority as the three bars on a chip. An
-     hours or days demand the roster meets but the week already worked has
-     passed says so, or the player sees a right roster and a wrong board. */
   const wants = b.staffDemands || [];
   const spWorkedOver = d => { const w = d.workedOver; return w
     ? w.count === d.count ? tt("sp.dem.worked.all", "worked over {max} {unit} this week", {max: w.max, unit: w.unit})
@@ -8013,40 +5946,27 @@ function drawSite(){
       spWorkedOver(d) ? ` (${spWorkedOver(d)})` : ""}`).join(" · ")})}${
     b.quitWarnings ? ` · <b>${tt("sp.dem.quit", {one: "{n} has warned they will quit", other: "{n} have warned they will quit"}, {n: b.quitWarnings})}</b>` : ""}</p>` : "";
   const demandChips = !spAny ? "" : wants.length || b.quitWarnings ? `<div class="sp-dems">${
-    /* The tip lands as textContent: attr() alone, no markup escaping. */
     wants.map(d => `<span class="sp-dem" data-el="demand${d.company ? " company" : ""}" data-tip="${attr(`${tt("sp.dem.tip", "{demand} for {n} · {priority}",
       {demand: d.demand, n: d.count, priority: SP_PRIORITY[d.priority] || tt("sp.pri.n", "priority {n}", {n: d.priority})})}${
       d.company ? ` · ${tt("sp.dem.settled", "settled company-wide, not here")}` : ""}${
       spWorkedOver(d) ? " · " + spWorkedOver(d) : ""}`)}">${
       spI(spDemandIcon(d.slug))}${spEsc(d.demand)} <b>×${d.count}</b>${spPri(d.priority)}${
       d.company ? `<span class="sp-i sp-co">${icon("company")}</span>` : ""}</span>`).join("")}${
-    /* The mark and the count; the sentence is the chip's tip, not the page's. */
     b.quitWarnings ? `<span class="sp-dem quit" data-el="quit" data-tip="${attr(tt("sp.dem.quit.tip",
       {one: "{n} person here has warned they will quit", other: "{n} people here have warned they will quit"}, {n: b.quitWarnings}))}">${
       spI("exit")}<b>${b.quitWarnings}</b></span>` : ""}</div>` : "";
 
-  /* The people given no hours here: no demand of theirs is a warning while
-     they have no week (_job_demands()), and one fewer on the payroll is a
-     good thing in this game. */
   const spareN = spSpareIds(b).length;
   const spareNote = spareN ? `<p class="quiet sp-spare" data-el="spare" style="margin:12px 0 0">${tt("sp.spare", {
     one: "{n} person here isn't needed: move them to a site that needs them, or let them go",
     other: "{n} people here aren't needed: move them to a site that needs them, or let them go"}, {n: spareN})}</p>` : "";
 
   const vacant = b.status === "vacant";
-  /* A shop under two weeks old that the not-trading finding speaks for: the
-     finding says what is missing, so its empty blocks are not drawn. */
   const fresh = sp && !b.revenue && finds.some(a => a.group === "notrading");
   const sub = [b.type, b.address, b.neighbourhood && hoodName(b.neighbourhood)].filter(Boolean).map(spEsc).concat([vacant ? "" : tt("sp.sub.opened", "opened day {n}", {n: b.opened}),
     depot ? tt("sp.sub.from", "supplied from {site}", {site: siteLink(depot)}) : ""]).filter(Boolean).join(" · ");
-  /* The head marks: whether the doors are open, and — where they are not — the
-     six pre-flight checks that say why, and the site's place by the profit of
-     its last seven days. */
   const headMarks = !sp ? "" : `
       <span class="sp-lamp${b.revenue ? "" : " off"}" data-tip="${attr(b.revenue ? tt("sp.head.trading", "Trading") : tt("sp.head.nottrading", "Not trading"))}"></span>${
-      /* The checks belong to the not-trading finding, so they are drawn only
-         where that finding looked: a site young enough for _alerts() to have
-         written the list. An older silent shop has no list and no lamps. */
       b.notTrading === undefined || finds.some(a => a.group === "notrading") ? "" : `<span class="sp-pre">${spPreflight(b).map(p =>
         `<span class="${p.state}" data-check="${p.slug}" data-tip="${attr(
           p.state === "no" && p.slug === "closed" && b.economyExpansion?.connectivityForcedClosed
@@ -8054,9 +5974,6 @@ function drawSite(){
           || p.state === "no" && SP_CHECK_NO[p.slug]
           || spCheckTip(p.state, SP_CHECK_WORD[p.slug]))}">${spIcon(SP_CHECK_ICON[p.slug])}</span>`).join("")}</span>`}
       ${spRankHtml(rank)}`;
-  /* The hour chips: one per ceiling the busy hours ran into — the site can be
-     held by staffing at night and by its door by day — and one for idle
-     capacity. Hovering one picks its hours out of the grid. */
   const hourChips = !sp ? "" : `<div class="sp-hchips">${
     capNotes.map(n => `<span class="sp-hchip cap${spAtDoor(n) ? " sp-bcap" : ""}" data-show="${attr(spLimitShow(n))}" data-tip="${
       attr(capSentence(n).replace(/\s+/g, " "))}"><i class="sp-sw"></i>${
@@ -8066,21 +5983,13 @@ function drawSite(){
       n.fix ? `<span class="fix">${spI("right")}${n.fix}</span>` : ""}</span>`).join("") +
     (idleWeek && !finds.some(a => a.group === "idlestaff") ? `<span class="sp-hchip idle" data-show="idle" data-tip="${attr(idleSentence.replace(/\s+/g, " "))}"><i class="sp-sw"></i>${
       spI(idleNote.office ? "monitor" : "counter")}${idleRead}</span>` : "")}</div>`;
-  /* An office's own second block: the workstations beside its standards. */
   const desks = sp && office && grid && grid.stationCount ? spDesks(grid) : null;
-  /* Promotion: a shop's, and an office's under its desks (the cheapest-mix
-     line and its Set button are the same on both). */
   const pullBlock = sp ? `
       <section class="rv" data-block="pull" id="sp-pull" data-readzone>
         ${sechead(tt("sp.pull.title", "Promotion"), {icon: "magnet", iconCls: "magnet", why: tt("sp.pull.why", "Foot traffic and marketing against the game's 100% cap: what the street brings, and what campaigns add.")})}
         ${spPull(b)}
       </section>` : "";
-  /* hourGrid() fills this with the hour its read-out opens on. */
   const hourLead = {};
-  /* The two weeks the chip above compares, shaded on the chart with their own
-     daily averages: the same day numbers the trend uses, and only where the
-     trend is ready. Anything less and the line is dashed instead, because
-     there is no fortnight to read. */
   const sevens = sp ? spSevens(b.series, D.meta.day) : null;
   const bands = ready && sevens && sevens.last && sevens.prev ? sevens : null;
   const profitRead = !bands ? ""
@@ -8090,9 +5999,6 @@ function drawSite(){
     ? {bands: [{from: bands.prev.at, to: bands.prev.to, avg: bands.prev.avg, cls: "", read: bandRead(bands.prev)},
                {from: bands.last.at, to: bands.last.to, avg: bands.last.avg, cls: "last", read: bandRead(bands.last)}]}
     : {dash: true};
-  /* The depot's panel: the week of trucks, and who draws on it. Its tiles
-     count what is on the floor rather than a day's takings, because a depot
-     books no sale of its own. */
   let spBody = "";
   const spend = costs.reduce((t, [, v]) => t + v, 0);
   if(dep){
@@ -8100,14 +6006,9 @@ function drawSite(){
     const feedRows = spFeedRows();
     const perDay = feedRows.reduce((t, r) => t + r.perDay, 0);
     const onFloor = spSum(b.lines, "units");
-    /* The thinnest line is the one with the least cover, out of the lines
-       something still draws on: a paused contract is its own finding, and a
-       holding nothing draws on has no cover to run out. */
     const thin = rows.filter(r => Number.isFinite(r.cover))
       .reduce((w, r) => !w || r.cover < w.cover ? r : w, null);
-    /* The thinnest line's read-out, unless a finding row above says it. */
     const thinSaid = thin && finds.some(a => (a.ev || {}).slug && (a.ev || {}).slug === thin.slug);
-    /* The sizing switch only where a figure here moves with it. */
     const basisMoves = rows.some(r => r.slug && spBasisMoves(siteTab, r.slug));
     spBody = `
     <div class="sstats rv" data-block="tiles" id="sp-tiles">
@@ -8148,11 +6049,6 @@ function drawSite(){
       </section>
     </div>`;
   }
-  /* The factory's panel: the lines and what they eat. A machine runs only
-     while somebody is posted to it, so what it makes at the roster is the
-     figure, with the rated output beside it. A machine whose recipe the board
-     cannot name is in no total, so a factory of nothing but those reads as a
-     dash: its output is unknown, not nought. */
   if(fac){
     const site = spFactorySite() || {};
     const lines = site.lines || [];
@@ -8220,8 +6116,8 @@ function drawSite(){
         <div class="sp-read sp-readout">${tt("sp.desks.read", "{n} of {of} staffed at the busiest hour", {n: desks.manned, of: grid.stationCount})}</div>
       </section>` : ""}${pullBlock}</div>`}
     </div>` : ""}
-    ${/* Only a shop and an office have an hourly grid, so this block is always
-          the shop and office one. */""}
+    ${
+""}
     ${grid ? `<section class="sec rv" data-block="hours" id="sp-hours">
       ${sechead(tt("sp.hours.title", "Customers by hour"), {icon: "hours", why: (() => {
         const weeks = Math.min(...grid.weeks.filter(w => w));
@@ -8238,8 +6134,8 @@ function drawSite(){
         : hourLead.read ? `${hourLead.label} · ${hourLead.read}` : tt("sp.hours.read.none", "No hour reported yet")}</div></div>
       ${hourChips}
     </section>` : ""}
-    ${/* Only a shop is planned: an office bills hours rather than serving a
-          queue, and a depot, a factory and a home have no row at all. */""}
+    ${
+""}
     ${sp && !(fresh && !people.length) ? (keptSchedule ? '<div id="sp-sched"></div>' : spSchedSummary(b)) : ""}
     <div class="duo sec"${fresh && !people.length && !shelves.length ? ` style="display:none"` : ` style="grid-template-columns:1fr 2fr"`}>
       <section class="rv" data-block="crew" id="sp-crew">
@@ -8262,8 +6158,6 @@ function drawSite(){
       ${b.rhythm ? `<section class="rv" data-block="week" id="sp-week">
         ${sechead(tt("sp.week.title", "Its week"), {icon: sp ? "week" : null})}
         <div class="chartbox" style="padding-bottom:16px">${
-          /* Named, like the company's By weekday, so the two stop reading as
-             two answers to one question: this is this site's revenue alone. */
           `<div class="fv-top"><span class="fv-basis" style="--fv-s:var(--info)"><span class="dot"></span>${
               b.status === "retail" ? tt("sp.week.basis.shop", {one: "<b>This shop’s revenue</b> · {n} week", other: "<b>This shop’s revenue</b> · {n} weeks"}, {n: weeksOf(b.rhythm)})
               : b.status === "office" ? tt("sp.week.basis.office", {one: "<b>This office’s revenue</b> · {n} week", other: "<b>This office’s revenue</b> · {n} weeks"}, {n: weeksOf(b.rhythm)})
@@ -8273,16 +6167,11 @@ function drawSite(){
   if(keptSchedule) $("sp-sched")?.replaceWith(keptSchedule);
   odSiteDrawn = sp && odReady(siteSection) ? b.key : keptSchedule ? b.key : null;
   spPruneHits($("sitePanel"));
-  /* A depot's and a factory's page carry the sizing switch (supplyFact). */
   if($("spSizing")) szSwitch("spSizing");
-  /* A redraw leaves no block lit, so the dimming a hovered finding switched on
-     has to come off with the markup it dimmed. */
   $("sitePanel").classList.remove("sp-focus");
   drawSitePicker();
   wireSiteCrumbs(); siteSyncAddress();
   if($("shelfToggle")) $("shelfToggle").onclick = e => { e.preventDefault(); showAllShelves = !showAllShelves; drawSite(); };
-  /* A factory's unnamed line is named here the same way it is on the Supply
-     page: the same select, the same call. */
   $$("#sp-lines select.linepick").forEach(sel => {
     sel.onchange = () => nameLine(sel.dataset.rid, sel.value || null);
   });
@@ -8290,18 +6179,11 @@ function drawSite(){
   wireSiteReads(); wireSiteFinds(); wireSiteChips(); wireSiteLines(); wireRoster(); wireTips(); wireReveal();
 }
 
-/* A shop's or an office's week, summarised on its own page: the plan's
-   state and its progress. The header's Schedule button is the way to the one
-   planner, on Staffing › Schedules with this business picked; the planner is
-   not drawn twice (docs/architecture.md, Pages). */
 function spSchedSummary(b){
   const section = b.status === "office" ? "officeStaffing" : "staffing";
   if(!odReady(section)) return odWaitHtml(section, true);
   const pg = schedProgress(b);
   const state = schedStatus(b);
-  /* The header's Schedule button opens the planner, and the page's own
-     finding rows name the findings; an office's staffed workstations are the
-     Desks block's to say. */
   const said = b.status === "office" ? "" : state;
   if(!said && !pg) return "";
   return `<section class="sec rv sp-sched" data-block="sched" id="sp-sched">
@@ -8309,14 +6191,7 @@ function spSchedSummary(b){
     <div class="sp-schedrow"><span class="sp-schedst">${spEsc(said)}</span>${pg ? pgPill(pg.state, pg.rec) : ""}</div>
   </section>`;
 }
-/* The ways from a business's page to the planners that change it, each with
-   this business picked: its week, its deliveries, its prices; a depot's
-   imports; a factory's lines and hours. */
 function spActs(b, kind){
-  /* A Supply view scopes the sites it has rows for (sbScopeSelect()): a
-     shop, a warehouse or a factory the supply facts know. A headquarters,
-     or a site the facts leave out, gets no Supply action: it would open an
-     empty view on a scope that is none of its choices. */
   const s = D.businesses.indexOf(b);
   const supplied = !!(D.supply && (D.supply.facts || {})[s]);
   const tab = supplied ? sbTabOf(s) : null;
@@ -8330,19 +6205,9 @@ function spActs(b, kind){
   return shown.length ? `<div class="sp-acts" role="group" aria-label="${attr(tt("sp.act.label", "Plan this business"))}">${shown.join("")}</div>` : "";
 }
 
-/* The site cell of the redesign's tables: the hood pill, the short name, and
-   the type on a line under the name. */
 const siteTd = b => `${hoodHtml(b)}${b.code ? "&nbsp; " : ""}${siteLink(b)}${mapButton(b.key, b.name || b.address)}<span class="sub"${
   b.code ? ` style="padding-left:34px"` : ""}>${spEsc(b.type)}</span>`;
 
-/* One import row's setting: what the game holds, what the board suggests,
-   and what the Set to box shows. Pure, so it can be checked without a page.
-   The verdict and the suggestion are the fact's (`st`, `setTo`); this keeps
-   the book around them. A Smart Delivery contract keeps a stock level, the
-   figure in the game's own box; a plain one an amount a week. A paused
-   contract is resumed as it stands, so its box keeps the game's figure.
-   `edit` is the player's own figure, if any, as {value, inGame}: what they
-   typed and what the game held when they did. */
 function importSetting(fact, contract, edit){
   const smart = !!contract.smart;
   const current = contract.weekly, pausedWeekly = contract.pausedWeekly || 0;
@@ -8350,43 +6215,24 @@ function importSetting(fact, contract, edit){
   const setTo = Number.isFinite(fact.setTo) ? fact.setTo : null;
   const plainAfter = smart ? contract.plainAfter || 0 : 0;
   const plainBefore = smart ? contract.plainBefore || 0 : 0;
-  // The number in the game's own box: the level for Smart Delivery, the amount otherwise.
   const level = smart && Number.isFinite(contract.target) ? contract.target : null;
   const inGame = current === undefined ? null
     : level !== null ? level
     : paused ? pausedWeekly : current;
   const suggested = fact.demandApproximate ? null : setTo !== null && fact.st !== "paused" ? setTo : inGame;
-  /* A typed figure answers the game as it stood when it was typed. Once the
-     game's own figure has moved, whether to the typed figure or elsewhere,
-     that answer is stale: it is no longer an edit, the row goes back to the
-     board's own suggestion, and the caller forgets it. Until then it stands,
-     including the figure in game typed to turn a suggestion down. A line
-     with no contract that is covered now (a route brings it) has nothing
-     left for a typed figure to answer: stale too. One merely without a
-     suggestion (nothing used, under Demand sizing) keeps it. */
   const typed = !!edit && Number.isFinite(edit.value) && edit.value >= 0;
   const stale = typed && (edit.inGame !== inGame || (inGame === null && fact.st === "covered"));
   const edited = typed && !stale;
-  // Keep the game's display value when no recommendation can be made.
   const value = edited ? edit.value : suggested ?? inGame;
-  /* The basis the figure was planned on: the player's own where they typed
-     one (null for one kept from before bases were recorded, which asks for a
-     review before it is written), else the basis on screen (`basis`). */
   const ownBasis = edited ? (edit.basis === "cap" || edit.basis === "dem" ? edit.basis : null) : null;
   return {smart, current, pausedWeekly, paused, fit: fact.st, setTo, inGame, suggested, value, edited,
           ownBasis, review: edited && ownBasis === null,
           stale, plainAfter, plainBefore, levelImporter: smart ? contract.levelImporter ?? null : null,
           levelName: smart ? contract.levelName ?? contract.levelImporter ?? null : null,
           changed: value !== null && value !== inGame,
-          // Python's word that a plain order is half again the week: the figure that would do.
           lower: !smart && Number.isFinite(fact.lower) ? fact.lower : null};
 }
 
-/* --- the order checklist's words (sb.ck) ----------------------------------
-   A row's `kind` is a short id (imports, once, factory, route, shop,
-   wholesale, depot, hours): it sits in every tick's stored key and the tabs
-   pick their rows by it. sbCkKind() is the one place a kind gets its words,
-   on screen and in the copied checklist. */
 function sbCkKind(kind){
   switch(kind){
     case "imports": return tt("sb.ck.kind.imports", "Weekly imports");
@@ -8400,19 +6246,10 @@ function sbCkKind(kind){
     default: return kind;
   }
 }
-/* Until October 2026 a kind was its English label, and that label is the
-   first entry of every tick stored then (ba_order_marks_v1, which seeds
-   ba_order_marks_v2: orderMarksRead()) and of the row
-   keys a game-link write recorded (ba_progress_v1). The labels never changed
-   while they were ids, so this one table carries every stored key over. */
 const SB_CK_OLD_KINDS = {"Weekly imports": "imports", "Before the next delivery": "once",
   "Factory daily top-ups": "factory", "Check the delivery route": "route", "Shop daily top-ups": "shop",
   "Wholesale deliveries": "wholesale", "Depot daily top-ups": "depot", "Factory run hours": "hours"};
-/* A stored key as today's rows key it: an old English kind becomes its id.
-   Anything else (a key already moved, a key of another shape, not a string)
-   comes back as it was, so running it twice changes nothing. */
 function sbCkMigrateKey(key){
-  // Every old kind starts with a capital, no id does: most keys stop here.
   if(typeof key !== "string" || !/^\["[A-Z]/.test(key)) return key;
   let a;
   try{ a = JSON.parse(key); }catch(e){ return key; }
@@ -8420,68 +6257,37 @@ function sbCkMigrateKey(key){
   a[0] = SB_CK_OLD_KINDS[a[0]];
   return JSON.stringify(a);
 }
-/* A reason's sentences, one message each, one after another. */
 function sbCkJoin(items){
   items = items.filter(Boolean);
   if(items.length < 2) return items.length ? items[0] : "";
   return tt("sb.ck.join", "{a} {b}", {a: items[0], b: sbCkJoin(items.slice(1))});
 }
 
-/* A checklist of the facts' figures, not a second forecasting engine: every
-   proposed figure is a fact's setTo, or the player's own. Each row passed in
-   carries its `fact`. A change that only restores the margin (tight) is
-   marked so, and Today's card leaves it out. Keep this pure so changes can be
-   checked without a browser or a save file. */
-/* A paused contract to resume although it carries no week of its own: a
-   factory's own import beside a top-up that falls short without it (its
-   fact is paused at more than info). One the top-up covers stays quiet. */
 const importResumes = r => r.fit === "paused" && !!r.fact && !!r.fact.lvl && r.fact.lvl !== "info";
-/* What a figure's chain margin is on, as the fact carries it: "none" where
-   its need is no more than its use (24/7 sizes factory lines at capacity
-   with no margin, and Demand stops a line at its capacity), "shops" where 24/7
-   sizes factory lines and shops together (`sizedFor` other than "dem": the
-   margin is on the shops' share only), else "all". A fact with no parts (a
-   depot's daily top-up) shares its use out between lines and shops by its
-   figures: at full production a need short of the whole margin (`margin`)
-   is one only part of the use carries. A row with no fact, or no sizing
-   named, claims the whole margin, as it always did. */
 function sbMarginOn(r){
   const f = (r && r.fact) || {}, p = (r && r.parts) || f.parts || null;
   if(Number.isFinite(f.need) && Number.isFinite(f.use) && f.need <= f.use) return "none";
   if(!r.sizedFor || r.sizedFor === "dem") return "all";
   if(p) return p.lines && p.sites ? "shops" : "all";
-  // One unit either side is the rounding of a day's figures.
   return Number.isFinite(r.margin) && Number.isFinite(f.need) && f.need < f.use * (1 + r.margin) - 1 ? "shops" : "all";
 }
-/* `sizedFor` on a factory input or line is the sizing it was figured for:
-   "dem" (what the shops at the end of the chain use) or anything else, 24/7.
-   A row with no figure to type (a review) carries `lead`: its first sentence
-   as Today's Plan imports card says it mid-sentence. */
 function buildOrderChecklist({imports: importRows = [], loose: looseRows = [], sites = [], shops = [], checks = [], businesses = [], depots = [], wholesale = [], lines = [], deps = []} = {}){
   const rows = [];
   const site = s => businesses[s];
   const address = s => site(s) ? `${site(s).name} · ${site(s).address}` : tt("sb.ck.depot.choose", "Choose a depot");
   const set = f => f && !f.demandApproximate && Number.isFinite(f.setTo);
-  /* `line` is the row the change is about: its item's key identifies the
-     change, its name is only what the checklist prints. */
   const add = (kind, s, line, current, proposed, reason, source = null, mode = null, paused = false, tight = false, lower = false) => {
     const group = `${sbCkKind(kind)} · ${address(s)}`, item = line.item, slug = line.slug ?? null;
-    // Indexes can move when a different save is loaded; addresses do not.
     const id = what => JSON.stringify([kind, site(s)?.key ?? null, what, current, proposed,
                                       source === null ? null : site(source)?.key ?? source]
                                       .concat(mode === "smart" ? ["smart"] : []));
     const key = id(slug);
-    // The key a tick was stored under while rows were keyed by the item's
-    // name, for reconcileOrderMarks to carry over. That name was English, so
-    // with the names in another language it is the key's English name.
     const legacyKey = id(gnLang !== "en" ? englishName(slug) || item : item);
     const row = {key, legacyKey, group, item, slug, current, proposed, reason, kind, site: s, source, mode,
                  ...(paused ? {paused: true} : {}), ...(tight ? {tight: true} : {}), ...(lower ? {lower: true} : {})};
     rows.push(row);
     return row;
   };
-  /* What a figure was sized on, in the words of the sizing on screen: the
-     margin, as a clause its sentence ends on ({margin}). */
   const margin = (m, r = null) => {
     const on = r ? sbMarginOn(r) : "all";
     if(on === "none") return "";
@@ -8493,10 +6299,8 @@ function buildOrderChecklist({imports: importRows = [], loose: looseRows = [], s
   const from = s => tt("sb.ck.from", "From {site}.", {site: address(s)});
   importRows.forEach(d => d.rows.forEach(r => {
     if(r.fact && r.fact.demandApproximate) return;
-    // The Set to box: the player's figure where they typed one, else the suggestion.
     const value = r.value !== undefined ? r.value : r.setTo;
     const mode = r.smart ? "smart" : "weekly";
-    // A level is set on one contract: the one that holds it is named.
     const where = r.levelName ?? r.levelImporter;
     const setting = n => r.smart ? (where ? tt("sb.ck.set.smartAt", "Set Smart Delivery stock at {at} to {n:,}.", {at: where, n})
         : tt("sb.ck.set.smart", "Set Smart Delivery stock to {n:,}.", {n}))
@@ -8504,7 +6308,6 @@ function buildOrderChecklist({imports: importRows = [], loose: looseRows = [], s
     const yours = r.setTo !== null && r.setTo !== undefined
       ? tt("sb.ck.yours.suggest", "Your own figure; the board suggests {n:,}.", {n: r.setTo})
       : tt("sb.ck.yours", "Your own figure.");
-    // What a route from the company's own site brings is off the week already.
     const p = r.parts || {};
     const route = p.route ? tt("sb.ck.route.less", ", less the {n:,} a week a route brings", {n: p.route}) : "";
     const m = margin(r.margin, r);
@@ -8539,19 +6342,11 @@ function buildOrderChecklist({imports: importRows = [], loose: looseRows = [], s
   checks.forEach(r => {
     const f = r.fact || {};
     if(f.demandApproximate || f.import?.demandApproximate) return;
-    /* A factory input topped up each morning keeps its daily word; its own
-       contract is judged beside it (`import`), and the run-out is that one's. */
     const fi = f.import || f;
     const catchUp = Number.isFinite(r.catchUp) && r.catchUp > 0 ? r.catchUp : null;
-    /* Units to bring in by hand, and by when. */
     const bring = !catchUp ? "" : r.runsOut
       ? tt("sb.ck.bring.day", {one: "Bring in {n:,} extra unit before {day}.", other: "Bring in {n:,} extra units before {day}."}, {n: catchUp, day: sbDay(r.runsOut)})
       : tt("sb.ck.bring", {one: "Bring in {n:,} extra unit.", other: "Bring in {n:,} extra units."}, {n: catchUp});
-    /* The one-offs from the import lines come first by site, not by line:
-       the rows are grouped by kind and site below, so moving this one ahead
-       of the site's first Weekly imports row puts the site's "Before the
-       next delivery" group, its other one-offs with it, ahead of its order
-       changes (a paused import to resume among them). */
     const first = () => {
       const at = rows.findIndex(x => x.kind === "imports" && x.site === r.s);
       if(at >= 0) rows.splice(at, 0, rows.pop());
@@ -8574,9 +6369,6 @@ function buildOrderChecklist({imports: importRows = [], loose: looseRows = [], s
         : tt("sb.ck.lead.round.paused", "a route brings the week's draw, but a busy day may empty the shelf before its next round, and the backup import from the supplier is paused");
       first();
     }
-    /* An order short of its week whose stock also runs out before the next
-       drop: the finding names the order, but raising it does not bridge the
-       days to that drop, so the one-off comes too, ahead of the order. */
     else if(fi.st === "short" && (fi.why === "shortfall" || (fi.why === "order" && r.coverFit === "short" && catchUp))){
       const row = add("once", r.s, r, null, catchUp, sbCkJoin([bring,
         catchUp ? tt("sb.ck.estimate", "Estimated demand minus current stock and scheduled incoming deliveries, rounded up to whole units.") : "",
@@ -8603,15 +6395,9 @@ function buildOrderChecklist({imports: importRows = [], loose: looseRows = [], s
   }));
   shops.forEach(r => {
     const f = r.fact || {};
-    /* Without a known route, this can be a made-to-order product (coffee,
-       for example), not an item that a warehouse can deliver. A shelf on no
-       plan names the depot that could send it (via). */
     const src = r.from ?? f.via ?? null;
-    /* A shelf a wholesale store delivers to is the wholesale rows' (below). */
     if(f.wholesale) return;
     const m = margin(r.margin);
-    /* A top-up target set far above what sells (idle, `lowers`): the lower
-       target to type, a change that is never tight and never on Today. */
     if(src !== null && r.peakSold > 0 && set(f) && f.lowers) add("shop", r.s, r, r.target || 0,
       f.setTo, sbCkJoin([from(src), r.sold > 0
         ? tt("sb.ck.lower.days", {one: "Lower the top-up: it holds {n:,} day of sales.", other: "Lower the top-up: it holds {n:,} days of sales."}, {n: Math.round((r.target || 0) / r.sold)})
@@ -8629,14 +6415,8 @@ function buildOrderChecklist({imports: importRows = [], loose: looseRows = [], s
           other: "Peak sales {n:,} units/day (no weekday profile){margin}; check shelf space."}, {n: r.peakSold, margin: m})]),
       src, null, false, f.st === "tight");
   });
-  /* A shop or depot a wholesale store delivers to each week: the contract's
-     amount against the week used; or, where the stock will not reach the
-     next delivery though the contract covers the week, what to bring in by
-     hand before it. */
   wholesale.forEach(r => {
     const f = r.fact || {};
-    /* The margin as the fact carries it: a depot's factory lines sized 24/7
-       take none, so its need is its use and no margin is claimed. */
     const all = Number.isFinite(f.need) && Number.isFinite(f.use) && f.need > f.use;
     const n = f.use || 0, m = margin(r.margin, r);
     if(set(f)) add("wholesale", r.s, r, Number.isFinite(f.have) ? f.have : null, f.setTo,
@@ -8647,16 +6427,12 @@ function buildOrderChecklist({imports: importRows = [], loose: looseRows = [], s
           : tt("sb.ck.ws.sells", "Sells {n:,} a week.", {n})),
         tt("sb.ck.ws.change", "Change the amount on the wholesale delivery contract in-game.")]),
       null, "weekly", false, f.st === "tight");
-    /* Independent of the contract: stock that runs out before the delivery
-       is brought in by hand, whether or not the contract is raised too. */
     if(f.st === "short" && Number.isFinite(f.catchUp) && f.catchUp > 0) add("once", r.s, r, null, f.catchUp,
       f.day ? tt("sb.ck.ws.bring.day", {one: "Bring in {n:,} extra unit by hand before {day}'s wholesale delivery: the stock on hand runs out before it lands.",
           other: "Bring in {n:,} extra units by hand before {day}'s wholesale delivery: the stock on hand runs out before it lands."}, {n: f.catchUp, day: sbDay(f.day)})
         : tt("sb.ck.ws.bring", {one: "Bring in {n:,} extra unit by hand before the next wholesale delivery: the stock on hand runs out before it lands.",
           other: "Bring in {n:,} extra units by hand before the next wholesale delivery: the stock on hand runs out before it lands."}, {n: f.catchUp}));
   });
-  /* A depot only a route from your own site feeds: the top-up that route's
-     plan holds it to, against its busiest day (its fact's day figures). */
   depots.forEach(r => {
     const f = r.fact || {};
     if(!set(f)) return;
@@ -8666,8 +6442,6 @@ function buildOrderChecklist({imports: importRows = [], loose: looseRows = [], s
         tt("sb.ck.depot.busiest", {one: "Its busiest day sends on {n:,} unit{margin}.", other: "Its busiest day sends on {n:,} units{margin}."},
           {n: f.use || 0, margin: margin(r.margin, r)})]),
       src, null, false, f.st === "tight");
-    /* Several sites top it up and more than one target has to rise: each
-       plan is a change of its own, to the same level. */
     (f.raise || []).forEach(([other, have, level]) => {
       if(!Number.isInteger(other)) return;
       add("depot", r.s, r, Number.isFinite(have) ? have : 0, level,
@@ -8677,19 +6451,13 @@ function buildOrderChecklist({imports: importRows = [], loose: looseRows = [], s
         other, null, false, f.st === "tight");
     });
   });
-  /* A factory line rostered fewer hours than the sizing on screen needs: the
-     hours to post workers for. A line with more than it needs is a
-     suggestion on its row, never a change here. */
   lines.forEach(r => {
     if(r.demandApproximate && r.sizedFor === "dem") return;
     const f = r.fact || {};
     if(f.st !== "short" || f.why !== "hours" || !Number.isFinite(r.need)) return;
     const now = Number.isFinite(r.hoursNow) ? r.hoursNow : null;
-    /* The thinnest day, as Python names it ("Mon"), short in the UI language. */
     const day = r.thinDay ? sbDayShort(WEEKDAY_NAMES.find(d => d.slice(0, 3) === r.thinDay.day) || r.thinDay.day) : null;
     const item = r.item, n = r.need, m = r.machines, had = now ?? 0, h = r.thinDay ? r.thinDay.hours : null;
-    /* Each machine's own hours where the line says them ("12 h and 0 h"),
-       unless a thin weekday is the thing to name. */
     const each = Array.isArray(r.each) && r.each.length ? sbHoursWords(r.each) : null;
     add("hours", r.s, r, now, r.need, sbCkJoin([r.machines > 1
       ? (!day && each ? tt("sb.ck.staff.each.now", {one: "Staff {item} for {n} hour a day, on each of its {m} machines; the schedule has them at {now} a day.",
@@ -8705,20 +6473,11 @@ function buildOrderChecklist({imports: importRows = [], loose: looseRows = [], s
       r.sizedFor === "dem" ? tt("sb.ck.hours.shop", "Planned for shop demand: what the shops at the end of the chain use, plus the margin.")
         : tt("sb.ck.hours.full", "Planned for full production: round the clock.")]),
       null, "hours");
-    /* Two lines can make one item: the row is this line's, by its recipe. */
     const row = rows[rows.length - 1];
     if(r.rid !== undefined){ row.line = r.rid; row.key = JSON.stringify(JSON.parse(row.key).concat([r.rid])); row.legacyKey = row.key; }
   });
-  /* The factory hours an import figure assumes (sbDeps()): a step of its own,
-     never written by the game link. Where the line already has its hours row
-     (too few hours for the basis), that row says which import needs it; else
-     a row of its own, marked `dep`. The import's row names them too. */
   deps.forEach(dep => {
     const for_ = {s: dep.for.s, slug: dep.for.slug, item: dep.for.item};
-    /* A figure kept from the other basis may assume hours the basis on screen
-       plans otherwise for the same machines. Both cannot be done: the hours
-       on screen stay the step, and the import's row says its figure belongs
-       to the other basis, with no hours step of its own. */
     if(dep.basis && dep.basis !== sizing && dep.needNow !== null && dep.needNow !== dep.need){
       const imp = rows.find(x => x.kind === "imports" && x.site === dep.for.s && x.slug === dep.for.slug);
       if(imp){
@@ -8729,8 +6488,6 @@ function buildOrderChecklist({imports: importRows = [], loose: looseRows = [], s
       }
       return;
     }
-    /* The line's own hours row, where it asks for the same hours; a figure
-       planned on the other basis asks for its own. */
     let row = rows.find(x => x.kind === "hours" && x.site === dep.s && x.slug === dep.slug && (x.line === undefined || x.line === dep.rid)
       && x.proposed === dep.need);
     if(!row){
@@ -8758,9 +6515,6 @@ function buildOrderChecklist({imports: importRows = [], loose: looseRows = [], s
   return [...groups.values()].flat();
 }
 
-/* An import change carries its plan: the basis it was planned on (the
-   player's own figure's, which may be unknown), the player's figure, and the
-   depot key and material the write and the progress find it by. */
 function sbCkPlan(row, r){
   row.basis = r.basis === undefined ? null : r.basis;
   row.edited = !!r.edited;
@@ -8771,21 +6525,16 @@ function sbCkPlan(row, r){
   if(who) row.importer = who;
   return row;
 }
-/* What a copied line says about its plan, after its reason. */
 function sbCkBasisWords(r, mode = sizing){
   if(r.kind !== "imports" || r.proposed === null || r.proposed === undefined) return "";
   if(r.review) return tt("sb.ck.basis.unknown", "The basis it was planned on is not known: review it first.");
   return r.basis && r.basis !== mode ? tt("sb.ck.basis", "Planned for {basis}.", {basis: szNameLow(r.basis)}) : "";
 }
-/* The checklist as text to paste, in the UI language: the player pastes it
-   for themselves. Names (items, sites) stay as the board shows them. */
 function orderChecklistText(rows, title, mode = "cap"){
   const out = [title, sbCkJoin([tt("sb.ck.copy.enter", "Enter these settings in-game."), tt("sb.ck.copy.units", "Amounts are units, not boxes.")]),
     sbCkJoin([mode === "dem" ? tt("sb.ck.copy.shop", "Planned for shop demand: factory quantities and hours are sized for what the shops at the end of each chain use.")
       : tt("sb.ck.copy.full", "Planned for full production: factory quantities and hours assume the lines run round the clock at their rated output."),
       tt("sb.ck.copy.unchecked", "Storage and transport capacity are not checked.")])];
-  /* A figure of the player's typed under the other basis keeps it, and so do
-     the factory hours it assumes: said once, and on each such line. */
   if(rows.some(r => r.kind === "imports" && (r.basis === "cap" || r.basis === "dem") && r.basis !== mode))
     out.push(tt("sb.ck.copy.mixed2", "Lines that name another basis keep the figure they were set for; the factory hours are this basis's."));
   let group = null;
@@ -8813,23 +6562,14 @@ function reconcileOrderMarks(saved, rows, complete){
   rows.forEach(r => {
     if(r.legacyKey && r.legacyKey !== r.key && kept.has(r.legacyKey)){ kept.delete(r.legacyKey); kept.add(r.key); }
   });
-  // Missing game text hides factory recommendations; absence then is not
-  // evidence that an action was resolved. Keep those notes for the next load.
   if(!complete) return kept;
   const valid = new Set(rows.map(r => r.key));
   return new Set([...kept].filter(key => valid.has(key)));
 }
 
-/* Today's Plan imports card counts what the change checklist still has to do,
-   from the same rows and the same ticks, so the two can never disagree. Four
-   states: one change (said in full), several (counted, and where), all ticked,
-   and nothing to change. `nameOf` gives a site's short name from its index. */
 function planImportsState(rows, marks, nameOf, gaps = {}){
   const esc = t => String(t ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;");
   const left = rows.filter(r => !marks.has(r.key));
-  /* Nothing on the list is what the checklist found, not a promise: said in
-     its words, and with what it could not look at (the game's text missing,
-     recipes still unnamed), in which case the badge does not say ALL SET. */
   if(!rows.length){
     const unnamed = gaps.unnamed ? tt("today.moves.plan.unnamed",
       {one: "{n} factory recipe is still unnamed and not included", other: "{n} factory recipes are still unnamed and not included"},
@@ -8839,8 +6579,6 @@ function planImportsState(rows, marks, nameOf, gaps = {}){
       ? tt("today.moves.plan.none.both", "No changes found, but {unnamed}, and factory lines need the game's text to be included.", {unnamed})
       : unnamed ? tt("today.moves.plan.none.unnamed", "No changes found, but {unnamed}.", {unnamed})
       : noText ? tt("today.moves.plan.none.text", "No changes found, but factory lines need the game's text to be included.") : "";
-    /* Only margin changes and top-ups to lower are left: nothing falls
-       short, and Supply has them. */
     const margin = gaps.margin ? tt("today.moves.plan.margin",
       {one: "one change that would restore the margin", other: "{n} changes that would restore the margin"}, {n: gaps.margin}) : "";
     const lower = gaps.lower ? tt("today.moves.plan.lower",
@@ -8851,8 +6589,6 @@ function planImportsState(rows, marks, nameOf, gaps = {}){
           : tt("today.moves.plan.short", "Nothing falls short. Supply lists {changes}.", {changes: margin || lower})}
       : {badge: tt("today.moves.plan.badge.set", "ALL SET"), live: false, what: tt("today.moves.plan.clear", "No changes found in the supply data.")};
   }
-  /* Tight and lowering rows stay off Today by rule; the card still says how
-     many Supply lists beside these, so its count and the strip's add up. */
   const also = (gaps.margin || 0) + (gaps.lower || 0);
   const moreText = gaps.margin && gaps.lower
     ? tt("today.moves.plan.more.both", "{n} more on Supply only restore the margin or lower a target.", {n: also})
@@ -8863,16 +6599,12 @@ function planImportsState(rows, marks, nameOf, gaps = {}){
     what: tt("today.moves.plan.ticked", {one: "You ticked the one change. A change the game has taken leaves the list with the next save.",
       other: "You ticked all {n}. A change the game has taken leaves the list with the next save."}, {n: rows.length}) + more};
   const n = v => v === null || v === undefined ? tt("today.moves.plan.notSet", "not set") : num(v);
-  /* A paused import the player gave a figure has no current setting: it is
-     a resume, not an order going from "not set". */
   const resume = r => !!r.paused;
   const change = r => r.proposed !== null && resume(r)
     ? (r.mode === "smart"
       ? tt("today.moves.plan.resume.smart", "resume the paused import, Smart Delivery stock {to}", {to: n(r.proposed)})
       : tt("today.moves.plan.resume.week", "resume the paused import, {to}/week", {to: n(r.proposed)}))
     : r.proposed === null
-    /* The checklist's own reason, as it gives it: its first sentence, said
-       mid-sentence (lead). */
     ? r.lead ?? String(r.reason || "").split(". ")[0].replace(/\.$/, "").replace(/^./, c => c.toLowerCase())
     : r.kind === "once" ? tt("today.moves.plan.once", "add {to} units before the next delivery", {to: n(r.proposed)})
     : r.mode === "smart" ? tt("today.moves.plan.smart", "Smart Delivery stock {from} \u2192 {to}", {from: n(r.current), to: n(r.proposed)})
@@ -8899,25 +6631,10 @@ function planImportsState(rows, marks, nameOf, gaps = {}){
 }
 
 const orderMarkCache = new Map();
-/* --- progress: marked by you, applied, confirmed ---------------------------
-   Three meanings of done (docs/architecture.md, "Progress: marked, applied,
-   confirmed"). A local mark
-   is the player's own note (the order marks, ba_order_marks_v2, and the
-   roster's ticks): reversible, never the game's word. "Applied · awaiting
-   refresh" is written here only from a supported write's successful answer
-   (imports, a shop's or an office's schedule, a hire or move); "Confirmed"
-   only when a board built after that write shows the write's own
-   postcondition. Kept per character in ba_progress_v1:<character>; without a
-   character id nothing is written and records last as long as the page. A
-   record is the target, the values the write expected, and when it was made:
-   a changed proposal is a different record, so an old one never confirms a
-   new plan. */
 const PG_KEY = "ba_progress_v1:";
 const PG_KEEP_DAYS = 14;
 const pgMemo = new Map();
 const pgWho = () => (D && D.meta && D.meta.character) || "";
-/* The company's boards are counted in its store (`n`), so "a board after
-   the write" holds across a reload. */
 function pgStore(){
   const who = pgWho();
   if(!pgMemo.has(who)){
@@ -8931,9 +6648,6 @@ function pgStore(){
   const m = pgMemo.get(who);
   return {who, recs: m.recs, memo: m};
 }
-/* The store as saved: another tab of the same company may have written it
-   since this page read it. Nothing stored reads as an empty store; storage
-   that cannot be read, as undefined. */
 function pgSaved(who){
   let raw;
   try{ raw = localStorage.getItem(PG_KEY + who); }catch(e){ return undefined; }
@@ -8943,19 +6657,9 @@ function pgSaved(who){
   }catch(e){}
   return raw === null ? {v: 1, n: 0, recs: {}} : null;
 }
-/* Written over what is stored, not in place of it. What is stored stands,
-   less what this page took away (`gone`: an undo, a clear, an expiry), with
-   what this page changed since its last save over it (`mine`: made or judged
-   here). A record that was stored when this page last read or wrote the
-   store (`synced`) and is stored no longer was taken away in another tab (an
-   undo, a clear): it goes here too, even where this page has judged it since,
-   so the other tab's removal stands. A record made here is never taken for
-   one. The page's copy then follows the store, and the count is the higher
-   of the two. */
 function pgSave(read){
   const {who, recs, memo} = pgStore();
   if(!who) return;
-  // pgBoard() hands over the store it has just read.
   const saved = arguments.length ? read : pgSaved(who);
   if(saved === undefined){ try{ localStorage.setItem(PG_KEY + who, JSON.stringify({v: 1, n: memo.n, recs})); }catch(e){} return; }
   const all = {};
@@ -8972,8 +6676,6 @@ function pgSave(read){
     memo.mine.clear();
   }catch(e){}
 }
-/* A board taken in for this company (takeData()): one more on its count,
-   saved where the company has records here or in another tab. */
 function pgBoard(){
   const {who, recs, memo} = pgStore();
   memo.n++;
@@ -8981,18 +6683,12 @@ function pgBoard(){
   const saved = pgSaved(who);
   if(Object.keys(recs).length || (saved && Object.keys(saved.recs).length)) pgSave(saved);
 }
-/* The game's clock as minutes: the link's, where it reads one, else the board's.
-   Whole minutes: the link's minute is the game's float, the board's the save's
-   whole number, so a paused game would otherwise leave the write for ever
-   later than every board after it. */
 const pgMinutes = c => c && Number.isFinite(Number(c.day)) ? (Number(c.day) * 24 + (Number(c.hour) || 0)) * 60 + Math.floor(Number(c.minute) || 0) : null;
 function pgClockNow(){
   const l = gwLink();
   const m = l && Number.isFinite(Number(l.day)) ? l : (D && D.meta) || {};
   return {day: Number(m.day), hour: Number(m.hour) || 0, minute: Number(m.minute) || 0};
 }
-/* A write that went through: `rec` names its family, target, expected values
-   and the rows it answers; it is Applied until a later board judges it. */
 function pgRecord(rec){
   const {recs, memo} = pgStore();
   memo.gone.delete(rec.id); memo.mine.add(rec.id); memo.synced.delete(rec.id);
@@ -9000,12 +6696,7 @@ function pgRecord(rec){
   pgSave();
   sbStamp++;
 }
-/* What each family's postcondition reads on a later board: {state} with
-   confirmed, changed (the board shows something else) or partly, or null
-   when this board says nothing either way. */
 const PG_CHECK = {
-  /* Every contract product the write set holds the amount written, and a
-     contract it started runs. */
   imports(rec){
     const s = (D.businesses || []).findIndex(b => b.key === rec.target.depot);
     const depots = ((D.supply || {}).factories || {}).depots || {};
@@ -9025,8 +6716,6 @@ const PG_CHECK = {
     return b.shiftPrint === rec.expect.print ? {state: "confirmed"} : {state: "changed"};
   },
   hire(rec){
-    // The first judgment asks. Partly/unseen records only re-check hiring
-    // already on this board, avoiding every planning stage on each link poll.
     if(!(rec.state === "applied" ? odNeed("hiring") : odReady("hiring"))) return null;
     const at = pgPeopleSites();
     const want = rec.expect.people || [];
@@ -9036,9 +6725,6 @@ const PG_CHECK = {
     if(seen.length === want.length) return {state: "confirmed", seenCount: seen.length, of: want.length};
     return {state: seen.length ? "partly" : "unseen", seenCount: seen.length, of: want.length};
   },
-  /* Every role the write dressed has left the shop's uniform gaps. A board
-     that does not list the gaps says nothing; a shop gone from the save, or
-     a role back among the gaps, is Not confirmed. */
   uniform(rec){
     const b = (D.businesses || []).find(x => x.key === rec.target.site);
     if(!b) return {state: "changed"};
@@ -9047,10 +6733,6 @@ const PG_CHECK = {
     return open.length ? {state: "changed", open: open.length} : {state: "confirmed"};
   },
 };
-/* Where each person works, as far as this board says: every planned site's
-   people (a shop's, an office's, a factory's) and the hiring bench. A
-   warehouse or a headquarters has no such list, so a hire there is never
-   seen here, and says so. */
 function pgPeopleSites(){
   if(!odReady("hiring")) return null;
   const at = new Map();
@@ -9060,13 +6742,6 @@ function pgPeopleSites(){
   Object.entries(((D.hiring || {}).people) || {}).forEach(([id, p]) => { if(p && p.site && !at.has(id)) at.set(id, p.site); });
   return at;
 }
-/* Every Applied record is judged once on each board built after its write:
-   the company's board count must be past the write's and the game's clock not
-   earlier. A board at the write's own minute may confirm it but never says
-   Not confirmed: a read taken just before the write can arrive just after it,
-   and a save file read again after a reload may hold the bytes from before
-   it, and Not confirmed is final. A record stays PG_KEEP_DAYS game days, then goes; a
-   judged one keeps what it saw. */
 let pgJudged = 0;
 function pgEvaluate(){
   if(!hasData() || pgJudged === boardSeq) return;
@@ -9088,11 +6763,7 @@ function pgEvaluate(){
   });
   if(touched) pgSave();
 }
-/* The records a row of the change checklist has: by the row's key as it was
-   when the write went out. */
-// rowKeys recorded before the kinds were ids read through sbCkMigrateKey().
 const pgOf = key => Object.values(pgStore().recs).find(r => (r.rowKeys || []).some(k => k === key || sbCkMigrateKey(k) === key)) || null;
-/* A row's state, one of suggested, marked, applied, confirmed, changed. */
 function pgState(d, row){
   const rec = pgOf(row.key);
   if(rec && rec.state === "confirmed") return "confirmed";
@@ -9100,9 +6771,7 @@ function pgState(d, row){
   if(d.marks.has(row.key)) return "marked";
   return "suggested";
 }
-/* Done, for the counts: marked by you, applied or confirmed. */
 const pgDone = (d, row) => pgState(d, row) !== "suggested";
-/* The state as a pill: words and a symbol, never colour alone. */
 function pgPill(state, rec){
   const day = rec && rec.seen && Number.isFinite(Number(rec.seen.day)) ? rec.seen.day : null;
   switch(state){
@@ -9112,26 +6781,17 @@ function pgPill(state, rec){
     case "changed": return `<span class="nx-st chg">${spIcon("alert")}${tt("sb.st.changed", "Not confirmed")}</span>`;
     case "marked": return `<span class="nx-st mine">${spIcon("tick")}${tt("sb.st.marked", "Marked by you")}</span>`;
     case "review": return `<span class="nx-st rev">${spIcon("alert")}${tt("sb.st.review", "Needs review")}</span>`;
-    // A suggestion is the default state: no pill says so (declutter G3).
     default: return "";
   }
 }
 const pgLinkIcon = () => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"></path><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"></path></svg>`;
-/* The records judged on a later board that no longer have a row (the game
-   holds the figure now): Changes lists them as confirmed or not. */
 const pgSettled = family => Object.values(pgStore().recs).filter(r => (!family || r.family === family)
   && (r.state === "confirmed" || r.state === "changed"));
-/* Clear what the player can clear: their marks are cleared by the checklist;
-   judged records by this. */
 function pgClearSettled(family = "imports"){
   const {recs, memo} = pgStore();
-  /* Supply › Changes lists the judged import records, and clears those: a
-     uniform's or a schedule's stays with the page that shows it. */
   Object.keys(recs).forEach(id => { if(recs[id].family === family && (recs[id].state === "confirmed" || recs[id].state === "changed")){ delete recs[id]; memo.gone.add(id); memo.mine.delete(id); } });
   pgSave();
 }
-/* A write's records, by family. Imports: one a line written, its contracts'
-   products as the answer says they now hold. */
 const pgImportIds = lines => lines.filter(l => l.contracts.length).map(l => `imports|${l.depot.key}|${l.r.slug}|${l.r.smart ? "smart" : "weekly"}|${l.r.value}`);
 function pgImportsDone(lines, answer){
   const rows = (answer || {}).rows || [];
@@ -9155,13 +6815,11 @@ function pgImportsDone(lines, answer){
   if(page === "supply"){ drawSupplyView(sub.supply); wireAll(); }
   pgSupplyStale();
 }
-/* Supply's views not on screen say the new state when next shown. */
 function pgSupplyStale(){
   if(!hasData()) return;
   const here = page === "supply" ? `supply/${sub.supply}` : "";
   PAGE_DRAWS.forEach(row => { if(/^supply\/\w+$/.test(row[0]) && row[0] !== here) pageStale.add(row); });
 }
-/* A schedule: the shift print the game says the week now has. */
 function pgScheduleDone(key, last, answer){
   const print = ((answer || {}).after || {}).print;
   if(typeof print !== "string") return [];
@@ -9173,8 +6831,6 @@ function pgScheduleDone(key, last, answer){
   nxSchedStale();
   return [id];
 }
-/* A hire or a move: each person the game hired or moved, and the site it
-   put them at. The candidate keeps its id once hired (docs/game-link-api.md). */
 function pgHireDone(body, answer){
   const hired = new Set(((answer || {}).hired || []).map(h => h && h.candidateId));
   const moved = new Set(((answer || {}).moved || []).map(m => m && m.employeeId));
@@ -9188,8 +6844,6 @@ function pgHireDone(body, answer){
     label: tt("sb.pg.hire.label", "{h} hired, {m} moved", {h: hired.size, m: moved.size})});
   return [id];
 }
-/* Uniforms: one record a shop the game dressed, with the roles (skills) the
-   answer says it set. A refused shop, or one with nothing to set, has none. */
 function pgUniformDone(answer){
   const ids = [];
   ((answer || {}).rows || []).forEach(r => {
@@ -9204,15 +6858,12 @@ function pgUniformDone(answer){
   if(ids.length) pgUniformStale();
   return ids;
 }
-/* A shop's newest uniform record, and its state as a pill says it. */
 const pgUniformAt = key => pgOfFamily("uniform").find(r => r.target && r.target.site === key) || null;
 function pgUniformState(key){
   const rec = pgUniformAt(key);
   if(!rec) return null;
   return {state: rec.state === "confirmed" ? "confirmed" : rec.state === "changed" ? "changed" : "applied", rec};
 }
-/* The pages that show a shop's uniforms say the new state when next drawn:
-   Standards, the business's own page and the Overview's uniform findings. */
 function pgUniformStale(){
   if(!hasData()) return;
   PAGE_DRAWS.forEach(row => { if(row[0].split(" ").some(t => t === "company/standards" || t === "today")) pageStale.add(row); });
@@ -9222,7 +6873,6 @@ function pgUniformStale(){
   } else if(page === "today") drawAlerts();
   wireAll();
 }
-/* An undo takes its write's records back: nothing is left to confirm. */
 function pgDrop(ids){
   if(!ids || !ids.length) return;
   const {recs, memo} = pgStore();
@@ -9231,9 +6881,7 @@ function pgDrop(ids){
   sbStamp++;
   pgSupplyStale();
 }
-/* The records of one family, newest first. */
 const pgOfFamily = family => Object.values(pgStore().recs).filter(r => r.family === family).sort((a, z) => (z.at || 0) - (a.at || 0));
-/* The best state for one site's item, for a finding on the Overview. */
 function pgStateAt(siteKey, slug){
   if(!hasData() || !D.supply) return null;
   let d;
@@ -9243,8 +6891,6 @@ function pgStateAt(siteKey, slug){
   const order = ["confirmed", "applied", "marked"];
   let best = null;
   rows.forEach(r => { const st = pgState(d, r); if(order.includes(st) && (best === null || order.indexOf(st) < order.indexOf(best))) best = st; });
-  /* A record with no row of its own speaks only where the line has no open
-     change: a new proposal (or its catch-up) is not the old write's. */
   if(!best && !rows.length){
     const rec = Object.values(pgStore().recs).find(x => x.family === "imports" && x.target.depot === siteKey && x.target.slug === slug);
     if(rec) best = rec.state === "confirmed" ? "confirmed" : rec.state === "changed" ? null : "applied";
@@ -9252,20 +6898,8 @@ function pgStateAt(siteKey, slug){
   return best;
 }
 
-/* --- Supply's task views ------------------------------------------------------
-   Five views, each a route (docs/architecture.md, Pages): Changes (the change
-   checklist over everything), Imports, Deliveries, Production and Goods flow.
-   Shops, warehouses and factories are the scope a view is read on, not views
-   of their own. Every figure is a fact's (supplyFact) and every change a row
-   of the one checklist (buildOrderChecklist); the views lay them out, and a
-   row with a change carries its tick. */
-/* Registry: "A view or a page" (only if: see the checklist). */
 const SB_VIEWS = ["changes", "roles", "imports", "deliveries", "production", "flow"];
-/* Registry: "A view or a page" (only if: see the checklist). */
 const SB_SEC = {changes: "secChanges", roles: "secRoles", imports: "secImports", deliveries: "secDeliveries", production: "secProduction", flow: "secFlow"};
-/* The view each kind of change is typed on. A catch-up belongs to the import
-   it bridges, or to the wholesale delivery; a factory's daily top-up and its
-   run hours to Production, which plans the lines that eat them. */
 function sbViewOf(r){
   switch(r.kind){
     case "imports": return "imports";
@@ -9277,23 +6911,14 @@ function sbViewOf(r){
     default: return "deliveries";
   }
 }
-/* Needs a change or Everything, per view; the scope per view ("all", a kind
-   of site, or "site:<key>"); the Imports card's line; where a finding or a
-   click landed ({view, s, slug, crumb}). All of it rides on the history
-   entry (sbSnap(), nxSb), so Back, Forward and a reload find it again. */
 let sbWhich = "changes";
 const sbMode = {imports: "changes", deliveries: "changes", production: "changes"};
 const sbScope = {changes: "all", roles: "all", imports: "all", deliveries: "all", production: "all"};
 let sbSel = null, sbSelOff = false;
 let sbArrive = null;
-/* The view Goods flow's Table goes back to. */
 let sbTableView = "deliveries";
-/* What each view still has to type, for the counts in the area's row. */
 let sbLeft = null;
-/* The object blocks and idle groups opened or closed by hand, this session. */
 const sbOpenObj = new Map(), sbOpenGroup = new Map();
-/* Which kind of site a site is: a shop, a factory, or any other site (a
-   depot, first tier or second) a warehouse. */
 function sbTabOf(s){
   const b = D.businesses[s];
   if(!b) return "warehouses";
@@ -9301,14 +6926,11 @@ function sbTabOf(s){
   if(((D.supply.factories || {}).sites || []).some(f => f.s === s)) return "factories";
   return "warehouses";
 }
-/* A view's scope as this board reads it: one site no longer in the
-   company (sold, or another company's board) is the whole company. */
 function sbScopeOf(view){
   const sc = sbScope[view] || "all";
   if(!sc.startsWith("site:")) return sc;
   return hasData() && (D.businesses || []).some(b => b.key === sc.slice(5)) ? sc : "all";
 }
-/* Whether a view's scope takes a site in. */
 function sbInScope(view, s){
   const sc = sbScopeOf(view);
   if(sc === "all") return true;
@@ -9316,20 +6938,15 @@ function sbInScope(view, s){
   if(sc.startsWith("site:")) return (D.businesses[s] || {}).key === sc.slice(5);
   return sbTabOf(s) === sc;
 }
-/* The state of the views as the history entry keeps it. A site is kept by
-   its key, never by its place in the company's list, and read back against
-   the board on screen: a site gone is no site. */
 const sbKeyOf = s => s !== null && s !== undefined && hasData() ? ((D.businesses || [])[s] || {}).key || null : null;
 const sbIndexOf = key => { const s = key && hasData() ? (D.businesses || []).findIndex(b => b.key === key) : -1; return s < 0 ? null : s; };
 const sbSnap = () => ({who: hasData() ? D.meta.character || "" : "", scope: {...sbScope}, mode: {...sbMode},
   sel: sbSel ? {key: sbKeyOf(sbSel.s), slug: sbSel.slug} : null,
   arrive: sbArrive ? {view: sbArrive.view, key: sbKeyOf(sbArrive.s), slug: sbArrive.slug, crumb: sbArrive.crumb} : null,
   table: sbTableView, pick: flowPickId, lit: srLit,
-  /* Plans & contracts: the rows and stops opened, the lists shown whole, the rows toggled by hand. */
   sr: {open: [...srOpen], all: [...srAll], touched: [...srTouched]}});
 function sbRestore(x){
   if(!x || typeof x !== "object") return;
-  /* Another company's entry keeps nothing of its own here. */
   if(typeof x.who === "string" && hasData() && x.who !== (D.meta.character || "")){ sbForget(); return; }
   if(x.scope) Object.keys(sbScope).forEach(k => { if(typeof x.scope[k] === "string") sbScope[k] = x.scope[k]; });
   if(x.mode) Object.keys(sbMode).forEach(k => { if(x.mode[k] === "all" || x.mode[k] === "changes") sbMode[k] = x.mode[k]; });
@@ -9346,23 +6963,17 @@ function sbRestore(x){
     set.clear(); sr[k].forEach(id => { if(typeof id === "string") set.add(id); });
   });
   srLit = x.lit && typeof x.lit.row === "string" ? {row: x.lit.row, stop: Number.isInteger(x.lit.stop) ? x.lit.stop : null} : null;
-  /* An entry from before the opened rows were kept opens the landing's row
-     and stop; a newer one already says what the reader left open or closed. */
   if(srLit && !sr){
     srOpen.add(srLit.row);
     if(srLit.stop !== null){ srOpen.add(`${srLit.row}:${srLit.stop}`); if(srLit.stop >= SR_DESTS) srAll.add(srLit.row); }
   }
 }
-/* Every view back to its first state: another company's board. */
 function sbForget(){
   Object.keys(sbScope).forEach(k => { sbScope[k] = "all"; });
   sbSel = null; sbSelOff = false; sbArrive = null;
   flowPickId = null;
   srOpen.clear(); srAll.clear(); srTouched.clear(); srLit = null;
 }
-/* A new board (takeData()): another company's forgets the views' state; the
-   same company's keeps the reviewed line and the landing on their sites, by
-   key, wherever the sites now stand in the list. */
 function sbBoard(old){
   const was = old && old.meta ? old.meta.character || "" : null;
   if(was !== null && was !== (D.meta && D.meta.character || "")){ sbForget(); return; }
@@ -9370,19 +6981,12 @@ function sbBoard(old){
   if(sbSel && sbSel.s !== null && sbSel.s !== undefined){ const s = move(sbSel.s); sbSel = s === null ? null : {...sbSel, s}; }
   if(sbArrive && sbArrive.s !== null && sbArrive.s !== undefined){ const s = move(sbArrive.s); sbArrive = s === null ? null : {...sbArrive, s}; }
 }
-/* The entry on screen keeps what the reader changed here. */
 function sbKeep(){
   if(page !== "supply") return;
   try{ history.replaceState({...(history.state || {}), nxSb: sbSnap()}, "", location.hash); }catch(e){}
 }
-/* The rows, the ticks and the views' own tables, built once per board, sizing
-   and change the player made in this browser (a recipe named, a Set to
-   figure typed, a write recorded: sbStamp). One per basis, so a view that
-   reads itself the other way (sbBasisDiffers()) builds nothing twice. */
 const sbCaches = {cap: null, dem: null};
 let sbStamp = 0;
-/* The keys the checklist has under the basis not on screen: a mark made
-   there is not dropped by a look at this one (reconcileOrderMarks()). */
 let sbOtherKeys = null;
 function sbData(){
   const names = JSON.stringify(localNames());
@@ -9392,23 +6996,18 @@ function sbData(){
   const c = supplyChecklistRows();
   const character = (D.supply.factories || {}).character;
   const storageKey = character ? ORDER_MARKS_V2 + character : null;
-  // No character id means no persistent marks; never mix two unknown companies.
   if(!storageKey) orderMarkCache.delete(null);
   if(!orderMarkCache.has(storageKey)){
     const saved = storageKey ? orderMarksRead(character) : [];
     orderMarkCache.set(storageKey, new Set(Array.isArray(saved) ? saved.filter(x => typeof x === "string") : []));
   }
   const complete = D.meta.locale === true;
-  /* A mark stands while either basis still has its row: switching the basis
-     and back loses nothing, and a changed figure is a new row. */
   const other = sizing === "dem" ? "cap" : "dem";
   if(!sbOtherKeys || sbOtherKeys.D !== D || sbOtherKeys.stamp !== sbStamp || sbOtherKeys.names !== names || sbOtherKeys.mode !== other){
     let rows;
     try{ rows = szWith(other, () => supplyChecklistRows().rows); }catch(e){ rows = []; }
     sbOtherKeys = {D, stamp: sbStamp, names, mode: other, rows};
   }
-  /* One set of marks for the company, shared by both bases' caches: a tick
-     made on one basis is on the other's rows too, and survives the switch. */
   const held = orderMarkCache.get(storageKey);
   const kept = reconcileOrderMarks(held, c.rows.concat(sbOtherKeys.rows), complete);
   held.clear(); kept.forEach(k => held.add(k));
@@ -9420,7 +7019,7 @@ function sbData(){
     r.i = i;
     r.view = sbViewOf(r);
     byView[r.view].push(r);
-    const k = `${r.site ?? ""}|${r.slug}`;  // by the item's key
+    const k = `${r.site ?? ""}|${r.slug}`;
     if(!at.has(k)) at.set(k, []);
     at.get(k).push(r);
   });
@@ -9443,9 +7042,6 @@ function orderMarksRead(character){
   return moved;
 }
 const sbSaveMarks = d => { if(d.storageKey) rememberJson(d.storageKey, [...d.marks]); };
-/* The checklist rows about one row of a table: its site and item (by key), of the
-   kinds that table sets. Each is claimed once, so a row no table shows still
-   gets a tick of its own (sbOthers()). */
 function sbChk(d, claimed, s, slug, kinds, line){
   const rows = (d.at.get(`${s ?? ""}|${slug}`) || []).filter(r => kinds.includes(r.kind) && !claimed.has(r.i)
     && (line === undefined || r.line === undefined || r.line === line));
@@ -9453,29 +7049,21 @@ function sbChk(d, claimed, s, slug, kinds, line){
   return rows;
 }
 const sbDone = (d, rows) => rows.length > 0 && rows.every(r => d.marks.has(r.key));
-/* The rows' shared state: applied or confirmed wins over a mark. */
 function sbRowsState(d, rows){
   const st = rows.map(r => pgState(d, r));
   return st.includes("confirmed") && st.every(x => x === "confirmed") ? "confirmed"
     : st.every(x => x === "applied" || x === "confirmed") && rows.length ? "applied"
     : sbDone(d, rows) ? "marked" : "suggested";
 }
-/* The tick at the head of a row: one for every change the row carries. A
-   change the game link applied carries its state instead of a tick, since
-   the player has nothing left to note. */
 function sbTick(d, rows, label){
   if(!rows.length) return "";
   const st = sbRowsState(d, rows);
   if(st === "applied" || st === "confirmed")
     return `<span class="sb-tick sb-pg ${st}" role="img" aria-label="${attr(tt("sb.tick.state", "{what}: {state}", {what: label,
       state: st === "applied" ? tt("sb.st.applied", "Applied · awaiting refresh") : tt("sb.st.confirmed", "Confirmed")}))}">${st === "applied" ? pgLinkIcon() : spIcon("tick")}</span>`;
-  /* data-sb-ids: the rows' own keys beside their places (data-sb-keys, which
-     sbToggle() reads), so a press held through a refresh (odHold()) cannot
-     land on a row that moved into this one's place. */
   return `<button type="button" class="sb-tick" data-sb-keys="${rows.map(r => r.i).join(" ")}" data-sb-ids="${attr(rows.map(r => r.key).join(" "))}" aria-pressed="${sbDone(d, rows)}" aria-label="${
     attr(tt("sb.tick.label.mine", "{what}: marked by you", {what: label}))}" data-tip="${attr(tt("sb.tick.tip.mine", "Mark it once you have set it in the game: a note for you, kept on this device"))}">${spIcon("tick")}</button>`;
 }
-/* What a tick is for, in its accessible name: the product and where. */
 function sbTickAt(item, b, where){
   if(b) return tt("sb.tick.at", "{item} at {site}", {item, site: shortName(b)});
   if(where === "depot") return tt("sb.tick.atDepot", "{item} at the depot", {item});
@@ -9483,23 +7071,16 @@ function sbTickAt(item, b, where){
   return tt("sb.tick.atShop", "{item} at the shop", {item});
 }
 
-/* The counts every view and the Overview read, from the one checklist and the
-   marks: what each view still has to type (sbLeft), the Calculate import
-   amounts task on the Overview, the area's row. Drawn on the Overview and on
-   every Supply view. */
 function drawSupplyStrip(){
   if(!hasData() || !D.supply) return;
   sbUpdateStrip();
 }
-/* The counts, after a draw, a mark or a write. */
 function sbUpdateStrip(){
   const d = sbData(), rows = d.rows;
   const open = r => !pgDone(d, r);
   sbLeft = {imports: 0, deliveries: 0, production: 0};
   Object.keys(sbLeft).forEach(v => { sbLeft[v] = d.byView[v].filter(open).length; });
   if(page === "supply") paintLocal();
-  /* Tight never reaches Today: a change that only restores the margin stays
-     on Supply, and so does a top-up to lower; the card counts the rest. */
   const unnamed = d.f.sites.reduce((n, s) => n + (s.unnamed || []).length, 0);
   const urgent = rows.filter(r => !r.tight && !r.lower);
   const done = new Set(rows.filter(r => pgDone(d, r)).map(r => r.key));
@@ -9507,8 +7088,6 @@ function sbUpdateStrip(){
     {complete: d.complete, unnamed, margin: rows.filter(r => r.tight && !done.has(r.key)).length, lower: rows.filter(r => r.lower && !done.has(r.key)).length}));
   if($("sbcTop")) sbPaintChangesTop(d);
 }
-/* Every tick on the page, from the marks: after the reset, or a tick that
-   stands for rows shown twice. */
 function sbPaintTicks(d){
   $$("#pageSupply .sb-tick[data-sb-keys]").forEach(b => {
     const rows = b.dataset.sbKeys.split(" ").map(i => d.rows[+i]).filter(Boolean);
@@ -9540,22 +7119,10 @@ function sbToggle(btn){
   sbUpdateStrip();
 }
 
-/* The Set to figures the player typed, per character, depot and material,
-   each with the game's figure at the moment it was typed and the planning
-   basis on screen when it was ({value, inGame, basis}), kept until reset or
-   until the game's figure moves. Version 1 stored bare numbers and is not
-   read. Version 2 ({value, inGame}) had no basis: it is read once into
-   version 3 with `basis: null`, which the page shows as Needs review and keeps
-   out of a write until the player keeps or resets it (importSetting()); the
-   version 2 record stays where it is (impSetMigrate()). Storage may be missing or refuse (a private window, a
-   preview); every read and write is guarded, and without it the figures last
-   as long as the page. No character id means nothing is written, so two
-   unknown companies never share figures. */
 const IMP_SET_V2 = "ba_import_set_v2:", IMP_SET_V3 = "ba_import_set_v3:";
 const impSetMemo = new Map();
 const impSetId = (depotKey, slug) => JSON.stringify([depotKey, slug]);
 const impBasisOf = b => b === "cap" || b === "dem" ? b : null;
-/* One stored record, cleaned: a figure of 0 or more, whole. */
 function impSetParse(saved, legacy){
   const edits = {};
   if(saved && typeof saved === "object" && !Array.isArray(saved))
@@ -9579,28 +7146,16 @@ function impSetEdits(){
   }
   return {key, edits: impSetMemo.get(key)};
 }
-/* The version 2 store is left where it is for a release or two: a rollback
-   to the board before version 3 still finds the figures typed there. */
 function impSetMigrate(character, edits){
   rememberJson(IMP_SET_V3 + character, edits);
 }
 function impSetKeep(id, entry){
   const {key, edits} = impSetEdits();
-  // The supply rows read the figures: they are built again (sbData()).
   sbStamp++;
   if(entry === null) delete edits[id]; else edits[id] = {...entry, basis: impBasisOf(entry.basis)};
   if(key) rememberJson(key, edits);
 }
 
-/* --- the supply rows ------------------------------------------------------
-   Every figure the three tabs lay out, and the checklist built from them. The
-   two numbers a logistics manager is set with, the weekly import order at each
-   depot and the daily top-up into each factory, are Python's: every depot line
-   an import brings and every factory input is a fact, with its use summed up
-   the routes, the one margin over the chain, and the figure to set, rounded up
-   (supplyFact). A line named in this browser has no figure until the next
-   refresh. Also leaves the import rows for the game link's write-back
-   (gwImportRows). */
 function supplyChecklistRows(){
   const restricted = new Set(D.supply.streetFoodRestricted || []);
   const f = factoryView();
@@ -9610,13 +7165,8 @@ function supplyChecklistRows(){
   const held = (s, slug) => lineOf(s, slug).units || 0;
   const label = (s, slug) => lineOf(s, slug).item || itemName(slug);
   const margin = D.supply.margin;
-  /* What the figures were sized for: the switch's own code (dem or cap),
-     which the checklist words. */
   const sizedFor = sizing;
 
-  /* Who draws each depot line: the factories topped up from it or importing
-     it themselves, and the shops it tops up. Only for the tooltip; the week
-     is the fact's. */
   const drawers = {};
   const draws = (s, slug, who, perDay) => {
     if(s === null || s === undefined || !(perDay > 0)) return;
@@ -9630,51 +7180,37 @@ function supplyChecklistRows(){
   }));
   (D.supply.shops || []).forEach(r => draws(r.from, r.slug, r.s, r.sold));
 
-  /* --- imports, one group per site: the facts Python marks `imp` --- */
   const importRows = [];
   const {edits} = impSetEdits();
   Object.keys(facts).forEach(si => {
     const s = +si;
     if(!D.businesses[s] || restricted.has(s)) return;
     const rows = Object.keys(facts[si]).filter(slug => facts[si][slug].imp).map(slug => {
-      /* A factory input topped up daily and imported too: its contract's
-         week is the fact's `import`. */
       const whole = szFact(s, slug), fact = whole.import || whole;
       const contract = (depotsKnown[si] || {})[slug] || {};
       const impId = impSetId(D.businesses[s].key, slug);
       let setting = importSetting(fact, contract, edits[impId]);
-      // The game's figure has moved since this was typed: the answer is stale.
       if(setting.stale){ impSetKeep(impId, null); setting = importSetting(fact, contract, undefined); }
-      // A route from the company's own site brings everything that leaves: the import is a backup.
       const covered = fact.st === "covered" && fact.why === "route";
-      /* The same line planned on the other basis: what "Shop demand would
-         suggest" says, from the fact's own figures for it. */
       const other = sizing === "dem" ? "cap" : "dem";
       const oWhole = szFactFor(s, slug, other), oFact = oWhole ? oWhole.import || oWhole : null;
       const alt = oFact ? importSetting(oFact, contract, undefined).suggested : null;
       Object.assign(setting, {basis: setting.edited ? setting.ownBasis : sizing, other, alt});
-      /* A figure typed under the other basis is explained on that basis:
-         its use, margin and rounding, and what the basis on screen suggests. */
       if(setting.edited && setting.ownBasis && setting.ownBasis !== sizing){
         const wWhole = szFactFor(s, slug, setting.ownBasis), wFact = wWhole ? wWhole.import || wWhole : null;
         if(wFact) setting.why = {basis: setting.ownBasis, other: sizing, parts: wFact.parts || {}, use: wFact.use, need: wFact.need,
           setTo: importSetting(wFact, contract, undefined).setTo, alt: setting.suggested, demandApproximate: !!wFact.demandApproximate};
       }
       return {item: label(s, slug), slug, s, fact, total: fact.use, use: fact.use, parts: fact.parts || {}, margin, sizedFor,
-              /* What the import must bring: none where a route covers it, and none
-                 to resume where the contract is paused and Python does not call it so. */
               covered, need: covered || (setting.paused && fact.st !== "paused") ? 0 : fact.need, users: drawers[`${s}|${slug}`] || [], ...setting, impId,
               arrived: contract.arrivedLastWeek, contracts: contract.contracts || [], levelId: contract.levelId ?? null, stock: held(s, slug)};
     }).sort((a, b) => (b.total || 0) - (a.total || 0));
     if(rows.length) importRows.push({s, rows});
   });
   gwImportRows = importRows.flatMap(d => d.rows);
-  /* A factory input no depot tops up and no import brings: nothing to set
-     until a depot is chosen. */
   const loose = {};
   f.sites.forEach(site => site.needs.forEach(n => {
     const own = n.factoryImportSite ?? (n.directImport ? site.s : null);
-    // An input named in this browser waits for the next refresh like the rest of it.
     if(n.named || own !== null || (n.from !== null && n.from !== undefined)) return;
     const fact = szNeed(site, n);
     const row = loose[n.slug] = loose[n.slug] || {item: n.item, slug: n.slug, week: 0, users: [], fact};
@@ -9682,7 +7218,6 @@ function supplyChecklistRows(){
     row.week += szWeek(fact, n.perWeek); row.users.push({s: site.s, perDay: szUse(fact, n.perDay)});
   }));
   const looseRows = Object.values(loose).sort((a, b) => b.week - a.week);
-  /* The daily top-ups into each factory: each input's own fact. */
   const allSites = f.sites.map(s => ({s: s.s, rows: s.needs.filter(n => !n.directImport)
       .map(n => ({...n, fact: szNeed(s, n), sizedFor, margin}))
       .sort((a, b) => szUse(b.fact, b.perDay) - szUse(a.fact, a.perDay))}))
@@ -9691,15 +7226,10 @@ function supplyChecklistRows(){
     const fact = szFact(+si, slug);
     return !restricted.has(+si) && D.businesses[+si] && test(fact) ? {s: +si, slug, item: label(+si, slug), fact, margin, sizedFor} : null;
   }).filter(Boolean)).sort((a, b) => szRank(a.fact) - szRank(b.fact) || (b.fact.use || 0) - (a.fact.use || 0));
-  /* Depots only a route from your own site fills, each morning, judged on
-     that top-up against their busiest day (a day's figures); and the shops
-     and depots a wholesale store delivers to each week. */
   const depotTopups = factRows(fc => fc.role === "depot" && fc.cad === "daily" && Number.isFinite(fc.setTo));
   const wholesaleRows = factRows(fc => !!fc.wholesale);
-  /* The hours each factory line should run, under the sizing on screen. */
   const lines = f.sites.flatMap(site => site.lines.map(l => ({s: site.s, item: l.item, slug: l.slug, rid: l.rid, demandApproximate: l.demandApproximate, fact: sbLineFact(l),
     hoursNow: l.hoursNow, each: sbMachineHours(l), thinDay: l.thinDay || null, need: (l.needHours || {})[sizing], machines: l.machines, sizedFor})));
-  /* The factory hours each proposed import figure assumes (sbDeps()). */
   importRows.forEach(x => x.rows.forEach(r => { r.deps = r.changed && Number.isFinite(r.value) ? sbDeps(f, r) : []; }));
   const deps = importRows.flatMap(x => x.rows.flatMap(r => r.deps.map(dep => ({...dep, for: r}))));
   const rows = buildOrderChecklist({imports: importRows, loose: looseRows, sites: allSites,
@@ -9708,36 +7238,19 @@ function supplyChecklistRows(){
     depots: depotTopups, wholesale: wholesaleRows, lines, deps});
   return {f, importRows, looseRows, allSites, lines, rows, margin};
 }
-/* A fact under either basis, whatever is on screen. */
 function szFactFor(s, slug, mode){
   const fact = (((D.supply || {}).facts || {})[s] || {})[slug];
   if(!fact) return null;
   return szDemandApproxFact(mode === "dem" && fact.dem ? {...fact, ...fact.dem} : fact);
 }
-/* Each machine's hours a day now, in the line's machine order: the weeks
-   the payload names (`gaps`, every machine under the full week), the rest
-   round the clock. An older payload without them reads `hoursNow`, its
-   least-staffed machine's, for every machine. */
 function sbMachineHours(l){
   const m = l.machines || 0;
   const slots = Array.isArray(l.slots) && l.slots.length === m ? l.slots : null;
   if(!slots || !Array.isArray(l.gaps)) return Array.from({length: m}, () => Number.isFinite(l.hoursNow) ? l.hoursNow : 0);
   return slots.map(slot => { const g = l.gaps.find(x => x && x.slot === slot); return Math.round((g ? g.hours : 168) / 7 * 10) / 10; });
 }
-/* The same hours in words: "12 h" where every machine has them, else each
-   machine's in order ("12 h and 0 h"). */
 const sbHoursWords = each => each.length && each.every(h => h === each[0])
   ? tt("sb.dep.h", "{h} h", {h: num(each[0])}) : sbAnd(each.map(h => tt("sb.dep.h", "{h} h", {h: num(h)})));
-/* The factory hours an import figure assumes (H2 of the redesign): every line
-   that eats this depot's material and is planned, on the figure's own basis
-   (the player's figure keeps the one it was typed under), to run other hours
-   a day than its machines are staffed for now. `each` is every machine's
-   hours now and `week` the line's staffed machine-hours a week; `perHour`
-   what one machine eats of the material in an hour, from the recipe (null
-   without one, and the words say it without a figure). The figure itself is
-   Python's; nothing here sizes anything. `feeds` lists every line the depot
-   feeds with the material, its draw a machine-hour and its staffed
-   machine-hours a week, planned on its hours or not: what the lines draw now. */
 function sbDeps(f, r){
   const out = [], feeds = [];
   const basis = r.basis === "cap" || r.basis === "dem" ? r.basis : sizing;
@@ -9749,8 +7262,6 @@ function sbDeps(f, r){
     const own = n.factoryImportSite ?? (n.directImport ? site.s : null);
     if(n.from !== r.s && own !== r.s) return;
     site.lines.filter(l => (n.lineSlugs || []).includes(l.slug)).forEach(l => {
-      // Keep observed consumption in feeds; never turn an unsettled Demand
-      // estimate into an hours dependency, including a saved import's basis.
       const need = basis === "dem" && l.demandApproximate ? null : (l.needHours || {})[basis], each = sbMachineHours(l);
       const ing = ((recipes[l.slug] || {}).ingredients || []).find(i => (aliases[i.slug] || i.slug) === r.slug);
       const week = Number.isFinite(l.hoursWeek) && Array.isArray(l.gaps) ? l.hoursWeek : Math.round(each.reduce((a, h) => a + h, 0) * 7);
@@ -9758,7 +7269,6 @@ function sbDeps(f, r){
         feeds.push({s: site.s, rid: l.rid, slug: l.slug, week, perHour: ing ? ing.per : null});
       if(!Number.isFinite(need) || !each.length || each.every(h => h === need)) return;
       if(out.some(x => x.s === site.s && x.rid === l.rid && x.slug === l.slug)) return;
-      /* `needNow`: the hours the basis on screen plans this line for. */
       const needNow = sizing === "dem" && l.demandApproximate ? null : (l.needHours || {})[sizing];
       out.push({s: site.s, item: l.item, slug: l.slug, rid: l.rid, machines: l.machines, now: l.hoursNow, each, week, need, basis,
                 needNow: Number.isFinite(needNow) ? needNow : null,
@@ -9768,10 +7278,6 @@ function sbDeps(f, r){
   out.feeds = feeds;
   return out;
 }
-/* A factory line's own verdict under the sizing on screen: too few hours is
-   short (`hours`), more than it needs is covered with `lower`, a suggestion.
-   A line named in this browser is new until the next refresh; one Python sent
-   no verdict for (an older save's) has none. */
 function sbLineFact(l){
   if(l.named) return SZ_NEW;
   if(sizing === "dem" && l.demandApproximate) return null;
@@ -9780,21 +7286,12 @@ function sbLineFact(l){
   return {st: x.status, why: x.why ?? null, lvl: x.level || "ok", lower: Number.isFinite(x.lower) ? x.lower : null,
           setTo: null, need: (l.needHours || {})[sizing] ?? null, now: Number.isFinite(l.hoursNow) ? l.hoursNow : null};
 }
-/* A line's production against what is sold down its plan (#145), the same
-   in either sizing: short where the need with the margin is past what it
-   makes round the clock, by whole machines (`more`, making `makesWith` a day
-   with them). Hours cannot close it, so it is a status of its own beside the
-   hours'. Null where it keeps up, or Python sent no figure. `s` is the
-   line's factory, for the chain it shares its product with (`chain`, #521). */
 function sbProdFact(l, s = l.s){
   const p = l.production;
   if(l.named || l.demandApproximate || !p || p.status !== "short") return null;
   return {st: "short", why: "machines", lvl: p.level || "warn", more: p.more, makesWith: p.makesWith, need: l.needDay,
     chain: l.chain || null, s};
 }
-/* The inputs a line eats that are short, without a plan or paused: one
-   status for the line, named for its subject, the order where every one of
-   them is an import order short. Null where its inputs keep up. */
 function sbLineInputsFact(site, l){
   const bad = ((site || {}).needs || []).filter(n => (n.lineSlugs || []).includes(l.slug))
     .map(n => [n, szNeed(site, n)]).filter(([, f]) => ["short", "noplan", "paused"].includes(f.st));
@@ -9802,9 +7299,6 @@ function sbLineInputsFact(site, l){
   return {st: "short", why: "inputs", lvl: bad.some(([, f]) => f.lvl === "critical") ? "critical" : "warn",
     order: bad.every(([, f]) => f.st === "short" && f.why === "order"), items: bad.map(([n]) => n.item)};
 }
-/* The line furthest short of machines, the one a factory's head and its
-   page name: a critical one first, then the most machines to add, then the
-   most need past what it makes. Null where none is short. */
 function sbProdWorst(lines){
   const key = l => [sbProdFact(l), (l.needDay || 0) - (l.makes || 0)];
   return lines.filter(l => sbProdFact(l)).map(l => [l, ...key(l)])
@@ -9814,7 +7308,6 @@ function sbProdWorst(lines){
 const sbDemandUnsettled = () => tt("sb.line.demandUnsettled", "Demand sharing did not settle; affected figures are approximate, so machine, hours, staffing and ingredient advice is unavailable.");
 const sbDemandApproxNote = l => l.demandApproximate
   ? `<span class="sub" data-tip="${attr(sbDemandUnsettled())}">${tt("sb.line.demandApproximate", "Approximate demand")}</span>` : "";
-/* "short" never stands alone on a factory row: it names what is short. */
 function szShortWord(f){
   if(!f || f.st !== "short") return "";
   switch(f.why){
@@ -9826,17 +7319,9 @@ function szShortWord(f){
     default: return tt("sb.word.short.input", "input short");
   }
 }
-/* What a production status's tip and an ingredient status's tip say. */
 const sbMachinesTip = p => [tt("sb.line.machines.tip", {one: "{n} more machine makes {makes:,} a day against {need:,} needed",
   other: "{n} more machines make {makes:,} a day against {need:,} needed"}, {n: p.more, makes: p.makesWith, need: p.need}),
   sbChainTip(p.chain, p.s)].filter(Boolean).join(". ");
-/* Where a line's product meets another site's of it on the way to the shops
-   (#521), the link of the chain it is judged on: the factory where the two
-   meet, the sites sending it there, and what the lines there, its own
-   import and the producers behind those routes (lines, imports and
-   wholesale deliveries) bring it a day against what is drawn with the
-   margin. A feeder's tip names the chain at the meeting factory, not one
-   line: other sites may feed it too. */
 function sbChainTip(c, s){
   if(!c || !D.businesses[c.at]) return "";
   const at = shortName(D.businesses[c.at]);
@@ -9847,16 +7332,11 @@ function sbChainTip(c, s){
     : tt("sb.line.chain.at", "It shares the demand with the chain at {at}: made there and brought in, {makes:,} a day against {need:,} needed there", {at, ...nums});
 }
 const sbInputsTip = (g, esc = spEsc) => tt("sb.line.inputs.tip", "Short of {items}", {items: sbList(g.items.map(esc))});
-/* A line's production and ingredient statuses, each a chip of its own. A
-   line short of machines drops its hours' covered chip (sbLineRow()): hours
-   cannot help a line at 24 h, and covered beside short reads as a contradiction. */
 function sbLineChips(r){
   return (r.prod ? " " + sbStatus(r.prod, sbMachinesTip(r.prod), "", szShortWord(r.prod)) : "")
     + (r.ing ? " " + sbStatus(r.ing, sbInputsTip(r.ing), "", szShortWord(r.ing)) : "");
 }
 
-/* --- the pieces every tab is built from ---------------------------------- */
-/* The one word, with its reason on the line under it; the long form on hover. */
 const SB_WORD_ICON = {covered: "tick", tight: "clock", short: "down", noplan: "alert", paused: "pause", stalled: "route",
                       idle: "crate", made: "gear", new: "sparkle"};
 function sbStatus(f, reason, tip, word){
@@ -9864,15 +7344,11 @@ function sbStatus(f, reason, tip, word){
   if(f.demandApproximate) return `<span class="sb-v new" data-tip="${attr(sbDemandUnsettled())}">${tt("sb.line.demandApproximate", "Approximate demand")}</span>`;
   const cls = f.st === "idle" ? "idle" : f.st === "new" ? "new" : f.st === "made" ? "made" : f.st === "noplan" ? "plan"
     : ({critical: "bad", warn: "warn", info: "new", ok: "ok"})[f.lvl] || "new";
-  /* The sentence behind the word is its tip, with the fuller one after it
-     (declutter G4): the row's own cells say what to change. A tip is text. */
   const text = s => String(s || "").replace(/<[^>]*>/g, "").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, "&").trim();
   const said = text(reason), more = text(tip || szTip(f));
   const t = [said && `${sbCap(said)}${/[.!?]$/.test(said) ? "" : "."}`, more && more !== said ? more : ""].filter(Boolean).join(" ");
   return `<span class="sb-v ${cls}"${t ? ` data-tip="${attr(t)}"` : ""}>${spIcon(SB_WORD_ICON[f.st] || "")}${word || SZ_WORD[f.st] || f.st}</span>`;
 }
-/* The setting as the game holds it, and what to type: now, an arrow, the new
-   figure. Without a change, just the setting. */
 function sbChg(now, to, unit, where){
   const n = v => Number.isFinite(v) ? num(Math.round(v)) : "—";
   const body = Number.isFinite(to) && to !== now
@@ -9880,7 +7356,6 @@ function sbChg(now, to, unit, where){
     : `${n(now)}${unit && Number.isFinite(now) ? ` <span class="sb-unit">${unit}</span>` : ""}`;
   return body + (where ? `<span class="sub r">${where}</span>` : "");
 }
-/* The busiest day against the round that refills it: past the mark it runs dry. */
 function sbGauge(pct, cls){
   if(pct === null || pct === undefined || !Number.isFinite(pct))
     return `<span class="sb-g none" data-tip="${attr(tt("sb.gauge.none", "Nothing refills it, so there is nothing to measure against"))}"><span class="tr"></span><b>—</b></span>`;
@@ -9888,12 +7363,9 @@ function sbGauge(pct, cls){
   return `<span class="sb-g ${cls || ""}" style="--w:${Math.min(pct, 100)}%${mark}" data-tip="${
     attr(tt("sb.gauge.tip", "The busiest day takes {pct}% of what the round brings; the mark is the round", {pct}))}"><span class="tr"><i></i><u></u></span><b>${pct}%</b></span>`;
 }
-/* A factory's day: a cell an hour. Solid while staffed and needed, hatched
-   where staffed beyond the need, outlined red where needed and not staffed. */
 function sbDayStrip(now, need, tip, at = 0){
   const a = Math.max(0, Math.min(24, Number.isFinite(now) ? now : 0));
   const b = Math.max(0, Math.min(24, Number.isFinite(need) ? need : a));
-  /* `at`: the hour the run starts, so a run from 06:00 is drawn from 06:00. */
   const cells = [...Array(24).keys()].map(h => (h - at + 24) % 24).map(k => k < Math.min(a, b) ? `<i class="on"></i>`
     : k < a ? `<i class="slack"></i>` : k < b ? `<i class="miss"></i>` : "<i></i>").join("");
   return `<span class="sb-day"${tip ? ` data-tip="${attr(tip)}"` : ""}>${cells}</span>`;
@@ -9901,21 +7373,13 @@ function sbDayStrip(now, need, tip, at = 0){
 const sbName = b => b ? `<span class="nm">${hoodHtml(b)}${siteLink(b)}${mapButton(b.key, b.name || b.address)}</span>` : "—";
 const sbStat = (lab, val, small, tip) => `<span class="sb-stat"${tip ? ` data-tip="${attr(tip)}"` : ""}><span class="lab">${lab}</span><span class="v">${
   val}${small ? `<small>${small}</small>` : ""}</span></span>`;
-/* Where a setting comes from, under it: a wholesale delivery and its day. */
 const sbWholesale = day => day ? tt("sb.where.wholesaleDay", "wholesale, each {day}", {day: sbDay(day)}) : tt("sb.where.wholesale", "wholesale");
-/* A one-off delivery to bring in before the next round. */
 const sbOnce = once => once.proposed === null ? tt("sb.once.some", "bring in some once")
   : tt("sb.once.n", "bring in +{n:,} once", {n: once.proposed});
-/* "3 lines", "1 factory input": counts inside a longer message. */
 const sbLines = n => tt("sb.fac.lines", {one: "{n} line", other: "{n} lines"}, {n});
 const sbInputs = n => tt("sb.fac.inputs", {one: "{n} factory input", other: "{n} factory inputs"}, {n});
 const sbCount = n => n ? `<span class="cnt red">${tt("sb.obj.left", {one: "{n} change to type", other: "{n} changes to type"}, {n})}</span>` : "";
-/* A row is worth reading under Needs a change when it carries a change, a
-   figure the player typed, or a word other than covered, made here or new. */
 const sbWorth = (f, chk, edited) => chk.length > 0 || !!edited || !!f && !["covered", "made", "new"].includes(f.st);
-/* One object: its head (what it is, how it is fed, what it holds, what is
-   left to type) and its rows. Open where it has a change, else as the player
-   left it. */
 function sbObject(tab, s, o){
   const b = D.businesses[s];
   const key = `${tab}|${b ? b.key : "none"}`;
@@ -9928,13 +7392,10 @@ function sbObject(tab, s, o){
       <span class="sb-stats">${o.stats || ""}</span>${sbCount(o.left)}<span class="tog">${spIcon("chev")}</span></summary>
     <div class="body">${o.body}</div></details>`;
 }
-/* An object with nothing to read under Needs a change: one quiet line. */
 function sbFlat(s, icn, text, name, extra = ""){
   const b = D.businesses[s];
   return `<div class="sb-flat"><span class="ic">${spIcon(icn)}</span><span>${b ? sbName(b) : name || ""} &nbsp; ${text}${extra ? ` &nbsp; ${extra}` : ""}</span><span class="check">${icon("tick")}</span></div>`;
 }
-/* A sortable table with the tick column in front. `units` are rows, or
-   groups ({group, kids}) whose parent row opens the kids on a click. */
 function sbTable(id, cols, units, row){
   const state = supplySort[id];
   const head = supplyHead(cols, state).replace("<tr>", `<tr><th class="sb-tk" aria-label="${attr(tt("sb.col.tick", "Typed in"))}"></th>`);
@@ -9944,8 +7405,6 @@ function sbTable(id, cols, units, row){
   return `<div class="sb-tw" data-sb-table="${id}"><div class="scrollx"><table class="sb-t">${head}<tbody>${body}</tbody></table></div>${
     note ? `<p class="sb-more">${note}</p>` : ""}</div>`;
 }
-/* The <tr> of a row: its classes (a change ticked, a group's kid, where a
-   finding landed) and what identifies it. */
 function sbTr(d, r, chk, kid, extra = ""){
   const at = !!sbArrive && sbArrive.view === sbDrawing && sbArrive.s === r.s && sbArrive.slug !== null && sbArrive.slug === r.slug;
   const sel = sbDrawing === "imports" && !!sbSel && sbSel.s === r.s && sbSel.slug === r.slug;
@@ -9954,15 +7413,12 @@ function sbTr(d, r, chk, kid, extra = ""){
   return `<tr${cls ? ` class="${cls}"` : ""} data-s="${r.s ?? ""}" data-slug="${attr(r.slug || "")}"${
     kid && kid !== "parent" ? ` data-kid="${attr(kid)}"` : ""}${at ? " data-sb-at" : ""}>`;
 }
-/* A group's parent row: the kids' count, one cause, a click to open. */
 function sbGroupTr(u, cells){
   const open = !!sbOpenGroup.get(u.gid);
   return `<tr class="sb-gr${open ? " sb-opened" : ""}" data-kids="${attr(u.gid)}"><td class="sb-tk"></td>${cells}</tr>`;
 }
 const sbKids = u => `<button type="button" class="sb-kids" data-kids="${attr(u.gid)}" aria-expanded="${!!sbOpenGroup.get(u.gid)}" aria-label="${
   attr(tt("sb.group.open", {one: "Open the {n}", other: "Open the {n}"}, {n: u.kids.length}))}">${spIcon("chev")}+${u.kids.length}</button>`;
-/* Idle rows that share a cause fold into one group: by `key(r)`, where two
-   or more do. A finding's row, or one the player opened, opens its group. */
 function sbGroup(rows, key, make){
   const by = new Map();
   rows.forEach(r => { const k = key(r); if(k === null) return; if(!by.has(k)) by.set(k, []); by.get(k).push(r); });
@@ -9978,23 +7434,18 @@ function sbGroup(rows, key, make){
   });
   return out;
 }
-/* The verdict line: the one sentence, a check when nothing is worth
-   watching, and the crumb back when a finding brought the reader here. */
 function sbVerdict(view, text, calm, o = {}){
   viewTip(`supply/${view}`, o.keep ? "" : text);
   if(!o.keep) text = "";
   const crumb = sbArrive && sbArrive.view === view && sbArrive.crumb
     ? `<span class="sb-crumb">${spEsc(sbArrive.crumb)}<button type="button" data-sb-crumb aria-label="${attr(tt("sb.crumb.back.view", "Back to the view as it was"))}" data-tip="${
       attr(tt("sb.crumb.back.view", "Back to the view as it was"))}">&times;</button></span>` : "";
-  // With nothing to say and no landing, no line at all.
   if(!text && !crumb) return "";
   return `<p class="sb-verdict">${calm && text ? `<span class="check">${icon("tick")}</span>` : ""}${text ? `<span>${text}</span>` : ""}${crumb}</p>`;
 }
-/* The unit a change is typed in. */
 const sbUnitOf = r => r.kind === "once" ? tt("sb.unit.once", "once")
   : r.mode === "smart" ? tt("sb.unit.stock", "in stock") : r.mode === "weekly" ? tt("sb.unit.week", "a week")
   : r.mode === "hours" ? tt("sb.unit.hoursDay", "h a day") : tt("sb.unit.day", "a day");
-/* The rows no table claimed: a change is never left without its tick. */
 function sbOthers(d, view, claimed){
   const rows = (d.byView[view] || []).filter(r => !claimed.has(r.i) && sbInScope(view, r.site));
   if(!rows.length) return "";
@@ -10010,8 +7461,6 @@ function sbOthers(d, view, claimed){
         <td class="l">${b ? siteTd(b) : tt("sb.others.chooseDepot", "choose a depot")}</td><td class="l">${spEsc(r.item)}</td><td>${to}</td><td class="l st sb-ckwhy">${spEsc(r.reason)}</td></tr>`;
     }).join("")}</tbody></table></div>`;
 }
-/* A view's scope: the whole company, every site of one kind, or one site,
-   among the sites the view has rows for. */
 function sbScopeSelect(view, kinds){
   const facts = D.supply.facts || {};
   const sites = D.businesses.map((b, s) => ({b, s})).filter(({s}) => facts[s] && kinds.includes(sbTabOf(s)));
@@ -10025,9 +7474,6 @@ function sbScopeSelect(view, kinds){
     used.length > 1 ? used.map(k => opt(k, label[k])).join("") : ""}${used.map(k => `<optgroup label="${attr(group[k])}">${
       sites.filter(x => sbTabOf(x.s) === k).map(x => opt(`site:${x.b.key}`, shortName(x.b))).join("")}</optgroup>`).join("")}</select></span></label>`;
 }
-/* The one row over a view: its scope, Needs a change / Everything, and the
-   planning basis where switching it changes what the view shows
-   (sbBasisDiffers()). What each basis plans for is its own tip (szSwitch()). */
 function sbToolbar(view, o = {}){
   const scope = o.kinds ? sbScopeSelect(view, o.kinds) : "";
   const mode = sbMode[view] ? `<span class="seg sbv-mode" role="group" aria-label="${attr(tt("sb.mode.label", "Which rows to list"))}">${
@@ -10036,15 +7482,7 @@ function sbToolbar(view, o = {}){
   const basis = o.basis ? `<span class="seg sbv-basisseg" id="sbBasis-${view}"></span>` : "";
   return `<div class="sbv-bar" data-view-ctl="supply/${view}">${scope}${o.extra || ""}${mode}${basis}</div>`;
 }
-/* Whether the planning basis changes what a view shows, as it is filtered now
-   (its mode, its scope): its body built the other way and compared as text,
-   words and figures, markup and tips aside. Only a company with a factory
-   line plans anything two ways (szMatters()); on a real save whose shops use
-   what its factories make the two agree on most views, and a switch that
-   changes nothing is not shown. What the other build leaves behind is put back. */
 const sbText = html => String(html).replace(/<[^>]*>/g, " ").replace(/&[a-z0-9#]+;/gi, " ").replace(/\s+/g, " ").trim();
-/* True while sbBasisDiffers() builds the other sizing, for work whose result
-   the comparison never reads (drawFactoryStaffing()'s button reasons). */
 let sbOtherBasis = false;
 function sbBasisDiffers(here, build){
   if(!szMatters()) return false;
@@ -10055,8 +7493,6 @@ function sbBasisDiffers(here, build){
   finally{ sbOtherBasis = false; [sbSel, sbSelOff, sbDrawing, sbWhich] = keep; }
   return sbText(here) !== sbText(there);
 }
-/* The one svg#flow sits in Goods flow while that view is on screen, and waits
-   outside the views otherwise. */
 function sbPlaceFlow(){
   const box = $("sbFlowBox");
   if(!box) return;
@@ -10064,16 +7500,11 @@ function sbPlaceFlow(){
   const home = host || $("sbFlowHome");
   if(box.parentElement !== home) home.appendChild(box);
 }
-/* A view on screen: the diagram follows it, and a landing on another view is
-   done with. */
 function sbShown(view){
   if(sbArrive && sbArrive.view !== view) sbArrive = null;
   if(view !== "flow") sbTableView = view === "changes" ? sbTableView : view;
   sbPlaceFlow();
 }
-/* A view's section is replaced whole: the one svg#flow is taken home first,
-   so the redraw never throws it away with the old markup (sbPlaceFlow() puts
-   it back where it belongs). */
 function sbFill(sec, html){
   const box = $("sbFlowBox"), home = $("sbFlowHome");
   if(box && home && sec.contains(box)) home.appendChild(box);
@@ -10089,8 +7520,6 @@ function drawSupplyView(view){
   ({changes: drawChangesView, roles: drawRolesView, imports: drawImportsView, deliveries: drawDeliveriesView,
     production: drawProductionView, flow: drawFlowView}[view] || drawChangesView)();
 }
-/* After a view is drawn: the row a landing asked for may sit under
-   Everything only, in which case the view is drawn again that way. */
 function sbAfterDraw(view, rows, kept){
   if(sub.supply === view) sbPlaceFlow();
   const host = $(`sbBasis-${view}`);
@@ -10100,14 +7529,11 @@ function sbAfterDraw(view, rows, kept){
   if(rows.some(hit) && !kept.some(hit)){ sbMode[view] = "all"; drawSupplyView(view); return true; }
   return false;
 }
-/* Land on a view, on one site's rows (s) or one row (s and slug), lit, with
-   a crumb back. On Imports the row is the one the card reviews. */
 function sbLand(view, s, slug, crumb){
   if(!SB_SEC[view]) view = "deliveries";
   sbArrive = {view, s: s ?? null, slug: slug ?? null, crumb: crumb || ""};
   if(s !== null && s !== undefined && !sbInScope(view, s)) sbScope[view] = "all";
   if(view === "imports" && slug){ sbSel = {s: s ?? null, slug}; sbSelOff = false; }
-  /* An earlier landing's light goes out, on whichever view it was. */
   $$("#pageSupply [data-sb-at]").forEach(el => { el.removeAttribute("data-sb-at"); el.classList.remove("sb-arrived", "lit"); });
   $$("#pageSupply .sb-crumb").forEach(el => el.remove());
   if(s !== null && s !== undefined) sbOpenObj.delete(`${view}|${(D.businesses[s] || {}).key || "none"}`);
@@ -10115,8 +7541,6 @@ function sbLand(view, s, slug, crumb){
   reveal(SB_SEC[view], "push", `#${SB_SEC[view]} [data-sb-at]`);
   sbKeep();
 }
-/* A site clicked on the diagram: Goods flow follows it (flowPickId), and its
-   panel names what comes in and out and the changes on its route. */
 function sbNodeOpen(id){
   const node = (D.supply.graph.nodes || []).find(n => n.id === id);
   if(!node) return;
@@ -10125,7 +7549,6 @@ function sbNodeOpen(id){
   drawFlowPanel();
   sbKeep();
 }
-/* A site's rows, on the view that lists its kind. */
 function sbNodeRows(id){
   const node = (D.supply.graph.nodes || []).find(n => n.id === id);
   if(!node) return;
@@ -10133,12 +7556,7 @@ function sbNodeRows(id){
   const view = s < 0 ? "imports" : sbTabOf(s) === "factories" ? "production" : sbTabOf(s) === "shops" ? "deliveries" : "imports";
   sbLand(view, s >= 0 ? s : null, null, tt("sb.crumb.fromFlow", "from Goods flow"));
 }
-/* A view's scope, rows, Needs a change or Everything changed by the reader:
-   drawn again, and kept on the entry. */
 function sbAgain(view){ drawSupplyView(view); wireAll(); sbKeep(); }
-/* Groups open on a click, ticks count, the crumb goes back, and each
-   object's open state is remembered for the session. Bound once, from
-   wireAll() (once() is declared further down the script). */
 let sbBound = false;
 function bindSupply(){
   if(sbBound) return;
@@ -10161,7 +7579,6 @@ function bindSupply(){
     $$(`#pageSupply tr[data-kid="${CSS.escape(gid)}"]`).forEach(k => k.classList.toggle("sb-open", open));
   });
   on("click", "#pageSupply [data-sb-lines]", (a, e) => { e.preventDefault(); ssOpenSite(a.dataset.sbLines, "#sp-lines"); });
-  /* Plans & contracts: a row or a stop opens in place, Show all lists the rest. */
   on("click", "#pageSupply tr[data-sr-row]", (tr, e) => {
     if(e.target.closest("a, button, select, input, .map-shortcut")) return;
     const id = tr.dataset.srRow, det = q(`#pageSupply tr[data-sr-of="${CSS.escape(id)}"]`);
@@ -10189,7 +7606,6 @@ function bindSupply(){
     const more = b.closest(".sr-more"); if(more) more.remove();
     sbKeep();
   });
-  /* A finding chip here: its row on the view that owns it. */
   on("click", "#pageSupply [data-sr-land]", (a, e) => {
     if(e.button > 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
     e.preventDefault();
@@ -10220,7 +7636,6 @@ function bindSupply(){
     const again = q(`#viewCtl select[data-sb-scope="${view}"]`) || q(`#pageSupply select[data-sb-scope="${view}"]`);
     if(again) again.focus({preventScroll: true});
   });
-  /* A row reviewed on Imports: the card above the lines takes it. */
   on("click", "#pageSupply [data-sb-sel]", (b, e) => {
     e.preventDefault();
     const [s, slug] = JSON.parse(b.dataset.sbSel);
@@ -10230,7 +7645,6 @@ function bindSupply(){
     if(card){ card.scrollIntoView({block: "nearest"}); const h = q("h3", card); if(h){ h.tabIndex = -1; h.focus({preventScroll: true}); } }
   });
   on("click", "#pageSupply [data-sb-unsel]", (b, e) => { e.preventDefault(); sbSel = null; sbSelOff = true; sbArrive = null; sbAgain("imports"); });
-  /* The way between the tables and Goods flow. */
   on("click", "#pageSupply [data-sb-toflow]", (a, e) => {
     if(e.button > 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
     e.preventDefault();
@@ -10244,16 +7658,12 @@ function bindSupply(){
     const to = a.dataset.sbTotable || sbTableView || "deliveries";
     openRoute(`supply/${to}`, {arrival: routeCarry(`supply/${to}`)});
   });
-  /* A row of Changes, or a fix named on Goods flow: its view, on its row. */
   on("click", "#pageSupply [data-sb-go]", (el, e) => {
     if(e.target.closest(".sb-tick, button:not([data-sb-go]), a:not([data-sb-go]), input, select")) return;
     e.preventDefault();
     const [view, s, slug] = JSON.parse(el.dataset.sbGo);
     sbLand(view, s, slug, tt("sb.crumb.fromChanges", "from Changes"));
   });
-  /* The row is a click target for the mouse; the keyboard has the item's
-     own button in it (.sbc-open), so the row takes no tab stop. */
-  /* The card's own panels: Why this amount?, the manual instructions. */
   on("click", "#pageSupply [data-sbi-panel]", (b, e) => {
     e.preventDefault();
     const card = b.closest(".sbi-card");
@@ -10287,8 +7697,6 @@ function bindSupply(){
     }
   }, true);
 }
-/* A view's sorting, its Set to boxes and its recipe pickers, wired after it
-   is drawn. */
 function sbWire(sec, tables, view){
   const redraw = () => { drawSupplyView(view); wireAll(); };
   tables.forEach(([id, cols]) => sec.querySelectorAll(`[data-sb-table="${id}"]`).forEach((el, k) =>
@@ -10297,8 +7705,6 @@ function sbWire(sec, tables, view){
   sec.querySelectorAll("select.linepick").forEach(sel => { sel.onchange = () => nameLine(sel.dataset.rid, sel.value || null); });
   sec.querySelectorAll("button.unname").forEach(b => { b.onclick = () => nameLine(b.dataset.rid, null); });
 }
-/* Copy a set of the checklist's rows (Copy remaining, Copy both changes), with
-   the fallback box where the clipboard refuses. */
 async function sbCopyRows(btn, which){
   const d = sbData();
   let rows;
@@ -10318,7 +7724,6 @@ async function sbCopyRows(btn, which){
   }
 }
 
-/* --- Shops: every shelf against tomorrow morning's round --------------- */
 const SB_SHOP_KINDS = ["shop", "wholesale", "once"];
 const SB_SHOP_COLS = [sbCol(() => tt("sb.col.shop", "Shop"), bySite, "l"), sbCol(() => tt("sb.col.product", "Product"), r => r.item, "l"),
   sbCol(() => tt("sb.col.sells", "Sells / day"), r => r.sold ?? null),
@@ -10328,11 +7733,8 @@ const SB_SHOP_COLS = [sbCol(() => tt("sb.col.shop", "Shop"), bySite, "l"), sbCol
   sbCol(() => tt("sb.col.topup", "Daily top-up"), r => r.target || null, "",
     () => tt("sb.col.topup.shop.tip", "What the warehouse brings each morning. With a change, the figure to type in its delivery plan.")),
   sbStatusCol(r => r.fact ? szRank(r.fact) : null)];
-/* The shops' part of a view: the shelves in its scope, their verdict and
-   their table (Deliveries). */
 function sbShopsPart(d, claimed, view){
   const shelves = (D.supply.shops || []).filter(r => sbInScope(view, r.s)).map(r => ({...r, fact: szFact(r.s, r.slug)}));
-  /* A shop's idle holding off every plan is a shelf too. */
   idleRows().filter(r => sbTabOf(r.s) === "shops" && sbInScope(view, r.s) && !shelves.some(x => x.s === r.s && x.slug === r.slug))
     .forEach(r => shelves.push({s: r.s, item: r.item, slug: r.slug, sold: r.perWeek ? Math.round(r.perWeek / 7) : 0, peakSold: null,
       peakDay: null, target: r.target || 0, pressure: null, stock: r.stock, from: r.routedFrom ?? null, fact: szFact(r.s, r.slug)}));
@@ -10342,12 +7744,8 @@ function sbShopsPart(d, claimed, view){
   });
   const kept = shelves.filter(r => r.keep);
   const all = sbWhich === "all";
-  /* Worst first, then the tightest shelf. */
   const usual = (all ? shelves : kept).slice().sort((a, b) => szRank(a.fact) - szRank(b.fact) || (b.pressure ?? -1) - (a.pressure ?? -1));
   const units = sbGroup(usual, r => r.fact.st === "idle" ? `${r.slug}|${r.fact.why}` : null, kids => {
-    /* In English a phrase ("3 clothing store shops"), so the kind is the
-       type's English name, lowercased, whatever language the names are shown
-       in; another UI language takes the name as the names show it. */
     const english = typeof ttLang === "undefined" || ttLang === "en";
     const types = new Set(kids.map(k => { const b = D.businesses[k.s] || {};
       return english ? englishName(b.typeSlug) || b.type : b.type || englishName(b.typeSlug); })
@@ -10390,8 +7788,6 @@ function sbShopsPart(d, claimed, view){
       other: "{n} shelves cover the busiest day but not the margin"}, {n: n.tight}) : "",
     n.idle ? tt("sb.shops.idle", {one: "{n} holds far more than it sells", other: "{n} hold far more than they sell"}, {n: n.idle}) : "",
     n.new ? tt("sb.shops.new", {one: "{n} too new to judge", other: "{n} too new to judge"}, {n: n.new}) : ""].filter(Boolean);
-  /* The changes are counted on the row of views and marked on their rows:
-     the line counts only what is said nowhere else (declutter U6). */
   let verdict = tt("sb.shops.none", "No shelf is on a top-up plan yet.");
   if(shelves.length){
     verdict = tt("sb.shops.clear", {one: "{clear} of {n} shelf clears tomorrow's round", other: "{clear} of {n} shelves clear tomorrow's round"},
@@ -10401,24 +7797,16 @@ function sbShopsPart(d, claimed, view){
     verdict += ".";
   }
   const calm = !shelves.some(r => ["critical", "warn"].includes(r.fact.lvl));
-  /* Nothing to change: say so, and still show the three closest to the edge. */
   const edge = !all && !kept.length ? shelves.filter(r => r.pressure !== null && r.pressure !== undefined)
     .sort((a, b) => b.pressure - a.pressure).slice(0, 3) : [];
   const table = all || kept.length ? sbTable("shops", SB_SHOP_COLS, units, row)
     : edge.length ? `<div class="sb-clear"><span class="check">${icon("tick")}</span>${tt("sb.shops.edge", {one: "Every shelf reaches tomorrow's round. The one closest to the edge:",
         other: "Every shelf reaches tomorrow's round. The {n} closest to the edge:"}, {n: edge.length})}</div>${sbTable("shops", SB_SHOP_COLS, edge, row)}` : "";
-  // Everything, in the view's one row, lists the fine ones (declutter U14).
   return {verdict, calm, html: table, rows: shelves, kept};
 }
 
-/* --- the import line: the Set to box ---------------------------------- */
-/* What the Warehouses and Factories tabs need to draw an import line's
-   setting, once per draw: the game link's plan and the words beside a box. */
 function sbImportCtx(d){
   const margin = d.margin;
-  /* In linked mode the changes go to the game from here: one button for the
-     tab, and one on each depot where two or more depots have changes. A line
-     whose week the caps leave short with nothing to change is no change. */
   const toGame = gwImportLines(null);
   const shortOf = new Map(gwLink() && gwImportsWritable() ? gwImportPlan(null).filter(gwNeedsWord).map(l => [l.r, l]) : []);
   const applyHere = (n, key) => {
@@ -10432,10 +7820,6 @@ function sbImportCtx(d){
     : tt("sb.imp.route.backup", "A route brings what leaves; the import is a backup");
   const unit = smart => smart ? `<small class="imp-unit" data-tip="${attr(SMART_TIP)}">${tt("sb.unit.stock", "in stock")}</small>`
     : `<small class="imp-unit">${tt("sb.unit.week", "a week")}</small>`;
-  /* Beside a level: a plain amount delivered before it (which counts toward
-     the level, as the top-up is only what is missing), and one delivered
-     after it (which comes on top). Which contract holds the level is marked
-     in the contract list. */
   const aroundLevel = r => !r.smart ? ""
     : (!r.plainBefore ? "" : r.plainBefore >= r.inGame
       ? `<span class="sub" data-tip="${attr(tt("sb.imp.before.over.tip", "A plain contract the game delivers before the level already brings the level or more, so the level brings nothing"))}">${
@@ -10445,11 +7829,8 @@ function sbImportCtx(d){
         tt("sb.imp.before.counts", "{n:,} a week delivered first counts toward it", {n: r.plainBefore})}</span>`)
     + (r.plainAfter ? `<span class="sub" data-tip="${attr(tt("sb.imp.after.tip", "A plain contract the game delivers after the level brings this on top of it"))}">${
       tt("sb.imp.after", "plus {n:,} a week", {n: r.plainAfter})}</span>` : "");
-  /* What the box is about: the fact's verdict on the figure in game, or
-     nothing where the box already says what to change it to. */
   const verdict = r => r.edited ? ""
     : r.covered ? chipHtml("ok", tt("sb.imp.byRoute", "covered by route"), routeTip(r))
-    /* A factory's own contract paused while a depot's top-up feeds the line. */
     : r.fit === "paused" && r.fact.why === "topup" ? chipHtml("dim", tt("sb.imp.paused", "paused"), tt("sb.imp.paused.topup", "paused — {depot}'s top-up covers {factory}", {
         depot: D.businesses[r.fact.from] ? shortName(D.businesses[r.fact.from]) : tt("sb.imp.aDepot", "a depot"),
         factory: D.businesses[r.s] ? shortName(D.businesses[r.s]) : tt("sb.imp.theFactory", "the factory")}))
@@ -10457,8 +7838,6 @@ function sbImportCtx(d){
     : r.lower !== null ? chipHtml("dim", tt("sb.imp.couldLower", "could lower"),
       tt("sb.imp.couldLower.tip", "More than half again what the week needs; {n:,} would do", {n: r.lower}))
     : "";
-  /* What the box holds, said per state: the board's suggestion, the figure
-     already in game, or the player's own. */
   const boardSays = r => {
     const dem = sizing === "dem";
     let says = r.smart
@@ -10470,7 +7849,6 @@ function sbImportCtx(d){
       : dem ? tt("sb.imp.says.week.dem", "a week of what the shops at the end of each chain use")
       : tt("sb.imp.says.week.cap", "a week of everything this depot feeds at full capacity");
     if(r.parts.route) says = tt("sb.imp.says.route", "{says}, less the {n:,} a week a route brings", {says, n: r.parts.route});
-    // The margin as the fact carries it (sbMarginOn()): none on factory lines at full production.
     const on = sbMarginOn(r);
     if(on === "none") return says;
     if(on === "shops") return Number.isFinite(margin) ? tt("sb.imp.says.margin.shops", "{says}, plus a {pct}% margin on the shops' share", {says, pct: Math.round(margin * 100)})
@@ -10486,22 +7864,15 @@ function sbImportCtx(d){
     : r.paused ? tt("sb.imp.box.paused", "The figure in game, on a paused contract: resume it in game for it to deliver")
     : suggests(r) ? tt("sb.imp.box.suggests", "The board suggests {n:,}: {says}", {n: r.value, says: boardSays(r)})
     : tt("sb.imp.box.none", "The figure in game; nothing here asks for a change");
-  /* The reset button's name and tip: back to the suggestion, or to the game's figure. */
   const resetName = r => suggests(r) ? tt("sb.imp.reset.suggestion.for", "Back to the board's suggestion, {n:,}, for {item}", {n: r.suggested, item: r.item})
     : tt("sb.imp.reset.game.for", "Back to the figure in game, {n:,}, for {item}", {n: r.inGame ?? 0, item: r.item});
   const resetTip = r => suggests(r) ? tt("sb.imp.reset.suggestion", "Back to the board's suggestion, {n:,}", {n: r.suggested})
     : tt("sb.imp.reset.game", "Back to the figure in game, {n:,}", {n: r.inGame ?? 0});
-  /* Two or more contracts on one line: each is listed in the order the game
-     delivers them, with its importer, how it is set and whether it runs. The
-     one whose level the box sets stands out; where the order is set is the
-     list's tip. */
   const contractLines = r => r.contracts.length < 2 ? ""
     : `<span class="sub imp-contracts" data-tip="${attr(tt("sb.imp.order", "In delivery order, set at the headquarters in game"))}">${
       r.contracts.map((c, i) => `<span${r.smart && c.id === r.levelId ? ` class="imp-lvl"` : ""}>${i + 1}. ${attr(c.importer || tt("sb.imp.importer", "Importer"))} · ${
         c.smart ? tt("sb.imp.keeps", "keeps {n:,} in stock", {n: c.amount}) : tt("sb.imp.perWeek", "{n:,} a week", {n: c.amount})}${
         c.active ? "" : ` · ${tt("sb.imp.paused", "paused")}`}</span>`).join("")}</span>`;
-  /* The setting cell: the figure in game, the arrow, the Set to box, and what
-     the box is about. */
   const cell = r => {
     const now = r.inGame === null ? (r.covered ? chipHtml("dim", tt("sb.imp.none", "not imported"), routeTip(r))
         : chipHtml(SZ_CHIP[r.fact.lvl] || "dim", tt("sb.imp.none", "not imported"), szTip(r.fact)))
@@ -10513,14 +7884,12 @@ function sbImportCtx(d){
       r.edited ? `<button type="button" class="imp-reset" data-imp-reset="${attr(r.impId)}" aria-label="${attr(resetName(r))}"
         data-tip="${attr(resetTip(r))}">${icon("refresh")}</button>` : ""}</span>`;
     const same = r.value !== null && r.value === r.inGame;
-    // A paused line's chip is its action, resume import (declutter U12).
     return `<span class="sb-chg">${same ? "" : now}${arrow}${box}${unit(r.smart)}</span>${r.paused && r.fit !== "paused" ? ` ${chipHtml("dim", tt("sb.imp.paused", "paused"))}` : ""}${verdict(r)}${
       aroundLevel(r)}${contractLines(r)}${shortOf.has(r) ? `<span class="sub gw-short">${gwLineWords(shortOf.get(r), false).join(" ")}</span>` : ""}`;
   };
   return {toGame, applyHere, cell, depotsToGame: new Set(toGame.map(l => l.depot.key)).size};
 }
 
-/* --- Warehouses: every depot, first tier or second --------------------- */
 const SB_WH_KINDS = ["imports", "once", "depot", "wholesale"];
 const SB_WH_COLS = [sbCol(() => tt("sb.col.product", "Product"), r => r.item, "l"), sbCol(() => tt("sb.col.onHand", "On hand"), r => r.stock ?? null),
   sbCol(() => tt("sb.col.draw", "Draw / day"), r => r.draw ?? null, "", () => tt("sb.col.draw.tip", "What is drawn each day: the logistics rounds out of here and, at a factory, what its own lines eat")),
@@ -10532,8 +7901,6 @@ const SB_WH_COLS = [sbCol(() => tt("sb.col.product", "Product"), r => r.item, "l
   sbCol(() => tt("sb.col.uses", "Uses / week"), r => r.week ?? null, "",
     () => tt("sb.col.uses.tip", "What the ends of the routes use in a week: shop sales and factory lines, summed along the logistics routes to here. One-off stock fills are not counted. Hover a figure for the split.")),
   sbStatusCol(r => r.fact ? szRank(r.fact) : null)];
-/* One depot's rows, one per item it holds, needs or imports; or a factory's
-   own imports. */
 function sbDepotRows(d, claimed, s, slugs){
   const imp = new Map(d.importRows.flatMap(x => x.rows).filter(r => r.s === s).map(r => [r.slug, r]));
   const lineOf = slug => ((D.businesses[s] || {}).lines || []).find(l => l.slug === slug) || {};
@@ -10544,7 +7911,6 @@ function sbDepotRows(d, claimed, s, slugs){
     const r = {s, slug, item, fact: f, imp: i || null, ir, stock: lineOf(slug).units ?? (i ? i.stock : 0),
       draw: ir ? ir.perDay : szWeekly(f) && f.use ? Math.round(f.use / 7) : null,
       busy: ir ? ir.peakPerDay : f.cad === "daily" && Number.isFinite(f.use) ? f.use : null,
-      // Nothing used a week is no figure to rank, a dash, not a nought.
       week: szWeekly(f) && f.use > 0 ? f.use : null};
     r.chk = sbChk(d, claimed, s, slug, SB_WH_KINDS);
     r.keep = sbWorth(f, r.chk, i && i.edited);
@@ -10569,7 +7935,6 @@ function sbDepotRow(d, ctx, r, kid){
   const set = r.chk.find(c => c.kind === "depot" || c.kind === "wholesale");
   const once = r.chk.find(c => c.kind === "once");
   const from = Number.isInteger(f.from) && D.businesses[f.from] ? D.businesses[f.from] : null;
-  /* Several plans to raise together: the setting names every one. */
   const plans = from ? [from, ...(f.raise || []).map(x => D.businesses[x[0]]).filter(Boolean)] : [];
   const setting = r.imp ? ctx.cell(r.imp)
     : f.wholesale ? sbChg(f.have, set ? set.proposed : null, tt("sb.unit.week", "a week"), sbWholesale(f.day))
@@ -10598,10 +7963,8 @@ function sbDepotRow(d, ctx, r, kid){
     <td class="l st">${sbStatus(f, reason, [f.says ? `${sbCap(String(f.says))}${/[.!?]$/.test(String(f.says)) ? "" : "."}` : "",
       (r.chk[0] || {}).reason || ""].filter(Boolean).join(" "))}</td></tr>`;
 }
-/* Who draws a line, for its tip: [site name, units a day] each. */
 const sbDrawnBy = users => tt("sb.wh.drawnBy", "Drawn by {users}", {users: sbList(users.map(([site, n]) =>
   tt("sb.wh.perD", "{site} {n:,}/d", {site, n})))});
-/* One depot's table: its idle rows fold into one group where two or more. */
 function sbDepotTable(d, ctx, rows){
   const usual = rows.slice().sort((a, b) => szRank(a.fact) - szRank(b.fact) || (b.week || 0) - (a.week || 0));
   const units = sbGroup(usual, r => r.fact.st === "idle" && !r.chk.length ? `${r.s}|idle` : null, kids => {
@@ -10612,21 +7975,12 @@ function sbDepotTable(d, ctx, rows){
   });
   return sbTable("warehouses", SB_WH_COLS, units, (r, kid) => sbDepotRow(d, ctx, r, kid));
 }
-/* Whether a site's line is an import line (Imports) or a delivery (the rest,
-   on Deliveries): Python marks the lines an import brings or a factory line
-   needs (`imp`). Idle and stalled lines are on Deliveries too, where the
-   stock and what moves it are read; an imported one is on both. So is an
-   imported line with an idle-stock row of its own though its fact says
-   something else (an order short of its week while the depot still holds
-   months of it): the idle and target findings land on Deliveries. */
 function sbIsImport(d, s, slug){
   const f = szFact(s, slug);
   return !!(f && (f.imp || f.import)) || d.importRows.some(x => x.s === s && x.rows.some(r => r.slug === slug));
 }
 const sbIsDelivery = (d, s, slug) => !sbIsImport(d, s, slug) || ["idle", "stalled"].includes((szFact(s, slug) || {}).st)
   || idleRows().some(r => r.s === s && r.slug === slug);
-/* The warehouses' part of a view: every depot in its scope with the lines the
-   view reads (`want`: "imports" or "deliveries"), first tier or second. */
 function sbDepotPart(d, claimed, ctx, view, want){
   const facts = D.supply.facts || {};
   const all = sbWhich === "all";
@@ -10674,7 +8028,6 @@ function sbDepotPart(d, claimed, ctx, view, want){
     return sbObject(view, s, {icon: "crate", how, stats, left, open: left > 0 || keep.some(r => r.fact.lvl === "critical" || r.fact.lvl === "warn"),
       body: toGameHere + sbDepotTable(d, ctx, shown)});
   });
-  /* A factory input no depot brings: nothing to set until one is chosen. */
   if(want === "imports" && d.looseRows.length && sbInScope(view, null)){
     const chk = d.looseRows.map(r => sbChk(d, claimed, null, r.slug, ["imports"]));
     const left = chk.flat().filter(c => !d.marks.has(c.key)).length;
@@ -10702,7 +8055,6 @@ function sbDepotPart(d, claimed, ctx, view, want){
   return {blocks: blocks.join(""), verdict, calm, every, kept};
 }
 
-/* --- Factories: lines, their hours, their inputs, and the staffing ------ */
 const SB_LINE_KINDS = ["hours"];
 const SB_INPUT_KINDS = ["factory", "route"];
 const SB_LINE_COLS = [sbCol(() => tt("sb.col.line", "Line"), r => r.item || r.workstation, "l"),
@@ -10724,10 +8076,6 @@ const SB_INPUT_COLS = [sbCol(() => tt("sb.col.input", "Factory input"), r => r.i
   sbCol(() => tt("sb.col.topup", "Daily top-up"), r => r.directImport ? null : r.target || null, "",
     () => tt("sb.col.topup.input.tip", "Planned: what the round brings each morning. With a change, the figure to type in the sending site's plan.")),
   sbStatusCol(r => szRank(r.fact))];
-/* Ships, held and what the plans take are a product's, not a line's: where
-   two lines on screen make one item, the first drawn (after the filter and
-   the sort) carries them and the others say where they are. A line shown
-   alone carries them itself. */
 function sbSharedOnce(shown, row){
   const on = {}, first = new Map();
   shown.forEach(r => { if(!r.unnamed) on[r.slug] = (on[r.slug] || 0) + 1; });
@@ -10755,8 +8103,6 @@ function sbLineRow(d, r, site){
   const approximateHours = sizing === "dem" && r.demandApproximate;
   const chk = r.chk || [];
   const set = !approximateHours && chk.find(c => c.kind === "hours");
-  /* The basis switch on the view says what the hours are planned for; only
-     the one surprise is said here (declutter G5). */
   const sized = sizing === "dem" && r.demBasis === "none" ? tt("sb.line.sized.none", "nothing downstream is drawn, so Demand sizes it round the clock too") : "";
   let hoursTip = r.thinDay ? tt("sb.line.rostered.thin", "Staffed {now} h a day on average; {day} has {hours} h", {now, day: sbDayShort(r.thinDay.day), hours: r.thinDay.hours})
     : tt("sb.line.rostered", "Staffed {now} h a day", {now});
@@ -10771,7 +8117,6 @@ function sbLineRow(d, r, site){
       ? (r.thinDay ? tt("sb.line.short.thin2", {one: "staffed {now} ({day} {hours} h) of the {n} hour a day it needs",
           other: "staffed {now} ({day} {hours} h) of the {n} hours a day it needs"},
           {now, day: sbDayShort(r.thinDay.day), hours: r.thinDay.hours, n: need})
-        /* Each machine's own hours, where they differ ("12 h and 0 h"). */
         : tt("sb.line.short.each2", {one: "staffed {now} of the {n} hour a day it needs",
           other: "staffed {now} of the {n} hours a day it needs"}, {now: sbHoursWords(sbMachineHours(r)), n: need}))
         + (sized ? `; ${sized}` : "")
@@ -10829,9 +8174,6 @@ function sbInputRow(d, r, site){
     <td>${setting}</td>
     <td class="l st">${sbStatus(f, says || spEsc(szTip(f)), (set || route || {}).reason || "", szShortWord(f))}</td></tr>`;
 }
-/* The factories' part of a view, in its scope: `o.lines` the lines and their
-   hours (Production), `o.inputs` the daily top-ups into them (Production and
-   Deliveries), `o.imports` a factory's own imports (Imports). */
 function sbFactoryPart(d, claimed, ctx, view, o){
   const f = d.f, drawnLines = [];
   const all = sbWhich === "all";
@@ -10841,8 +8183,6 @@ function sbFactoryPart(d, claimed, ctx, view, o){
   const ramping = new Set();
   const blocks = f.sites.filter(site => sbInScope(view, site.s)).map(site => {
     const s = site.s, b = D.businesses[s];
-    /* Ships, held and what the plans take are the product's, not a line's:
-       where two lines make one item they are shown once, on the first. */
     const makers = {};
     site.lines.forEach(l => { makers[l.slug] = (makers[l.slug] || 0) + 1; });
     const lines = !o.lines ? [] : site.lines.map(l => {
@@ -10873,7 +8213,6 @@ function sbFactoryPart(d, claimed, ctx, view, o){
     if(!lines.length && !inputs.length && !imports.length) return "";
     const arrivedHere = sbArrive && sbArrive.view === view && sbArrive.s === s;
     const whole = all || (arrivedHere && sbArrive.slug === null);
-    /* Production: Plan a factory for this factory (For = it), on its full and its compact row. */
     const planLink = view === "production" && b && D.meta.locale !== false
       ? `<a class="sb-plan" href="#expansion/factory" data-of-goto="${attr(b.key)}">${spI("gear")}<em>${tt("sb.prod.planThis", "Plan more for it")}</em></a>` : "";
     if(!whole && !keep.length && !arrivedHere)
@@ -10887,8 +8226,6 @@ function sbFactoryPart(d, claimed, ctx, view, o){
     if(o.lines) drawnLines.push(...shownLines.map(r => ({...r, objectKey, objectOpen})));
     const shownInputs = whole ? inputs : inputs.filter(r => r.keep);
     const shownImports = whole ? imports : imports.filter(r => r.keep);
-    /* A table's first header names it (Line, Factory input): no title over
-       it says so again (declutter U5). */
     const part = (title, rows, all, clearText, table) => `${title ? `<p class="sb-part">${title}</p>` : ""}${rows.length ? table
       : all.length ? `<div class="sb-clear"><span class="check">${icon("tick")}</span>${clearText}</div>` : ""}`;
     const body = (!o.lines ? "" : part("", shownLines, lines,
@@ -10910,7 +8247,6 @@ function sbFactoryPart(d, claimed, ctx, view, o){
       plan ? `<span>${spI("route")}<em>${plan}</em></span>` : "",
       to.length ? `<span>${spI("right")}<em>${tt("sb.fac.shipsTo", "ships to {who}", {who: to.length > 3
         ? tt("sb.list.more", "{list} and {n} more", {list: firsts, n: to.length - 3}) : firsts})}</em></span>` : "",
-      /* Production: Plan a factory for this factory (For = it). */
       planLink].join("");
     const placed = site.machines, running = (sent.find(x => x.s === s) || {}).running;
     const staffed = Math.round(site.lines.reduce((t, l) => t + (l.hoursWeek || 0), 0) / 7);
@@ -10918,8 +8254,6 @@ function sbFactoryPart(d, claimed, ctx, view, o){
         Number.isFinite(running) ? tt("sb.fac.running.tip", "{placed} placed; {n} run a recipe with someone scheduled at some hour", {placed, n: running}) : "")
       + sbStat(tt("sb.fac.staffed", "Staffed"), num(staffed), tt("sb.unit.hoursDay", "h a day"),
         tt("sb.fac.staffed.tip", "Hours a day someone is scheduled on a machine, all lines together"));
-    /* Lines short of machines keep their hours covered and carry no change to
-       type, so the head says how many there are, and a critical one opens it. */
     const lacking = lines.filter(r => r.prod), worst = sbProdWorst(lacking);
     const lackTip = worst ? tt("sb.fac.machines.chip.tip", {one: "{n} line here makes less round the clock than it needs with the margin: more machines close that, more hours cannot",
       other: "{n} lines here make less round the clock than they need with the margin: more machines close that, more hours cannot"}, {n: lacking.length}) : "";
@@ -10933,8 +8267,6 @@ function sbFactoryPart(d, claimed, ctx, view, o){
   const inN = szTally(everyInput.filter(r => !r.fact?.demandApproximate), r => r.fact);
   const unnamed = f.unnamed || 0;
   const young = (lineN.new || 0) + (inN.new || 0);
-  /* Short hours, short and tight inputs are counted on the row of views and
-     marked on their rows (declutter U6); these are said nowhere else. */
   const machinesShort = everyLine.filter(r => r.prod).length;
   const approximateInputs = everyInput.filter(r => r.fact?.demandApproximate).length;
   const approximate = everyLine.some(r => r.demandApproximate) || approximateInputs > 0;
@@ -10942,7 +8274,6 @@ function sbFactoryPart(d, claimed, ctx, view, o){
       other: "{n} lines make less than their shops need, even round the clock"}, {n: machinesShort}) : "",
     inN.stalled ? tt("sb.fac.stalled", {one: "{n} input is stalled", other: "{n} inputs are stalled"}, {n: inN.stalled}) : "",
     unnamed ? tt("sb.fac.unnamed", {one: "{n} machine without usable recipe details", other: "{n} machines without usable recipe details"}, {n: unnamed}) : ""].filter(Boolean);
-  /* Fewer hours or fewer workers would do: said plainly, never a problem. */
   const fewer = everyLine.filter(r => r.fact && Number.isFinite(r.fact.lower)).length;
   const staffRows = ((D.factoryStaffing || {})[sizing] || []).filter(r => !r.failed);
   const hires = staffRows.filter(r => (r.headcount || {}).hire > 0);
@@ -10973,16 +8304,11 @@ function sbFactoryPart(d, claimed, ctx, view, o){
   return {blocks: blocks.join(""), verdict, calm, ramp, every, keptAll, everyLine, everyInput, drawnLines};
 }
 
-/* --- the five views -------------------------------------------------------- */
-/* A board built without the supply payload says so rather than standing empty. */
 function sbNoSupply(sec){
   sec.innerHTML = `<div class="sbp-none">${spIcon("crate")}<div><h3>${tt("sb.none.title", "No supply figures in this read")}</h3><p>${
     tt("sb.none.text", "This board was built without the supply figures: open the save again, or update Big Copilot.")}</p></div></div>`;
 }
-/* The view being drawn: a row of an import table offers Review on Imports. */
 let sbDrawing = null;
-/* The verdict over a set of import and depot lines, in the words the
-   Warehouses tab used. */
 function sbLinesVerdict(every){
   const n = szTally(every, r => r.fact);
   const short = (n.short || 0) + (n.noplan || 0) + (n.paused || 0);
@@ -10996,10 +8322,7 @@ function sbLinesVerdict(every){
 }
 const sbCalm = every => !every.some(r => r.fact && ["critical", "warn"].includes(r.fact.lvl));
 
-/* --- Changes: the one checklist ------------------------------------------- */
-/* Where a change is set, in a few words beside it. */
 function sbcWhere(r){
-  /* Names from the save are text: escaped before they go into the markup. */
   const src = r.source !== null && r.source !== undefined && D.businesses[r.source] ? spEsc(shortName(D.businesses[r.source])) : "";
   const who = r.importer ? spEsc(r.importer) : "";
   switch(r.kind){
@@ -11020,7 +8343,6 @@ function sbcWhere(r){
     default: return "";
   }
 }
-/* Current → proposed, with the unit; a review has no figure. */
 function sbcChange(r){
   if(r.proposed === null || r.proposed === undefined) return `<span class="sb-unit">${tt("sb.others.review", "review")}</span>`;
   if(r.kind === "once") return `<span class="sb-chg"><b>+${num(r.proposed)}</b><small>${tt("sb.unit.once", "once")}</small></span>`;
@@ -11042,15 +8364,9 @@ function sbcRow(d, r){
     <span class="sbc-where">${sbcWhere(r)}</span>
     <span class="sbc-st">${pgPill(st, pgOf(r.key))}</span></div>`;
 }
-/* The head of Changes: how far along the list is,
-   Copy remaining and the imports the game link can apply. */
 function sbPaintChangesTop(d){
   const top = $("sbcTop");
   if(!top) return;
-  /* The changes on the list, in the scope, as the Overview counts the same
-     rows for the whole company; a write the game confirmed and the board no
-     longer asks for is listed under them, not counted. Copy remaining copies
-     what the scope holds. */
   const rows = d.rows.filter(r => sbInScope("changes", r.site));
   const done = rows.filter(r => pgDone(d, r)).length, total = rows.length;
   const left = rows.filter(r => !pgDone(d, r)).length;
@@ -11067,7 +8383,6 @@ function sbPaintChangesTop(d){
     copy.classList.remove("copied");
     const c = q("small", copy); if(c) c.textContent = left ? String(left) : "";
   }
-  // The preview is what Copy remaining copies, after every mark too.
   const pre = $("secChanges") && q(".sbc-prev pre", $("secChanges"));
   if(pre) pre.textContent = orderChecklistText(rows.filter(r => !pgDone(d, r)),
     tt("sb.ck.copy.title", "Big Copilot · {save} · day {day}", {save: D.meta.save, day: D.meta.day}), sizing);
@@ -11080,11 +8395,6 @@ function drawChangesView(){
   const d = sbData();
   const rows = d.rows.filter(r => sbInScope("changes", r.site));
   const left = rows.filter(r => !pgDone(d, r));
-  /* Apply follows the scope as Copy does: one site's own lines on its own;
-     a kind of site with none of the lines, no button; a kind holding only
-     some of them, the company's lines under a label that says so (the plan
-     shares each importer's weekly cap across every line, so it is written
-     whole). */
   const all = gwImportLines(null);
   const sc = sbScopeOf("changes");
   const siteKey = sc.startsWith("site:") ? sc.slice(5) : "";
@@ -11098,7 +8408,6 @@ function drawChangesView(){
     : gwButton("imports", tt("sb.cw.apply", {one: "Apply {n} import amount", other: "Apply {n} import amounts"}, {n: toGame}), `data-gw-depot="${attr(siteKey)}"`, "",
       {name: tt("sb.cw.apply.name", {one: "Apply {n} import amount in the game", other: "Apply {n} import amounts in the game"}, {n: toGame})});
   const settled = pgSettled("imports");
-  /* The row of views counts each group and opens it: the group names it. */
   const groupsOf = (d, rows) => SBC_GROUPS.map(([view, icn, label]) => {
     const mine = rows.filter(r => r.view === view);
     if(!mine.length) return "";
@@ -11131,15 +8440,9 @@ function drawChangesView(){
   if(host) szSwitch(host);
 }
 
-/* --- Imports: the card that reviews one line, and every import line -------- */
 let sbiOpen = null;
-/* Every import line, by depot then material. */
 const sbImportRow = (d, s, slug) => d.importRows.flatMap(x => x.rows).find(r => r.s === s && r.slug === slug) || null;
-/* The words for where a figure is set, from its contracts. */
 const sbImporters = r => [...new Set((r.contracts || []).map(c => c.importer).filter(Boolean))];
-/* What the factory hours an import is planned on mean if they stay as they
-   are: the lines eat more (or less) than the plan, by what the recipe says
-   the machines eat in an hour. */
 function sbDepWords(r, deps){
   const lines = deps.map(dep => {
     const thin = dep.thinDay ? tt("sb.dep.thin", "{day} {h} h", {day: sbDayShort(WEEKDAY_NAMES.find(x => x.slice(0, 3) === dep.thinDay.day) || dep.thinDay.day), h: dep.thinDay.hours}) : "";
@@ -11148,15 +8451,6 @@ function sbDepWords(r, deps){
       {item: spEsc(dep.item), site: spEsc(D.businesses[dep.s] ? shortName(D.businesses[dep.s]) : "?"), m: dep.machines, n: dep.machines,
        now: sbHoursWords(dep.each), need: dep.need, thin: thin ? ` (${thin})` : ""});
   });
-  /* The consequence from the machine-hours staffed now against the plan's:
-     what the lines draw at these hours, more or less than the figure was
-     planned on. The figure is weighed against the week the depot sends at
-     these hours: what the week it was planned for sends beyond the lines
-     (its shops, less a route), plus what every line it feeds with the
-     material draws at its staffed machine-hours. Where a line's rate is not
-     known the figure is not weighed; nor is a Smart Delivery level, which is
-     stock, not a week. Machines split unevenly that draw the plan's total
-     draw it. */
   const known = deps.every(x => Number.isFinite(x.perHour));
   const gap = x => x.week - x.need * 7 * x.machines;
   const more = deps.filter(x => gap(x) > 0), less = deps.filter(x => gap(x) < 0);
@@ -11184,8 +8478,6 @@ function sbDepWords(r, deps){
     : tt("sb.dep.mixed", "Until they do, what the lines eat is not what {value} is planned on.", {value});
   return {lines, then};
 }
-/* A week from today: whole days of stock, the gap to the delivery hatched,
-   the truck on its day. */
 function sbiRail(cover, arrive){
   const d0 = hasData() && D.meta ? ((D.meta.day - 1) % 7 + 7) % 7 : 0;
   const at = Number.isFinite(arrive) ? Math.max(0, Math.min(6.99, arrive)) : null;
@@ -11199,8 +8491,6 @@ function sbiRail(cover, arrive){
     m: at === null ? "?" : Math.round(at * 10) / 10}) : tt("sb.card.rail.none", "Stock cover not known"))}"><div class="cells" style="${at !== null ? `--t:${(at / 7 * 100).toFixed(1)}%` : ""}">${cells}${
     at !== null ? `<span class="trk">${spIcon("truck")}</span>` : ""}</div><div class="ax">${days}</div></div>`;
 }
-/* The scale under the lead amount: today's order, the plan, what went out a
-   week and the cap an importer named, where the board knows each. */
 function sbiScale(r, draw, cap){
   if(!Number.isFinite(draw) && !Number.isFinite(cap)) return "";
   const marks = [[tt("sb.card.scale.now", "order now"), r.inGame, "now"], [tt("sb.card.scale.plan", "planned"), r.value, "plan"],
@@ -11209,9 +8499,6 @@ function sbiScale(r, draw, cap){
   const top = Math.max(...marks.map(m => m[1]), 1) * 1.08;
   const pc = v => `${(v / top * 100).toFixed(1)}%`;
   const now = Number.isFinite(r.inGame) ? r.inGame : 0, plan = Number.isFinite(r.value) ? r.value : 0;
-  /* Keep ticks at their values, with a wrapping legend in normal flow.
-     Label widths are independent of how close the values are, including
-     equal values and longer translated or approximation labels. */
   marks.sort((a, z) => a[1] - z[1]);
   return `<div class="sbi-scale" role="img" aria-label="${attr(marks.map(([l, v]) => `${l} ${num(v)}`).join(", "))}"><div class="sbi-bar"><i class="base" style="width:${pc(Math.min(now, plan))}"></i>${
     plan > now ? `<i class="add" style="left:${pc(now)};width:${pc(plan - now)}"></i>` : plan < now ? `<i class="cut" style="left:${pc(plan)};width:${pc(now - plan)}"></i>` : ""}${
@@ -11219,8 +8506,6 @@ function sbiScale(r, draw, cap){
       marks.map(([l, v, k]) => `<em class="sbi-m-${k}">${spEsc(l)}<b>${num(v)}</b></em>`).join("")}</div></div>`;
 }
 function sbImportCard(d){
-  /* With no line picked, the first one the list asks a change of: the view
-     opens on a decision, until the reader closes the card. */
   if(!sbSel && !sbSelOff){
     const first = d.rows.find(x => x.kind === "imports" && x.proposed !== null && sbInScope("imports", x.site));
     if(first) sbSel = {s: first.site, slug: first.slug};
@@ -11248,7 +8533,6 @@ function sbImportCard(d){
     : f.st === "noplan" ? tt("sb.card.t.noplan", "Set up the weekly import")
     : r.lower !== null ? tt("sb.card.t.lower", "The order could be lower")
     : tt("sb.card.t.holds", "The weekly import");
-  /* The lead: the game's figure, the box the plan and every surface read. */
   const box = r.value === null ? `<b class="sbi-fig">—</b>` : `<span class="sbi-box"><input type="number" min="0" step="1" inputmode="numeric" class="imp-in" value="${r.value}" data-imp="${
     attr(r.impId)}" data-imp-suggested="${r.suggested ?? ""}" data-imp-ingame="${r.inGame ?? ""}" aria-label="${attr(r.smart
       ? tt("sb.imp.box.label.stock", "Set {item} to, units kept in stock", {item: r.item}) : tt("sb.imp.box.label.week", "Set {item} to, units a week", {item: r.item}))}"><small>${unit}</small></span>`;
@@ -11267,8 +8551,6 @@ function sbImportCard(d){
     : altWords ? `<div class="sbi-basis">${spIcon("gear")}${altWords}</div>` : "";
   const draw = ir && Number.isFinite(ir.perDay) ? Math.round(ir.perDay * 7) : null;
   const terms = r.contracts.map(c => gwTerms.get(gwLineKey(c, r.slug, b.key))).find(t => t && Number.isFinite(t.cap));
-  /* Hours the figure assumes that the basis on screen plans otherwise for the
-     same machines (buildOrderChecklist's `clash`): no step, a note. */
   const clash = weekly && weekly.clash ? weekly.clash : [];
   const clashes = x => clash.some(c => c.s === x.s && c.slug === x.slug && c.rid === x.rid);
   const deps = Object.assign((r.deps || []).filter(x => !clashes(x)), {feeds: (r.deps || {}).feeds || []});
@@ -11285,9 +8567,7 @@ function sbImportCard(d){
   const line = weekly ? `data-gw-depot="${attr(b.key)}" data-gw-line="${attr(r.impId)}"` : "";
   const preview = weekly && weekly.proposed !== null ? gwButton("imports", tt("sb.card.preview", "Preview in the game"), line,
     r.review ? tt("sb.card.preview.review", "Review your figure first: its planning basis is not known") : "", {icon: "alert"}) : "";
-  /* The row's own tick marks the change, on every view (declutter U20). */
   const close_ = gwLink() ? `<span class="sbi-when">${gwOrdersClose().replace("<br>", " ")}</span>` : "";
-  /* The step's title is the verdict; "Fixed weekly amount" above says what is set (declutter U10). */
   const recurring = `<div class="sbi-sec"><h3 tabindex="-1"><span class="sbi-num">1</span>${title}</h3>
     <div class="sbi-lead">${now}<span class="sbi-to">${spIcon("right")}</span>${box}</div>${basisLine}
     ${sbiScale(r, draw, terms ? terms.cap : null)}${depHtml}
@@ -11305,9 +8585,6 @@ function sbImportCard(d){
         tt("sb.card.gap.cost", "An urgent order costs more and counts against the next Monday's import cap.")}</p>
       <div class="sbi-acts"><span class="sbi-st">${pgPill(stO)}</span></div></div>`;
   }
-  /* Why the figure, and how to set it by hand: from the same row, on the
-     basis the figure was planned for (`r.why` where that is not the one on
-     screen). */
   const w = r.why || {basis: r.edited && r.ownBasis ? r.ownBasis : sizing, other: r.other, parts: r.parts || {}, use: r.use, need: f.need, setTo: r.setTo, alt: r.alt, demandApproximate: !!f.demandApproximate};
   const p = w.parts || {};
   const useLabel = label => w.demandApproximate ? tt("sb.card.why.approx", "{label} (approximate demand)", {label}) : label;
@@ -11320,7 +8597,6 @@ function sbImportCard(d){
     Number.isFinite(w.setTo) ? [r.smart ? tt("sb.card.why.level", "The level whose deliveries bring that week") : tt("sb.card.why.ten", "Rounded up to the ten"), w.setTo, "sum"] : null,
     r.edited ? [tt("sb.card.why.own", "Your figure"), r.value, "sum"] : null,
     Number.isFinite(w.alt) && w.alt !== w.setTo ? [tt("sb.card.why.alt", "With {basis} instead", {basis: szNameLow(w.other)}), w.alt, "alt"] : null].filter(Boolean);
-  // The basis is said where it is not the one the switch shows.
   const whyHead = w.basis !== sizing ? tt("sb.card.why.head", "Why {n} {unit} · planned for {basis}", {n: num(r.value ?? 0), unit, basis: szNameLow(w.basis)})
     : tt("sb.card.why.head2", "Why {n} {unit}", {n: num(r.value ?? 0), unit});
   const why = `<div class="sbi-panel" data-panel="why"${sbiOpen === "why" ? "" : " hidden"}><h4>${whyHead}</h4>${w.demandApproximate ? `<p class="quiet">${spEsc(sbDemandUnsettled())}</p>` : ""}${whyRows.length ? `<table class="sbi-why">${whyRows.map(([l, v, k]) =>
@@ -11340,8 +8616,6 @@ function sbImportCard(d){
     (x.basis && x.basis !== sizing ? ` ${tt("sb.ck.basis", "Planned for {basis}.", {basis: szNameLow(x.basis)})}` : "")));
   const manual = `<div class="sbi-panel" data-panel="manual"${sbiOpen === "manual" ? "" : " hidden"}><h4>${tt("sb.card.manual", "Manual instructions")}</h4><ol class="sbi-steps">${
     steps.map(x => `<li>${x}</li>`).join("")}</ol></div>`;
-  /* No copy of its own: Manual instructions says the same, and Changes'
-     Copy remaining carries every change (Peter's testing, A2). */
   const foot = `<div class="sbi-foot"><button type="button" class="link" data-sbi-panel="why" aria-expanded="${sbiOpen === "why"}">${spIcon("chev")}${tt("sb.card.why", "Why this amount?")}</button>
     <button type="button" class="link" data-sbi-panel="manual" aria-expanded="${sbiOpen === "manual"}">${spIcon("list")}${tt("sb.card.manual", "Manual instructions")}</button>
     <a class="link" href="#supply/flow" data-sb-toflow data-sb-follow="${attr(b.key)}">${spIcon("route")}${tt("sb.card.flow", "Follow its supply route")}</a></div>`;
@@ -11365,8 +8639,6 @@ function drawImportsView(){
   const {ctx, card, wh, fac, body} = build();
   const basis = sbBasisDiffers(body, () => build().body);
   const every = wh.every.concat(fac.every), kept = wh.kept.concat(fac.keptAll);
-  /* One line to apply, and the card on screen offers it: the card's button is
-     the one way to it (declutter U11). */
   const cardApplies = ctx.toGame.length === 1 && card.includes('data-gw="imports"');
   const head = sbToolbar("imports", {kinds: ["warehouses", "factories"], basis})
     + sbVerdict("imports", sbLinesVerdict(every), sbCalm(every)) + (cardApplies ? "" : ctx.applyHere(ctx.toGame.length, null));
@@ -11375,8 +8647,6 @@ function drawImportsView(){
   sbWire(sec, [["warehouses", SB_WH_COLS]], "imports");
 }
 
-/* Wholesale buying uses its own deferred facts. These are estimates for
-   purchases and new contracts, never changes to daily logistics targets. */
 let swShop = "", swSupplier = "", swCharacter = null;
 function swRows(){
   if(!odReady("wholesale")) return [];
@@ -11400,7 +8670,7 @@ function swNote(r){
 function swHtml(){
   if(!odNeed("wholesale")) return `<div class="sw-plan">${odWaitHtml("wholesale", true)}</div>`;
   const data = D.wholesale;
-  if(!data) return "";  // a partial/static payload from before this section
+  if(!data) return "";
   const scoped = swRows(), rows = scoped.filter(r => r.reason !== "route" && r.reason !== "import");
   const managed = scoped.length - rows.length;
   const shops = [...new Set(data.rows.map(r => r.s))].filter(s => D.businesses[s]);
@@ -11510,7 +8780,6 @@ async function swCopy(btn){
   }
 }
 
-/* --- Deliveries: by where the goods arrive ---------------------------------- */
 function drawDeliveriesView(){
   const sec = $("secDeliveries");
   if(!sec || !hasData()) return;
@@ -11520,8 +8789,6 @@ function drawDeliveriesView(){
   const d = sbData(), claimed = new Set(), ctx = sbImportCtx(d);
   const shops = sbShopsPart(d, claimed, "deliveries");
   const wh = sbDepotPart(d, claimed, ctx, "deliveries", "deliveries");
-  /* The group's noun is its heading; what it holds is the heading's tip. A
-     factory's inputs are Production's, beside its lines (declutter U19). */
   const group = (icn, title, tip, body) => body ? `<div class="sbv-group"><h3 data-tip="${attr(tip)}">${spIcon(icn)}${title}</h3>${body}</div>` : "";
   const shopsBody = shops.rows.length ? shops.html : "";
   const whBody = wh.every.length ? wh.blocks : "";
@@ -11537,18 +8804,12 @@ function drawDeliveriesView(){
   sbWire(sec, [["shops", SB_SHOP_COLS], ["warehouses", SB_WH_COLS]], "deliveries");
 }
 
-/* --- Production: lines, their hours, inputs and the staffing they take ------ */
-/* Machine-hours a day: staffed now, and what each basis plans. An
-   observation beside two plans, never summed into one figure. */
 function sbProdTiles(sites){
   const lines = sites.flatMap(s => s.lines);
   if(!lines.length) return "";
   const sum = f => lines.reduce((n, l) => { const v = f(l); return Number.isFinite(v) ? n + v * (l.machines || 0) : n; }, 0);
-  /* Staffed now: every machine's own hours, not the least-staffed one's for all. */
   const now = lines.reduce((n, l) => n + sbMachineHours(l).reduce((a, h) => a + h, 0), 0);
   const cap = sum(l => (l.needHours || {}).cap), dem = sum(l => (l.needHours || {}).dem);
-  /* Machine-hours a day, the group's label and tip; what each plan means is
-     the basis switch's tip, and which one is lit is the switch's to show. */
   const tile = (k, lab, v) => `<div class="sbp-tile${k === "now" ? " obs" : ""}"><span class="lab">${lab}</span><b>${num(Math.round(v))}</b></div>`;
   return `<div class="sbp-tiles" role="group" aria-label="${attr(tt("sb.prod.tiles", "Machine-hours a day"))}" data-tip="${attr(tt("sb.prod.tiles", "Machine-hours a day"))}">${
     tile("now", tt("sb.prod.now", "Staffed now · observation"), now)}${
@@ -11584,35 +8845,20 @@ function drawProductionView(){
   sbWire(sec, [["factory-lines", SB_LINE_COLS], ["factory-inputs", SB_INPUT_COLS]], "production");
 }
 
-/* --- Plans & contracts: every Logistics Manager's plan, every Purchasing Agent's contract ---
-   The plans and contracts as the game holds them (supply.roles, from
-   _supply_roles() in Python), in the game's order: one row per role, a row
-   opening in place to its stops or products, a stop to its stock targets. The
-   role-level flags (srManagerFlags(), srAgentFlags()) are this view's own and
-   the only ones its count in the sidebar adds up; a finding that belongs to
-   Deliveries or Imports shows here as that kind's chip and links to its row
-   there. Rows are known by the plan's or contract's id (srRowId()), never by
-   their place in the list, so a refresh keeps what the reader opened. */
 const SR_DESTS = 8, SR_PRODUCTS = 10;
-/* The rows and stops opened, the lists shown whole, and the row a link landed on. */
 const srOpen = new Set(), srAll = new Set();
-/* The rows the reader opened or closed by hand: a lone plan opens by itself
-   only until then. */
 const srTouched = new Set();
 let srLit = null;
 const srRoles = () => (hasData() && D.supply && D.supply.roles) || {managers: [], agents: []};
 const srRowId = r => r.plan ? `m:${r.plan}` : r.contract ? `a:${r.contract}` : r.gap ? `g:${r.key}` : `i:${r.id || ""}`;
 const srDash = '<span class="sr-dash">—</span>';
-/* A plan's daily round: warehouses at 02:00, factories at 08:00 (the game's help). */
 const srWhen = m => m.factory ? "08:00" : "02:00";
 const srChip = (cls, text, tip, icn) => `<span class="sb-v ${cls}"${tip ? ` data-tip="${attr(tip)}"` : ""}>${icn ? spIcon(icn) : ""}${text}</span>`;
-/* A finding that belongs to another view: its chip links to its row there. */
 const srLandChip = (text, tip, view, s, slug) => `<a class="sb-v bad" href="#supply/${view}" data-sr-land="${attr(JSON.stringify([view, s ?? null, slug ?? null]))}" data-tip="${attr(tip)}">${spIcon("down")}${text}</a>`;
 const srDay = d => tt("sb.roles.day", "Day {d} · {wd}", {d, wd: sbDayShort(WEEKDAY_NAMES[((d % 7) + 7) % 7])});
 const srSite = s => Number.isInteger(s) ? D.businesses[s] || null : null;
 const srSiteHtml = (s, name) => { const b = srSite(s); return b ? sbName(b) : `<span class="nm">${spEsc(name || "—")}</span>`; };
 const srImporterHtml = a => `<span class="nm" data-tip="${attr(a.pier || "")}"><span class="sp-i">${spIcon("ship")}</span>${spEsc(a.importer || a.pier || "—")}</span>`;
-/* The findings about one site's products that a view of Supply owns. */
 function srFinds(key, slugs, routes){
   if(!key || !slugs.size) return [];
   return alertLines().filter(a => !kindOff(a) && a.siteKey === key && a.ev && slugs.has(a.ev.slug)
@@ -11620,7 +8866,6 @@ function srFinds(key, slugs, routes){
 }
 const SR_DELIVERY_ROUTES = ["supply/deliveries"], SR_IMPORT_ROUTES = ["supply/imports", "supply/production"];
 const srViewOf = a => findingRoute(a).route.split("/")[1];
-/* A plan's flags: what keeps its deliveries from happening as set. */
 function srManagerFlags(m){
   if(m.idle) return [srChip("warn", tt("sb.roles.flag.noPlan", "No plan"), tt("sb.roles.flag.noPlan.tip", "A Logistics Manager with no delivery plan"))];
   if(m.gap === "factory") return [srChip("bad", tt("sb.roles.flag.notAssigned", "Logistics Manager not assigned"),
@@ -11649,17 +8894,13 @@ function srAgentFlags(a){
     tt("sb.roles.flag.noWarehouse.tip", "The game: “One or more products has no assigned designated warehouse”")));
   return out;
 }
-/* The count beside Plans & contracts: its own flags, in the scope of the whole company. */
 function srCount(){
   const r = srRoles();
   return (r.managers || []).reduce((t, m) => t + srManagerFlags(m).length, 0) + (r.agents || []).reduce((t, a) => t + srAgentFlags(a).length, 0);
 }
-/* A destination's findings and a contract product's, from the views that own them. */
 const srStopFinds = d => srFinds(d.key, new Set((d.targets || []).map(t => t.slug)),
   d.kind === "fac" ? [...SR_DELIVERY_ROUTES, "supply/production"] : SR_DELIVERY_ROUTES);
 const srProductFinds = p => srFinds(p.key, new Set([p.slug]), SR_IMPORT_ROUTES);
-/* The findings of a row, one count chip per view that owns some of them,
-   each landing on the first of its own. */
 function srCountChips(finds){
   const views = [...new Set(finds.map(srViewOf))];
   return views.map(view => {
@@ -11678,7 +8919,6 @@ const srFindChip = (a, withItem) => {
   return srLandChip(item ? tt("sb.roles.find.item", "{item} · {kind}", {item: spEsc(item), kind: label}) : label,
     tt("sb.roles.find.tip", "Open the row in {view}", {view: routeViewLabel(`supply/${srViewOf(a)}`)}), srViewOf(a), s < 0 ? null : s, a.ev && a.ev.slug);
 };
-/* Where a plan delivers, in a few words: each site once, a count where it recurs. */
 function srDeliversTo(dests){
   const by = new Map();
   (dests || []).forEach(x => {
@@ -11692,8 +8932,6 @@ function srDeliversTo(dests){
 const srTog = `<span class="sr-tog">${spIcon("chev")}</span>`;
 const srOnHand = (s, slug) => { const b = srSite(s); const l = b && (b.lines || []).find(x => x.slug === slug); return l ? l.units : null; };
 const srN = v => Number.isFinite(v) ? num(Math.round(v)) : srDash;
-/* One stop's stock targets, every one, in the game's order: one column up to
-   12, two above. The amount's header is the game's for the plan's source. */
 function srTargets(m, d){
   const end = d.kind === "pier" || d.kind === "other" || d.kind === "commissary";
   const amount = m.factory ? tt("sb.roles.col.upTo", "Deliver up to") : tt("sb.roles.col.minStock", "Minimum stock amount");
@@ -11708,15 +8946,12 @@ function srTargets(m, d){
   const head = end ? `<thead><tr><th class="l">${tt("sb.col.product", "Product")}</th><th>${amount}</th></tr></thead>`
     : `<thead><tr><th class="l">${tt("sb.col.product", "Product")}</th><th>${amount}</th><th>${tt("sb.col.onHand", "On hand")}</th><th>${rate}</th>${
       finds.length ? `<th class="l">${tt("sb.col.status", "Status")}</th>` : ""}</tr></thead>`;
-  /* One column up to 12, two above, in the game's order down the first and
-     on down the second; each column carries the Status column when one is needed. */
   if(rows.length > 12){
     const half = Math.ceil(rows.length / 2);
     return `<div class="sr-cols"><table class="sr-tt">${head}<tbody>${rows.slice(0, half).join("")}</tbody></table><table class="sr-tt">${head}<tbody>${rows.slice(half).join("")}</tbody></table></div>`;
   }
   return `<table class="sr-tt${end ? " sr-narrow" : ""}">${head}<tbody>${rows.join("")}</tbody></table>`;
 }
-/* The first few targets of a stop, on its closed line. */
 function srTargetLine(d){
   const t = d.targets || [];
   if(!t.length) return `<em>${tt("sb.roles.noneSet", "none set")}</em>`;
@@ -11724,8 +8959,6 @@ function srTargetLine(d){
   const parts = t.slice(0, k).map(x => `${spEsc(x.item)}<b>${num(x.amount)}</b>`).join(" · ");
   return t.length > k ? tt("sb.roles.more", "{list} +{n}", {list: parts, n: t.length - k}) : parts;
 }
-/* Goods flow follows only a site its picture draws: an export pier, or an
-   importer with no running contract, is no node there. */
 const srFlowable = id => !!id && hasData() && !!D.supply && (((D.supply.graph || {}).nodes) || []).some(n => n.id === id);
 const srFollow = (id, label) => srFlowable(id) ? `<a class="link" href="#supply/flow" data-sb-toflow data-sb-follow="${attr(id)}">${spIcon("route")}${label}</a>` : "";
 function srManagerDetail(m, id){
@@ -11770,7 +9003,6 @@ function srManagerRow(m){
   const dests = m.dests || [], n = dests.length, over = n > (m.reach || 0);
   const cap = gap ? srDash : `<span class="sr-cap"><span>${n}</span>${over ? "" : `<small>${tt("sb.roles.reach", "vehicles reach {n}", {n: m.reach || 0})}</small>`}</span>`;
   const products = gap ? srDash : num(dests.reduce((t, d) => t + (d.targets || []).length, 0));
-  /* A site that is several stops of one plan counts each finding once. */
   const finds = gap ? [] : [...new Set(dests.flatMap(srStopFinds))];
   return `<tr class="sr-row${open ? " sr-opened" : ""}${gap ? " sr-gap" : " sr-opens"}${lit ? " sr-lit" : ""}" data-sr-row="${attr(id)}"${lit ? " data-sb-at" : ""}>
     <td class="l who">${who}</td><td class="l site">${src}</td><td>${cap}</td><td>${products}</td><td class="l to">${gap ? srDash : srDeliversTo(dests)}</td>
@@ -11785,7 +9017,6 @@ function srManagersTable(rows){
     part(tt("sb.roles.part.wh", "From warehouses · daily {t}", {t: "<b>02:00</b>"}), wh)}${part(tt("sb.roles.part.fac", "From factories · daily {t}", {t: "<b>08:00</b>"}), fac)}${
     part(tt("sb.roles.part.idle", "No plan"), idle)}</tbody></table></div>`;
 }
-/* A contract delivers only while it runs and has an agent: with none the game cancels the order. */
 const srDelivers = a => a.active && !!a.who && Number.isFinite(a.next);
 function srDeliveryCell(a){
   if(!a.repeating) return `${tt("sb.roles.oneTime", "One-time delivery")}${a.active ? "" : `<span class="sub">${tt("sb.roles.delivered", "delivered")}</span>`}`;
@@ -11840,8 +9071,6 @@ function srAgentsTable(rows){
 }
 const srHead = (icn, title, counts) => `<div class="sr-gh"><h3>${spIcon(icn)}${title}</h3><span class="n">${counts.map(c => `<span>${c}</span>`).join("")}</span></div>`;
 const srEmpty = (icn, title, text) => `<div class="sr-none">${spIcon(icn)}<div><h3>${title}</h3><p>${text}</p></div></div>`;
-/* Whether a row is in the view's scope: a plan by its pick-up site, a
-   contract by any warehouse it delivers to. */
 function srInScope(r, agent){
   if(sbScopeOf("roles") === "all") return true;
   if(agent) return (r.products || []).some(p => Number.isInteger(p.s) && sbInScope("roles", p.s));
@@ -11852,13 +9081,11 @@ function drawRolesView(){
   if(!sec || !hasData()) return;
   if(!D.supply) return sbNoSupply(sec);
   sbDrawing = "roles";
-  /* The light of a landing goes out with its crumb. */
   if(!sbArrive || sbArrive.view !== "roles") srLit = null;
   const r = srRoles();
   const managers = (r.managers || []).filter(m => srInScope(m, false)), agents = (r.agents || []).filter(a => srInScope(a, true));
   const none = !(r.managers || []).length && !(r.agents || []).length;
   const plans = managers.filter(m => !m.idle && !m.gap);
-  /* A company with one plan sees it opened (the canvas's D2). */
   if((r.managers || []).filter(m => !m.idle && !m.gap).length === 1 && plans.length === 1 && !srTouched.has(srRowId(plans[0]))) srOpen.add(srRowId(plans[0]));
   const people = managers.filter(m => m.who).length, dests = plans.reduce((t, m) => t + (m.dests || []).length, 0);
   const targets = plans.reduce((t, m) => t + (m.dests || []).reduce((u, d) => u + (d.targets || []).length, 0), 0);
@@ -11879,8 +9106,6 @@ function drawRolesView(){
   sbFill(sec, bar + sbVerdict("roles", "", true) + (none ? `<div class="sr-empty">${lm}${pa}</div>` : lm + pa));
   if(sub.supply === "roles") sbPlaceFlow();
 }
-/* Land on Plans & contracts with one row lit and opened (and a stop of it),
-   and a crumb back, the way sbLand() lands on the other views. */
 function srLand(row, stop, crumb){
   srLit = {row, stop: Number.isInteger(stop) ? stop : null};
   srOpen.add(row);
@@ -11893,7 +9118,6 @@ function srLand(row, stop, crumb){
   reveal("secRoles", "push", "#secRoles [data-sb-at]");
   sbKeep();
 }
-/* The plans and contracts that bring goods to a site, and the plan that sends from it. */
 function srFeeding(key){
   const r = srRoles(), out = [];
   (r.agents || []).forEach(a => {
@@ -11912,7 +9136,6 @@ function srFeeding(key){
   return out;
 }
 const srPlanFrom = key => (srRoles().managers || []).find(m => m.key === key && !m.gap && !m.idle) || null;
-/* Goods flow's cards for the followed site: who delivers it, and what its own plan sends. */
 function srFlowCards(key){
   const by = srFeeding(key), plan = srPlanFrom(key);
   const li = x => `<li><span>${x.when}</span><span><button type="button" class="link" data-sr-go="${attr(JSON.stringify([x.row, x.stop]))}">${x.what}</button></span></li>`;
@@ -11924,10 +9147,6 @@ function srFlowCards(key){
   return cards.join("");
 }
 
-/* The ways into Plans & contracts from the other views' heads and a site's
-   page: the contract an importer runs to a depot, the plan stop that tops a
-   site up from a sender, and the plan a site sends with. Each a button that
-   lands on its row (data-sr-go, srLand()); with no such row, the words alone. */
 const srGo = (html, row, stop, tip) => row
   ? `<button type="button" class="link sr-go" data-sr-go="${attr(JSON.stringify([row, Number.isInteger(stop) ? stop : null]))}"${tip ? ` data-tip="${attr(tip)}"` : ""}>${html}</button>` : html;
 function srContractLink(importer, key, html){
@@ -11939,14 +9158,11 @@ function srStopLink(srcKey, destKey, html){
   const k = m ? (m.dests || []).findIndex(d => d.key === destKey) : -1;
   return k >= 0 ? srGo(html, srRowId(m), k, tt("sb.roles.go.stop", "{who}'s plan, stop {k} · Plans & contracts", {who: m.who || "—", k: k + 1})) : html;
 }
-/* The plan a site sends with, as a link: a warehouse's Feeds head and a
-   factory's Lines head on its page. */
 function srOwnPlan(key){
   const m = srPlanFrom(key);
   return m ? srGo(spEsc(tt("sp.feeds.plan", "{who}'s plan · {t} ›", {who: m.who || "—", t: srWhen(m)})), srRowId(m), null,
     tt("sb.roles.go.plan", "Open it on Plans & contracts")) : "";
 }
-/* The plans that fill a site, each a link to its stop there: a shop's Shelves head. */
 function srFillLinks(key){
   return (srRoles().managers || []).filter(m => !m.gap && !m.idle).flatMap(m => {
     const k = (m.dests || []).findIndex(d => d.key === key);
@@ -11959,7 +9175,6 @@ function srPlanLink(srcKey){
   return m ? srGo(spEsc(tt("sb.roles.planOf", "{who}'s plan", {who: m.who || "—"})), srRowId(m), null, tt("sb.roles.go.plan", "Open it on Plans & contracts")) : "";
 }
 
-/* --- Goods flow: the chain as a picture, and the site it follows ------------ */
 function drawFlowView(){
   const sec = $("secFlow");
   if(!sec || !hasData()) return;
@@ -11968,15 +9183,11 @@ function drawFlowView(){
   const node = flowPickId ? ((D.supply.graph || {}).nodes || []).find(n => n.id === flowPickId) : null;
   const chip = node ? `<span class="sbf-chip">${spIcon(node.kind === "shop" ? "shelves" : node.kind === "factory" ? "gear" : "crate")}<span>${spEsc(node.name)}</span><button type="button" data-sbf-unfollow aria-label="${
     attr(tt("sb.flow.unfollow", "Stop following {site}", {site: node.name}))}">${gwSvg("close")}</button></span>` : "";
-  /* The tabs are the way back to a table, and the legend says how to follow
-     a site: the bar holds the followed site, when there is one. */
   sbFill(sec, `${chip ? `<div class="sbv-bar" data-view-ctl="supply/flow">${chip}</div>` : ""}
     <div class="sb-diag"></div><div class="sbf-panel" id="sbFlowPanel"></div>`);
   sbPlaceFlow();
   drawFlowPanel();
 }
-/* The followed site: what it holds and needs, and the changes on its route,
-   each opening its view on its row. */
 function drawFlowPanel(){
   const host = $("sbFlowPanel");
   if(!host || !hasData()) return;
@@ -11990,10 +9201,6 @@ function drawFlowPanel(){
   g.links.forEach(l => { if(l.from === node.id) near.add(l.to); if(l.to === node.id) near.add(l.from); });
   const sites = new Set([...near].map(id => { const n = g.nodes.find(x => x.id === id); return n && Number.isInteger(n.site) ? n.site : D.businesses.findIndex(b => b.key === id); }).filter(x => x >= 0));
   const fixes = d.rows.filter(r => sites.has(r.site));
-  /* The figures and the word under the sizing on screen: Python's 24/7 ones,
-     with what Demand sizing changes (`dem`) laid over them, worst first in
-     that sizing as Python orders them for 24/7 (short, tight, then the rest;
-     the low ones, then the biggest need). */
   const fitRank = it => ({short: 0, tight: 1})[it.fit] ?? 2;
   const lines = (node.items || []).map(x => sizing === "dem" && x.dem ? {...x, ...x.dem} : x);
   if(sizing === "dem") lines.sort((a, b) => fitRank(a) - fitRank(b) || !!b.low - !!a.low || (b.need || 0) - (a.need || 0));
@@ -12013,10 +9220,6 @@ function drawFlowPanel(){
   if(chip) chip.textContent = node.name;
 }
 
-/* Staffing for factory lines, on the same rules as a shop's Staffing: one
-   person per machine per hour, 12 hours the longest shift, and a site's
-   factory workers counted from its machine-hours a week. Python builds it for
-   both sizings (factoryStaffing); this reads the one on screen. */
 const SB_STAFF_WHY = () => tt("sb.staff.why", "The same rules as a shop's Staffing: one person per machine per hour, one schedule entry per person at a time, 12 hours the longest entry. A line needs its machines × the hours it must run: 24 when planned for full production, else the hours shop demand plus the chain margin takes. Each run is cut into entries of at most 12 hours, placed around the workers' own demands. A factory is given the fewest of its own factory workers that cover the week: its machine-hours a week ÷ 50, rounded up, and one more while an entry stays open; the rest could go. Only factory workers already at that factory count. Too few hours is a change to type; fewer workers is a suggestion.");
 function drawFactoryStaffing(keep = () => true, drawnLines = []){
   if(!odNeed("factoryStaffing")){
@@ -12025,20 +9228,12 @@ function drawFactoryStaffing(keep = () => true, drawnLines = []){
   }
   const rows = (((D.factoryStaffing || {})[sizing]) || []).filter(keep);
   if(!rows.length) return "";
-  /* Staff this site, a factory at a time, as a shop's Staffing offers it:
-     the Staff page's action scoped to the factory, which hires, moves and
-     writes its week. Only where the linked mod hires. Opening Production
-     does not start the Staff page's plan (odPrefetchSections()); the click
-     does, and the dialog waits for it. Once the plan is on the board, a
-     factory with nothing to do says why on the button. The other sizing's
-     build for sbBasisDiffers() skips that: it never reads the reason. */
   const hire = hrCanHire(), known = hire && !sbOtherBasis && odReady("hiring");
   const h = x => String(x % 24 === 0 && x ? 24 : x % 24).padStart(2, "0");
   let workers = 0, perDay = 0;
   const facs = rows.map(r => {
     const b = D.businesses[r.s] || D.businesses.find(x => x.key === r.key);
     const name = b ? `<span class="nm">${hoodHtml(b)}${siteLink(b)}</span>` : spEsc(r.name || "");
-    /* The factory's own page has its lines and inputs, not a staffing block. */
     const go = b ? `<a class="link go" href="${attr(siteHref(b.key))}" data-sb-lines="${attr(b.key)}">${tt("sb.staff.open", "Open factory page ›")}</a>` : "";
     if(r.failed) return `<div class="sb-sfac"><div class="sb-sfh"><span>${name}</span><span class="sb-hc">${
       r.unavailable === "modCompatibility" ? spEsc(mcStaffText(r)) : r.unavailable === "streetFood" ? SZ_WHY["new:streetFood"]
@@ -12046,9 +9241,7 @@ function drawFactoryStaffing(keep = () => true, drawnLines = []){
     const hc = r.headcount || {}, dl = r.delta || {};
     workers += dl.workers || 0; perDay += dl.perDay || 0;
     const chip = dl.workers ? `<span class="d ${dl.workers > 0 ? "up" : "dn"}">${dl.workers > 0 ? tt("sb.staff.hire", "hire +{n}", {n: dl.workers}) : `−${-dl.workers}`}</span>` : "";
-    /* The week needs the workers the plan gives shifts, and any it hires. */
     const week = (hc.have ?? 0) - (hc.spare || 0) + (hc.hire || 0);
-    // The hire chip says the hires; the line under it only what it does not.
     const small = hc.spare ? `<small>${tt("sb.staff.spare", "{n} could go: the week needs {week}", {n: hc.spare, week})}</small>`
       : hc.hire ? "" : hc.have ? `<small>${tt("sb.staff.all", "the week needs all {n}", {n: hc.have})}</small>` : "";
     const unnamedNote = r.unnamedMachines ? `<small>${tt("sb.staff.unnamed", {one: "includes {n} machine whose recipe isn't named yet",
@@ -12067,10 +9260,6 @@ function drawFactoryStaffing(keep = () => true, drawnLines = []){
         Number.isFinite(l.hoursNow) && l.hoursNow !== l.hours ? sbChg(l.hoursNow, l.hours, tt("sb.unit.h", "h")) : `<b>${tt("sb.unit.nh", "{n} h", {n: l.hours})}</b>`}</span><span class="shifts">${chips}${
         l.machines > 1 ? `<small class="sb-per">× ${tt("sb.staff.machines", {one: "{n} machine", other: "{n} machines"}, {n: l.machines})}</small>` : ""}</span></div>`;
     }).join("");
-    /* Shown on every factory, so it is found: one with nothing to hire, move
-       or write says so on the button rather than leaving the row bare. Open
-       places nobody free fits are not "has its people". */
-    /* The request osStaffWork() makes, made once for both answers. */
     const req = known ? hrRequest(hrMemoModel(), {mode: "both", site: r.key, one: true}) : null;
     const why = !req || req.body.hires.length + req.body.moves.length + req.weeks ? ""
       : req.gaps.has(r.key)
@@ -12081,7 +9270,6 @@ function drawFactoryStaffing(keep = () => true, drawnLines = []){
       tt("sb.staff.have", {one: "{hours:,} machine-hours a week; you have {have} factory worker", other: "{hours:,} machine-hours a week; you have {have} factory workers"},
         {n: hc.have ?? 0, hours: hc.needed ?? 0, have: `<b>${hc.have ?? 0}</b>`})}${chip}${small}${unnamedNote}</span>${wage}${go}</div>${staff}${lines}</div>`;
   });
-  // The totals only add something over two factories or more.
   const tot = rows.length > 1 && (workers || perDay) ? `<div class="sb-stot"><span>${tt("sb.staff.tot.all", "All factories:")}</span>${workers ? `<b class="${workers > 0 ? "up" : "dn"}">${workers > 0
       ? tt("sb.staff.tot.workers.up", {one: "+{n} factory worker", other: "+{n} factory workers"}, {n: workers})
       : tt("sb.staff.tot.workers.dn", {one: "−{n} factory worker", other: "−{n} factory workers"}, {n: -workers})}</b>` : ""}${
@@ -12089,9 +9277,6 @@ function drawFactoryStaffing(keep = () => true, drawnLines = []){
       : tt("sb.staff.tot.perDay.dn", "−{w:$} a day", {w: -perDay})}</b>` : ""}</div>` : "";
   return `<div class="sb-staff" id="sbStaff">${sechead(tt("sb.staff.title.plan", "Factory staffing for this plan"), {icon: "crew", why: SB_STAFF_WHY()})}${facs.join("")}${tot}${mcOrdinaryWageNote()}</div>`;
 }
-/* A typed figure is kept on commit (Enter, or leaving the box) and redraws the
-   table and the checklist; the box the focus moved to keeps it. An empty box,
-   or the suggestion itself, goes back to the suggestion. */
 function wireImportSet(host, redraw){
   const again = id => {
     const box = [...host.querySelectorAll("input[data-imp]")].find(el => el.dataset.imp === id);
@@ -12102,7 +9287,6 @@ function wireImportSet(host, redraw){
     const inGame = box.dataset.impIngame === "" ? null : Number(box.dataset.impIngame);
     impSetKeep(box.dataset.imp, box.value.trim() === "" || !Number.isFinite(n) || n < 0
       || String(n) === box.dataset.impSuggested ? null : {value: n, inGame, basis: sizing});
-    // After the change event the focus has moved on; redraw once it has landed.
     setTimeout(() => {
       const next = document.activeElement && document.activeElement.dataset
         ? document.activeElement.dataset.imp : null;
@@ -12117,9 +9301,6 @@ function wireImportSet(host, redraw){
     again(id);
   });
 }
-/* A live refresh rebuilds the tab a Set to box is on, and a figure typed but
-   not yet committed would go with the box, the focus too. Read before the
-   rebuild; the function returned puts both back on the new box (renderAll()). */
 function impDraft(){
   const box = document.activeElement;
   if(!box || !box.matches || !box.matches("input[data-imp]")) return null;
@@ -12132,32 +9313,20 @@ function impDraft(){
     next.focus({preventScroll: true});
     if(!typed) return;
     next.value = value;
-    /* The browser owes no change event for a value a script put back, so it
-       is committed on leaving the box or on Enter, unless the player has
-       edited it since: then the browser's own change event commits it. */
     let done = false;
     const commit = () => { if(!done && next.value !== next.defaultValue && next.onchange){ done = true; next.onchange(); } };
-    /* Once the player edits the box, the browser owes its own change event. */
     next.addEventListener("input", () => { done = true; }, {once: true});
     next.addEventListener("blur", commit, {once: true});
     next.addEventListener("keydown", e => { if(e.key === "Enter") commit(); });
   };
 }
 
-/* --- market demand ----------------------------------------------------
-   The waves come first: the game's own hype events, supplier trouble, and
-   the moves the board measured against its own history, one chip each. Then
-   the grid, a business type (or a product) per row and a neighbourhood per
-   column, each cell shaded by demand and dotted with rivals. */
 let showAllMarket = false;
 
-/* One hue, ramped by demand: the generator's shade(), so a cell reads the same
-   here as on the canvas. */
 const shadeDemand = d => {
   const a = 0.08 + (d - 40) / 55 * 0.55;
   return `color-mix(in oklab, var(--accent) ${Math.round(Math.max(6, Math.min(70, a * 100)))}%, var(--surface))`;
 };
-/* Column headers are ten characters wide; the full name is in the header's note. */
 const HOOD_SUFFIX = /^(District|City|Heights|Park|Island|Village)$/i;
 function shortHood(name){
   let n = name.replace(/^The\s+/i, "");
@@ -12173,7 +9342,6 @@ function shortHood(name){
   return three.length <= 10 ? three : `${head} ${last[0]}.`;
 }
 const plural = (n, one, many) => `${n} ${n === 1 ? one : (many || one + "s")}`;
-/* A rival per dot, ten at most; the exact count is in the cell's note. */
 const rivalDots = n => n > 0 ? `<span class="rv2">${"<i></i>".repeat(Math.min(n, 10))}</span>` : "";
 
 function waveHtml(dir, place, what, tag, tip, hood){
@@ -12182,31 +9350,24 @@ function waveHtml(dir, place, what, tag, tip, hood){
     ? `<a class="wave ${dir}" href="#secMarket" data-hood="${attr(hood)}" data-tip="${attr(tip)}">${body}</a>`
     : `<span class="wave ${dir}" data-tip="${attr(tip)}">${body}</span>`;
 }
-/* A list as one message: the last pair is its own key, so a translation can
-   join it with its "and"; in English every pair is joined with a comma. */
 function grList(items){
   if(items.length < 2) return items.length ? String(items[0]) : "";
   if(items.length === 2) return tt("gr.list.last", "{a}, {b}", {a: items[0], b: items[1]});
   return tt("gr.list", "{a}, {b}", {a: items[0], b: grList(items.slice(1))});
 }
-/* The start of a list that goes on (a "…" or a "+2" follows): commas only,
-   so a translation's "and" never ends a list that has not ended. */
 function grCutList(items){
   if(items.length < 2) return items.length ? String(items[0]) : "";
   return tt("gr.list.cut", "{a}, {b}", {a: items[0], b: grCutList(items.slice(1))});
 }
-/* The fee names an office cell's note joins with "and". */
 function grAndList(items){
   if(items.length < 2) return items.length ? String(items[0]) : "";
   return tt("gr.list.and", "{a} and {b}", {a: items[0], b: grAndList(items.slice(1))});
 }
-/* A cell's note is its facts in a row, each its own message. */
 function grFacts(items){
   const f = items.filter(Boolean);
   if(f.length < 2) return f.length ? f[0] : "";
   return tt("gr.facts", "{a}, {b}", {a: f[0], b: grFacts(f.slice(1))});
 }
-/* The game's supplier events, by the English Python names them with. */
 const grTroubleOf = k => ({"product shortage": "shortage", "supplier strain": "strain", "backorder": "backorder"})[String(k).toLowerCase()] || "";
 function grTroubleWord(k){
   switch(grTroubleOf(k)){
@@ -12233,18 +9394,10 @@ function drawMovers(){
       {place, day: h.startDay, n: h.daysLeft, items: grList(h.items)});
     out.push(waveHtml("up", place, what, days(h.daysLeft), tip, h.hood));
   });
-  /* Python already folds one product short at several suppliers into one
-     entry (count = suppliers). The entries that share a place fold again
-     here, so a pier short of three products is one chip, not three. The chip
-     is the place (or the one product), a short phrase and the days; the
-     sentence is on hover. */
   const byPlace = new Map();
   m.shortages.forEach(x => {
-    // Folded by the place's identity: a neighbourhood's key, or the address.
     const where = x.count > 1 ? tt("gr.short.suppliers", {one: "{n} supplier", other: "{n} suppliers"}, {n: x.count})
       : x.hood ? hoodName(x.hood) : x.where;
-    // One product at several suppliers is its own chip: two products each short
-    // at two suppliers are not the same two suppliers.
     const id = x.count > 1 ? JSON.stringify([x.item, x.kind, x.count]) : x.hood || x.where;
     const g = byPlace.get(id) || {where, key: x.count > 1 || x.hood ? null : x.siteKey || null, rows: [], mine: 0, lo: Infinity, hi: 0};
     g.rows.push(x); g.mine += x.mine ? 1 : 0;
@@ -12253,7 +9406,6 @@ function drawMovers(){
   });
   [...byPlace.values()].slice(0,5).forEach(g => {
     const n = g.rows.length, one = g.rows[0];
-    // One kind or several is decided on the kinds themselves, never on their words.
     const kinds = [...new Set(g.rows.map(x => grTroubleOf(x.kind) || String(x.kind).toLowerCase().replace(/^product /, "")))];
     const kind = kinds.length === 1 ? kinds[0] : "mixed";
     const left = g.lo === g.hi ? days(g.lo) : tt("gr.wave.dayRange", "{lo}–{hi} d", {lo: g.lo, hi: g.hi});
@@ -12262,8 +9414,6 @@ function drawMovers(){
         {item: x.item, kind: grTroubleWord(x.kind), n: x.daysLeft})
       : tt("gr.short.row", {one: "{item} ({kind}, {n} day left)", other: "{item} ({kind}, {n} days left)"},
         {item: x.item, kind: grTroubleWord(x.kind), n: x.daysLeft})))});
-    /* Whether it touches the player's own shelves is in the sentence on
-       hover; the chip itself stays as short as the design's. */
     const place = mapAddress(g.where, g.key);
     if(n === 1) out.push(waveHtml("dn", spEsc(one.item),
       kind === "shortage" ? tt("gr.wave.shortAt", "shortage at {place}", {place})
@@ -12277,8 +9427,6 @@ function drawMovers(){
       : kind === "mixed" ? tt("gr.wave.manyTrouble", {one: "{n} product in supply trouble", other: "{n} products in supply trouble"}, {n})
       : tt("gr.wave.manyIn", {one: "{n} product in {kind}", other: "{n} products in {kind}"}, {n, kind: grTroubleWord(one.kind)}), left, tip));
   });
-  /* One wave, or one shop opening, moves a whole range at once, so it reads as
-     one chip, and where our own shop opened in that window the note says so. */
   (m.movers || []).slice(0,6).forEach(x => {
     const n = x.count, family = gnLower(x.family), item = spEsc(x.items[0]);
     const what = n > 1 ? (x.sell ? tt("gr.mover.manyHere", {one: "{n} {family} line you sell here", other: "{n} {family} lines you sell here"}, {n, family})
@@ -12305,16 +9453,11 @@ function drawMovers(){
   });
 }
 
-/* A cell's note: the row's name, the neighbourhood, and its facts. */
 const grCellTip = (name, hood, facts) => tt("gr.cell.tip", "{name} in {hood}: {facts}", {name, hood: hoodName(hood), facts: grFacts(facts)});
 const grNoReading = (name, hood) => tt("gr.cell.none", "{name} in {hood}: no reading", {name, hood: hoodName(hood)});
-/* The hype and the trend a product or office cell adds to its note. */
 const grHypeFact = n => n ? tt("gr.fact.hype", {one: "hype for {n} more day", other: "hype for {n} more days"}, {n}) : "";
 const grDeltaFact = (delta, n) => delta ? tt("gr.fact.delta", {one: "{delta} over {n} day", other: "{delta} over {n} days"},
   {delta: `${delta > 0 ? "+" : ""}${delta}`, n}) : "";
-/* Every type reads the same way: the average demand across its primary
-   products, which is the number the grid ranks by, so a one-product type shows
-   that product's own demand. */
 function typeRow(r, i, hoods){
   const guide = xlGuideLink(r.slug, tt("gr.guide2", "Wiki page"));
   let h = `<div class="r" data-r="${i}" data-slug="${attr(r.slug)}"><span class="mk-name">${spEsc(r.type)}</span><small>${
@@ -12326,7 +9469,6 @@ function typeRow(r, i, hoods){
     const range = n === 1 ? tt("gr.fact.oneProduct", "demand {d} for its one product", {d})
       : c.count < n ? tt("gr.fact.avgSome", "average demand {d} across the {count} of its {n} products with a reading here", {d, count: c.count, n})
       : tt("gr.fact.avgAll", "average demand {d} across its {n} products", {d, n: c.count});
-    // The game counts every seller there, the player's own shop included.
     const sellers = c.count > 1
       ? tt("gr.fact.sellersAvg", {one: "{n} seller on average", other: "{n} sellers on average"}, {n: c.providers})
       : tt("gr.fact.sellers", {one: "{n} seller", other: "{n} sellers"}, {n: c.providers});
@@ -12338,10 +9480,6 @@ function typeRow(r, i, hoods){
   });
   return h;
 }
-/* An office sells one hourly fee, so its cell is that fee's demand, as on a
-   product row; a dot per firm charging it (ten at most), the player's own
-   included. Neighbourhoods without an office building have no reading, and
-   say so. */
 function officeRow(r, i, hoods, trendDays, noOffices){
   const guide = xlGuideLink(r.slug, tt("gr.guide2", "Wiki page"));
   let h = `<div class="r" data-r="${i}" data-slug="${attr(r.slug)}"><span class="mk-name">${spEsc(r.type)}</span><small>${grList(r.fees)}${
@@ -12364,7 +9502,7 @@ function officeRow(r, i, hoods, trendDays, noOffices){
 function productRow(r, i, hoods, trendDays){
   const tag = r.make && !r.sell ? tt("gr.row.makeOnly", "you make this, not sold") : r.make ? tt("gr.row.makeSell", "you make and sell it")
     : r.sell ? tt("gr.row.sell", "you sell it") : "";
-  const office = r.office ? " data-office" : "";  // an office fee: nothing to plan
+  const office = r.office ? " data-office" : "";
   let h = `<div class="r" data-r="${i}"><span class="mk-name">${spEsc(r.item)}</span><small>${tag}</small></div>`;
   r.cells.forEach((c, j) => {
     if(!c){ h += `<div class="cell none" data-r="${i}" data-c="${j}"${office} data-tip="${attr(grNoReading(r.item, hoods[j]))}">—</div>`; return; }
@@ -12377,14 +9515,9 @@ function productRow(r, i, hoods, trendDays){
   return h;
 }
 
-/* One click on a neighbourhood puts its strongest demand at the top; a second
-   flips the whole order, ties included, so "lowest first" leads with the least
-   inviting cell. Cells with no reading stay at the bottom either way. */
 function hoodSorted(rows, hoods){
   const at = hoods.indexOf(marketSortHood);
   if(at < 0) return rows;
-  // Every row sorts by its demand there (a type's is the average across its
-  // range), and among equals the emptier market first.
   const d = r => { const c = r.cells[at]; return !c ? null : [c.demand, -(c.providers || 0)]; };
   return rows.slice().sort((a, b) => {
     const x = d(a), y = d(b);
@@ -12405,8 +9538,6 @@ function wireMarketSort(){
   if(more) more.onclick = e => { e.preventDefault(); showAllMarket = !showAllMarket; drawMarket(); };
 }
 
-/* The product views paint as many rows as they always did (60 of what you
-   sell, 40 of what you do not); "show all" only appears past that. */
 const MARKET_TOP = {mine: 60, new: 40};
 function drawMarket(){
   const m = D.market;
@@ -12416,7 +9547,6 @@ function drawMarket(){
   if(types){ rows = m.types; limit = rows.length; }
   else if(marketView === "mine"){ rows = m.rows.filter(r => r.sell || r.make); limit = MARKET_TOP.mine; }
   else {
-    // Strongest unserved demand first, and among equals the emptiest market.
     rows = m.rows.filter(r => !r.sell)
       .sort((a,b) => (b.gap?.demand ?? 0) - (a.gap?.demand ?? 0)
                   || (a.gap?.providers ?? 99) - (b.gap?.providers ?? 99));
@@ -12425,11 +9555,8 @@ function drawMarket(){
   rows = hoodSorted(rows, m.hoods);
   const cap = types || showAllMarket ? rows.length : Math.min(rows.length, limit);
   const shown = rows.slice(0, cap);
-  // Offices are their own band under the shops and sort within it.
   const offices = types ? hoodSorted(m.offices || [], m.hoods) : [];
 
-  /* The lit neighbourhood header shows the sort, with its arrow; the note
-     keeps the way back to the usual order and the states (declutter E1). */
   const notes = [];
   if(marketSortHood) notes.push(`<a class="link" href="#" id="marketUsual">${tt("gr.note.usual", "usual order")}</a>`);
   const all = rows.length;
@@ -12442,12 +9569,8 @@ function drawMarket(){
     : tt("gr.why.products", "Each cell is the demand for a product in that neighbourhood, 0 to 100, shaded to match. Dots count sellers; no dots means only you. An outlined cell is where you already sell it. Hover to light a row and a column, click a neighbourhood to sort by it.");
 
   const grid = $("market");
-  /* The label column is 200px on a desk; a phone narrows it (--mk-label, in
-     the phone rules) so the neighbourhood cells keep room for their number. */
   grid.style.gridTemplateColumns = `var(--mk-label,200px) repeat(${m.hoods.length},minmax(0,1fr))`;
   const any = shown.length + offices.length;
-  /* A head carries the neighbourhood's two-letter pill as well, which is what
-     a phone shows; the full name stays in its tip. */
   grid.innerHTML = any
     ? `<div></div>` + m.hoods.map((h, j) => `<div class="h${h === marketSortHood ? " sort" : ""}${HOOD_TAGS[h] ? " mk-tagged" : ""}" data-c="${j}" data-hood="${attr(h)}" data-tip="${
         attr(h === marketSortHood ? (marketSortDir < 0 ? tt("gr.note.sortHigh", "Sorted by demand in {hood}, highest first", {hood: hoodName(h)})
@@ -12464,25 +9587,14 @@ function drawMarket(){
   wireTips();
 }
 
-/* --- the planners' shared pieces ----------------------------------------------
-   Open a store and Plan a factory draw the same step bar, plan list and
-   financing card (the os- classes); each passes its own data- prefix ("os" or
-   "of"), its words where they differ, and its numbers. Drawing never writes
-   the plan: the loaders and the new-plan paths give every plan its finance. */
-/* Names in a sentence: the first two, and how many more. */
 const planNames = names => names.length > 2
   ? tt("gr.os.why.more", "{items} +{n}", {items: names.slice(0, 2).join(", "), n: names.length - 2}) : names.join(", ");
-/* A kept plan's loan, as the loaders read it back from storage. */
 const planFinanceClean = KEEP.record({on: KEEP.flag(),
   amount: v => v == null || !Number.isFinite(+v) ? null : Math.max(0, +v), bank: KEEP.str()});
-/* The plan's lender: its own pick, else Vantander, else the first bank. */
 function planBank(plan){
   const banks = (osFacts().finance || {}).banks || [], fin = (plan && plan.finance) || {};
   return banks.find(b => b.id === fin.bank) || banks.find(b => b.id === "VantanderBankSettings") || banks[0] || null;
 }
-/* The step bar and the plan picker. `steps` holds each step's {s, label,
-   ready, done, tip}; `pick` the picker's plans, the current id, a plan's name
-   and the picker's words. */
 function planCtlHtml(prefix, step, steps, navAria, pick){
   const html = steps.map(({s, label, ready, done, tip}, i) =>
     `${i ? `<span class="sep" aria-hidden="true"></span>` : ""}<button type="button" class="${s === step ? "on" : done ? "done" : ""}" data-${prefix}-step="${s}"${
@@ -12492,19 +9604,12 @@ function planCtlHtml(prefix, step, steps, navAria, pick){
     <div class="aside"><label class="os-planpick"><span>${pick.label}</span><select data-${prefix}-plan aria-label="${attr(pick.aria)}">
       <option value=""${pick.cur ? "" : " selected"}>${pick.fresh}</option>${opts}</select>${icon("chev")}</label></div>`;
 }
-/* The kept plans, one row each: opened by its button, deleted by its ×. A
-   row is {id, cls, title (HTML), sub (text), stage, pct, value (HTML), drop
-   (the ×'s label)}. */
 const planRowHtml = (prefix, r) => `<div class="os-plan${r.cls}"><button type="button" class="os-plango" data-${prefix}-open="${attr(r.id)}"><span><b>${r.title}</b><small>${spEsc(r.sub)}</small></span>
       <span><span class="os-lab">${r.stage}</span><span class="os-meter" style="--w:${r.pct}%"><i></i></span></span>
       <span class="v">${r.value}</span>${icon("chev")}</button>
       <button type="button" class="os-x" data-${prefix}-drop="${attr(r.id)}" aria-label="${attr(r.drop)}" data-tip="${
         attr(tt("gr.os.plans.dropTip", "Delete this plan"))}">×</button></div>`;
 const planListHtml = (title, rows) => `<div class="os-h"><h2>${title}</h2><span class="c">${rows.length}</span></div><div class="os-plans">${rows.join("")}</div>`;
-/* A small shared presentation boundary for unsupported runtime models.
-   Reasons are codes from ba_mods, never provider-supplied HTML or wording. */
-/* Companion money stays in cents at the boundary; observations with different
-   accounting bases are displayed separately and never combined into profit. */
 function mcOrdinaryWageNote(row){
   const ordinary = row ? row.wageBasis === "ordinary-hourly" || row.cost?.basis === "ordinary-hourly"
     : D.staff?.wageBasis === "ordinary-hourly" || (D.candidates || []).some(c=>c.wageBasis === "ordinary-hourly");
@@ -12749,10 +9854,6 @@ function planCompatibilityHtml(facts, capability){
 }
 const osCompatibilityText = slug => planCompatibilityText(osFacts(), osType(slug)?.model === "office" ? "officeProfit" : "storeProfit");
 
-/* The financing card: a switch, the lender, the amount as a field and a
-   slider kept to what the bank lends and to the investment (`total`), and the
-   figures, `facts(bank, amount)`. Half the investment until the reader picks
-   an amount; 0 is a choice too. */
 function planFinanceHtml(prefix, plan, total, offText, facts){
   const f = osFacts().finance || {}, banks = f.banks || [];
   if(!plan) return "";
@@ -12777,8 +9878,6 @@ function planFinanceHtml(prefix, plan, total, offText, facts){
       <small>${tt("gr.os.fin.limit", "{bank} lends you up to {w} now", {bank: bank.name, w: fmt(osLoanLimit(bank))})}</small></div></div></div>
     <div class="os-finfacts" id="${prefix}FinFacts">${facts(bank, amount)}</div></div>`;
 }
-/* The figures under it, as cells. Below the bank's minimum there is no loan,
-   and one cell says so; otherwise `cells(loan)` draws them. */
 const planFinCell = (lab, value, sub) => `<div><span class="os-lab">${lab}</span><b>${value}</b><small>${sub}</small></div>`;
 function planFinFacts(total, bank, amount, cells){
   if(bank?.unavailable) return `<p class="quiet">${spEsc(mcReason(bank.unavailable))}</p>`;
@@ -12786,9 +9885,6 @@ function planFinFacts(total, bank, amount, cells){
   if(!loan) return planFinCell(tt("gr.os.fin.upfront", "Cash upfront"), fmt(total), tt("gr.os.fin.min", "a bank lends {w} at least", {w: fmt((osFacts().finance || {}).minimum || 0)}));
   return cells(loan);
 }
-/* Only the figures move while the amount is typed or dragged. The field says
-   the loan the figures use: past the limit it snaps back, even while it is
-   being typed in. */
 function planFinanceUpdate(prefix, plan, total, amount, facts, save){
   const bank = planBank(plan);
   if(!bank || bank.unavailable || !Number.isFinite(total)) return;
@@ -12803,33 +9899,11 @@ function planFinanceUpdate(prefix, plan, total, amount, facts, save){
     if(document.activeElement !== i || asked !== amount) i.value = amount; });
 }
 
-/* --- Expansion › Open a store ------------------------------------------------
-   docs/dashboard-reference.md, "Open a store". A plan walks four steps: what to open
-   (a type, or a Demand cell), where (Find a location, embedded and fixed to
-   the type), the investment for a 100% outfitted store in that building in
-   either install mode, and when it breaks even, with a loan if the reader
-   wants one. Step 5 is the checklist until opening (osUntilHtml()); step 6,
-   after opening (osRoiHtml()), holds the plan against the payback once a
-   business of the planned type stands at its address. A plan stays after its
-   store opens: the list keeps it, marked open, as the plan history.
-
-   Python sends the facts (_open_store(): each type's outfit per layout, what
-   every product meets in every neighbourhood, the player's own shops, the
-   banks); everything the reader moves is worked out here: the profit model
-   runs in osModel() over the building on screen, the best of the 64
-   marketing mixes is picked for it, and the loan is priced as the game does.
-   The plans are kept per character in localStorage, like the finder's saved
-   searches, and every read and write is guarded: a browser that refuses
-   storage keeps the plans for the visit. */
 const OS_KEY = "ba_open_store_v1";
 const OS_HQ = "ba:businesstype_headquarters";
 const osIsHq = plan => !!plan && plan.type === OS_HQ;
-/* Twelve plans still on their way to opening; the plans whose store opened
-   are history, kept apart up to OS_MAX_HISTORY (osCapPlans()). */
 const OS_MAX_PLANS = 12, OS_MAX_HISTORY = 24;
 const OS_STEPS = ["what", "where", "investment", "breakeven", "opening", "open"];
-/* The range the estimate is shown as: the p25 and p90 of the validation's
-   actual ÷ model on real shops (research PROFIT_MODEL.md, section 6). */
 const OS_LOW = 0.8, OS_HIGH = 1.05;
 let osPlans = [], osPlansFor = null, osCur = null, osStep = "what", osFinder = null, osBest = new Map(), osBestFor = null, osNotice = "";
 const osFacts = () => (D && D.openStore) || {};
@@ -12854,14 +9928,10 @@ const OS_ICON = {
 };
 const osIcon = name => OS_ICON[name] ? `<svg class="os-ico" viewBox="0 0 24 24" aria-hidden="true">${OS_ICON[name]}</svg>` : icon(name);
 
-/* --- the plans, per character -------------------------------------------- */
-/* The kept record, {plans, current}: a plan without a string id and type is
-   dropped, and each field of the rest falls back on its own. */
 const OS_RECORD = {
   plans: KEEP.list(KEEP.record({id: KEEP.str(), type: KEEP.str(), hood: KEEP.str(), key: KEEP.str(),
     mode: KEEP.oneOf(["self", "firm"]), finance: planFinanceClean, step: KEEP.oneOf(OS_STEPS, "what"),
     made: v => +v || null, snap: osSnapClean, opened: KEEP.num(), paid: KEEP.flag(),
-    /* A plan kept before `sold` was: one whose store opened is taken as a record. */
     sold: (v, p) => "sold" in p ? !!v : Number.isFinite(p.opened)}),
   {keep: p => p && typeof p.id === "string" && typeof p.type === "string"}),
   current: KEEP.str(),
@@ -12874,7 +9944,6 @@ function osLoad(){
   try{
     const kept = rememberedRecord(who, OS_RECORD);
     osPlans = kept.plans;
-    /* The stores that opened since the last visit are history before the caps count. */
     dirty = osReconcile();
     const before = osPlans.length;
     osPlans = osCapPlans(osPlans);
@@ -12883,7 +9952,6 @@ function osLoad(){
   }catch(e){}
   const plan = osPlan();
   osStep = plan ? plan.step : "what";
-  /* What the save told (an opening, a plan paid back) is kept straight away. */
   if(dirty) osSave();
 }
 function osSave(){
@@ -12892,9 +9960,6 @@ function osSave(){
   rememberJson(osStore(), {plans: osPlans, current: osCur});
 }
 const osPlan = () => osPlans.find(p => p.id === osCur) || null;
-/* The list kept to its limits, newest first as it stands: twelve unfinished
-   plans, and OS_MAX_HISTORY plans whose store opened, where the oldest paid-back
-   one makes room first, then the oldest. */
 function osCapPlans(list){
   const live = list.filter(p => p.opened == null).slice(0, OS_MAX_PLANS), past = list.filter(p => p.opened != null);
   while(past.length > OS_MAX_HISTORY){
@@ -12904,12 +9969,6 @@ function osCapPlans(list){
   const keep = new Set([...live, ...past]);
   return list.filter(p => keep.has(p));
 }
-/* A plan for a type, from a Demand cell (its neighbourhood preselected) or
-   the type grid. A plan for the same type and neighbourhood that has no
-   building yet is taken up again rather than doubled. The newest plan comes
-   first; past twelve unfinished plans, the oldest with no building makes room,
-   and twelve that all have one take no more (osNew() answers null). A plan
-   whose store opened no longer counts: it is history (osCapPlans()). */
 function osNew(type, hood){
   if(osReconcile()) osSave();
   const same = osPlans.find(p => p.type === type && (p.hood || null) === (hood || null) && !p.key);
@@ -12932,8 +9991,6 @@ function osNew(type, hood){
   osSave();
   return osPlan();
 }
-/* The install mode: the plan's own once chosen, else the portfolio's
-   (paybackMode(), kept per character); a switch here moves both. */
 const osMode = plan => (plan && plan.mode) || paybackMode();
 function osSetMode(mode){
   const plan = osPlan();
@@ -12942,21 +9999,11 @@ function osSetMode(mode){
   osSave();
 }
 
-/* --- what the plan stands on ---------------------------------------------- */
-/* Calculation adapters: current payload in, arithmetic in open-store-model.js.
-   Persistence, rendering and the marketing cache remain board responsibilities. */
-/* Whether outfits include their optional items (a Cleaning station, security,
-   displays for what the type can also sell): the reader's switch on the
-   shopping list, off unless chosen, kept per viewer. */
 const OS_OPT_KEY = "ba_dash_os_optional";
 let osOptOn = null;
 const osOptional = () => osOptOn === null ? (osOptOn = remembered(OS_OPT_KEY) === "1") : osOptOn;
 function osSetOptional(on){ osOptOn = !!on; remember(OS_OPT_KEY, on ? "1" : "0"); }
 let osCoreCache = null;
-/* EE preferences are per character, with a session copy when storage is denied.
-   Inputs and derived premises are detached; changing a preference never edits D.
-   Option indices/steps/default: EE Workshop 2026-10-14, DLL sha256
-   4b29fe1d3e293d06, SetRuntimeBalanceOptions/DefaultUtilityCostIndex. */
 const EE_PREF_KEY = 'ba_ee_costs_v1';
 const EE_PREF_RECORD = {
   rent: KEEP.oneOf(['auto','off',...Array.from({length:21},(_,i)=>String(i))], 'auto'),
@@ -13072,9 +10119,7 @@ const osTypeName = slug => gameName(slug) || String(slug || "").replace(/^ba:bus
 const osItemName = item => gameName(item) || prettySlug(String(item || ""));
 const osTypeLower = slug => gnLower(osTypeName(slug));
 
-/* The board owns the best-marketing cache and its payload invalidation. */
 function osBestModel(slug, b){
-  /* A new board (a refresh, another save) starts the cache afresh. */
   const modelCore=osCore();
   if(osBestFor !== modelCore){ osBest = new Map(); osBestFor = modelCore; }
   if(osCompatibilityText(slug) || b.marketingUnavailable) return null;
@@ -13092,12 +10137,9 @@ function osBestModel(slug, b){
   return best;
 }
 
-/* --- the view ----------------------------------------------------------------- */
 const osStepLabel = (s, plan) => s === "breakeven" && osIsHq(plan) ? tt("gr.os.hq.running", "Running cost") : ({what: tt("gr.os.step.what", "What"), where: tt("gr.os.step.where", "Where"),
   investment: tt("gr.os.step.investment", "Investment"), breakeven: tt("gr.os.step.breakeven", "Break even"),
   opening: tt("gr.os.step.opening", "Until opening"), open: tt("gr.os.step.open", "Open")})[s];
-/* A step can be opened once what it needs is chosen; the last once the
-   store trades. */
 function osStepReady(s, plan){
   if(s === "what") return true;
   if(s === "where") return !!plan;
@@ -13120,7 +10162,6 @@ const osPlanName = p => {
   if(b && osAttached(p)) return tt("gr.os.plan.nameOpen", "{type} · {address} · open", {type: osTypeName(p.type), address: b.address});
   return b ? tt("gr.os.plan.name", "{type} · {address}", {type: osTypeName(p.type), address: b.address}) : osTypeName(p.type);
 };
-/* The plan, one strip under the steps: what, where, how much, how long. */
 function osStripHtml(plan){
   const b = osBuilding(plan.key), inv = osInvestment(plan, b), mode = osMode(plan);
   const cell = (lab, body) => `<div><span class="os-lab">${lab}</span>${body}</div>`;
@@ -13136,7 +10177,6 @@ function osStripHtml(plan){
     ? mode === "self" ? tt("gr.os.strip.selfRented", "Self-installation · Already rented") : tt("gr.os.strip.firmRented", "Installation firm · Already rented")
     : mode === "self" ? tt("gr.os.strip.self", "Self-installation · deposit included")
     : tt("gr.os.strip.firm", "Installation firm · deposit included")}</small>` : `<b class="dim">–</b><small>${tt("gr.os.strip.afterWhere", "after the location")}</small>`;
-  /* After opening the tiles carry the numbers: the strip says what and where. */
   if(osStep === "open") return `<div class="os-pb os-pb2">${cell(tt("gr.os.strip.open", "Open"), what)}${cell(tt("gr.os.strip.whereLab", "Where"), where)}</div>`;
   const est = b && inv ? osEstimate(plan, b) : null;
   if(osIsHq(plan)) return `<div class="os-pb">${cell(tt("gr.os.strip.open", "Open"), what)}${cell(tt("gr.os.strip.whereLab", "Where"), where)}${
@@ -13148,8 +10188,6 @@ function osStripHtml(plan){
   return `<div class="os-pb">${cell(tt("gr.os.strip.open", "Open"), what)}${cell(tt("gr.os.strip.whereLab", "Where"), where)}${
     cell(tt("gr.os.strip.invest", "Investment"), invest)}${cell(tt("gr.os.strip.beLab", "Break even"), be)}</div>`;
 }
-/* A range shown as its middle, the range itself on hover: "30 days" over
-   "26–33 days". One figure where the range closes up. */
 const osDayUnknown = value => value?.status === "unavailable";
 const osRangeUnknown = range => !!range && [range.low,range.mid,range.high].some(osDayUnknown);
 const osMid = d => osRangeUnknown(d) ? null : d && d.mid != null ? d.mid : d && d.low != null && d.high != null ? Math.round((d.low + d.high) / 2) : d && d.low != null ? d.low : null;
@@ -13167,7 +10205,6 @@ function osRange(d){
   return d.low === d.high ? tt("gr.os.days", {one: "{n} day", other: "{n} days"}, {n: d.low})
     : osTipped(tt("gr.os.days", {one: "{n} day", other: "{n} days"}, {n: osMid(d)}), tt("gr.os.days.range", "{lo}–{hi} days", {lo: num(d.low), hi: num(d.high)}));
 }
-/* The estimate behind steps 3 and 4 for a plan in its building. */
 let osEstimateCache = null;
 function osEstimate(plan, b){
   const core=osCore(), key=JSON.stringify([plan,b,NUM_LOCALE,typeof ttLang === "string" ? ttLang : "en"]);
@@ -13193,13 +10230,10 @@ function osEstimateUncached(plan, b){
   const mh = hyped.length ? osModel(plan.type, b, {reach: m.reach, cost: m.marketing, hype: hyped}) : null;
   const core = osCore();
   const day = k => core.dayProfit(m, mh, k);
-  /* `mid` is the day at the middle of the profit range, the one figure shown
-     (the range is on hover), and the chart's point. */
   const days = mode => ({low: osBreakDay(inv[mode], day, OS_HIGH), mid: osBreakDay(inv[mode], day, OS_MID), high: osBreakDay(inv[mode], day, OS_LOW)});
   return {model: m, profit: m.profit, inv, day, hyped: mh ? hyped : [], days: {firm: days("firm"), self: days("self")}};
 }
 
-/* Step 1: what to open. */
 function osWhatHtml(){
   const F = osFacts(), M = D.market || {};
   const hoods = M.hoods || [];
@@ -13242,8 +10276,6 @@ function osPlansHtml(){
   if(!osPlans.length) return "";
   const rows = osPlans.map(p => {
     const b = osBuilding(p.key), inv = osInvestment(p, b), mode = osMode(p);
-    /* A plan whose store trades is marked open, its bar the share paid back
-       as Results counts it; one whose store is gone, closed. */
     const closed = osClosed(p), open = !closed && osAttached(p), row = open && paybackSite(p.key), cost = row && (row.cost || {})[paybackMode()];
     const o = osIsHq(p) ? null : osNowOf(row), prog = row && !osIsHq(p) ? osProgress(row, o, cost || 0) : null;
     const stage = closed ? [0, tt("gr.os.stage.closed", "Closed")]
@@ -13262,7 +10294,6 @@ function osPlansHtml(){
   return planListHtml(tt("gr.os.plans.title", "Your plans"), rows);
 }
 
-/* Step 2: Find a location, embedded, fixed to the plan's type. */
 function osShowFinder(plan){
   if(typeof CityMapView !== "function" || !premises()) return;
   const t = osType(plan.type);
@@ -13275,10 +10306,6 @@ function osPick(key){
   let plan = osPlan();
   if(!plan) return;
   if(plan.key !== key){
-    /* A plan whose store has sold (osReconcile() marks it, and it stays
-       marked once the store closes) is that store's record: another place is
-       a new plan of the type there. Any other plan starts over at the new
-       place, since what it kept for the last one is not this one's. */
     if(plan.opened != null && (plan.sold || osIsHq(plan))){
       plan = osNew(plan.type, null);
       if(!plan){
@@ -13291,9 +10318,6 @@ function osPick(key){
   }
   plan.key = key;
   if(!plan.hood){ const b = osBuilding(key); if(b) plan.hood = b.hood; }
-  /* Premises rented and set up as the planned type before the plan picked
-     them: their store has never sold, so its figures are kept now, as an
-     empty address's are on the next draw (osSnapTake()). */
   const at = osOpenedAt(plan), b = osBuilding(key);
   if(!plan.snap && at && !at.hasTraded && b) plan.snap = osSnapOf(plan, b);
   osStep = "investment";
@@ -13302,9 +10326,6 @@ function osPick(key){
   settleScroll($("secOpen"));
 }
 
-/* Step 3: the investment. */
-/* A display that holds many products names two and counts the rest; its tag's
-   tip names them all (osTag()). */
 function osWhy(group, why){
   if(group === "shelf" || group === "opt" && Array.isArray(why)){
     if(!Array.isArray(why) || !why.length) return tt("gr.os.why.stock", "Stock");
@@ -13320,7 +10341,6 @@ function osWhy(group, why){
     toilet: tt("gr.os.why.toilet", "Toilet"), toiletprivacy: tt("gr.os.why.privacy", "Privacy"), "toilet+privacy": tt("gr.os.why.toiletPrivacy", "Toilet, privacy"),
     employeeuniforms: tt("gr.os.why.uniforms", "Uniforms"), seats: tt("gr.os.why.seats", "Seats"), workoutvariety: tt("gr.os.why.workout", "Workout variety")})[why] || String(why);
 }
-/* An optional item's tag is dashed, its tip saying so. */
 const osTag = (group, why) => `<span class="os-tag ${group === "req" ? "req" : group === "dem" ? "dem" : group === "cap" ? "cap" : group === "opt" ? "opt" : ""}"${
   group === "opt" ? ` data-tip="${attr(Array.isArray(why) ? tt("gr.os.why.optAlso", "Optional: it can also sell {items}", {items: why.map(osItemName).join(", ")})
     : tt("gr.os.why.opt", "Optional: not needed to open"))}" tabindex="0"`
@@ -13336,7 +10356,6 @@ function osToolbar(plan, inv, out){
     <span class="quiet">${osOptional() ? tt("gr.os.opt.on", "Optional items count in the investment, the shopping list and the break-even estimate.")
       : tt("gr.os.opt.adds", "Adds what the store does not need to open: {items}.", {items: osOptKinds(out.opt).join(", ")})}</span></div>` : ""}`;
 }
-/* The kinds of optional item an outfit holds, as the switch's caption names them. */
 const osOptKinds = opt => [
   opt.some(l => l[3] === "cleaning") ? tt("gr.os.opt.kind.cleaning", "a Cleaning station") : "",
   opt.some(l => l[3] === "security") ? tt("gr.os.opt.kind.security", "security") : "",
@@ -13366,15 +10385,12 @@ function osInvestHtml(plan){
   return osToolbar(plan, inv, out) + note + eeCostsHtml(inv.occupancyCosts) + mcCostsHtml(inv.modCosts, inv.modRequirements, inv.incomplete) + (osMode(plan) === "self" ? osSelfHtml(b, out, inv) : osFirmHtml(b, out, inv))
     + (osIsHq(plan) ? osHqRunningHtml(b) : "");
 }
-/* HQ roles and hours are the player's choices, so only the rent is priced. */
 function osHqRunningHtml(b){
   return `<div class="os-card"><h3>${tt("gr.os.hq.running", "Running cost")}</h3><p class="os-note">${
     !b || b.rent == null ? tt("gr.os.hq.rentUnknown", "Rent is unavailable for this building.") : tt("gr.os.hq.rent", "{w}/week in rent", {w: fmt(b.rent * 7)})}</p>
     <p class="os-note">${tt("gr.os.hq.wagesExtra", "Wages are extra and depend on whom you hire and their hours.")}</p>
     <p class="os-note">${tt("gr.os.hq.noIncome", "Headquarters has no sales income or break-even.")}</p></div>`;
 }
-/* Shopping rows only: a required station also bought for capacity is one
-   purchase. Keep its opening tag; leave outfit lines and vendor selection intact. */
 function osShoppingLines(lines){
   const merged = new Map();
   lines.forEach(l => {
@@ -13394,7 +10410,6 @@ function osShoppingLines(lines){
     return [[l[0], m.qty, "cap", m.cap[3], [...new Set(m.req)]]];
   });
 }
-/* A mount's own tag already says "Stands on it": its opening tag says Required. */
 const osShoppingTags = ([, , group, why, required]) => osTag(group, why)
   + [...new Set((required || []).map(w => w === "mount" ? "" : w))].map(w => osTag("req", w)).join("");
 function osFirmHtml(b, out, inv){
@@ -13458,8 +10473,6 @@ function osSelfHtml(b, out, inv){
     <div class="os-total"><span>${tt("gr.os.inv.total", "Investment")}</span><small>${sub}</small><b>${mcEstimateMoney(inv.self)}</b></div></div>
     <div><div class="os-mini" id="osMini" data-pins="${attr(pins)}"></div><div class="os-maplist">${legend}</div></div></div>`;
 }
-/* The city with the stores and the new site pinned at their addresses: a
-   still crop of the map around them, not the whole interactive map. */
 function osPaintMini(id = "osMini"){
   const host = $(id);
   if(!host || typeof loadCityMap !== "function") return;
@@ -13471,7 +10484,6 @@ function osPaintMini(id = "osMini"){
     if(!at.length){ host.hidden = true; return; }
     const xs = at.map(p => p.b.anchor[0]), ys = at.map(p => p.b.anchor[1]);
     const pad = 60, side = Math.max(Math.max(...xs) - Math.min(...xs) + 2 * pad, Math.max(...ys) - Math.min(...ys) + 2 * pad, 260);
-    /* Centred on the pins, kept inside the map where the map is big enough. */
     const fit = (mid, size) => size > side ? Math.max(0, Math.min(mid - side / 2, size - side)) : mid - side / 2;
     const x = fit((Math.min(...xs) + Math.max(...xs)) / 2, a.viewBox[2]), y = fit((Math.min(...ys) + Math.max(...ys)) / 2, a.viewBox[3]);
     host.innerHTML = `<svg viewBox="${x.toFixed(1)} ${y.toFixed(1)} ${side.toFixed(1)} ${side.toFixed(1)}" aria-hidden="true"><image href="${attr(a.imageUrl)}" x="0" y="0" width="${a.viewBox[2]}" height="${a.viewBox[3]}"></image></svg>`
@@ -13482,7 +10494,6 @@ function osPaintMini(id = "osMini"){
   }).catch(() => { host.hidden = true; });
 }
 
-/* Step 4: break even. */
 function osBreakHtml(plan){
   const b = osBuilding(plan.key), est = b && osEstimate(plan, b), mode = osMode(plan);
   if(!b || !est) return `<p class="quiet os-gap">${tt("gr.os.be.nowhere", "Pick a location first.")}</p>`;
@@ -13511,7 +10522,6 @@ function osBreakHtml(plan){
   const lines = [
     `<p class="os-note">${tt("gr.os.be.mid", "About {w} a day if it is priced, stocked and staffed as planned.", {w: osMidMoney(p * OS_LOW, p * OS_HIGH)})}</p>`,
     ((osOutfit(plan, b) || {}).lines || []).some(l => l[2] === "opt") ? `<p class="os-note">${tt("gr.os.be.opt", "The investment includes the optional items.")}</p>` : "",
-    /* The same basis as the line above: the range's middle, less the tax. */
     tax ? `<p class="os-note">${tt("gr.os.be.tax", "After {n}% tax: {w} a day.", {n: tax, w: osMidMoney(p * OS_LOW * (1 - tax / 100), p * OS_HIGH * (1 - tax / 100))})}</p>` : "",
     own ? `<p class="os-note">${tt("gr.os.be.own", {one: "Your shop of this type earns {pct}% of its estimate.",
       other: "Your {n} shops of this type earn {pct}% of their estimate."},
@@ -13541,8 +10551,6 @@ function osBreakHtml(plan){
 const osCampaignName = id => ({smallinternet: tt("gr.os.mk.smallinternet", "Small internet"), mediuminternet: tt("gr.os.mk.mediuminternet", "Medium internet"),
   largeinternet: tt("gr.os.mk.largeinternet", "Large internet"), smallbillboard: tt("gr.os.mk.smallbillboard", "Small billboard"),
   mediumbillboard: tt("gr.os.mk.mediumbillboard", "Medium billboard"), largebillboard: tt("gr.os.mk.largebillboard", "Large billboard")})[id] || id;
-/* Your own shops of the type: what each really earns beside what the same
-   rules give its building. */
 function osOwnHtml(plan, own){
   const byKey = new Map((D.businesses || []).map(b => [b.key, b]));
   const top = Math.max(...own.rows.map(r => Math.max(r.actual, r.model)), 1);
@@ -13553,9 +10561,6 @@ function osOwnHtml(plan, own){
     <p class="quiet">${tt("gr.os.own.note", "Profit a day over their last two weeks, goods at import prices, beside the rules' figure for each one's own building, hours and marketing.")}</p>
     <div class="os-sites os-own">${rows}</div></div>`;
 }
-/* Cumulative profit from the opening against both investments, the range as
-   a band and its middle as the line, whose crossings are the days the
-   headline gives. The first days bend the line: the ramp, and a first seller's hype. */
 function osChart(est, mode){
   if(osRangeUnknown(est.days?.[mode])) return `<p class="quiet">${spEsc(osRange(est.days[mode]))}</p>`;
   const W = 560, H = 262, x0 = 58, y0 = 16, x1 = W - 16, y1 = H - 40, p = est.profit;
@@ -13579,11 +10584,6 @@ function osChart(est, mode){
   for(let d = 0; d <= dmax; d += dstep) g.push(`<text x="${X(d).toFixed(1)}" y="${y1 + 18}" text-anchor="middle">${d}</text>`);
   const pts = k => cum.map((v, d) => `${X(d).toFixed(1)},${Y(v * k).toFixed(1)}`);
   const band = `M${pts(OS_HIGH).join(" L")} L${pts(OS_LOW).reverse().join(" L")} Z`;
-  /* A line crossed early runs through the left of its label, which then
-     stands at the right edge. Two investments close together (a store that
-     pays back in a day or two) would print over each other: the second's
-     label takes the other edge from the first's, and its day goes above its
-     point. */
   const other = mode === "firm" ? "self" : "firm";
   const near = Math.abs(Y(inv.firm) - Y(inv.self)) < 18;
   const early = key => { const d = osBreakDay(inv[key], est.day, OS_MID); return !!d && d <= dmax * 0.4; };
@@ -13601,8 +10601,6 @@ function osChart(est, mode){
 }
 const osNiceStep = v => { const e = Math.pow(10, Math.floor(Math.log10(Math.max(v, 1)))); const f = v / e; return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 5 ? 5 : 10) * e; };
 
-/* The financing panel: part of the investment borrowed, what that costs a
-   day against the expected profit, and break even with and without it. */
 function osFinHtml(plan, est){
   if(est.none || est.inv.incomplete?.length) return "";
   return planFinanceHtml("os", plan, est.inv[osMode(plan)], tt("gr.os.fin.off",
@@ -13610,7 +10608,6 @@ function osFinHtml(plan, est){
     (bank, amount) => osFinFacts(plan, est, bank, amount));
 }
 function osFinFacts(plan, est, bank, amount){
-  /* On the same basis as the headline: the middle of the profit range. */
   const inv = est.inv[osMode(plan)], p = est.profit * OS_MID, day = k => {const value=est.day(k);return Number.isFinite(value)?value*OS_MID:null;}, cell = planFinCell;
   return planFinFacts(inv, bank, amount, loan => {
     const own = inv - amount, daily = loan.interest + loan.repay;
@@ -13630,14 +10627,9 @@ function osFinUpdate(amount){
   planFinanceUpdate("os", plan, est.inv[osMode(plan)], amount, (bank, n) => osFinFacts(plan, est, bank, n), osSave);
 }
 
-/* --- step 5: until opening ---------------------------------------------------
-   The seven rows tick from the save once a business stands at the plan's
-   address; before that they are to-dos. A button writes through the game link
-   when the mod lists the write, and is a short in-game instruction otherwise. */
 const OS_DEMAND_GROUP = {toilet: "bathroom", toiletprivacy: "toiletprivacy", sink: "sink", music: "music", interiordesign: "interior"};
 let osLinkHint = false;
 const osRented = plan => (D.businesses || []).find(b => b.key === plan.key) || null;
-/* A business stands at the address and is the type that was planned: only then does the save tell anything about the plan. */
 const osOpenedAt = plan => { const b = osRented(plan); return b && b.status !== "vacant" && (!b.typeSlug || b.typeSlug === plan.type) ? b : null; };
 const osOtherType = plan => { const b = osRented(plan); return b && b.status !== "vacant" && b.typeSlug && b.typeSlug !== plan.type ? b : null; };
 const osBuilt = plan => osOtherType(plan) ? null : ((D.openStore || {}).built || {})[plan.key] || null;
@@ -13645,25 +10637,17 @@ const osCk = (icon, state, title, sub, act, p) => ({icon, state, title, sub, act
 const osCkAddress = plan => { const b = osBuilding(plan.key); return spEsc(b ? b.address : plan.key); };
 const osNames = names => planNames(names);
 const osIngame = html => `<div class="os-ingame">${osIcon("game")}<span>${html}</span></div>`;
-/* A write as a button when the game link lists it, else what to do in the game. */
 function osAct(kind, label, ico, data, ingame){
   const link = gwLink();
   if(link && (link.writes || []).includes(kind))
     return `<button type="button" class="os-cta sm" data-os-write="${kind}" ${data || ""}>${osIcon(ico)}${spEsc(label)}</button>`;
   return osIngame(ingame);
 }
-/* What Staff this site would do at the plan's store (hrRequest(), the site
-   panel's action): people hired or reassigned in or out, and weeks written. */
 function osStaffWork(key){
   if(!odReady("hiring") || !hrCanHire()) return 0;
   const r = hrRequest(hrMemoModel(), {mode: "both", site: key, one: true});
   return r.body.hires.length + r.body.moves.length + r.weeks;
 }
-/* The row's action on every pending path: Staff this site where the mod
-   takes the hire write and the site-scoped action does something; else
-   what to do in the game. */
-/* Where the mod hires, the action waits for the Staff page's key (odNeed()):
-   a missing one never reads as nothing to do. */
 const osStaffWait = () => hrCanHire() && !odNeed("hiring");
 const osStaffAct = (plan, ingame) => osStaffWait() ? odWaitHtml("hiring", true) : hrCanHire() && osStaffWork(plan.key)
   ? osAct("hire", tt("sp.gw.staff", "Staff this site"), "hire", "", ingame)
@@ -13695,19 +10679,12 @@ function osCkStaff(plan, opened){
   if(!opened) return osCk("people", "todo", title, tt("gr.os.ck.staff.todo", "Hired once the business is set up"));
   const have = opened.staff || 0;
   if(!odNeed("staffing")) return osCk("people", "todo", title, "", odWaitHtml("staffing", true));
-  /* Judged on the Staff page's plan only once the board has it. */
   if(!odNeed("hiring")) return osCk("people", "todo", title, "", odWaitHtml("hiring", true));
   const M = hrMemoModel(), S = M.sites.find(s => s.key === plan.key);
   if(!S || !S.planned || S.site.noHours || !S.variant) return osCk("people", "todo", title,
     tt("gr.os.ck.staff.nohours", "No opening hours set yet: set them in BizMan, and the board plans the staff"));
   const address = osCkAddress(plan);
   const week = tt("gr.os.ck.staff.ingame.week", "<b>BizMan › Schedule</b>: give your staff at {address} their hours.", {address});
-  /* A week too short for any contract (band "short") is no place to hire
-     for: its hours are said as the Staff page says them (open ones only, as
-     role.tooFew), and any short week at all keeps the row pending, planned
-     move included, until a later save shows the hours worked. */
-  /* An unticked reassign leaves its week with nobody (hrModel()). A padded
-     week with no hours is "short" too, and no hours at all (shortHires). */
   const open = x => !x.who;
   const isShort = x => x.w.band === "short" && (x.w.slots || []).length > 0;
   const places = S.weeks.filter(x => x.w.band !== "short");
@@ -13716,8 +10693,6 @@ function osCkStaff(plan, opened){
   const placedShorts = shorts.filter(x => !open(x));
   const roles = m => osNames([...m].map(([skill, n]) => hrRoleCount(skill, n)));
   const bySkillOf = (list, f = () => true) => list.filter(f).reduce((m, x) => m.set(x.w.skill, (m.get(x.w.skill) || 0) + 1), new Map());
-  /* Without the link, the step that clears a placed week is the hire or the
-     move itself. */
   const handStep = list => {
     const hires = bySkillOf(list, x => x.who && x.who.type === "hire"), moves = bySkillOf(list, x => x.who && x.who.type === "move");
     return hires.size && moves.size
@@ -13731,34 +10706,20 @@ function osCkStaff(plan, opened){
   const scheduled = opened.stationShifts > 0, gap = hrUnstaffedOf(S);
   const count = m => [...m.values()].reduce((a, n) => a + n, 0);
   const bare = bySkillOf(places, open);
-  /* One action for the row, whatever its text: Staff this site where the
-     link can do something (osStaffAct()), else the steps in the game --
-     every planned hire and move, regular or short, then the schedule where
-     people here have no hours or short hours stay open -- and, for regular
-     places nobody can fill, the headhunter. */
   const handAll = handStep(places.concat(placedShorts));
-  /* The unassigned people the plan already counts on (its bench): moves
-     with no week of their own (hrModel()), assigned here in MyEmployees. */
   const benched = (M.moves || []).filter(m => m.fixed && !m.off && m.to && m.to.key === plan.key).length;
   const benchStep = benched ? tt("gr.os.ck.staff.ingame.bench", {one: "<b>MyEmployees</b> on your phone: assign {n} person from the bench to {address}.",
     other: "<b>MyEmployees</b> on your phone: assign {n} people from the bench to {address}."}, {n: benched, address}) : "";
-  /* Hours are asked for the people the plan uses, never for spares: 0 h
-     is no warning for them. */
   const usedHere = have - spSpareIds(opened).length > 0;
   const weekStep = usedHere && (!scheduled || gap || shortH) ? week : "";
   const act = osStaffAct(plan, [handAll, benchStep, weekStep].filter(Boolean).join(" "))
     + (bare.size ? osIngame(tt("gr.os.ck.staff.headhunter", "No candidate fits yet: ask a <b>headhunter</b> for {roles}, at {address}.", {roles: roles(bare), address})) : "");
-  /* Said in every text but the bench-only one: people the plan counts on
-     who are not assigned here yet. */
   const benchTxt = benched ? ` · <span class="w">${tt("gr.os.ck.staff.bench", {one: "{n} from the bench to assign", other: "{n} from the bench to assign"}, {n: benched})}</span>` : "";
   if(!need){
-    /* A demand plan sizes the staff from sales: before any, somebody hired
-       early reads as spare, and the unsized reason is what to say. */
     const sized = S.variant !== "demand" || opened.hasTraded;
     const covered = have > 0 && scheduled && !gap && !benched && sized;
     if(covered && !anyShort) return osCk("people", "done", title, tt("gr.os.ck.staff.done",
       {one: "{n} person · <span class=\"ok\">the opening hours are covered</span>", other: "{n} people · <span class=\"ok\">the opening hours are covered</span>"}, {n: have}));
-    /* Hired before opening and not assigned anywhere yet: on the bench. */
     if(!have && benched) return osCk("people", "todo", title, tt("gr.os.ck.staff.benchonly",
       {one: "{n} person hired, on the bench · <span class=\"w\">assign them here</span>", other: "{n} people hired, on the bench · <span class=\"w\">assign them here</span>"}, {n: benched}) + tooFew, act);
     let sub;
@@ -13776,10 +10737,7 @@ function osCkStaff(plan, opened){
     return osCk("people", "todo", title, sub + benchTxt + tooFew, act);
   }
   const bySkill = bySkillOf(places);
-  /* People the plan gives no week (spSpareIds()) are spare, not staff it
-     counts on: they neither fill a place nor make one. */
   const used = Math.max(0, have - spSpareIds(opened).length);
-  /* The bench people are places the plan counts on, not assigned yet. */
   const total = used + need + benched;
   let sub = tt("gr.os.ck.staff.need", "{have} of {total} people · <span class=\"w\">{need} more: {roles}</span>",
     {have: used, total, need, roles: roles(bySkill)});
@@ -13833,23 +10791,13 @@ function osCkMarketing(plan, b, opened){
   if(!opened) return osCk("megaphone", "todo", title, tt("gr.os.ck.mk.todo", "A campaign can start once the business exists"));
   if((opened.campaigns || []).some(c => c.enabled))
     return osCk("megaphone", "done", title, tt("gr.os.ck.mk.done", "<span class=\"ok\">A campaign is running</span>"));
-  /* The site's cheapest mix (_marketing(), marketingPlan), the one the site
-     panel's Promotion block sets: no campaign at all when promotion is full
-     without one. */
   const p = opened.marketingPlan, address = osCkAddress(plan);
   const none = tt("gr.os.ck.mk.none", "<span class=\"w\">No campaign</span> for {address}", {address});
   const ingame = tt("gr.os.ck.mk.ingame", "<b>BizMan › Marketing</b>: start a campaign for {address}.", {address});
   if(p && p.on && !p.on.length && p.promotionPlan >= 100)
     return osCk("megaphone", "done", title, tt("gr.os.ck.mk.unneeded", "<span class=\"ok\">No campaign needed</span> · promotion is full without one"));
-  /* A mix the write would not change is no campaign at all (none runs):
-     none of the campaigns the site can book would raise its promotion. As
-     spMkLine() does, a missing BizMan switch is still set up, and an agency
-     not visited yet may sell a better one. */
   if(p && gwMkSame(p)){
     const useless = tt("gr.os.ck.mk.useless", "No campaign would raise promotion here");
-    /* A missing BizMan switch is set up through the write, as the site
-       panel offers it; without the write the set-up is optional: promotion
-       is unchanged. */
     if(p.needsSetup && gwMkCan()){
       const from = [...new Set(p.setupAgencies || [])], blocked = gwMkBlocked(from).length;
       const why = from.length && blocked === from.length ? gwMkWhy(from) : "";
@@ -13859,13 +10807,11 @@ function osCkMarketing(plan, b, opened){
         osAct("marketing", label, "megaphone", `data-os-mk-mode="setup"${why ? ` aria-disabled="true"` : ""}`, "")
         + (p.visit.length ? osIngame(tt("sp.mk.better2", "Visit {agencies} once for a better mix.", {agencies: gwMkVisit(p.visit)})) : ""));
     }
-    /* An agency not visited yet may sell one that would: not "none would". */
     if(p.visit.length) return osCk("megaphone", "todo", title, none,
       osIngame(tt("sp.mk.better2", "Visit {agencies} once for a better mix.", {agencies: gwMkVisit(p.visit)})));
     return osCk("megaphone", "done", title, `<span class="ok">${useless}</span>`);
   }
   if(!p) return osCk("megaphone", "todo", title, none, osIngame(ingame));
-  /* No agency is a phone contact yet: the mix waits on a first visit. */
   if(!p.on) return osCk("megaphone", "todo", title, none,
     osIngame(p.visit.length ? tt("sp.mk.novisit2", "Visit {agencies} once to book campaigns.", {agencies: gwMkVisit(p.visit)}) : ingame));
   const why = gwMkCan() ? gwMkWhy(p.agencies || []) : "";
@@ -13874,15 +10820,12 @@ function osCkMarketing(plan, b, opened){
   return osCk("megaphone", "todo", title, sub,
     osAct("marketing", tt("sp.mk.set.name", "Set the cheapest mix"), "megaphone", why ? `aria-disabled="true"` : "", gwMkHand(opened) || ingame));
 }
-/* The products a plan or a weekly wholesale contract delivers to the plan's business: supply.routed holds the (shop, product) pairs
-   with a stock target above zero or a contract, whatever the shop sells. A supply status (covered, short, idle) is not a route. */
 function osRoutes(opened, key){
   const idx = (D.businesses || []).indexOf(opened);
   return new Set(((D.supply || {}).routed || []).filter(r => r[0] === idx).map(r => r[1]));
 }
 function osCkLogistics(plan, opened){
   const title = tt("gr.os.ck.log", "Logistics");
-  /* Into step 1 of Plan a factory, on this store's type and a new factory. */
   const go = `<button type="button" class="os-btn" data-of-goto="new" data-of-type="${attr(plan.type)}">${osIcon("factory")}${tt("gr.os.ck.log.go", "Plan a factory")}<span class="feature-new" data-new-feature="factory-flow" hidden>${tt("nav.new", "New")}</span>${osIcon("chev")}</button>`;
   const t = osType(plan.type) || {};
   if(t.model === "office") return osCk("truck", opened ? "done" : "todo", title, opened
@@ -13940,33 +10883,10 @@ function osUntilHtml(plan){
       : `<p class="os-payback">${osIsHq(plan) ? tt("gr.os.hq.afterWait", "Once headquarters is set up at this address, its costs show here.")
         : tt("gr.os.ck.payback", "Once the store trades, the payback shows here.")}</p>`}`;
 }
-/* --- step 6: after opening ---------------------------------------------------
-   Once a business of the planned type stands at the plan's address, the plan
-   attaches to it (osAttached()) and is held against phase 1's payback for the
-   site (_payback(), paybackSite()): the investment, the daily profit since the
-   opening, break even. Nothing is worked out again here. The "now" side is the
-   payback row in the install mode Businesses › Results and the site's page
-   use (paybackMode()), so every figure a link leads to agrees; the plan's own
-   mode is the Plan column's, and labelled so.
-
-   The plan's side is what it said before the store opened: osSnapTake() keeps
-   its figures in the plan while the address holds nothing of the planned type.
-   The first time the store is seen, the plan keeps its opening day
-   (`plan.opened`) and never takes figures again. If that store closes, or
-   another business opens in its place, the plan says so and attaches to
-   nothing: it is history. A plan made before any of this was kept compares
-   the investment only. */
 const OS_SNAP_DAYS = 30;
 const OS_SNAP_INV = ["furniture", "fee", "deposit", "decor", "delivery", "firm", "self"];
-/* The single figure a range is shown as: its middle (the range is on hover). */
 const OS_MID = (OS_LOW + OS_HIGH) / 2;
-/* The plan's figures as osEstimate() gives them now: the investment's parts,
-   the steady profit a day, the days to break even in each mode, and the first
-   OS_SNAP_DAYS days one by one (the ramp and a first seller's hype). */
 function osSnapOf(plan, b){
-  /* Step 6 compares total setup with the game's payback, which includes the
-     historical deposit. The live investment/financing steps instead show
-     cash still needed. Renting must not erase the deposit from this record. */
   const est = osEstimate(plan, {...b, status: "vacant"});
   if(!est || !est.inv || ![est.inv.firm,est.inv.self].every(Number.isFinite)) return null;
   const needed = osInvestment(plan, b);
@@ -13980,7 +10900,6 @@ function osSnapOf(plan, b){
   return {inv,cash,profit:known?Math.round(est.profit):null,days:est.days,
     curve:known?curve.map(Math.round):null};
 }
-/* A stored snapshot, checked field by field as osLoad() checks the rest. */
 function osSnapClean(s){
   if(!s || typeof s !== "object" || !s.inv || typeof s.inv !== "object") return null;
   const n = v => Number.isFinite(+v) ? +v : 0, day = v => osDayUnknown(v) ? {status:"unavailable",reason:v.reason === "forecast-horizon-exceeded" ? v.reason : "future-cashflow-unavailable"} : Number.isFinite(v) ? v : null;
@@ -13993,17 +10912,11 @@ function osSnapClean(s){
     days: s.days && typeof s.days === "object" ? {firm: range(s.days.firm), self: range(s.days.self)} : null,
     curve: Array.isArray(s.curve) ? s.curve.filter(Number.isFinite).slice(0, OS_SNAP_DAYS) : null};
 }
-/* The business the plan attached to: the planned type at its address, and,
-   once seen, the same one (its opening day, `plan.opened`). */
 function osAttached(plan){
   const b = plan && plan.key ? osOpenedAt(plan) : null;
   return b && (plan.opened == null || b.opened === plan.opened) ? b : null;
 }
-/* A plan whose store opened and no longer trades there: closed, or replaced.
-   A save from before the opening says nothing either way: the plan is then
-   simply not open yet. */
 const osClosed = plan => !!plan && plan.opened != null && !osAttached(plan) && ((D.meta || {}).day || 0) > plan.opened;
-/* Kept while the address holds nothing of the planned type; never after. */
 function osSnapTake(plan){
   if(!plan || !plan.key || plan.opened != null || osOpenedAt(plan)) return false;
   const b = osBuilding(plan.key), snap = b && osSnapOf(plan, b);
@@ -14013,16 +10926,10 @@ function osSnapTake(plan){
 }
 const osBank = id => { const banks = (osFacts().finance || {}).banks || [];
   return banks.find(x => x.id === id) || banks.find(x => x.id === "VantanderBankSettings") || banks[0] || null; };
-/* Every plan, on every draw: its store's opening day and paid-back mark
-   (osReconcile()), and its figures while its address is empty, taken again
-   only when the board, the plan's building or the optional-items switch
-   changed. Saved only when something changed. */
 function osMarkPlans(){
   let changed = osReconcile();
   if(osSnapFor !== D){ osSnapSeen = new Map(); osSnapFor = D; }
   osPlans.forEach(p => {
-    /* The inputs a snapshot rests on: the board read, the plan's type and
-       building, and whether optional items are included. */
     const seen = `${p.type}|${p.key}|${osOptional()}`;
     if(osSnapSeen.get(p.id) === seen) return;
     osSnapSeen.set(p.id, seen);
@@ -14030,9 +10937,6 @@ function osMarkPlans(){
   });
   if(changed) osSave();
 }
-/* Each plan's store as the save shows it: its opening day kept the first
-   time it trades, and the paid-back mark. Before the caps, so a store that
-   opened counts as history, not as a plan on its way. */
 function osReconcile(){
   let changed = false;
   osPlans.forEach(p => {
@@ -14044,7 +10948,6 @@ function osReconcile(){
   return changed;
 }
 let osSnapSeen = new Map(), osSnapFor = null;
-/* The plan's side of step 6: the kept figures, else the investment alone. */
 function osPlanned(plan){
   if(plan.snap) return {snap: plan.snap, live: false};
   const b = osBuilding(plan.key);
@@ -14057,15 +10960,11 @@ function osPlanned(plan){
   OS_SNAP_INV.forEach(k => parts[k] = Math.round(inv[k] || 0));
   return {snap: {inv: parts, cash, profit: null, days: null, curve: null}, live: true};
 }
-/* The payback outcome in the mode Results and the site's page show. */
 const osNowOf = row => row ? row[paybackMode()] || null : null;
 const osModeName = mode => mode === "self" ? tt("gr.os.inv.self", "Self-installation") : tt("gr.os.inv.firm", "Installation firm");
 const osSigned = v => `${v > 0 ? "+" : ""}${fmt(v)}`;
 const osLastDay = row => (row.days || []).length ? row.days[row.days.length - 1][0] : ((D.meta || {}).day || 1) - 1;
-/* The payback row's days from the first with sales on: the plan's day 1. */
 const osSelling = row => { const d = row.days || [], i = d.findIndex(x => x[2] > 0); return i < 0 ? [] : d.slice(i); };
-/* Days to break even counted as the plan counts them, the first day with
-   sales as day 1; null where the payback row cannot say. */
 function osNowDays(row, o){
   const sold = osSelling(row);
   if(!sold.length || !o) return null;
@@ -14074,7 +10973,6 @@ function osNowDays(row, o){
   if(o.state === "togo") return osLastDay(row) - first + 1 + o.days;
   return null;
 }
-/* The break-even tile: what the payback says, short. */
 function osRoiBe(row, o){
   switch(o && o.state){
     case "reached": case "latest": return {v: tt("gr.os.be.day", "day {n}", {n: o.day}), sub: o.state === "reached"
@@ -14086,29 +10984,18 @@ function osRoiBe(row, o){
   }
   return {v: "–", sub: tt("gr.os.roi.unknown", "no day with sales yet")};
 }
-/* Paid back, as the site's page and the portfolio say it. */
 const osPaidBack = o => !!o && (o.state === "reached" || o.state === "latest"
   || (paybackWindowDay(o) !== null && paybackWindowDay(o) <= ((D.meta || {}).day || 0)));
-/* Profit so far and the share paid back. Where the record no longer reaches
-   the opening and no kept trail fills the gap, the profit is the record's
-   alone and the share is unknown, unless break even was reached. */
 function osProgress(row, o, inv){
   const whole = row.exact !== false;
   if(whole) return {whole, got: row.profit || 0, pct: inv > 0 ? Math.max(0, Math.min(100, (row.profit || 0) / inv * 100)) : 0};
   return {whole, got: row.profit || 0, pct: osPaidBack(o) ? 100 : null};
 }
 
-/* Cumulative profit from the opening and each day's profit as a bar, against
-   the investment and the plan's line from the first day with sales; while it
-   pays back, a dashed line on at recent profit to the day it gets there. Days
-   on the chart are days after opening, as its axis and the tile's sentence
-   say; the plan's line is the middle of its profit range. */
 function osRoiChart(row, snap, planMode, inv, o, opened){
   const days = row.days || [];
   if(!days.length) return "";
   const W = 900, H = 282, x0 = 64, y0 = 18, x1 = W - 18, y1 = H - 42;
-  /* x is days after opening: the opening day's close at 0, the lease's cost
-     before it included. */
   const cum = [];
   days.forEach((d, i) => cum.push((i ? cum[i - 1] : row.before || 0) + d[1]));
   const last = days.length - 1, got = cum[last];
@@ -14121,13 +11008,11 @@ function osRoiChart(row, snap, planMode, inv, o, opened){
   const want = Math.max(10, last, fcEnd || 0, anchor !== null && planDay ? anchor + planDay - 1 : 0, hit || 0);
   const dmax = Math.min(Math.ceil(want * 1.1 / 5) * 5, Math.max(40, Math.ceil(last * 4 / 5) * 5));
   const vmin = Math.min(0, ...cum), vmax = Math.max(inv * 1.15, Math.max(...cum) * 1.05, 1);
-  /* Yu is not held inside the chart: the lines past its top are clipped, not flattened. */
   const X = d => x0 + (x1 - x0) * d / dmax, Yu = v => y1 - (y1 - y0) * (v - vmin) / (vmax - vmin), Y = v => Yu(Math.max(vmin, Math.min(v, vmax)));
   const step = osNiceStep((vmax - vmin) / 4), dstep = osNiceStep(dmax / 8);
   const g = [];
   for(let v = Math.ceil(vmin / step) * step; v <= vmax + 1e-6; v += step) g.push(`<line class="grid" x1="${x0}" x2="${x1}" y1="${Y(v).toFixed(1)}" y2="${Y(v).toFixed(1)}"></line><text x="${x0 - 8}" y="${(Y(v) + 3.5).toFixed(1)}" text-anchor="end">${money(v)}</text>`);
   for(let d = 0; d <= dmax; d += dstep) g.push(`<text x="${X(d).toFixed(1)}" y="${y1 + 18}" text-anchor="middle">${d}</text>`);
-  /* The bars share the money axis, scaled so the biggest day is a third of it. */
   const big = Math.max(...days.map(d => Math.abs(d[1])), 1), k = (vmax - vmin) * 0.3 / big, bw = Math.max(1.5, (x1 - x0) / dmax * 0.8);
   const bars = days.map((d, i) => { if(i > dmax) return ""; const top = Y(Math.max(0, d[1] * k)), bot = Y(Math.min(0, d[1] * k));
     return `<rect class="os-dbar${d[1] < 0 ? " neg" : ""}" x="${(X(i) - bw / 2).toFixed(1)}" y="${top.toFixed(1)}" width="${bw.toFixed(1)}" height="${Math.max(0.5, bot - top).toFixed(1)}"></rect>`; }).join("");
@@ -14143,7 +11028,6 @@ function osRoiChart(row, snap, planMode, inv, o, opened){
   }
   const fcTo = fcEnd && fcEnd > dmax ? got + (inv - got) * (dmax - last) / (fcEnd - last) : inv;
   const fc = fcEnd && last < dmax ? `<line class="fc" x1="${X(last).toFixed(1)}" y1="${Y(got).toFixed(1)}" x2="${X(Math.min(fcEnd, dmax)).toFixed(1)}" y2="${Yu(fcTo).toFixed(1)}"></line>` : "";
-  /* The chart's own words for a point: days after opening, as its axis and the tile's sentence. */
   const after = n => tt("gr.os.roi.chart.after", {one: "{n} day after opening", other: "{n} days after opening"}, {n});
   const mark = hit != null && hit <= dmax ? `<circle class="hit" cx="${X(hit).toFixed(1)}" cy="${Y(inv).toFixed(1)}" r="5"></circle><text class="lbl" x="${(X(hit) + (X(hit) > x1 - 170 ? -9 : 9)).toFixed(1)}" y="${(Y(inv) + 16).toFixed(1)}"${
     X(hit) > x1 - 170 ? ` text-anchor="end"` : ""}>${after(hit)}</text>` : "";
@@ -14158,10 +11042,6 @@ function osRoiChart(row, snap, planMode, inv, o, opened){
     ${today}${mark}<text x="${x1}" y="${y1 + 34}" text-anchor="end">${tt("gr.os.be.axis", "days after opening")}</text></svg></div>`;
 }
 
-/* Plan and now: the investment's parts, the profit a day, the first days
-   against the ramp, and the days to break even. Now is the payback in the
-   portfolio's mode; the plan column is in the plan's own mode, and where the
-   two differ no difference is drawn. */
 function osRoiTable(row, snap, planMode, o){
   const nowMode = paybackMode(), same = planMode === nowMode;
   const c = row.cost || {}, p = snap ? snap.inv : null, recent = (D.payback || {}).recentDays || 14;
@@ -14173,8 +11053,6 @@ function osRoiTable(row, snap, planMode, o){
   };
   const tr = (label, sub, was, now, cell, cls = "") => `<tr${cls ? ` class="${cls}"` : ""}><td class="l">${label}${sub ? `<span class="sub">${sub}</span>` : ""}</td><td>${was}</td><td>${now}</td>${cell}</tr>`;
   const m = v => v == null ? "–" : fmt(v);
-  /* The fitting: the firm's fee (or its real bill, which takes the furniture
-     in too), or the walls and floors for self-installation. */
   const planFurn = p ? p.furniture + (planMode === "self" ? p.delivery : 0) : null;
   const planFit = p ? (planMode === "self" ? p.decor : p.fee) : null;
   const billed = nowMode === "firm" && c.billed;
@@ -14189,7 +11067,6 @@ function osRoiTable(row, snap, planMode, o){
       m(planFit), m(nowMode === "self" ? c.materials : c.fee), diff(nowMode === "self" ? c.materials : c.fee, planFit, true)));
   }
   rows.push(tr(tt("gr.os.inv.deposit", "Deposit"), "", m(p && p.deposit), m(c.deposit), diff(c.deposit, p && p.deposit, true)));
-  // The plan buys no vehicle; a store that has one since counts it.
   if(c.vehicles > 0) rows.push(tr(tt("gr.os.roi.vehicles", "Vehicles"), tt("gr.os.roi.vehicles.sub", "the store's own, at their price plus any delivery paid"),
     "–", m(c.vehicles), diff(c.vehicles, p ? 0 : null, true)));
   rows.push(tr(tt("gr.os.inv.total", "Investment"), "", m(p && p[planMode]), m(c[nowMode]), diff(c[nowMode], p && p[planMode], true), "os-sum"));
@@ -14225,9 +11102,6 @@ function osRoiTable(row, snap, planMode, o){
     <table class="os-pvsa"><thead><tr><th class="l"></th><th>${planHead}</th><th>${nowHead}</th><th>${
       tt("gr.os.roi.col.diff", "Difference")}</th></tr></thead><tbody>${rows.join("")}</tbody></table>`;
 }
-/* The plan's loan as planned, beside what the save says the bank is owed
-   now: the game books loans to the company, so the bank's debt is its total,
-   not this store's, and is called that. */
 function osRoiLoan(plan, snap, mode){
   const fin = plan.finance || {}, bank = osBank(fin.bank);
   if(!fin.on || !bank) return "";
@@ -14249,12 +11123,10 @@ function osRoiLoan(plan, snap, mode){
 }
 const osRoiSiteBtn = key => `<a class="os-btn" href="${attr(siteHref(key) || "#")}" data-os-site="${attr(key)}">${tt("gr.os.roi.site", "Site page")}${icon("chev")}</a>`;
 const osRoiResultsBtn = () => `<button type="button" class="os-btn" data-os-results>${tt("gr.os.roi.results", "Payback in Businesses › Results")}${icon("chev")}</button>`;
-/* Back to the checklist, while it has rows left. */
 function osRoiUntilBtn(plan){
   const rows = osUntilRows(plan), done = rows.filter(r => r.state === "done").length;
   return done < rows.length ? `<button type="button" class="os-btn" data-os-step="opening">${tt("gr.os.roi.until", "Until opening · {n} of {of}", {n: done, of: rows.length})}${icon("chev")}</button>` : "";
 }
-/* A plan whose store is gone: what stands there now, if anything. */
 function osRoiClosed(plan){
   const now = osRented(plan), address = osCkAddress(plan);
   const what = now && now.status !== "vacant"
@@ -14318,7 +11190,6 @@ function osRoiHtml(plan){
   return `${tiles}${whole ? osRoiChart(row, snap, planMode, inv, o, opened) : ""}${notes.map(t => `<p class="os-payback">${t}</p>`).join("")}${
     osRoiTable(row, snap, planMode, o)}${mcAccountingHtml(row.modAccounting)}${state}${osRoiLoan(plan, snap, planMode)}${links}`;
 }
-/* Businesses › Results with the Payback column in sight, as search goes there. */
 function osToResults(){
   siteShut();
   view = "pnl"; sortKey = null;
@@ -14327,8 +11198,6 @@ function osToResults(){
   paybackIntoView();
 }
 
-/* The whole view, drawn for the step on screen. The embedded finder is kept
-   between draws: it is built once and handed the plan's type again. */
 function drawOpenStore(){
   const sec = $("secOpen");
   if(!sec || !hasData()) return;
@@ -14360,7 +11229,6 @@ function osGo(step){
   drawOpenStore();
   settleScroll($("secOpen"));
 }
-/* A new plan for a type, from a Demand cell, the grid of types or search. */
 function osStart(type, hood){
   if(!odReady("openStore")){ odThen("openStore", () => osStart(type, hood), "osStart"); return; }
   osLoad();
@@ -14370,8 +11238,6 @@ function osStart(type, hood){
   }
   drawOpenStore();
 }
-/* A function, not once(): the helper is declared further down the script,
-   and this runs at its first call from wireAll(). */
 let osWired = false;
 function wireOpenStore(){
   if(osWired) return;
@@ -14384,7 +11250,6 @@ function wireOpenStore(){
     osSave(); drawOpenStore();
   });
   on("click", "[data-os-new]", (el, e) => { e.preventDefault(); osStart(el.dataset.osNew, el.dataset.osHood || null); settleScroll($("secOpen")); });
-  /* A plan whose store trades opens on After opening. */
   on("click", "[data-os-open]", (el, e) => { e.preventDefault(); osCur = el.dataset.osOpen; const plan = osPlan();
     osStep = plan ? (osAttached(plan) || osClosed(plan) ? "open" : plan.step) : "what"; osSave(); drawOpenStore(); });
   on("click", "[data-os-site]", (el, e) => { if(e.metaKey || e.ctrlKey || e.shiftKey || e.button) return; e.preventDefault(); openSite(el.dataset.osSite); });
@@ -14399,7 +11264,6 @@ function wireOpenStore(){
   on("click", "[data-os-write]", el => {
     const plan = osPlan(), kind = el.dataset.osWrite;
     if(el.getAttribute("aria-disabled") === "true") return;
-    /* A write acts on the plan's own store only, never on one that replaced it. */
     if(!plan || osClosed(plan)) return;
     if(kind === "hire") hrReview({scope: "site", site: plan.key});
     else if(kind === "uniforms") gwUniforms([plan.key]);
@@ -14417,32 +11281,14 @@ function wireOpenStore(){
   on("input", "[data-os-fin-amount], [data-os-fin-range]", el => osFinUpdate(el.value));
 }
 
-/* --- plan a chain -----------------------------------------------------
-   The recipes, the workstations and the prices come across from the save as
-   they were read; every number is worked out in the browser, so a stepper is
-   instant and nothing about the plan is decided in Python.
-
-   Two facts set the shape of this. A workstation runs flat out around the
-   clock, so a line's output is fixed by how many machines are on it and never
-   by what the shops happen to want. And anything the shops do not take is
-   exported rather than wasted. So the number that has to be right is the raw
-   material a week — order short and the machines stop; the shops are the
-   ones the player already runs, and what they take is what they sell today.
-   The arithmetic itself (machines × rate × 24 h × 7 d, the ingredient sums,
-   the surplus) lives in planDraw() with the other wiring. */
 let planType = null, planCounts = {};
 const OF_CUSTOM = "custom";
 const ofCustom = () => planType === OF_CUSTOM;
 const ofTypeName = type => type === OF_CUSTOM ? tt("gr.of.custom", "Custom setup") : osTypeName(type);
-/* A custom range belongs to its saved plan, not to the per-shop-type extras.
-   Counts also retain selected lines at zero. The catalogue itself stays untouched. */
 function ofCustomEntry(){
   return {type: ofTypeName(OF_CUSTOM), products: [], extra: Object.keys(RECIPE_BY)
     .sort((a, b) => gnCompare(itemName(a), itemName(b))).map(slug => [slug, 1])};
 }
-/* Sum measured sales across shop types, once per type. The custom table uses
-   one company-wide total instead of pretending a mixed range supplies one kind
-   of shop. Products without sales get no invented demand. */
 function ofCustomDemand(){
   const perDay = {};
   Object.values((D.plan || {}).own || {}).forEach(own => {
@@ -14466,16 +11312,11 @@ function indexPlan(){
   for(const k in RECIPE_BY) delete RECIPE_BY[k];
   (D.plan.recipes || []).forEach(r => RECIPE_BY[r.slug] = r);
 }
-/* A slug becomes a name through the plan's own list, then the full name map,
-   then, if nobody named it, the slug made readable. */
 const prettySlug = slug => slug.replace(/^ba:[a-z]+_/, "").replace(/([a-z])(\d)/g, "$1 $2")
   .replace(/^./, c => c.toUpperCase());
 const itemName = slug => ((D.plan || {}).items || {})[slug] || (D.names || {})[slug] || prettySlug(slug);
-const HOURS = 24;  // a workstation keeps running while the shops are shut
+const HOURS = 24;
 
-/* changed for growth: one physical product is enough to plan — the hairdresser
-   stocks a single haircare line beside its services. A type whose catalogue is
-   services only stays out of the list; there is no line for it to feed. */
 function planTypes(){
   const cat = D.plan.catalogue || {};
   return Object.keys(cat)
@@ -14483,43 +11324,23 @@ function planTypes(){
     .sort((a,b) => gnCompare(cat[a].type, cat[b].type));
 }
 
-/* What one shop actually shifts is measured where the owner runs the type, so
-   the split between shelf and export starts from his trading, not a guess. */
 function defaultRate(kind){
   const own = (D.plan.own || {})[kind];
-  /* The type's main products only: perDay also measures the products it can
-     additionally sell, which sell less and would pull the figure down. */
   const main = new Set(((D.plan.catalogue || {})[kind] || {}).products || []);
   const vals = own ? Object.entries(own.perDay || {}).filter(([s]) => !main.size || main.has(s)).map(([, v]) => v) : [];
   if(!vals.length) return null;
   return Math.max(1, Math.round(vals.reduce((a,b) => a+b, 0) / vals.length));
 }
-/* Facts joined by semicolons, each its own message. */
 function grSemis(items){
   const f = items.filter(Boolean);
   if(f.length < 2) return f.length ? f[0] : "";
   return tt("gr.semis", "{a}; {b}", {a: f[0], b: grSemis(f.slice(1))});
 }
-/* The company order for one material, in one pure function so it can be tested
-   on its own: what the planned week needs beyond what the factories on the
-   floor already eat, added to what the company already holds on active
-   contracts, rounded up to the hundred the logistics manager takes. The
-   selected range is the floor: the target never drops below a week of the
-   range, so the range stays funded even when the factories on the floor
-   already eat that much. The gap is what to change the contracts by. An order
-   that does not exist yet counts as zero here — the caller keeps the "not
-   ordered" wording and marks a positive target as a new order. Paused
-   contracts never count; the game will not ship against them. */
 function planOrder(week, baseline, ordered){
   const have = ordered === null || ordered === undefined ? 0 : ordered;
   const target = Math.ceil(Math.max(0, week, have + week - baseline) / 100) * 100;
   return {target, gap: target - have};
 }
-/* A line starts as the factories the player already runs: the machines on
-   that product across every factory, and none for a product nobody makes, so
-   the ingredient table on first paint is the logistics view's own figure.
-   Where no factory makes anything of the type, every line starts at one
-   machine, as a sketch. A stepped line keeps its count until the type changes. */
 function factoryCounts(type, added = []){
   const made = {};
   factoryView().sites.forEach(s => s.lines.forEach(l => { made[l.slug] = (made[l.slug] || 0) + (l.machines || 0); }));
@@ -14527,21 +11348,13 @@ function factoryCounts(type, added = []){
   const any = products.some(p => made[p]);
   const out = {};
   products.forEach(p => out[p] = any ? (made[p] || 0) : 1);
-  /* A product the player added is a line he asked for: the machines already
-     on it, else one, as a sketch. */
   added.forEach(p => out[p] = made[p] || 1);
   return out;
 }
-/* Add product (issue #162): what a type "can additionally sell" is the game's
-   own list for it (catalogue[type].extra, [[slug, weight], ...], weight under
-   1). Added products are kept per type, each with the per-shop rate the player
-   typed (null until he types one), for the session and in one localStorage
-   key per character, so a type keeps its additions when the picker moves to
-   another. */
 const PLAN_EXTRA_KEY = "ba_plan_extra_v1";
 const planExtraStore = () => `${PLAN_EXTRA_KEY}:${(D && D.meta && D.meta.character) || "default"}`;
 let planExtra = null, planExtraFor = null;
-let pcPop = null, pcPopFor = null, pcUi = null;  // the Add product picker, its button and its bodyPopover() (pcPopOpen())
+let pcPop = null, pcPopFor = null, pcUi = null;
 function planExtraAll(){
   if(planExtra && planExtraFor === planExtraStore()) return planExtra;
   planExtra = {}; planExtraFor = planExtraStore();
@@ -14562,19 +11375,11 @@ function planExtraAll(){
 function planExtraKeep(){
   rememberJson(planExtraStore(), planExtraAll());
 }
-/* The added products of a type that its list still offers, in the list's order. */
 function planAdded(type){
   if(type === OF_CUSTOM) return ofCustomEntry().extra.map(([slug]) => slug).filter(slug => Object.hasOwn(planCounts, slug));
   const mine = planExtraAll()[type] || {};
   return (((D.plan.catalogue || {})[type] || {}).extra || []).map(([slug]) => slug).filter(slug => slug in mine);
 }
-/* A rate nobody measured yet starts as the type's measured rate a shop times
-   the game's weight for the product, to the nearest ten (to the nearest one
-   under ten, so a small shop's figure does not round to nothing). */
-/* A rate as the player types it: a "." or "," with one or two digits after it
-   at the end is the decimal mark, any other is a thousands separator ("12,5"
-   and "12.5" are 12.5, "1,200" is 1200). One decimal is kept; a negative, an
-   empty field or text that is no number is 0. */
 function planRateParse(text){
   const t = String(text ?? "").replace(/\s/g, "");
   if(!t || t.startsWith("-")) return 0;
@@ -14589,8 +11394,6 @@ function planExtraDefault(perShop, weight){
   return v >= 10 ? Math.round(v / 10) * 10 : Math.max(1, Math.round(v));
 }
 let planSeed = {};
-/* The days the unit prices were read over (_ingredient_prices()): a week of
-   goods cost against the units delivered, or the one day there is. */
 const priceSpan = () => {
   const {priceFrom: from, priceDay: to} = D.plan || {};
   return from != null && from !== to ? tt("gr.price.over", "over days {from}–{to}", {from, to})
@@ -14610,8 +11413,6 @@ function drawPlan(){
   indexPlan();
   pcPopClose(false);
   ofLoad();
-  /* A redraw (a live refresh, a pick) replaces the rate field being typed in:
-     the same product's field gets focus and caret back afterwards. */
   const act = document.activeElement;
   const typing = act && act.matches && act.matches("[data-pc-rate]")
     ? {slug: act.dataset.pcRate, from: act.selectionStart, to: act.selectionEnd, text: act.value} : null;
@@ -14623,13 +11424,10 @@ function drawPlan(){
     if($("ofWhere")) $("ofWhere").hidden = true;
     return;
   }
-  /* A first visit for a factory the player runs opens on what it makes. */
   if(!types.includes(planType) && ofTarget() !== "new") planType = ofBestType(planTarget);
   if(!types.includes(planType))
     planType = types.includes("ba:businesstype_supermarket")
       ? "ba:businesstype_supermarket" : types[0];
-  /* The flow's plan follows the pickers: one made for another type or
-     another factory is put aside, and its lines come back with it. */
   ofTarget();
   const kept = ofPlan();
   if(kept && (kept.type !== planType || (kept.site || "new") !== planTarget)){ ofCur = null; ofStep = "what"; ofSave(); }
@@ -14646,8 +11444,6 @@ function drawPlan(){
     drawPlan();
   };
 
-  /* The types the player runs are the segments, as on the canvas; every other
-     type the city sells is one select away. */
   const owned = types.filter(k => (D.plan.own || {})[k]);
   const others = types.filter(k => k !== OF_CUSTOM && !owned.includes(k));
   $("planPicker").innerHTML = `<span class="os-lab">${tt("gr.of.range", "Range")}</span>` + (owned.length ? `<span class="seg" id="planTypes"></span>` : "") + (others.length
@@ -14662,51 +11458,25 @@ function drawPlan(){
   const sel = $("planPick");
   if(sel) sel.onchange = e => pick(e.target.value);
 
-  /* One line per product with a recipe. The ingredient factors are the recipe
-     page flattened: units of ingredient per unit made, so the wiring's
-     machines × rate × 24 × 7 × factor is the same figure the logistics table
-     draws for a running line. */
   const ws = D.plan.workstations || {}, sources = D.plan.sources || {}, prices = D.plan.prices || {};
-  /* changed for growth: what the factories the player already runs eat of each
-     material, read from the machines actually on the floor — never from the
-     one-machine sketch this page seeds for a range nobody makes yet. Only lines
-     of the selected range count, so an untouched range reproduces the company's
-     standing orders (week equals baseline, the target keeps them) and a machine
-     added here raises the target by exactly what it eats. */
   const view = factoryView(), alias = view.aliases || {};
-  const norm = slug => alias[slug] || slug;  // a recipe input to the product actually traded
+  const norm = slug => alias[slug] || slug;
   const range = new Set([...cat[planType].products, ...added]);
-  /* The plan stands for one factory, so only that factory's machines are
-     what it replaces: a factory the player runs has its own lines as the
-     baseline, a new factory none (every other factory keeps eating what it
-     eats, and its orders stay). */
   const baseline = {}, at = ofTarget() === "new" ? -1 : (D.businesses || []).findIndex(b => b.key === planTarget);
   view.sites.filter(s => s.s === at).forEach(s => s.lines.forEach(l => {
     const r = RECIPE_BY[l.slug];
     if(!r || !range.has(l.slug)) return;
     r.ingredients.forEach(i => { baseline[i.item] = (baseline[i.item] || 0) + (l.machines || 0) * i.per * HOURS * 7; });
   }));
-  /* Per ingredient, by name: what is on order today (active contracts only, the
-     paused pile kept as its own figure), what the real factories already eat,
-     and the unit price where the company already buys it. planDraw() turns
-     these into the Ingredients table's target, change and cash columns. */
   const meta = {};
-  const wantWeek = perShop * 7 * shops;  // what the shops take of one product a week
+  const wantWeek = perShop * 7 * shops;
   let bought = 0;
-  /* An added product's rate per shop. Measured, with no field, only when
-     every shop of the type sells it. Otherwise a field holding the rate the
-     player typed, else what the shops that sell it sell spread over all of
-     them, else the default. With no shop of the type, nothing to type, as for
-     the main lines. */
   const extraRate = slug => {
     if(ofCustom()) return {rate: own.perDay[slug] || 0, typed: false};
     const measured = ((own || {}).perDay || {})[slug];
     const sellers = Math.min(shops, (((own || {}).sellers || {})[slug]) ?? shops);
     if(measured && sellers >= shops) return {rate: Math.max(1, Math.round(measured)), typed: false};
     if(!shops) return {rate: 0, typed: false};
-    /* Only some of the shops sell it (a trial at one of them, say): what they
-       sell is spread over every shop of the type, and the figure stays the
-       player's to change. */
     const spread = measured ? Math.max(1, Math.round(measured * sellers / shops)) : null;
     const typed = (planExtraAll()[planType] || {})[slug];
     return {rate: typed ?? spread ?? planExtraDefault(perShop, weightOf[slug]), typed: true, sellers: measured ? sellers : 0};
@@ -14715,10 +11485,6 @@ function drawPlan(){
     attr(tt("gr.line.removeAria", "Remove {name} from the range", {name: itemName(slug)}))}" data-tip="${
     attr(tt("gr.line.remove", "Remove from the range"))}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"></path></svg></button>`;
   const none = [...cat[planType].products, ...added].every(slug => !RECIPE_BY[slug]);
-  /* A main product the shops are measured selling goes at its own rate a
-     shop (#172, review); one nobody has sold yet at the type's average. */
-  /* perDay is the average over the shops that sell it: spread over every
-     shop of the type, as an added product's is (extraRate()). */
   const ownRate = slug => { const v = ((own || {}).perDay || {})[slug]; if(!(v > 0)) return null;
     const n = Math.min(shops, (((own || {}).stocked || {})[slug]) ?? shops); return shops ? v * n / shops : v; };
   const lines = [...cat[planType].products, ...added].map(slug => {
@@ -14736,19 +11502,11 @@ function drawPlan(){
     const kit = [...(station.assembly || []), ...(station.machines || [])];
     const ing = r.ingredients.map(i => `${i.item}:${i.per / r.out}`).join(",");
     r.ingredients.forEach(i => {
-      /* changed for growth: the recipe's input slug can name a variant of the
-         product actually traded, so the contract lookup goes through the
-         factory view's aliases before falling back to the slug itself; the
-         price keeps the recipe slug first, the traded product second. */
       const src = sources[norm(i.slug)] || sources[i.slug];
       const unit = prices[i.slug] !== undefined ? prices[i.slug] : prices[norm(i.slug)];
       const base = Math.round(baseline[i.item] || 0);
       const paused = src ? src.paused || 0 : 0;
       const contracts = src ? (src.contracts || []).length : 0;
-      /* A Smart Delivery line is a stock level the purchasing agent tops up to
-         each Monday at one depot, not an amount on order, so it is said depot
-         by depot and never summed; a level of N supplies at most N a week,
-         which is why it counts toward what is ordered below. */
       const perDepot = (src, would) => grSemis((src.depots || []).map(d => {
         if(!d.smart) return tt("gr.src.weekly", "{n:,} a week to {depot}", {n: d.weekly, depot: d.warehouse});
         const p = {n: d.level, depot: d.warehouse, name: d.name};
@@ -14781,8 +11539,6 @@ function drawPlan(){
         unit: unit === undefined ? null : unit,
       };
     });
-    /* The rate field sits under the coverage figure, in the player's colour,
-       and says once that the figure is his. */
     const rateTip = extra && extra.sellers
       ? tt("gr.line.rateSomeTip", "{n} of your {total} {type} shops sell this, so it starts at what they sell spread over all {total}. The rate is yours to change",
         {n: extra.sellers, total: shops, type: cat[planType].type})
@@ -14798,34 +11554,21 @@ function drawPlan(){
       <td class="l"><span class="step"><a href="#" data-d="-1" aria-label="${attr(tt("gr.line.fewer", "one machine fewer"))}">−</a><b>${machinesOn(slug)}</b><a href="#" data-d="1" aria-label="${attr(tt("gr.line.more", "one machine more"))}">+</a><span class="machines"></span></span></td>
       <td class="made"></td><td class="covers">${rateField ? `<span class="pc-cov"></span>${rateField}` : ""}</td><td class="l"><details class="pc-ingredients"><summary>${tt("gr.line.inputs", {one: "{n} ingredient", other: "{n} ingredients"}, {n: r.ingredients.length})}</summary><span class="ing"></span></details></td><td class="saves"></td></tr>`;
   });
-  /* The range's last row: what else the type sells, one click from a line. */
   const offered = (cat[planType].extra || []).length;
   if(offered > added.length) lines.push(`<tr class="pc-addrow"><td class="l" colspan="6"><button type="button" class="pc-add" data-pc-toggle aria-haspopup="dialog" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg>${
     tt("gr.plan.add", "Add product")}<small>${tt("gr.plan.addMore", "{n} more", {n: offered - added.length})}</small></button></td></tr>`);
 
-  /* changed for growth: a type's service list is explained, never planned —
-     services are charged for work done, so no factory line makes or stocks
-     them and they stay out of the import sums entirely. */
   const svcs = (cat[planType].services || []).map(itemName);
-  /* No line under the controls (declutter round 2): the count and the
-     services are the type picker's tip. */
   const planSaid = [bought ? tt("gr.plan.bought", {one: "{n} product of {total} bought in", other: "{n} products of {total} bought in"},
       {n: bought, total: cat[planType].products.length + added.length}) : "",
     svcs.length ? tt("gr.plan.services", "also sells {list} as services, which no line makes or stocks", {list: grList(svcs)}) : ""]
     .filter(Boolean).join(" · ");
   $("planNote").textContent = "";
   if(planSaid) $("planPicker").dataset.tip = planSaid; else delete $("planPicker").dataset.tip;
-  /* Every product bought in: the table and its notes say so, and nothing
-     can be made, so no tiles, no ingredients, no sentence (declutter E7). */
 
-  /* Hidden also while another Expansion view is on screen: a redraw of every
-     page (renderCalm(), a language switch) must not show it under that view. */
   const ing = $("secIngredients");
-  /* The order-ahead table belongs to step 1, for a factory the player runs
-     or a new one (#442). */
   ofIngNone = none;
   if(ing) ing.hidden = none || !String(ing.dataset.sub || "").split(" ").includes(sub.growth) || ofStep !== "what";
-  /* The table scrolls inside its own box on a narrow window (.scrollx). */
   $("planBody").innerHTML = none ? `
     <div class="scrollx"><table data-pershop="${perShop}" data-shops="${shops}" data-peak="${D.plan.peak || 1}" data-products="${cat[planType].products.length + added.length}" data-ingmeta="${attr(JSON.stringify(meta))}">
       <thead><tr><th>${tt("gr.col.product", "Product")}</th><th class="l" colspan="4"></th></tr></thead>
@@ -14839,9 +11582,6 @@ function drawPlan(){
       <tfoot class="pl-foot"><tr><td class="l" id="vFootWs"></td><td></td><td id="vFootMade"></td><td></td><td id="vFootRaw"><span id="vRaw"></span> <small>${tt("gr.stat.import", "units to import")}</small><div id="vFootRawCost"></div></td><td class="saves" id="vFootSaves"></td></tr></tfoot>
     </table></div>
     <p class="quiet" id="vKit" style="margin:12px 0 0"></p>`;
-  /* No sentence under the table (Peter's testing, A14): each row's Supplies
-     cell says what the shops take and what is over, and the Made total's tip
-     sums it, or says why it cannot be measured. */
   const forHost = $("planFor");
   if(forHost) forHost.innerHTML = ofForHtml();
   planDraw();
@@ -14849,52 +11589,24 @@ function drawPlan(){
   wireTips();
   const again = typing && $$("#planBody [data-pc-rate]").find(el => el.dataset.pcRate === typing.slug);
   if(again){
-    /* The text as it stood, an empty field or a half-typed "12," included,
-       so the next keystroke goes where the player expects. */
     again.value = typing.text;
     again.focus({preventScroll: true});
     try{ again.setSelectionRange(typing.from ?? again.value.length, typing.to ?? again.value.length); }catch(e){}
   }
 }
 
-/* --- Expansion › Plan a factory: the flow -----------------------------------
-   Issue #172 (the canvas mockup/factory-flow on branch factory-flow-canvas and
-   its NOTES.md). The planner above is step 1 of five -- What · Where ·
-   Investment · Until production · Running -- for a new factory or for one the
-   player runs: the For picker sets planTarget, "new" or the factory's key. A
-   factory the player runs walks the same steps: Where is its own building,
-   ticked; the investment is only what the change adds; Until production is
-   only the change's rows.
-
-   Python sends the facts (_open_factory(): prices, the workstations' kits,
-   storage, vehicles, what each warehouse and factory holds); the arithmetic
-   runs in open-factory-model.js, sharing vendor grouping with OpenStoreModel.
-   This flow reuses the store UI: the os- classes, the planners' shared pieces
-   (planCtlHtml(), planFinanceHtml() and the rest) and osLoan() for financing. No break-even and no payback: a factory is a cost
-   centre of its chain. The investment is the one-off, upfront cost (machines
-   and shelves at list price, the installation firm's fee or the furniture
-   delivery, the deposit, the truck); raw material, wages and rent are the
-   running costs a week, never part of it. Plans are kept per character in
-   localStorage under OF_KEY, every access guarded. */
 const OF_KEY = "ba_open_factory_v1";
 const OF_STEPS = ["what", "where", "investment", "until", "running"];
 const OF_MAX_PLANS = 12;
-/* The board's staffing rule for a factory: a worker for every 50
-   machine-hours a week, rounded up. */
 const OF_WORKER_HOURS = 50;
 const OF_FACTORY = "ba:businesstype_factory", OF_DEPOT = "ba:businesstype_warehouse";
 let ofPlans = [], ofPlansFor = null, ofCur = null, ofStep = "what", ofFinder = null, ofSizeMode = "auto";
-/* What the plan is for: "new", or the key of a factory the player runs. */
 let planTarget = null;
 const ofFacts = () => (D && D.openFactory) || {};
 const ofG = () => ofFacts().game || {};
 const ofStore = () => `${OF_KEY}:${(D && D.meta && D.meta.character) || "default"}`;
 const ofIcon = name => OS_ICON[name] ? osIcon(name) : SP_ICON[name] ? spIcon(name) : icon(name);
 
-/* --- the plans, per character -------------------------------------------- */
-/* The kept record, {plans, current}: a plan without a string id and type is
-   dropped, the first OF_MAX_PLANS of the rest kept, each field falling back
-   on its own. */
 const OF_RECORD = {
   plans: KEEP.list(KEEP.record({id: KEEP.str(), type: KEEP.str(), site: KEEP.str(),
     counts: KEEP.table(n => Number.isFinite(n) && n >= 0),
@@ -14907,8 +11619,6 @@ const OF_RECORD = {
 function ofLoad(){
   const who = ofStore();
   if(ofPlansFor === who) return;
-  /* Another character: nothing of the last one's flow carries over, its
-     machine counts and target included. */
   const switched = ofPlansFor !== null;
   ofPlansFor = who; ofPlans = []; ofCur = null; ofStep = "what"; ofSizeMode = "auto"; ofModeNow = "self";
   if(switched){ planCounts = {}; planTarget = null; }
@@ -14917,7 +11627,6 @@ function ofLoad(){
     ofPlans = kept.plans;
     ofCur = ofPlans.some(p => p.id === kept.current) ? kept.current : null;
   }catch(e){}
-  /* A plan kept as the current one comes back with its type, its factory and its lines. */
   const plan = ofPlan();
   if(plan){ planType = plan.type; planTarget = plan.site || "new"; planCounts = {...plan.counts}; ofStep = plan.step; }
 }
@@ -14928,17 +11637,11 @@ function ofSave(){
   rememberJson(ofStore(), {plans: ofPlans, current: ofCur});
 }
 const ofPlan = () => ofPlans.find(p => p.id === ofCur) || null;
-/* "auto" until the player picks: custom ranges keep their chosen counts;
-   shop ranges use the factory's current counts or a new factory's peak day. */
 const ofSize = () => { const plan = ofPlan(); const m = plan ? plan.size : ofSizeMode;
   return m === "auto" ? (ofCustom() ? "custom" : ofIsOwned() ? "now" : "peak") : m; };
-/* The factories the player runs: the For picker's segments, in the order the
-   businesses come. */
 function ofOwned(){
   return (D.businesses || []).filter(b => b.typeSlug === OF_FACTORY && b.status !== "vacant").map(b => ({key: b.key, b}));
 }
-/* The plan's target, kept to what this save has: a factory that is gone
-   falls back to the first one the player runs, else a new factory. */
 function ofTarget(){
   const owned = ofOwned();
   if(planTarget === "new" || owned.some(f => f.key === planTarget)) return planTarget;
@@ -14946,21 +11649,16 @@ function ofTarget(){
   return planTarget;
 }
 const ofIsOwned = () => !!planTarget && planTarget !== "new";
-/* A factory's lines as Supply reads them: the factory view's site for the business. */
 function ofSite(key){
   const i = (D.businesses || []).findIndex(b => b.key === key);
   if(i < 0) return null;
   return factoryView().sites.find(s => s.s === i) || null;
 }
-/* The machines a factory runs on each product today. */
 function ofNow(key){
   const now = {}, site = ofSite(key);
   (site ? site.lines : []).forEach(l => { now[l.slug] = (now[l.slug] || 0) + (l.machines || 0); });
   return now;
 }
-/* A line starts as the factory picked in For runs it ("as now"); a factory
-   making nothing of the type, and a new factory, start as the planner always
-   has (factoryCounts()). */
 function ofSeed(type, added){
   if(type === OF_CUSTOM) return {};
   const products = [...(((D.plan.catalogue || {})[type] || {}).products || []), ...added];
@@ -14969,8 +11667,6 @@ function ofSeed(type, added){
     if(products.some(p => now[p])) return Object.fromEntries(products.map(p => [p, now[p] || 0]));
     return factoryCounts(type, added);
   }
-  /* A new factory starts sized to the shops' peak day, where they are
-     measured; an added product, or a type with no shop, as a sketch. */
   const own = (D.plan.own || {})[type], shops = own ? (own.shops ?? own.sites) || 0 : 0, per = defaultRate(type) || 0;
   const seed = factoryCounts(type, added);
   if(!shops || !per) return seed;
@@ -14979,8 +11675,6 @@ function ofSeed(type, added){
     if(r && r.out) seed[p] = Math.max(1, Math.ceil(each * (D.plan.peak || 1) * shops / (r.out * HOURS))); });
   return seed;
 }
-/* The type a factory the player runs makes most of: the one its For
-   segment opens on, when the type on screen is nothing it makes. */
 function ofBestType(key){
   const now = ofNow(key), cat = (D.plan || {}).catalogue || {};
   let best = null, most = 0;
@@ -14999,12 +11693,8 @@ function ofEnsure(){
   ofSave();
   return plan;
 }
-/* The machines on every line as the planner shows them now. */
 const ofCounts = () => Object.fromEntries(ofLines().map(l => [l.slug, l.m]));
 
-/* --- the lines, as the planner draws them ---------------------------------
-   Read off the planner's own rows, so every figure here is the one its table
-   shows, a typed rate a shop included. */
 function ofLines(){
   const rows = $$("#planBody tr.line[data-slug]");
   const host = rows.length ? rows[0].closest("table") : null;
@@ -15018,18 +11708,9 @@ function ofLines(){
   });
 }
 const ofMachines = () => ofLines().reduce((n, l) => n + l.m, 0);
-/* Machines to cover a day of what the shops take: the peak day or an average one. */
 const ofSized = (l, mode) => l.rate && (mode === "peak" ? l.peakDay : l.avgDay) > 0
   ? Math.ceil((mode === "peak" ? l.peakDay : l.avgDay) / (l.rate * HOURS)) : l.m;
 
-/* --- prices ------------------------------------------------------------------
-   ItemHelper.GetWholesalePrice: an import costs the item's wholesale price ×
-   the product's price index × the public prices, less the best purchasing
-   agent's discount (as _open_store() takes it); a pier pays that × the export
-   price, with no discount (ProductMarketHelper.GetProductExportPrice). */
-/* By the recipe's name, or the one the city trades it under (rawtomato is
-   tomato in every warehouse: the factory view's aliases). */
-/* Explicit payload inputs; arithmetic and vendor grouping live in the model. */
 let ofCoreCache = null;
 function ofCore(){
   const facts=ofFacts(), aliases=D.supply?.factories?.aliases, sources=D.plan?.sources;
@@ -15047,7 +11728,6 @@ const ofHourly = skill => ofCore().hourly(skill);
 const ofSaves = line => ofCore().saves(line);
 const ofRawWeek = counts => ofCore().rawWeek(counts);
 const ofRawCost = counts => ofCore().rawCost(counts);
-/* The agent the prices are discounted for, in one sentence. */
 function ofAgentLine(){
   const g = ofG(), pct = Math.round((1 - ofDiscount()) * 100);
   return g.agentName ? tt("gr.of.price.agent", "At import prices: wholesale × today's price index × public prices {m}, less {pct}% for {name}, your best Purchasing Agent (skill {lvl}%).",
@@ -15056,21 +11736,10 @@ function ofAgentLine(){
       {m: num(g.prices || 1), pct, lvl: g.agent ?? 100});
 }
 
-/* --- the investment ----------------------------------------------------------
-   One-off and upfront only: each workstation's kit at list price, the pallet
-   shelves, the installation firm's fee on the floor or a delivery per store,
-   the deposit and the truck. A factory the player runs adds only the new
-   machines and the shelves its new plan needs beyond those standing there. */
 const ofBoxes = counts => ofCore().boxes(counts);
 const ofBuilding = key => key && typeof premises === "function" && premises() ? premises().buildings.find(b => b.key === key) || null : null;
-/* The company has no depot: the factory's output has nowhere to go to the
-   shops, so a new factory's plan adds one unless the player says not to. */
 const ofNoDepot = () => !(D.businesses || []).some(b => b.typeSlug === OF_DEPOT && b.status !== "vacant");
-/* Once costed, the depot is the plan's (plan.depotKey): its rows and cost
-   stay through its setup, after the company has a depot. */
 const ofWantsDepot = (plan, owned = ofIsOwned()) => !owned && !(plan && plan.depot === false) && (ofNoDepot() || !!(plan && plan.depotKey));
-/* The depot beside the factory: the cheapest warehouse to rent in its
-   neighbourhood, else the cheapest anywhere. */
 function ofDepotChoice(plan, building, owned){
   if(!ofWantsDepot(plan, owned)) return null;
   return ofCore().selectDepot({building, buildings: (premises() || {}).buildings || [],
@@ -15081,11 +11750,7 @@ function ofInvestment(plan, {counts = ofCounts(), target = planTarget} = {}){
   return ofCore().investment({counts, building, owned,
     current: owned ? ofNow(target) : {}, depot: ofDepotChoice(plan, building, owned), wantsDepot:ofWantsDepot(plan,owned)});
 }
-/* A planner input or a fresh save changed: adopt the calculated depot and
-   investment explicitly before persisting. Reading or drawing costs is pure. */
 function ofSyncInvestment(plan){
-  /* A save can precede redraw (switching plans or removing a product). Use
-     this plan's inputs, never rows still showing the previous selection. */
   const target = plan.site || "new";
   if(target !== "new" && !ofOwned().some(f => f.key === target)) return;
   const inv = ofInvestment(plan, {counts: plan.counts || {}, target});
@@ -15094,15 +11759,8 @@ function ofSyncInvestment(plan){
   if(!Number.isFinite(inv[ofMode(plan)])) delete plan.inv;
   else if(inv.items || target === "new") plan.inv = Math.round(inv[ofMode(plan)]);
 }
-/* Self-installation unless the player picks the firm (NOTES.md, decision 5). */
 let ofModeNow = "self";
 const ofMode = plan => (plan && plan.mode) || ofModeNow;
-/* Running costs a week (NOTES.md, decision 15), never part of the
-   investment: the raw material at import prices, the wages -- the workers
-   paid the machines' hours, a driver the game's flat 5.7 h a day, and a
-   Purchasing Agent or a Logistics Manager the plan has to hire at
-   headquarters -- and the rent. A factory the player runs counts only what
-   the change adds: the extra raw material and the new workers' wages. */
 const ofHq = plan => ofCore().hq(ofCounts(), ofWantsDepot(plan));
 function ofRunning(plan, inv){
   const owned = ofIsOwned();
@@ -15110,14 +11768,10 @@ function ofRunning(plan, inv){
     building: ofBuilding(owned ? planTarget : plan && plan.key), wantsDepot: ofWantsDepot(plan)}, inv);
 }
 
-/* --- the view ------------------------------------------------------------------ */
 const ofStepLabel = s => ({what: tt("gr.of.step.what", "What"), where: tt("gr.of.step.where", "Where"),
   investment: tt("gr.of.step.investment", "Investment"), until: tt("gr.of.step.until", "Until production"),
   running: tt("gr.of.step.running", "Running")})[s];
-/* The factory standing at the plan's building, once it is rented and set up. */
 const ofFactoryAt = key => key ? (D.businesses || []).find(b => b.key === key && b.typeSlug === OF_FACTORY && b.status !== "vacant") || null : null;
-/* A step opens once what it needs is there: machines on a line, the
-   building for a new factory, and for Running a factory that stands. */
 function ofStepReady(s){
   const plan = ofPlan(), owned = ofIsOwned();
   if(s === "what") return true;
@@ -15129,7 +11783,6 @@ function ofStepReady(s){
 const ofTargetBuilding = () => ofIsOwned() ? ofBuilding(planTarget) || (D.businesses || []).find(b => b.key === planTarget) : null;
 function ofCtlHtml(plan){
   const at = OF_STEPS.indexOf(ofStep), owned = ofIsOwned(), home = ofTargetBuilding();
-  /* A factory the player runs has its building: Where is ticked, not a step. */
   const steps = OF_STEPS.map((s, i) => {
     const mine = owned && s === "where", ready = ofStepReady(s);
     return {s, ready: ready && !mine, done: mine || (i < at && ready),
@@ -15146,17 +11799,13 @@ function ofPlanName(p){
   const b = p.site ? ofBuilding(p.site) || (D.businesses || []).find(x => x.key === p.site) : ofBuilding(p.key);
   return b ? tt("gr.of.plan.name", "{what} · {address}", {what, address: b.address}) : what;
 }
-/* The For picker: a new factory, then each factory the player runs. */
 function ofForHtml(){
   const owned = ofOwned();
-  /* A long address is cut short on a phone: its tip names it in full. */
   const btn = (key, label, ico, tip) => `<button type="button" class="${planTarget === key ? "on" : ""}" data-of-for="${attr(key)}" aria-pressed="${planTarget === key}"${
     tip ? ` data-tip="${attr(tip)}"` : ""}>${ofIcon(ico)}${label}</button>`;
   return `<span class="os-lab">${tt("gr.of.for", "For")}</span><nav class="ff-kind" aria-label="${attr(tt("gr.of.forAria", "What the plan is for"))}">${
     btn("new", tt("gr.of.for.new", "New factory"), "plus")}${owned.map(f => { const name = f.b.address || shortName(f.b); return btn(f.key, `<span translate="no">${spEsc(name)}</span>`, "factory", name); }).join("")}</nav>`;
 }
-/* The plan in one strip: what, where, the investment and the running costs,
-   which sit apart behind a dashed edge because they are not part of it. */
 function ofStripHtml(plan){
   const owned = ofIsOwned(), lines = ofLines(), made = lines.filter(l => l.m > 0);
   const cell = (lab, body, cls = "") => `<div${cls ? ` class="${cls}"` : ""}><span class="os-lab">${lab}</span>${body}</div>`;
@@ -15190,9 +11839,6 @@ function ofStripHtml(plan){
     cell(tt("gr.os.strip.invest", "Investment"), invest + planCompatibilityHtml(ofFacts(), "factoryOpening"))}${cell(owned ? tt("gr.of.strip.runAdded", "Running costs added") : tt("gr.of.strip.runLab", "Running costs"), running + (run?.occupancyCosts?.entries || []).map(eeCostsHtml).join("") + mcCostsHtml(run?.modCosts, [], run?.incomplete, true), "ff-run")}</div>`;
 }
 
-/* Step 1, above the lines: what the shops buy that a factory can make, each
-   product's machines sized to the peak day (a new factory with no plan yet),
-   and how the lines are sized. */
 function ofStartHtml(plan){
   const lines = ofLines(), owned = ofIsOwned(), mode = ofSize();
   const sized = lines.some(l => l.want > 0);
@@ -15222,8 +11868,6 @@ function ofStartHtml(plan){
       <th>${tt("gr.col.machines", "Machines")}</th><th>${tt("gr.of.start.cost", "They cost")}</th><th>${tt("gr.of.start.surplus", "Surplus / wk")}</th><th>${tt("gr.of.start.saves", "Saves / day")}</th><th></th></tr></thead>
       <tbody>${body}</tbody></table></div></section>${seg}`;
 }
-/* Step 1, under the lines: the prices, a line left short of the shops, the
-   surplus as an export, a missing depot and the chain as a strip. */
 function ofWhatHtml(plan){
   const lines = ofLines(), on = lines.filter(l => l.m > 0), sources = (D.plan || {}).sources || {};
   if(!lines.some(l => l.rate)) return "";
@@ -15236,7 +11880,6 @@ function ofWhatHtml(plan){
       <span class="a">${num(-Math.round(l.want - l.made))}<small>${tt("gr.of.short.week", "a week")}</small></span></div>`;
   }).join("");
   const g = ofG(), exportHow = [];
-  /* Only against shops that are measured: with none, nothing is surplus yet. */
   const exports = on.filter(l => l.want > 0 && l.made > l.want + 0.5 && ofProd(l.slug)).map(l => {
     const p = ofProd(l.slug), n = Math.round(l.made - l.want), each = ofExportPrice(l.slug);
     const drop = p.mo ? 0.25 * n / p.mo : null;
@@ -15255,7 +11898,6 @@ function ofWhatHtml(plan){
   const calculations = exportHow.length ? `<details class="ff-export-how"><summary>${tt("gr.of.export.calculations", "Export calculations")}</summary>${exportHow.join("")}</details>` : "";
   return saved + short + exports + calculations + depot + ofFlowHtml(plan);
 }
-/* The chain as a strip: the factory, the depot, the shops it supplies. */
 function ofFlowHtml(plan){
   const owned = ofIsOwned(), b = owned ? ofTargetBuilding() : plan && ofBuilding(plan.key);
   const depots = (D.businesses || []).filter(x => x.typeSlug === OF_DEPOT && x.status !== "vacant");
@@ -15271,7 +11913,6 @@ function ofFlowHtml(plan){
     + (shops.length > 5 ? `<span>${tt("gr.of.flow.more", "+{n} more", {n: shops.length - 5})}</span>` : "");
   return `<div class="ff-flow">${fac}<span class="ff-arrow" aria-hidden="true"></span>${dep}<span class="ff-arrow" aria-hidden="true"></span><div class="ff-shops">${chips}</div></div>`;
 }
-/* The way on from step 1, and the plans kept. */
 function ofNextHtml(){
   if(!ofMachines()) return "";
   const next = ofIsOwned() ? "investment" : "where";
@@ -15291,9 +11932,6 @@ function ofPlansHtml(){
   return planCompatibilityHtml(ofFacts(), "factoryOpening") + planListHtml(tt("gr.of.plans.title", "Your factory plans"), rows);
 }
 
-/* Step 2: Find a location in plan mode, on warehouse buildings: every size
-   and neighbourhood, ranked by rent. Size is the player's call, so nothing
-   is filtered out or judged for room. */
 function ofShowFinder(){
   if(typeof CityMapView !== "function" || !premises()) return;
   const preset = {cat: "warehouse", type: OF_FACTORY, hoods: null};
@@ -15312,8 +11950,6 @@ function ofWhereHtml(){
 function ofPick(key){
   const plan = ofEnsure();
   plan.key = key;
-  /* A depot not rented yet is picked again beside the new building; one the
-     player rents (premises "mine", set up or not) stays. */
   if(plan.depotKey && (ofBuilding(plan.depotKey) || {}).status !== "mine") plan.depotKey = null;
   ofStep = "investment";
   ofSave();
@@ -15321,7 +11957,6 @@ function ofPick(key){
   settleScroll($("secPlan"));
 }
 
-/* Step 3: the investment, one-off and upfront. */
 function ofInvestHtml(plan){
   const inv = ofInvestment(plan), F = ofFacts();
   if(!inv) return `<p class="quiet os-gap">${tt("gr.of.inv.none", "Pick a building first.")}</p>`;
@@ -15403,9 +12038,6 @@ function ofFirmHtml(inv){
     <th>${tt("gr.os.inv.col.qty", "Qty")}</th><th>${tt("gr.os.inv.col.each", "Each")}</th><th>${tt("gr.os.inv.col.total", "Total")}</th></tr></thead>
     <tbody>${rows.join("")}</tbody><tfoot><tr><td class="l">${tt("gr.os.inv.total", "Investment")}<span class="sub">${!Number.isFinite(inv.firm) ? tt("gr.mod.totalUnknown", "The total is unavailable until all required costs are known.") : inv.modEducation?.requirements?.length && Number.isFinite(inv.modEducation.totalCents) ? tt("gr.of.inv.educationTotal", "Includes full course tuition; upfront cash is shown separately") : tt("gr.of.inv.oneOff", "one-off, upfront")}</span></td><td></td><td></td><td></td><td>${mcEstimateMoney(inv.firm)}</td></tr></tfoot></table>`;
 }
-/* The financing panel: part of the investment borrowed, what that costs a
-   day while it runs and the interest over its term. No days to earn it back:
-   that needs a profit, and a factory is a cost centre. */
 function ofModInvestmentHtml(inv){
   if(!inv.modCosts) return "";
   const hq=inv.hqPurchase;
@@ -15435,11 +12067,6 @@ function ofFinUpdate(amount){
   planFinanceUpdate("of", plan, total, amount, (bank, n) => ofFinFacts(total, bank, n), ofSave);
 }
 
-/* --- step 4: until production -------------------------------------------------
-   Three groups, ticked from the save once a factory stands at the address. A
-   write the game link has (hire, the weekly amounts) is a button; machines,
-   recipes, contracts, the delivery plan, the truck and its driver are steps
-   in the game. A factory the player runs lists only what the change needs. */
 const ofHand = () => `<span class="ff-hand">${tt("gr.of.ck.hand", "in the game")}</span>`;
 function ofAct(kind, label, ico, ingame, data = ""){
   const link = gwLink();
@@ -15447,8 +12074,6 @@ function ofAct(kind, label, ico, ingame, data = ""){
     return `<button type="button" class="os-cta sm" data-of-write="${kind}" ${data}>${ofIcon(ico)}${spEsc(label)}</button>`;
   return ingame ? osIngame(ingame) : "";
 }
-/* The factory's people: its staff, the workers its machine-hours want and a
-   driver for the truck. */
 function ofCkStaff(key, machines, total, owned){
   const title = owned ? tt("gr.of.ck.staff.new", "Staff for the new machines") : tt("gr.of.ck.staff", "Staff for the machines");
   const hours = machines * 168, workers = Math.ceil(hours / OF_WORKER_HOURS);
@@ -15456,8 +12081,6 @@ function ofCkStaff(key, machines, total, owned){
     : tt("gr.of.ck.staff.need", "{h:,} h a week, {m} machines around the clock · {n} Factory Workers · 1 Delivery Driver at 95% skill or more", {h: hours, m: machines, n: workers});
   const fac = ofFactoryAt(key);
   if(!fac) return osCk("people", "todo", title, `${needSub} · ${tt("gr.of.ck.staff.later", "hired once the factory is rented")}`);
-  /* Staffed is what the factory's lines are scheduled for, against every
-     planned machine around the clock. */
   const site = ofSite(key), full = total * 168, mine = new Set(ofLines().map(l => l.slug));
   const staffed = site ? site.lines.filter(l => mine.has(l.slug)).reduce((s, l) => s + (l.hoursWeek || 0), 0) : 0;
   if(full && staffed >= full) return osCk("people", "done", title, tt("gr.of.ck.staff.done", "<span class=\"ok\">{h:,} of {of:,} machine-hours a week staffed</span>", {h: Math.round(staffed), of: full}));
@@ -15485,7 +12108,6 @@ function ofUntilRows(plan){
   const view = factoryView(), alias = view.aliases || {}, sources = (D.plan || {}).sources || {};
   const src = slug => sources[alias[slug] || slug] || sources[slug];
   const site_ = [], people = [], goods = [];
-  /* The site */
   if(!owned){
     const rented = (D.businesses || []).find(x => x.key === key);
     site_.push(osCk("key", fac ? "done" : "todo", tt("gr.os.ck.lease", "Lease"), fac
@@ -15493,8 +12115,6 @@ function ofUntilRows(plan){
       : rented ? tt("gr.of.ck.lease.other", "Rented · {address} · <span class=\"w\">not set up as a factory yet</span>", {address})
       : tt("gr.os.ck.lease.todo", "{address} · not rented yet", {address})));
   }
-  /* Machines on the plan's own products, and those placed with no recipe yet
-     (the change's, still to be set): never the factory's other lines. */
   const placed = site ? site.lines.filter(l => lines.some(x => x.slug === l.slug)).reduce((n, l) => n + (l.machines || 0), 0)
     + (site.unnamed || []).reduce((n, u) => n + (u.machines || 0), 0) : 0;
   const shelves = inv ? inv.shelves : 0;
@@ -15528,7 +12148,6 @@ function ofUntilRows(plan){
       : tt("gr.of.ck.driver.todo", "No driver assigned to a vehicle yet"),
       driven ? "" : osIngame(tt("gr.of.ck.driver.ingame", "<b>BizMan › {address} › Vehicles</b>: assign the Delivery Driver to the {truck}, once hired.", {address, truck: truckName}))));
   }
-  /* People */
   people.push(ofCkStaff(key, machines, planned, owned));
   if(!owned){
     const hq = ofHq(plan), H = F.hq || {};
@@ -15548,15 +12167,12 @@ function ofUntilRows(plan){
       tt("gr.of.ck.hq.sub", "{managers} · {agents} · {m} Logistics Managers and {a} Purchasing Agents on staff", {managers: parts[0], agents: parts[1], m: H.managers || 0, a: H.agents || 0}),
       quick + ingame, roles.length < 2 ? 50 : 0));
   }
-  /* Goods in and out */
   const rawWeek = ofRawWeek(Object.fromEntries(adds.map(l => [l.slug, owned ? l.m - (now[l.slug] || 0) : l.m])));
   const needIn = Object.keys(rawWeek);
   const bare = needIn.filter(slug => { const s = src(slug); return !(s && s.active); });
   const names = list => spEsc(ofNames(list.map(itemName)));
-  /* A new factory's contracts are set up before it runs, so they carry the week's amounts (#442). */
   const amounts = list => list.map(slug => tt("gr.of.ck.contract.amount", "{name} ×{n:,} / week", {name: itemName(slug), n: Math.round(rawWeek[slug])}));
   const contractNames = list => owned ? names(list) : spEsc(ofNames(amounts(list)));
-  /* The in-game step lists every input in full: it is what the player types into the contract. */
   const contractAll = list => owned ? names(list) : spEsc(grList(amounts(list)));
   goods.push(osCk("crate", bare.length ? "todo" : "done", `${owned ? tt("gr.of.ck.contract.new", "New ingredients on a contract") : tt("gr.of.ck.contract", "Raw material contract")} ${ofHand()}`,
     bare.length ? tt("gr.of.ck.contract.todo", "<span class=\"w\">No import contract brings {items} yet</span>", {items: contractNames(bare)})
@@ -15588,10 +12204,7 @@ function ofUntilRows(plan){
       : tt("gr.of.ck.depotImports.done", "<span class=\"ok\">Nothing the factory makes is still imported</span>"),
     still.length && site && !unshipped.length ? ofImportsAct(still.map(l => l.slug), "lower",
       tt("gr.of.ck.depotImports.ingame", "<b>BizMan › Imports</b>: lower {items} now the factory delivers.", {items: names(still.map(l => l.slug))})) : ""));
-  /* The depot the plan adds (no depot in the company): rented and set up,
-     its van and driver, and its round to the shops, all in the game. */
   if(!owned && inv && inv.depot){
-    /* The warehouse the plan costed, or any rented since the plan was made. */
     const depots = (D.businesses || []).filter(x => x.typeSlug === OF_DEPOT && x.status !== "vacant"
       && (x.key === inv.depot.b.key || (plan && plan.made != null && (x.opened ?? -1) >= plan.made)));
     const dAddr = spEsc(inv.depot.b.address), van = spEsc(((F.vehicles || {}).van || {}).name || "");
@@ -15609,14 +12222,8 @@ function ofUntilRows(plan){
       dv.some(v => v[1]) ? tt("gr.of.ck.depotVan.done", "<span class=\"ok\">A driven vehicle is parked at the depot</span>")
         : tt("gr.of.ck.depotVan.todo", "A {van} and a Delivery Driver at 75% skill or more", {van}),
       dv.some(v => v[1]) ? "" : osIngame(tt("gr.of.ck.depotVan.ingame", "Buy a {van} at General US Trucks, park it at the depot, hire a Delivery Driver and assign them to it.", {van}))));
-    /* Done once the depot itself delivers each shop of the type every
-       product the factory makes that the shop stocks: the goods graph's
-       logistics links out of the depot (a shop's own wholesale contract is
-       no delivery from it). */
     const graph = (D.supply || {}).graph || {}, from = new Set(depots.map(x => x.key));
     const delivered = new Set((graph.links || []).filter(k => from.has(k.from)).flatMap(k => (k.slugs || []).map(sl => `${k.to}|${sl}`)));
-    /* What each shop stocks is its own product lines (the goods graph leaves
-       out a shop with no route and little stock). */
     const made = lines.map(l => l.slug);
     const need = ofPlanShops()
       .flatMap(x => { const has = new Set((x.lines || []).map(l => l.slug)); return made.filter(sl => has.has(sl)).map(sl => `${x.key}|${sl}`); });
@@ -15647,15 +12254,6 @@ function ofUntilHtml(plan){
     ${ofStepReady("running") ? `<div class="ff-next"><button type="button" class="os-cta" data-of-step="running">${ofStepLabel("running")}${icon("go")}</button></div>` : ""}`;
 }
 
-/* --- step 5: running -------------------------------------------------------------
-   Once the factory stands, what it makes against the plan, what reaches the
-   depot against what the shops take, what goes to the piers and the raw
-   material that arrives, all from Supply's reading of the factory. Two causes
-   it already knows are named with their write: machine-hours nobody staffs,
-   and raw material that arrives short. */
-/* What the save saw leave the factory, over the plan's own products: per day
-   over the delivery log (_factory_days()), and each product's average over
-   its last seven of those days. Null where the save has no log yet. */
 function ofObserved(key, slugs){
   const d = (((ofFacts().sites || {})[key]) || {}).days || {};
   if(!d.first) return null;
@@ -15674,14 +12272,10 @@ function ofObserved(key, slugs){
   });
   return {days, avg, span};
 }
-/* The sites whose import contracts bring any of these items: the factory
-   itself or a depot that supplies it (openFactory.sites[].imports). */
 function ofImportSites(items){
   const alias = factoryView().aliases || {}, want = new Set([...items].flatMap(sl => [sl, alias[sl] || sl]));
   return Object.entries(ofFacts().sites || {}).filter(([, v]) => (v.imports || []).some(([sl, on]) => on && want.has(sl))).map(([k]) => k);
 }
-/* The weekly amounts write, scoped to the sites whose contracts bring these
-   items: one button a site, named; the step in the game where none has. */
 function ofImportsAct(items, kind, ingame){
   const sites = ofImportSites(items).slice(0, 3);
   const link = gwLink(), can = link && (link.writes || []).includes("imports");
@@ -15694,8 +12288,6 @@ function ofImportsAct(items, kind, ingame){
 function ofRunHtml(plan){
   const owned = ofIsOwned(), key = owned ? planTarget : plan && plan.key, site = key ? ofSite(key) : null;
   if(!site) return `<p class="quiet os-gap">${tt("gr.of.run.none", "Production has not started yet: once the factory runs, its output shows here against the plan.")}</p>`;
-  /* Only the plan's own products and what they eat: a factory running lines
-     for another type is not this plan's business (review, #172). */
   const lines = ofLines().filter(l => l.m > 0), mine = new Set(lines.map(l => l.slug));
   const alias = factoryView().aliases || {};
   const eats = new Set(lines.flatMap(l => l.ingredients.flatMap(i => [i.slug, alias[i.slug] || i.slug])));
@@ -15706,7 +12298,6 @@ function ofRunHtml(plan){
   siteLines.forEach(l => { staffed[l.slug] = (staffed[l.slug] || 0) + (l.atRoster || 0); });
   const kpi = (lab, v, sub, cls = "") => `<div class="kpi"><span class="lab">${lab}</span><span class="v${cls}">${v}</span><span class="sub">${sub}</span></div>`;
   const rawPlan = ofRawCost(Object.fromEntries(lines.map(l => [l.slug, l.m])));
-  /* What arrived of an ingredient other lines share is counted at this plan's share of what the factory eats. */
   const planWeek = {};
   Object.entries(ofRawWeek(Object.fromEntries(lines.map(l => [l.slug, l.m])))).forEach(([sl, n]) => { const k = alias[sl] || sl; planWeek[k] = (planWeek[k] || 0) + n; });
   const rawIn = rawPlan===null || needs.some(n=>ofImportPrice(n.slug)===null) ? null : needs.reduce((t, n) => t + (n.arrives || 0) * ofImportPrice(n.slug) * (n.perWeek ? Math.min(1, (planWeek[n.slug] || 0) / n.perWeek) : 0), 0);
@@ -15734,9 +12325,6 @@ function ofRunHtml(plan){
       <td>${a && a.sold != null ? num(Math.round(a.sold)) : "–"}</td></tr>`; }).join("");
   const table = `<div class="scrollx"><table class="ff-out"><thead><tr><th class="l">${tt("gr.of.run.col.line", "Line")}</th><th>${tt("gr.of.run.col.plan", "Plan")}</th><th data-tip="${
     attr(tt("gr.of.run.col.staffed.tip", "An estimate: the line's rate over the hours its machines are staffed"))}">${tt("gr.of.run.col.staffed", "Staffed hours allow")}</th><th>${tt("gr.of.run.col.left", "Left")}</th><th>${tt("gr.of.run.col.pier", "To the piers")}</th></tr></thead><tbody>${rows}</tbody></table></div>`;
-  /* What the board can name, each one row over the plan's own lines and what
-     they eat: machine-hours nobody staffs, a line waiting on an input, raw
-     material arriving short. Always said, whatever the output reads. */
   const gaps = siteLines.filter(l => l.fullWeek && l.hoursWeek < l.fullWeek);
   const waiting = siteLines.filter(l => (l.missing || []).length);
   const shortIn = needs.filter(n => n.perWeek > 0 && (n.arrives || 0) < n.perWeek * 0.95);
@@ -15765,19 +12353,11 @@ function ofRunHtml(plan){
     <p class="os-dim ff-lead">${tt("gr.of.run.note2", "A day. Left is what the save's delivery log saw go, its last seven days; staffed hours allow is an estimate from the line's rate and its staffed hours.")}</p></section></div>${whyHtml}`;
 }
 
-/* Ingredients (the order-ahead table) belong to step 1; the view's sweep
-   (showSub()) shows every section of the view. */
 let ofIngNone = false;
 function ofIngShow(){
   const ing = $("secIngredients");
   if(ing && (ofIngNone || ofStep !== "what")) ing.hidden = true;
 }
-/* Each finished day the save's delivery log covers: what left the factory,
-   the piers' part of it lighter, against the plan's day as a dashed line
-   (_factory_days()). The save counts what leaves, not what is made, so a
-   day's bar is goods out of the door: what is made and still held is not in
-   it. The plan line is the plan on screen, so for a factory you run it is the
-   new plan, and a line added lately shows as the bars climbing to it. */
 function ofDayChart(days, planDay){
   if(!days || days.length < 2) return `<p class="quiet">${tt("gr.of.run.chart.none", "Not enough days in the save's delivery log to chart yet.")}</p>`;
   const W = 520, H = 250, x0 = 56, y0 = 16, x1 = W - 12, y1 = H - 40;
@@ -15801,8 +12381,6 @@ function ofDayChart(days, planDay){
   return `<svg class="os-chart ff-chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="${attr(tt("gr.of.run.chart.aria", "What left the factory a day, against the plan"))}">${g.join("")}${bars}
     <line class="ax" x1="${x0}" x2="${x1}" y1="${y1}" y2="${y1}"></line>${plan}<text x="${x1}" y="${y1 + 34}" text-anchor="end">${tt("gr.of.run.chart.axis", "game day")}</text></svg>`;
 }
-/* The flow drawn around the planner: called by drawPlan() once the lines are
-   on the page, and by planDraw() after a stepper moves (ofAfterLines()). */
 function ofDraw(){
   if(!$("ofCtl") || !hasData()) return;
   if(!odReady("openFactory") || !odReady("openStore")){ drawPlan(); return; }
@@ -15823,7 +12401,6 @@ function ofDraw(){
   ofDeltas();
   wireTips();
 }
-/* After a stepper: the plan keeps its lines, and the figures around them follow. */
 function ofAfterLines(){
   if(!$("ofCtl") || !hasData() || !Object.keys(RECIPE_BY).length) return;
   const plan = ofPlan();
@@ -15841,12 +12418,10 @@ function ofAfterLines(){
   if(!next !== !ofMachines()) $("ofBody").innerHTML = ofNextHtml() + ofPlansHtml();
   ofDeltas();
 }
-/* A stepper moved a line: the sizing is the player's own now. */
 function ofStepped(){
   const plan = ofCustom() ? ofEnsure() : ofPlan();
   if(plan) plan.size = "custom"; else ofSizeMode = "custom";
 }
-/* For a factory the player runs, each line says the change: +2, or as now. */
 function ofDeltas(){
   if(!ofIsOwned()) return;
   const now = ofNow(planTarget);
@@ -15860,7 +12435,6 @@ function ofDeltas(){
     el.textContent = d ? (d > 0 ? `+${d}` : String(d)) : tt("gr.of.delta.same", "as now");
   });
 }
-/* Lines sized to the peak day, an average day, or as the factory runs them. */
 function ofSizeTo(mode){
   if(ofCustom()) ofEnsure();
   const lines = ofLines(), now = ofIsOwned() ? ofNow(planTarget) : {};
@@ -15869,7 +12443,6 @@ function ofSizeTo(mode){
   if(plan) plan.size = mode; else ofSizeMode = mode;
   drawPlan();
 }
-/* A product from the start table: a plan making it alone, sized to the peak day. */
 function ofStartWith(slug, k){
   ofLines().forEach(l => { planCounts[l.slug] = l.slug === slug ? k : 0; });
   ofSizeMode = "custom";
@@ -15887,7 +12460,6 @@ function ofGo(step){
   drawPlan();
   settleScroll($("secPlan"));
 }
-/* Another plan from the picker, or none (a new one). */
 function ofOpen(id){
   ofCur = ofPlans.some(p => p.id === id) ? id : null;
   const plan = ofPlan();
@@ -15896,9 +12468,6 @@ function ofOpen(id){
   ofSave();
   drawPlan();
 }
-/* Every link into Plan a factory sets what it knows -- the shops' type, the
-   factory it is for, or both -- and the view opens on step 1 of that. A plan
-   for something else is put aside, as a pick in the view does. */
 function ofPreset(o = {}){
   if(!odReady("openFactory") || !odReady("openStore")){
     ["openFactory", "openStore"].forEach(odNeed);
@@ -15909,7 +12478,6 @@ function ofPreset(o = {}){
   const plan = ofPlan();
   if(o.type && o.type !== planType){ planType = o.type; planCounts = {}; ofSizeMode = "auto"; }
   if(o.target && o.target !== planTarget){ planTarget = o.target; planCounts = {}; ofSizeMode = "auto"; }
-  /* A factory named with no type opens on what it makes most, unless it makes the type on screen. */
   if(o.target && o.target !== "new" && !o.type && D.plan && !ofCustom()){
     const now = ofNow(o.target), made = (((D.plan.catalogue || {})[planType] || {}).products || []).some(p => now[p]);
     const best = made ? null : ofBestType(o.target);
@@ -15917,7 +12485,6 @@ function ofPreset(o = {}){
   }
   if(plan && (plan.type !== planType || (plan.site || "new") !== (planTarget || "new"))){ ofCur = null; ofStep = "what"; planCounts = {}; ofSave(); }
   if(ofCustom() && o.target && !ofPlan()) planCounts = o.target === "new" ? {} : ofNow(o.target);
-  /* The view may stand drawn from an earlier visit: it follows the preset now. */
   if(hasData() && D.plan && $("ofCtl")) drawPlan();
 }
 function openPlan(o = {}){
@@ -15969,10 +12536,6 @@ function wireOpenFactory(){
   });
 }
 
-/* The top of the list is the money; the full list is what a factory planner
-   needs, every product with its week of sales across all stores. The revenue
-   bar sits in the cell so the shape of the range reads before the figures do. */
-/* How many products the table shows before "all n". */
 const PRODUCTS_TOP = 14;
 function drawProducts(){
   if(!odNeed("products")){ $("secProducts").innerHTML = odWaitHtml("products"); return; }
@@ -15983,16 +12546,9 @@ function drawProducts(){
     return;
   }
   const rows = showAllProducts ? all : all.slice(0, TOP);
-  /* A column that is empty on two rows in three is not a column. When most
-     products do have a weekday peak it stays; otherwise it moves into the
-     product's own note. */
   const withPeak = rows.filter(p => p.peak).length;
   const showPeak = withPeak * 2 >= rows.length;
-  /* The list is sorted by revenue, so the first row is the bar's full width. */
   const top = (rows.length && rows[0].revenue) || 1;
-  /* Units, not revenue, and across every store that sells the line: said at
-     each place a peak is named, so the product's Saturday is not read against
-     the company's own week, which is revenue. */
   const peakTip = p => {
     if(!p.peak) return tt("co.prod.peak.none", "No weekly cycle clears the noise test");
     const stores = tt("co.prod.stores", {one: "{n} store", other: "{n} stores"}, {n: p.stores});
@@ -16004,8 +12560,6 @@ function drawProducts(){
         other: "Units sold across {stores}: peaks {day}, {n} points between best and worst day"},
         {stores, day: coDay(p.peak), n: p.swing});
   };
-  /* Each product's peak reads its own weeks of sales (its cell says how many);
-     the header gives the range across the rows. */
   const peakWeeks = rows.filter(p => p.peak && p.weeks).map(p => p.weeks);
   const lo = Math.min(...peakWeeks), hi = Math.max(...peakWeeks);
   const weekRange = !peakWeeks.length ? "" : lo === hi
@@ -16032,11 +12586,6 @@ function drawProducts(){
         : tt("co.prod.col.peaks.tip", "The weekday each product sells most units, across every store that carries it"))}">${
         tt("co.prod.col.peaks", "Peaks · units")}</th>`:""}</tr></thead>
     <tbody>${rows.map(p=>{
-      /* The product opens the store that sells the most of it, Shelves lit,
-         or with nothing sold yet one that stocks it: the Portfolio has no
-         product filter, and the site panel already has the landing and the lit
-         row, so one click costs no new machinery. `top`, above, is the bars'
-         scale; the store is `seller`. */
       const seller = xlSellers(p.slug)[0];
       const opens = !seller ? ""
         : seller.line.revenue ? (p.stores > 1
@@ -16060,25 +12609,15 @@ function drawProducts(){
 
 /*__BOARD_STAFF__*/
 
-/* --- Expansion › Rivals (docs/rival-intel-scope.md) -------------------------
-   D.rivalIntel (an on-demand section, _rival_intel() in Python): every rival
-   company in the game's leaderboard order, what each earns its money on (the
-   game's own weekly-income formula, split per product), its shops, and the
-   market log of shops rivals opened and closed. The page states the facts and
-   marks the product that earns the chosen rival most; it gives no other
-   advice. Every class is rv-, every name ri*. */
-let riPick = null;          // the chosen rival's number
-let riHistAll = true;       // the history: every rival (true) or the chosen one
-const riOpen = new Set();   // the shops expanded, by address
-let riWired = null;         // the section the handlers are on
+let riPick = null;
+let riHistAll = true;
+const riOpen = new Set();
+let riWired = null;
 const riName = r => r && r.name ? r.name
   : r && r.number != null ? tt("gr.rivals.n", "Rival {n}", {n: r.number}) : tt("gr.rivals.unknown", "A rival");
-/* A margin share can leave 0–100 (a product sold under wholesale): the figure
-   stays as the payload has it, only the bar is held to its box. */
 const riShare = p => Number(p) || 0;
 const riBar = p => Math.max(0, Math.min(100, riShare(p)));
 const riPrice = p => p == null ? "" : tt("gr.rivals.price", "${p:,.2f}", {p});
-/* One product table: the rival's (with its shops and your price) or a shop's. */
 function riProducts(rows, {whole = false, withheld = false} = {}){
   if(withheld) return `<p class="rv-empty">${tt("gr.rivals.withheld", "One of its shops can't be worked out from the save, so its products are not added up across shops.")} ${tt("gr.rivals.withheld.open", "Open a shop below for that shop's own split.")}</p>`;
   if(!rows || !rows.length) return `<p class="rv-empty">${tt("gr.rivals.unknownSplit", "This split can't be worked out from the save: a rent, wage, layout or product fact the game uses is missing, as it is for some modded business types.")}</p>`;
@@ -16117,7 +12656,6 @@ function riSite(s){
 }
 function riLog(events, rival){
   const shown = riHistAll || !rival ? events : events.filter(e => e.rival === rival.number);
-  /* With no rival to pick there is nothing to filter to: no switch. */
   const seg = !rival ? "" : `<span class="seg" role="group" aria-label="${attr(tt("gr.rivals.hist.filter", "Whose shops"))}">`
     + `<a href="#" data-rv-hist="all"${riHistAll ? ` class="on" aria-pressed="true"` : ` aria-pressed="false"`}>${tt("gr.rivals.hist.all", "All rivals")}</a>`
     + `<a href="#" data-rv-hist="one"${riHistAll ? ` aria-pressed="false"` : ` class="on" aria-pressed="true"`}>${spEsc(riName(rival))}</a></span>`;
@@ -16138,13 +12676,11 @@ function riWire(sec){
   riWired = sec;
   sec.addEventListener("click", e => {
     const who = e.target.closest && e.target.closest("[data-rv-rival]");
-    /* The redraw replaces the control pressed; focus goes back to its new copy. */
     const refocus = (attr, value) => { const el = sec.querySelector(`[${attr}="${CSS.escape(value)}"]`); if(el) el.focus(); };
     if(who){ riPick = Number(who.dataset.rvRival); drawRivals(); wireTips(); refocus("data-rv-rival", who.dataset.rvRival); return; }
     const hist = e.target.closest && e.target.closest("[data-rv-hist]");
     if(hist){ e.preventDefault(); riHistAll = hist.dataset.rvHist === "all"; drawRivals(); wireTips(); refocus("data-rv-hist", hist.dataset.rvHist); }
   });
-  /* A shop's table is drawn as it opens, and stays open across redraws. */
   sec.addEventListener("toggle", e => {
     const d = e.target;
     if(!d || !d.dataset || d.dataset.rvSite === undefined) return;
@@ -16179,7 +12715,6 @@ function drawRivals(){
     + `<small>${tt("gr.rivals.weekly", "{w:$} a week", {w: x.weekly || 0})}</small>`
     + `<small>${tt("gr.rivals.counts", "{s} · {b}", {s: tt("gr.rivals.shops", {one: "{n} shop", other: "{n} shops"}, {n: x.shops || 0}),
       b: tt("gr.rivals.buildings", {one: "{n} building", other: "{n} buildings"}, {n: x.buildings || 0})})}</small></button>`).join("")}</div>`;
-  /* A rival with no shops sells nothing: one line in place of both blocks. */
   const body = (r.sites || []).length
     ? `<h3 class="rv-h">${tt("gr.rivals.products", "What {rival} sells", {rival: spEsc(riName(r))})}<small>${tt("gr.rivals.products.sub", "highest revenue first, across all its shops")}</small></h3>`
       + riProducts(r.products, {whole: true,
@@ -16190,22 +12725,11 @@ function drawRivals(){
   sec.innerHTML = title + pick + body + riLog(events, r);
 }
 
-/* --- the Rivals leaderboard (issue #414) -------------------------------------
-   D.rivalry (_rivalry() in Python): the player's place among the rivals by
-   weekly income, as the game's Rivals app ranks it, the gap to the best rival
-   and the days in a row at the top. The Overview carries it as a fifth figure
-   and Milestones as a block; Preferences › Rivals leaderboard hides both. A
-   tie at the top is not a first place: the game's sort may list either side
-   first. */
 const RL_HIDE_KEY = "ba_rivalry_hidden";
 const rlShown = () => !!(D && D.rivalry) && remembered(RL_HIDE_KEY) !== "1";
-/* The best rival by name where the save gives one, else by its stable number
-   (as the map's cards do). Text, never markup. */
 const rlRivalName = r => r.rival?.name || (r.rival?.number != null
   ? tt("co.rv.rival.n", "Rival company {n}", {n: r.rival.number}) : tt("co.rv.rival", "The best rival"));
 const rlTiedFirst = r => r.rank === 1 && r.tied > 0;
-/* The Overview's figure: the rank, the lead or the shortfall, and the days
-   at the top, "≥" when the run reaches a day nothing on record can tell. */
 function rlKpiTile(r){
   const name = rlRivalName(r);
   const chip = rlTiedFirst(r)
@@ -16219,8 +12743,6 @@ function rlKpiTile(r){
       : tt("today.kpi.rv.days", {one: "{n} day at #1", other: "{n} days at #1"}, {n: r.streak}),
     go: "secGoals", goTip: tt("today.kpi.rv.go", "Open Businesses › Milestones, the leaderboard")};
 }
-/* Milestones' block: three figures and the last fifteen days, one cell a day:
-   first, level at the top, behind, or not on record. */
 function rlGoalsHtml(){
   if(!rlShown()) return "";
   const r = D.rivalry, name = spEsc(rlRivalName(r));
@@ -16251,17 +12773,9 @@ function rlGoalsHtml(){
       attr(tt("co.rv.strip.label", "First place on {n} of the last {m} days", {n: firsts, m: days.length}))}">${days.map(cell).join("")}</span></div>` : "");
 }
 
-/* The career totals as a checklist, and the running totals under it. The
-   difficulty used to follow here; it is the chip on the masthead's build line
-   now (the footer's at 1500 px and under), see fvDiffChip(). */
 function drawGoals(){
   if(!odNeed("goals")){ $("secGoals").innerHTML = odWaitHtml("goals"); return; }
   const g = D.goals;
-  /* The career's goals as the game counts them, each "n / total" with a bar,
-     filled and ticked only when complete. Personal goals have no stored
-     total, so they show the completed count without a bar. Goods made, tax
-     paid and the buildings owned are running totals, not goals: owning all
-     885 buildings is not a goal anybody plays for. */
   const count = n => num(n || 0);
   const ofAll = (label, n, total, icon) => total > 0 ? [{label, n: n || 0, total, icon}] : [];
   const miles = [
@@ -16289,15 +12803,6 @@ function drawGoals(){
     + rlGoalsHtml();
 }
 
-/* --- Real estate: My buildings and Buy a building ---------------------------
-   The sixth area (mockup/real-estate, the canvas; research plan of 12 Oct
-   2026). Both views read the realEstate section (_real_estate() in Python):
-   the buildings owned with their best price (the highest cent under market
-   rent: nobody moves out and the building fills), the buildings to buy, and
-   the Before tax day plan. The sidebar's counts read the core's
-   realEstateCounts, so they need no section. The rent write is gwRent(). */
-/* Rows opened in place (by key), Show all per view, the Buy sort, and the
-   finding a landing lights ({kind, id}: kept while its arrival strip is up). */
 const reOpen = new Set();
 const reAll = {buildings: false, buy: false};
 let reBuySort = "price";
@@ -16316,30 +12821,23 @@ function reP2(v){ return num(Number(v) || 0, {minimumFractionDigits: 2, maximumF
 function reHood(hood){ return `<span class="hood"${hoodColorAttr(hood)}>${spEsc(HOOD_TAGS[hood] || "")}</span>`; }
 function reData(){ return hasData() && D.realEstate ? D.realEstate : null; }
 function reCounts(){ return (hasData() && D.realEstateCounts) || {owned: 0, flagged: 0, gain: 0, taxEve: false}; }
-/* The landing a finding left, while the reader is still on its arrival. */
 function reLanded(kind){
   if(!reLand || reLand.kind !== kind) return false;
-  /* Drawn as the landing opens, before its arrival is written. */
   if(reLand.fresh) return true;
   const a = routeArrival;
   if(!a || a.finding !== reLand.id){ reLand = null; return false; }
   return true;
 }
-/* A view's head when the section is not there yet, or there is nothing. */
 function reEmpty(title, text){
   return `<div class="re-none">${reSvg("estate")}<div><h3>${title}</h3><p>${text}</p></div></div>`;
 }
 
-/* The two findings on the Overview. Neither is about a business: the row's
-   place is Real estate (or Buy a building) with the house, a way to the view. */
 function reIsFind(a){ return !!a && (a.group === "rentprice" || a.group === "taxeve"); }
 function reFindSite(a){
   const buy = a.group === "taxeve", route = buy ? "estate/buy" : "estate/buildings";
   return `<span class="re-sic">${reSvg("estate")}</span><a class="ss-sl" href="#${route}" data-ov-route="${route}">${
     buy ? tt("nav.view.estate.buy", "Buy a building") : tt("nav.area.estate", "Real estate")}</a>`;
 }
-/* The tax-eve sentence, said in two lines: what to buy and what it saves,
-   then the cash it leaves. Python's own sentence stays its search text. */
 function reTaxSplit(a){
   const p = ovParams(a), bound = (a.ev || {}).bound;
   const o = {n: Number(p.n) || 0, spend: Number(p.spend) || 0, saves: Number(p.saves) || 0, cash: Number(p.cash) || 0, after: Number(p.after) || 0};
@@ -16347,13 +12845,11 @@ function reTaxSplit(a){
     more: bound === "base" ? tt("re.find.tax.base", "cash {cash:$c} · {after:$} left after · past the taxable sales a purchase saves nothing", o)
       : tt("re.find.tax.cash", "cash {cash:$c} · the limit · {after:$} left after", o)};
 }
-/* The arrival strip's words for each. */
 function reFindWhere(a){
   const p = ovParams(a), n = Number(p.n) || 0;
   return a.group === "taxeve" ? tt("re.arrive.tax", {one: "Tax day tomorrow: buy {n} building", other: "Tax day tomorrow: buy {n} buildings"}, {n})
     : tt("re.arrive.rent", {one: "{n} building priced off its best rent", other: "{n} buildings priced off their best rent"}, {n});
 }
-/* The rent finding's Details: its three largest changes. */
 function reFindDetails(a){
   const ev = a.ev || {}, top = ev.top || [];
   if(!top.length) return "";
@@ -16363,9 +12859,6 @@ function reFindDetails(a){
     rest > 0 ? `<p class="ov-plan quiet">${tt("re.find.more", {one: "and {n} more", other: "and {n} more"}, {n: rest})}</p>` : ""}</div>`;
 }
 
-/* My buildings ------------------------------------------------------------ */
-/* The bulk write, what it is worth, and on a modded save the multiplier rent
-   is paid at: the view's control row, beside its tabs. */
 function reOwnedCtl(re){
   const flagged = re.owned.filter(o => o.flag), gain = flagged.reduce((s, o) => s + (o.gain || 0), 0);
   const btn = flagged.length ? gwButton("rent", tt("re.set.all", "Set best prices"), "data-gw-rent-all", "",
@@ -16408,11 +12901,6 @@ function reGainCell(o){
   if(!o.flag) return `<span class="re-gain q">${Math.round(g) ? reGainText(g) : "—"}</span>`;
   return `<span class="re-gain">${reGainText(g)}</span>`;
 }
-/* Where a building fills, and at what price: a pending price under market
-   rent after its own days (`under`, Python's own comparison as the game makes
-   it: at or over market tenants leave), else, for a building off its best
-   price, the best price after a fresh 7-day wait. Null when neither: nothing
-   to project. */
 function reFillAt(o){
   if(!o.fill) return null;
   const pending = o.pending !== null && o.pending !== undefined;
@@ -16420,8 +12908,6 @@ function reFillAt(o){
   if(o.flag) return {wait: 7, price: o.best};
   return null;
 }
-/* 61 days of occupancy to today, then, on its own scale, the wait and the fill
-   (dashed) to "full ≈ day N" (reFillAt()). */
 function reSpark(o, re){
   const today = (D.meta || {}).day || 0;
   const hist = (o.hist || []).slice();
@@ -16434,7 +12920,6 @@ function reSpark(o, re){
   const x = i => x0 + i * (xn - x0) / Math.max(past - 1, 1);
   const xf = d => xn + d * (590 - xn) / Math.max(fut, 1);
   const y = v => bot - (bot - top) * v / 100;
-  /* A day priced otherwise reads as no value: the line breaks there. */
   const runs = [];
   hist.forEach((v, i) => {
     if(v === null || v === undefined){ if(runs.length && runs[runs.length - 1].length) runs.push([]); return; }
@@ -16464,7 +12949,6 @@ function reSpark(o, re){
     + `<text x="${(nx - 6).toFixed(1)}" y="${(ny - 8).toFixed(1)}" text-anchor="end" style="fill:var(--ink)">${num(o.occ)}%</text></svg>`;
   return out;
 }
-/* One line of facts under the picture. */
 function reFacts(o){
   const today = (D.meta || {}).day || 0;
   const parts = [tt("re.fact.market", "Market rent {m} a m²", {m: `<b>${num(o.market, {minimumFractionDigits: 3, maximumFractionDigits: 3})}</b>`})];
@@ -16476,7 +12960,6 @@ function reFacts(o){
     {p: `<b>${reP2(o.pending)}</b>`, n: o.days, d: today + (o.days || 0)}));
   const fills = o.fill ? tt("re.fact.fills", {one: "fills in about {n} day", other: "fills in about {n} days"}, {n: o.fill}) : "";
   const at = reFillAt(o);
-  /* A pending price at or over market fills nothing: no date for it. */
   if(at) parts.push(tt("re.fact.fills.at", "{fills} at {p}", {fills: `<em>${fills}</em>`, p: reP2(at.price)}));
   else if(!o.fill) parts.push(tt("re.fact.full", "full"));
   else if(!pending) parts.push(fills);
@@ -16539,11 +13022,9 @@ function drawEstate(){
     + sechead(tt("re.buildings.title", "My buildings"), {sr: true}) + reOwnedTable(re, lit);
 }
 
-/* Buy a building ----------------------------------------------------------- */
 const reMedian = xs => { const s = xs.slice().sort((a, b) => a - b); return s.length ? s[Math.floor(s.length / 2)] : null; };
 function reBuySorted(rows){
   if(reBuySort === "payback")
-    /* The buildings you rent in lead: buying one also ends the rent you pay there. */
     return rows.slice().sort((a, b) => ((b.saves > 0) - (a.saves > 0)) || ((a.payback == null) - (b.payback == null))
       || ((a.payback || 0) - (b.payback || 0)) || (a.price - b.price));
   return rows.slice().sort((a, b) => a.price - b.price || String(a.key).localeCompare(String(b.key)));
@@ -16601,7 +13082,6 @@ function reBuyTable(re){
   const cash = re.tax && Number.isFinite(re.tax.cash) ? re.tax.cash : Infinity;
   const rows = reBuySorted(re.buy);
   const all = reAll.buy || rows.length <= RE_FIRST.buy;
-  /* Both sorts lead with the smallest: the cheapest, the soonest paid back. */
   const th = (k, label, tip) => sortTh(label, {cls: reBuySort === k ? "on" : "", tip, attrs: ` data-re-sort="${k}"`, dir: reBuySort === k ? "asc" : null});
   const head = `<thead><tr><th class="l">${tt("re.col.building", "Building")}</th>${th("price", tt("re.col.price2", "Price"))}`
     + `<th data-tip="${attr(tt("re.col.rent.tip", "A day's rent at the best price, once full"))}">${tt("re.col.rent", "Rent / day")}</th>`
@@ -16629,15 +13109,11 @@ function drawEstateBuy(){
     + sechead(tt("re.buy.title", "Buy a building"), {sr: true}) + reTaxPanel(re, lit)
     + `<div class="re-gh"><h3>${tt("re.forsale", "For sale")}</h3><span class="n">${num(re.buy.length)}</span></div>` + reBuyTable(re);
 }
-/* A finding's landing: the view, lit (every flagged row, or the tax panel),
-   under the arrival strip the finding's action set. */
 function reLandOn(a, kind){
   reLand = {kind, id: a.id, fresh: true};
   if(kind === "rent") reAll.buildings = false;
   featureDiscovery.visit(kind === "tax" ? "real-estate-buy" : "real-estate-buildings");
 }
-/* Rows open in place, Show all lists the rest, the Buy sort switches by its
-   control or by a column head. Bound once, from wireAll(). */
 let reBound = false;
 function bindEstate(){
   if(reBound) return;
@@ -16659,7 +13135,6 @@ function bindEstate(){
     if(which === "buy") drawEstateBuy(); else drawEstate();
     wireAll();
   });
-  /* A header sorted from the keyboard gets the focus back after the redraw. */
   const sortTo = (k, el) => {
     if(k !== "price" && k !== "payback") return;
     const kept = el.tagName === "TH" && el.contains(document.activeElement);
@@ -16670,16 +13145,7 @@ function bindEstate(){
   on("click", "[data-re-sort]", (el, e) => { e.preventDefault(); sortTo(el.dataset.reSort, el); });
 }
 
-/* The difficulty, as one chip and a popover with every setting that differs
-   from the game's Normal preset. Normal is the yardstick rather than x1,
-   because the presets are not x1: Normal's urgent wholesale fee is x0.2. The
-   chip ends the masthead's build line at 1501 px and over, and at 1500 px
-   and under sits beside the footer's game build. These three
-   build markup only;
-   drawDifficulty() places and wires the popover. */
 const FV_PRESETS = ["Easy", "Normal", "Hard"];
-/* A difficulty's name in the UI language: the presets, Custom and Unknown;
-   any other name the save gives is shown as it is. */
 function fvDiffName(label){
   switch(label){
     case "Easy": return tt("nav.diff.easy", "Easy");
@@ -16690,17 +13156,13 @@ function fvDiffName(label){
     default: return String(label ?? "");
   }
 }
-/* "2 harder", "1 easier": a count of settings one way. */
 const fvDiffWay = (n, way) => way === "harder" ? tt("nav.diff.harder", "{n} harder", {n})
   : tt("nav.diff.easier", "{n} easier", {n});
 function fvDiffWords(h){
   const counts = [[h.harder, "harder"], [h.easier, "easier"]].filter(([n]) => n);
   const preset = FV_PRESETS.includes(h.label);
-  /* A preset is its name; a custom game (or one the board does not know) says
-     how far it moved from Normal. */
   const label = preset ? h.label : h.label === "Custom" ? "Custom" : "Unknown";
   const name = fvDiffName(label);
-  /* How far from Normal, harder first: "2 settings harder and 1 easier". */
   const harder = h.harder || 0, easier = h.easier || 0;
   const vsNormal = harder && easier
     ? tt("nav.diff.vs.both", {one: "{n} setting harder and {e} easier", other: "{n} settings harder and {e} easier"}, {n: harder, e: easier})
@@ -16711,8 +13173,6 @@ function fvDiffWords(h){
     vsNormal};
 }
 function fvDiffChip(h, place, named){
-  /* A board built before the house rules still knows the difficulty's name:
-     said, with nothing to open. */
   if(!h) return named ? `<span class="fv-diff fv-plain" data-fv-at="${place}" data-tip="${attr(tt("nav.diff.named", "Difficulty: {name}", {name: fvDiffName(named)}))}"><span>${
     attr(place === "mast" ? String(fvDiffName(named)).toUpperCase() : fvDiffName(named))}</span></span>` : "";
   const w = fvDiffWords(h);
@@ -16732,20 +13192,12 @@ function fvDiffPopHtml(h){
   const setting = (unit, v) => unit === "%" ? `${v}%` : `×${v}`;
   const title = w.preset || w.label === "Custom" ? tt("nav.diff.pop.title", "{name} difficulty", {name: w.name})
     : tt("nav.diff.pop.unknown", "Unrecognised difficulty");
-  /* What the ? on Milestones said about presets, now the popover's first line. */
   const lead = w.label === "Normal" ? tt("nav.diff.lead.normal", "The game's Normal preset, the yardstick every other difficulty is read against.")
     : w.preset ? tt("nav.diff.lead.preset", "{name} is one of the game's presets: every setting where it differs from Normal.", {name: w.name})
     : w.label === "Custom" ? tt("nav.diff.lead.custom", "Every setting that differs from the game's Normal preset.")
     : tt("nav.diff.lead.unknown", "A difficulty this board does not recognise: every setting that differs from the game's Normal preset.");
   const started = Number.isFinite(h.startingMoney) ? " " + tt("nav.diff.started", "Started with {w}.", {w: fmt(h.startingMoney)}) : "";
-  /* Nothing moved on a game that is not Normal itself: say that, not "every
-     setting that differs" over an empty list. */
   const lead2 = !moved.length && w.label !== "Normal" ? tt("nav.diff.lead.none", "No setting differs from the game's Normal preset.") : lead;
-  /* One slider a setting, like the game's own: Normal is the tick, this game
-     the knob, and right is always harder -- so a setting where a lower number
-     is harder (Export price, Resale value) runs the other way. How far is the
-     ratio to Normal on a log scale, so x0.1 against x0.65 and x2 against x0.2
-     read as the big moves they are. */
   const slider = r => {
     const harder = r.lean === "harder";
     const reach = r.value > 0 && r.normal > 0 ? Math.min(46, Math.abs(Math.log(r.value / r.normal)) * 18) : 46;
@@ -16753,8 +13205,6 @@ function fvDiffPopHtml(h){
     return `<span class="fv-slide" aria-hidden="true"><span class="run${cls}" style="left:${lo.toFixed(0)}%;width:${
       Math.abs(me - 50).toFixed(0)}%"></span><span class="nm" style="left:50%"></span><span class="me${cls}" style="left:${me.toFixed(0)}%"></span></span>`;
   };
-  /* A setting's tip: what it does, then where Normal is and which way this
-     game leans (harder or easier: a level setting is not listed). */
   const ruleTip = r => {
     const what = `${r.what[0].toUpperCase()}${r.what.slice(1)}`, normal = setting(r.unit, r.normal);
     return r.lean === "harder" ? tt("nav.diff.rule.harder", "{what}. Normal is {normal}, so this game is harder.", {what, normal})
@@ -16769,9 +13219,6 @@ function fvDiffPopHtml(h){
         tt("nav.diff.leg.right", "right is harder")}</span></div>` : "");
 }
 
-/* Next moves: the Plan imports card, painted by the change checklist each time
-   it draws or a tick changes -- see planImportsState(). A count is green like
-   its siblings'; all ticked and all set are the quiet dashed badge. */
 function paintPlanImports(state){
   const card = $("planImportsCard"); if(!card) return;
   const badge = card.querySelector(".soon"), text = card.querySelector(".what");
@@ -16780,9 +13227,6 @@ function paintPlanImports(state){
   text.innerHTML = state.what;
 }
 
-/* Next moves: the Find a location card carries the live count. A board built
-   before the feature has no premises payload; the card stays where it is and
-   says nothing it cannot know. */
 function drawFindLocation(){
   const card = $("findLocationCard"); if(!card) return;
   const badge = card.querySelector(".soon"), text = card.querySelector(".what");
@@ -16803,31 +13247,8 @@ function drawFindLocation(){
     {n: vacant.length, address: best.address, hood: hoodName(best.hood), traffic: best.traffic});
 }
 
-/* Next moves: the Optimize staffing card opens the roster with most to gain,
-   and there are three different things it can have to say.
-
-   Usually the gain is lines of typing saved -- what the schedule holds today
-   against what the plan asks for -- because that is the whole point of the
-   block: a fragmented shop is 182 rows of dragging and the plan is 65. An
-   unmeasured shop counts too, and usually wins: its plan is cover shifts
-   alone, but replacing 182 scraps with 14 is the largest saving on the board.
-
-   A player who has never opened BizMan has no schedule to save anything
-   against, and a plan for them is still worth having -- so when no plan is
-   shorter than what is there, the card offers the biggest plan and reads out
-   its size rather than a saving. Only with no plan anywhere does it fall back
-   to the measurement wording, and a board built before the feature says
-   nothing at all. Ties go to the name, so the card does not move between runs
-   of the same save. */
-/* Each shop's plan as its Staffing block shows and writes it (spShownRow(),
-   through spPlanOf()), so the card never quotes a week the block does not:
-   a new shop is sized by its open-hours plan, not its cover-only one. */
 const spRosterPlans = () => (D.staffing || []).filter(r => !r.failed)
   .map(spShownRow).filter(r => (r.shifts || []).length);
-/* The week the card sizes a plan by. Usually the lines with somebody on them,
-   but a shop with no staff at all is twenty-one lines waiting on hires, and
-   calling that "a week of 0 shifts to enter" sizes the one plan on the board
-   that is all of the work at none of it. */
 const spCardWeek = row => {
   const counts = spRosterCounts(row);
   return counts.staffed || counts.hire;
@@ -16837,19 +13258,8 @@ const spPickRoster = (rows, score) => rows.reduce((a, b) =>
 function spBestRoster(){
   const rows = spRosterPlans();
   if(!rows.length) return null;
-  /* A week of typing is the lines somebody can be put on. Counting the hiring
-     lines in understated the saving at exactly the shop the card is for: a
-     fragmented store with an unstaffed locker goes from 42 scraps to 35 lines
-     and one post to hire for, and scoring on the raw 42 called that nothing. */
   const week = r => spRosterCounts(r).staffed;
-  /* Like against like: a plan that replaces the whole schedule is measured
-     against the whole schedule, and one that plans only cover is measured
-     against the cover shifts alone. See spRosterNow(). */
   const saved = r => spRosterNow(r) - week(r);
-  /* And a saving has to be something the player can actually type. A shop
-     whose every line waits on a hire would otherwise be offered as thirty
-     shifts becoming none, which is a shop left uncovered rather than a week
-     saved; it belongs with the plans the card sizes instead. */
   const shorter = rows.filter(r => saved(r) > 0 && week(r));
   return shorter.length
     ? {row: spPickRoster(shorter, saved), saves: true}
@@ -16858,13 +13268,7 @@ function spBestRoster(){
 function drawOptimizeStaffing(){
   const card = $("optimizeStaffingCard"); if(!card) return;
   const badge = card.querySelector(".soon"), text = card.querySelector(".what");
-  /* Where the card goes, on the card. It opens a shop\u2019s page a long way
-     down, at a block neither the card nor the landing named, and a jump like
-     that is one the player cannot undo in their head. */
   const go = card.querySelector(".go");
-  /* A shop on full cover whose demand data is complete comes first: it is
-     paying for every station every hour, and what it measured is now its own
-     plan. The planner decides it (`demandDataComplete`); ties go to the name. */
   if(!(page === "today" ? odNeed("staffing") : odReady("staffing"))){
     badge.textContent = ""; badge.className = "soon";
     text.innerHTML = odWaitHtml("staffing", true); go.textContent = "";
@@ -16891,12 +13295,7 @@ function drawOptimizeStaffing(){
     text.textContent = D.staffing
       ? tt("today.moves.staff.none", "No shop has been measured long enough to plan a week for yet.")
       : tt("today.moves.staff.soon", "Hours built from your customer count: registers, building capacity and the schedule each person asked for.");
-    /* Both arms open the site list: with no plan to point at, wireCards() has
-       no site to open, and the line exists because the card used to be vague
-       about exactly this. */
     go.textContent = tt("today.moves.staff.go.sites", "Opens the sites");
-    /* Nothing to open: a live reload that leaves no usable plan must not keep
-       sending the player to the site the last one named. */
     delete card.dataset.site;
     return;
   }
@@ -16905,16 +13304,8 @@ function drawOptimizeStaffing(){
   const week = counts.staffed;
   const lines = spCardWeek(row);
   const hiring = !week && counts.hire;
-  /* The hires belong beside the week wherever it is quoted: a card that says
-     "108 shifts become 65" and stops has described a schedule the player
-     cannot finish until four more people are on the books. */
   const people = !hiring && counts.hire
     ? (() => { const n = spPlanPosts(spRowLess(row)); return n ? tt("today.moves.staff.people", {one: "{n} person", other: "{n} people"}, {n}) : ""; })() : "";
-  /* A shop with no hour reports of its own is compared on the shifts this plan
-     would really replace, and says why: its registers are not in the plan, so
-     they are not in the number beside it either. Against its whole schedule
-     the card read "444 shifts become 42", which is 246 register shifts the
-     player would lose and the board could not put back. */
   const measured = !spCoverOnly(row);
   badge.className = "soon live";
   badge.textContent = best.saves
@@ -16960,27 +13351,6 @@ function drawOptimizeStaffing(){
   card.dataset.site = row.key;
 }
 
-/* --- Mods: Browse mods and the Street Food route planner ---------------------
-   Browse mods lists the mods the board knows, one row each: what the mod is,
-   whether this save carries it (core D.mods, which a save without mods leaves
-   out) and what the board does with it. Support and detection are separate
-   facts on every row, so a supported mod can be absent from the save, and a
-   detected one can carry records the board cannot read. No row claims that
-   every feature of a mod is understood.
-
-   Street Food is a planner the player drives: the city map lit by what is
-   around (offices, nightlife, shows, …) and what is open at the inspected
-   weekday and time, and a route the player builds stop by stop, in the order
-   they choose, with the times they choose. The board estimates travel and
-   says what does not fit (overlaps, too little time to drive, no crew); it
-   never orders the stops, proposes places, ranks them or assigns anyone. The
-   arithmetic is StreetFoodModel's (template/street-food-model.js); the map is
-   StreetFoodMapView (web/map.js). Plans are kept per company of each
-   character in localStorage under ba_street_food_routes_v1:["<character>",
-   "<company>"] (sfStore()); a refresh or an import never rewrites one, and a
-   route reaches the game only through its reviewed write (gwStreetFoodRoute()). */
-/* The curated list, Street Food first. `reads` is what the board does with
-   the mod's records; `limits` what it does not do yet. */
 function modCatalogue(){
   return [
     {id: "streetFood", ws: MOD_STREET_FOOD_ID, featured: true,
@@ -17012,13 +13382,11 @@ function modCatalogue(){
      reads: [tt("nav.mods.ee.reads", "Owned-building rental income, estimated leases, deposits and new-site costs follow EE; Results itemises EE bills, Payback includes setup investment, and office findings read active plans.")],
      limits: [tt("nav.mods.ee.limits", "EE figures follow its code and have not been checked against a modded save. Bills and setup fees use the transactions the save still holds; Payback remembers observed setup fees.")]},
   ].map(m => {
-    /* The Workshop's title and author, and the summary shortened from its description. */
     const w = MOD_WORKSHOP.find(x => x.id === m.ws) || {};
     return {...m, name: w.name || m.name || m.id, what: w.summary || "", url: m.ws ? modWorkshopUrl(m.ws) : null,
       by: w.author ? tt("nav.mods.by", "by {author}", {author: w.author}) : ""};
   });
 }
-/* Whether this save carries a mod, and in what state: words, never colour alone. */
 function modState(id){
   if(!hasData()) return {cls: "dim", text: tt("nav.mods.state.nosave", "No save open")};
   const m = D.mods || {}, absent = {cls: "dim", text: tt("nav.mods.state.absent", "Not in this save")};
@@ -17051,15 +13419,6 @@ function modState(id){
     default: return absent;
   }
 }
-/* The Big Ambitions mods on the Steam Workshop the Mods page shows, as the
-   Workshop lists them (checked 21 Oct 2026): id, published title, author,
-   artwork under web/mods/ and a one-line summary shortened from the
-   Workshop description (not its wording). The
-   supported ones (each named by `ws` in modCatalogue()) wear their artwork in
-   Supported mods; the rest are Peter Hartwieg's other mods, the gallery under
-   it. Artwork is served beside the page; a page without those files (the
-   CLI's) may carry it as window.BIG_COPILOT_MOD_ART, data URLs keyed by
-   Workshop id. Nothing is fetched from Steam. */
 const MOD_WORKSHOP = [
   {id: "3816536560", name: "Real Life Overhaul", author: "Adult Cudi",
    get summary(){ return tt("nav.mods.ws.rlo", "Expanded city life, business management and credit."); }},
@@ -17084,8 +13443,6 @@ const MOD_WORKSHOP = [
 ];
 const MOD_STREET_FOOD_ID = "3822355169";
 const modWorkshopUrl = id => `https://steamcommunity.com/sharedfiles/filedetails/?id=${encodeURIComponent(id)}`;
-/* The embedded copy as it is; the served file stamped with the build, so a
-   new cover is never read from an old cache. */
 function modArtSrc(w){
   const own = typeof window !== "undefined" && window.BIG_COPILOT_MOD_ART;
   if(own && typeof own === "object" && typeof own[w.id] === "string" && own[w.id]) return own[w.id];
@@ -17093,15 +13450,11 @@ function modArtSrc(w){
   const build = typeof window !== "undefined" && window.LEDGER_BUILD;
   return typeof build === "string" && build ? `${w.image}?v=${encodeURIComponent(build)}` : w.image;
 }
-/* A mod's artwork in its square, its own shape kept; decorative, since its
-   name is written beside it. Without verified artwork, the board's mod mark. */
 function modArt(w){
   const src = w && modArtSrc(w);
   return `<span class="md-art">${src ? `<img src="${attr(src)}" alt="" loading="lazy" decoding="async"${
     w.width && w.height ? ` width="${+w.width}" height="${+w.height}"` : ""}>` : icon("mods")}</span>`;
 }
-/* What the board reads of a mod and what it does not, folded away. */
-/* Only validated observations appear here. Missing reports never become zero balances or zero employees. */
 function mdRloFacts(){
   const r = hasData() && D.mods && D.mods.rlo, lines = [];
   if(!r) return lines;
@@ -17157,7 +13510,6 @@ function drawMods(){
       spEsc(m.by)} ${m.url ? `<a class="md-wsl" href="${attr(m.url)}" target="_blank" rel="noopener" aria-label="${attr(tt("nav.mods.workshopOf", "{name} on the Steam Workshop", {name: m.name}))}">${
       tt("nav.mods.workshop", "Steam Workshop")}</a>` : ""}</p></div>${chipHtml(s2.cls, spEsc(s2.text))}${modDetails(m)}</li>`;
   }).join("");
-  /* The supported mods above are not shown again. */
   const above = new Set(modCatalogue().map(m => m.ws).filter(Boolean));
   const others = MOD_WORKSHOP.filter(w => !above.has(w.id));
   const mine = others.length ? `<section class="md-mine" aria-labelledby="mdMine">${sechead(`<span id="mdMine">${tt("nav.mods.mine.title", "My other mods")}</span>`,
@@ -17170,33 +13522,23 @@ function drawMods(){
     + `<p class="quiet md-foot">${tt("nav.mods.unlisted", "A mod not listed here may change numbers the board cannot see.")}</p>` + mine;
 }
 
-/* --- Street Food: state, plans and the inspected moment ------------------ */
 const SF_KEY = "ba_street_food_routes_v1";
 const SF_MAX_PLANS = 20;
-/* The mod's own limits, for a save that carries none (status absent). */
 const SF_RULES = {radiusMetres: 50, travel: {driveMinutesPerMetre: 0.04, pushMetresPerSecond: 4, roadFactor: 1},
   schedules: {maxStops: 6, latestCloseMinute: 1620, restockMinutes: 30}};
 const SF_LAYERS = ["office", "nightlife", "shows", "industrial", "retail", "residential", "park", "event", "commissary"];
 let sfPlans = [], sfPlansFor = null, sfCur = null, sfMapView = null;
-/* What is being inspected: a place ({key}) or a spot ({x, z}); the day
-   (Monday 0) when no plan is open; the minute; the layers switched off; the
-   name search; the stop lit from the list. */
 let sfPick = null, sfDay = null, sfMinute = null, sfOff = new Set(), sfQuery = "", sfLit = null;
-/* A sentence about the last thing the player asked that could not be done. */
 let sfNotice = "";
 const sfData = () => (D && D.streetFood) || null;
 const sfM = () => typeof StreetFoodModel === "object" && StreetFoodModel ? StreetFoodModel : null;
 const sfRules = () => { const r = sfData() && sfData().rules; return r && typeof r === "object" ? r : SF_RULES; };
-/* Plans belong to one company of one character, as sameCompany() tells them
-   apart: the character and the company (meta.save), as a JSON pair, so no
-   name can pass for another's. */
 const sfStore = () => { const m = (D && D.meta) || {};
   return `${SF_KEY}:${JSON.stringify([String(m.character || ""), String(m.save || "")])}`; };
 const sfId = p => p + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 const sfDayName = w => ttDay((w + 1) % 7);
 const sfDayShort = w => coDayShort(WEEKDAY_NAMES[(w + 1) % 7]);
 const sfPad = n => String(n).padStart(2, "0");
-/* 13:30, and 01:30 with "+1" for a minute past midnight (the next day). */
 const sfHm = m => `${sfPad(Math.floor((((m % 1440) + 1440) % 1440) / 60))}:${sfPad((((m % 1440) + 1440) % 1440) % 60)}`;
 const sfClock = m => Number.isFinite(m) ? (m >= 1440 ? tt("map.sf.time.next", "{t} +1", {t: sfHm(m)}) : sfHm(m)) : "–";
 function sfLayerName(id){
@@ -17216,16 +13558,12 @@ function sfLayerName(id){
 const sfLayersOf = o => o.kind === "commissary" ? ["commissary"] : o.kind === "event" || o.kind === "pitch" ? ["event"]
   : [...new Set((o.categories || []).map(c => c === "waterfront" ? "park" : c))].filter(c => SF_LAYERS.includes(c));
 
-/* The places, each with a world position where one is known: their own, or
-   the city map's for a building (assets.byKey's `world`). Kept per payload
-   and per map assets. */
 let sfOppMemo = {src: undefined, assets: undefined, list: [], byKey: new Map()};
 function sfOpps(){
   const src = sfData(), assets = sfMapView && sfMapView.assets || null;
   if(sfOppMemo.src === src && sfOppMemo.assets === assets) return sfOppMemo.list;
   const list = ((src && Array.isArray(src.opportunities)) ? src.opportunities : []).filter(o => o && typeof o === "object").map(o => {
     let x = o.x, z = o.z;
-    /* A pitch, an event or a commissary names the building it stands at. */
     const at = o.buildingKey || o.key;
     if(!(Number.isFinite(x) && Number.isFinite(z)) && assets && at){
       const w = assets.byKey.get(at)?.world;
@@ -17237,19 +13575,8 @@ function sfOpps(){
   sfOppMemo = {src, assets, list, byKey: new Map(list.filter(o => o.key).map(o => [o.key, o]))};
   return list;
 }
-/* --- checked stopping places ----------------------------------------------
-   A new stop goes only on a place the game checked for the vehicle's kind:
-   a parking spot for a truck, a pavement spot for a cart
-   (D.streetFood.stopLocations, a catalogue from the game build). Checked
-   means it passes the game's placement rules, not that it is free: the game
-   snaps each stop to a legal place again when the route is set, but does not
-   check whether something occupies it. Picking a building or open ground only inspects it and lists the
-   checked places within SF_STOP_RADIUS to choose from; nothing is placed at a
-   clicked point or a building's centre, and nothing is chosen for the player.
-   The arithmetic is StreetFoodModel's nearbyStops() and stopLocation(). */
 const SF_STOP_RADIUS = 40;
 const SF_NO_STOPS = Object.freeze({status: "unavailable", spots: Object.freeze([])});
-/* The kind explored while no route is open. */
 let sfKindPick = "cart";
 function sfStopCatalogue(){
   const c = sfData() && sfData().stopLocations;
@@ -17266,21 +13593,17 @@ function sfSpotsOf(kind = sfKindNow()){
   return sfSpotMemo.list;
 }
 const sfSpotById = (id, kind = sfKindNow()) => (sfSpotsOf(kind), sfSpotMemo.byId.get(id) || null);
-/* The checked places of a kind within 40 m, nearest first. */
 function sfStopsNear(pt, kind = sfKindNow()){
   const M = sfM(), cat = sfStopCatalogue();
   if(!M || !cat || !pt || !Number.isFinite(pt.x) || typeof M.nearbyStops !== "function") return [];
   try{ const r = M.nearbyStops({x: pt.x, z: pt.z}, kind, cat, SF_STOP_RADIUS); return Array.isArray(r) ? r : []; }catch(e){ return []; }
 }
-/* The catalogue place a stop stands on exactly, or null. */
 function sfStopOn(stop, kind = sfKindNow()){
   const M = sfM(), cat = sfStopCatalogue();
   if(!M || !cat || typeof M.stopLocation !== "function") return null;
   try{ return M.stopLocation(stop, kind, cat) || null; }catch(e){ return null; }
 }
 const sfSpotTitle = kind => kind === "truck" ? tt("map.sf.spot.truckTitle", "Truck parking spot") : tt("map.sf.spot.cartTitle", "Pavement spot for carts");
-/* A checked place's name for a stop: the building it belongs to, else the
-   place it is near, else its kind. */
 function sfSpotName(x){
   const b = x && x.key && sfMapView && sfMapView.assets ? sfMapView.assets.byKey.get(x.key) : null;
   if(b && b.address) return b.address;
@@ -17290,8 +13613,6 @@ function sfSpotName(x){
   return near ? near.name : sfSpotTitle(x && x.kind);
 }
 
-/* The day the map and the ribbon show: the open plan's, else the one picked,
-   else the game's today. The minute: the one picked, else the game's now. */
 function sfDayNow(){
   const plan = sfPlan();
   if(plan) return plan.weekday;
@@ -17304,15 +13625,12 @@ function sfMinuteNow(){
   const m = sfData() && sfData().minute;
   return Number.isFinite(m) ? Math.max(0, Math.min(1439, Math.round(m))) : 720;
 }
-/* true, false or null (hours unknown), by the model; null without one. */
 function sfOpenAt(o, day = sfDayNow(), minute = sfMinuteNow()){
   const M = sfM();
   if(!M || !o) return null;
   try{ const v = M.isOpen(o, day, minute); return v === true || v === false ? v : null; }catch(e){ return null; }
 }
 
-/* The kept record, {plans, current}: each plan through sfClean(), junk
-   dropped, the first SF_MAX_PLANS kept. */
 const SF_RECORD = {plans: KEEP.list(sfClean, {max: SF_MAX_PLANS}), current: KEEP.str()};
 function sfLoad(){
   const who = sfStore();
@@ -17322,9 +13640,6 @@ function sfLoad(){
   sfPlans = kept.plans;
   sfCur = sfPlans.some(p => p.id === kept.current) ? kept.current : (sfPlans[0] ? sfPlans[0].id : null);
 }
-/* A kept plan read back: through the model's normalizePlan() where there is
-   one (junk is dropped), keeping the board's own fields beside it: the
-   draft's vehicle kind, each stop's building key and where an import came from. */
 function sfClean(p){
   if(!p || typeof p !== "object" || typeof p.id !== "string") return null;
   const M = sfM();
@@ -17347,30 +13662,23 @@ function sfClean(p){
 function sfSave(){ rememberJson(sfStore(), {plans: sfPlans, current: sfCur}); }
 const sfPlan = () => sfPlans.find(p => p.id === sfCur) || null;
 const sfVehicles = () => { const v = sfData() && sfData().vehicles; return Array.isArray(v) ? v.filter(x => x && typeof x === "object") : []; };
-/* The vehicle a plan is checked against: the owned one it names, or a draft
-   of the kind picked, with no crew to check. */
 function sfVehicleFor(plan){
   const v = plan && plan.vehicleId != null ? sfVehicles().find(x => String(x.id) === plan.vehicleId) : null;
   return v || {id: null, name: "", kind: plan && plan.kind === "truck" ? "truck" : "cart", crew: [], schedule: null, home: null, position: null, draft: true};
 }
-/* The model's check of the plan as the player left it, in their order. */
 function sfCheck(plan){
   const M = sfM();
   if(!plan || !M || typeof M.validate !== "function") return null;
   const vehicle = sfVehicleFor(plan);
   let out;
   try{ out = M.validate(plan, {vehicle, rules: sfRules(), gameSpeed: (sfData() && sfData().gameSpeed) || 1,
-    /* Fail closed: a payload without a catalogue (an older, cached one) checks
-       positions against an empty one, so only the vehicle's own saved stops pass. */
     stopLocations: sfData() && sfData().stopLocations && typeof sfData().stopLocations === "object"
       ? sfData().stopLocations : SF_NO_STOPS}); }catch(e){ console.error(e); return null; }
   if(!out || typeof out !== "object") return null;
   const issues = (Array.isArray(out.issues) ? out.issues : []).filter(i => i && typeof i.code === "string"
-    /* A draft has no crew of its own: crew is checked once the plan names one of your vehicles. */
     && !(vehicle.draft && (i.code === "missing_crew" || i.code === "crew_gap")));
   return {...out, issues, legs: Array.isArray(out.legs) ? out.legs : []};
 }
-/* One issue, as a sentence about the stops it names. */
 function sfIssueText(i, plan){
   const n = id => { const k = plan.stops.findIndex(s => s.id === id); return k < 0 ? "?" : k + 1; };
   const mins = Number.isFinite(i.minutes) ? Math.round(i.minutes) : null;
@@ -17391,7 +13699,6 @@ function sfIssueText(i, plan){
     default: return i.stopId ? tt("map.sf.issue.other", "Check stop {n}.", {n: n(i.stopId)}) : tt("map.sf.issue.otherPlan", "Check the route's times.");
   }
 }
-/* The leg that ends at a stop: by the stops' ids, else by position. */
 function sfLegTo(check, plan, k){
   if(!check || k < 1) return null;
   const s = plan.stops[k], prev = plan.stops[k - 1];
@@ -17406,7 +13713,6 @@ function sfLegText(leg, kind){
   return Number.isFinite(leg.distance) ? tt("map.sf.leg.with", "{t}, {d}", {t, d: sfDist(leg.distance)}) : t;
 }
 
-/* --- editing a plan --------------------------------------------------------- */
 function sfNewPlan(o = {}){
   if(sfPlans.length >= SF_MAX_PLANS) return null;
   const kind = o.kind || sfKindPick || "cart";
@@ -17424,10 +13730,6 @@ function sfEdit(fn){
   sfSave();
   sfRedraw();
 }
-/* The picked place (or spot) as the plan's next stop, open from where the
-   last stop closes; the player sets the times. Without a plan, one starts. */
-/* A stop's position from a checked place: its exact point and heading, and
-   which place it is. The building key only names the stop. */
 const sfSpotStop = x => ({locationId: x.id, key: typeof x.key === "string" ? x.key : null, x: x.x, z: x.z,
   ...(Number.isFinite(x.y) ? {y: x.y} : {}), ...(Number.isFinite(x.heading) ? {heading: x.heading} : {})});
 function sfAddStop(){
@@ -17437,15 +13739,12 @@ function sfAddStop(){
   if(!plan){ plan = sfNewPlan({kind: p.spot.kind}); if(!plan){ sfRedraw(); return; } }
   if(sfVehicleFor(plan).kind !== p.spot.kind) return;
   const last = plan.stops[plan.stops.length - 1];
-  /* A stop opens on its own day (before 24:00) and may close past midnight. */
   const open = last ? Math.min(last.close, 1380) : 660;
   plan.stops.push({id: sfId("s"), name: p.name, ...sfSpotStop(p.spot), open, close: Math.min(open + 120, 1620)});
   sfLit = plan.stops[plan.stops.length - 1].id;
   sfSave();
   sfRedraw();
 }
-/* A stop moved onto the picked checked place, at the player's word: its
-   times stay. */
 function sfMoveStop(id){
   const p = sfPicked();
   if(!p || !p.spot) return;
@@ -17457,8 +13756,6 @@ function sfMoveStop(id){
     sfLit = s.id;
   });
 }
-/* An owned vehicle's saved route for one weekday, as a new plan beside the
-   others: never over one the player made. */
 function sfImport(vehicleId, day){
   const v = sfVehicles().find(x => String(x.id) === String(vehicleId));
   const stops = v && v.schedule && Array.isArray(v.schedule.stops) ? v.schedule.stops.filter(s => s && s.day === day) : [];
@@ -17468,7 +13765,6 @@ function sfImport(vehicleId, day){
     vehicleId: String(v.id), kind: v.kind === "truck" ? "truck" : "cart", weekday: day, from: "save",
     stops: stops.map(s => {
       const at = Number.isFinite(s.x) && Number.isFinite(s.z) ? opps.find(o => o.kind === "building" && o.x != null && Math.hypot(o.x - s.x, o.z - s.z) < 1) : null;
-      /* The game's own position, exactly as saved: never moved onto a catalogue place. */
       const on = sfStopOn(s, v.kind === "truck" ? "truck" : "cart");
       return {id: sfId("s"), name: String(s.name || ""), key: at ? at.key : null, x: Number.isFinite(s.x) ? s.x : null, z: Number.isFinite(s.z) ? s.z : null,
         ...(Number.isFinite(s.y) ? {y: s.y} : {}), ...(Number.isFinite(s.heading) ? {heading: s.heading} : {}), ...(on ? {locationId: on.id} : {}),
@@ -17478,26 +13774,9 @@ function sfImport(vehicleId, day){
   sfRedraw();
 }
 
-/* --- setting a route in the game ------------------------------------------
-   With the game linked, a plan for one of your vehicles can be set in the
-   game for its weekday: the board asks the game first (a dry run), shows the
-   route it holds that day beside the one it would set, each stop where the
-   mod's own picker puts it (the nearest legal parking or pavement spot) and
-   the times as the player set them, and sets it only on Apply, bound to that
-   answer's quote. An edit to the plan asks again. Only that weekday changes;
-   the other days and the crew stay as they are, and nothing adjusts the
-   times. There is no undo for this write yet. */
 const SF_WRITE = "streetFoodRoute";
-/* Whether the linked mod sets Street Food routes (/health `features`, as
-   hrOneCall() reads it); the kind itself is in `writes` too, as gwButton() checks. */
 const sfCanWrite = () => { const f = (gwLink() || {}).features; return Array.isArray(f) && f.includes("streetFood.routes"); };
-/* Issues that stay on screen but do not hold a review back: the game takes a
-   route before it is staffed (it reports the gap and never hires), and checks
-   the true closing limits itself; the return home is only an estimate here.
-   Bad times, overlaps, too little travel time, a stop with no position and
-   too many stops hold it back. */
 const SF_ADVISORY = new Set(["missing_crew", "crew_gap", "return_after_day"]);
-/* Why the button is off, in words, or "" when it may open. */
 function sfWriteBlocked(plan, issues){
   const s = sfData();
   if(!s || s.status !== "ready") return tt("map.sf.gw.notLive", "Set routes once the Street Food records are read from the running game.");
@@ -17505,7 +13784,6 @@ function sfWriteBlocked(plan, issues){
   const v = sfVehicles().find(x => String(x.id) === plan.vehicleId);
   if(!v) return tt("map.sf.gw.gone", "This vehicle is not in the game any more.");
   if(v.routeRevision == null) return tt("map.sf.gw.noRevision", "The game did not say which route this vehicle runs, so it cannot be changed safely.");
-  /* No stops is a route too: setting it clears that weekday in the game. */
   if(issues.some(i => !SF_ADVISORY.has(i.code))) return tt("map.sf.gw.issues", "Sort out the route's issues first.");
   return "";
 }
@@ -17520,9 +13798,6 @@ function sfWriteButton(plan, issues){
     why ? `<span class="quiet">${spEsc(why)}</span>`
       : clear ? `<span class="quiet">${spEsc(tt("map.sf.gw.clearNote", "With no stops, setting it clears {day} for this vehicle in the game; the other days stay.", {day: sfDayName(plan.weekday)}))}</span>` : ""}</div>`;
 }
-/* What the game holds or would hold for the day, one line a stop. */
-/* The named place nearest a world point, within 75 m: a Street Food place,
-   else a building of the city map. {name, distance} or null. */
 const SF_NEAR = 75;
 function sfPlaceNear(pt){
   if(!pt || !Number.isFinite(pt.x) || !Number.isFinite(pt.z)) return null;
@@ -17533,21 +13808,16 @@ function sfPlaceNear(pt){
     if(d <= SF_NEAR && (!best || d < best.distance)) best = {name, distance: d};
   };
   sfOpps().forEach(o => see(o.name || o.address, o.x, o.z));
-  /* A building closer than the nearest place names the spot better. */
   const assets = sfMapView && sfMapView.assets;
   if(assets) assets.buildings.forEach(b => { if(Array.isArray(b.world)) see(b.address, +b.world[0], +b.world[1]); });
   return best;
 }
-/* Where a stop is, in words: at a place, so far from one, or a spot on the map. */
 function sfWhereText(pt){
   const at = sfPlaceNear(pt);
   if(!at) return tt("map.sf.gw.spot", "a spot on the map");
   return at.distance < 10 ? tt("map.sf.gw.at", "at {place}", {place: at.name})
     : tt("map.sf.gw.near", "{d} from {place}", {d: sfDist(at.distance), place: at.name});
 }
-/* What the game holds or would hold for the day, one line a stop: its times,
-   where it is, and, for a proposed stop, the place the player asked for and
-   how far the game's legal spot is from it. */
 function sfGwStops(list, names, asked){
   if(!Array.isArray(list) || !list.length) return `<p class="quiet">${asked ? tt("map.sf.gw.noneAfter", "No stops: the vehicle has no route on this day.")
     : tt("map.sf.gw.noneThatDay", "No stops on this day.")}</p>`;
@@ -17580,7 +13850,6 @@ function gwStreetFoodRoute(planId){
   const vName = () => { const v = vehicle(); return v && v.name || tt("map.sf.vehicle.unnamed", "Vehicle"); };
   const day = () => sfDayName((at() || first).weekday);
   const row = answer => ((answer && answer.rows) || [])[0] || {};
-  /* A plan with no stops clears the day: said so in every word of the dialog. */
   const clears = () => !(at() || first).stops.length;
   gwConfirm({
     kind: SF_WRITE, icon: "truck", needs: ["streetFood"], scope: odScope(),
@@ -17592,7 +13861,6 @@ function gwStreetFoodRoute(planId){
     body: () => { const p = at(), v = vehicle();
       return {vehicleId: v ? v.id : p.vehicleId, weekday: p.weekday, revision: v ? v.routeRevision : null,
         stops: p.stops.map(s => ({x: s.x, z: s.z, open: s.open, close: s.close}))}; },
-    /* Apply is bound to what the game reviewed. */
     applyBody: (answer, body) => ({...body, quote: answer && answer.quote}),
     idle: answer => row(answer).changed === false ? tt("map.sf.gw.idle", "Nothing to change: the game already runs this route that day") : "",
     verdict: answer => answer.ok && !(row(answer).after || []).length
@@ -17622,19 +13890,15 @@ function gwStreetFoodRoute(planId){
     object: () => spEsc(vName()),
     applyLabel: () => clears() ? tt("map.sf.gw.clearApply", "Clear the route") : tt("map.sf.gw.apply", "Set the route"),
     applying: tt("map.sf.gw.applying", "Setting the route in the game…"),
-    /* No undo in this first route write. */
     changed: () => false,
     done: () => clears() ? tt("map.sf.gw.cleared", "{vehicle}'s {day} route is cleared in the game", {vehicle: vName(), day: day()})
       : tt("map.sf.gw.done", "{vehicle}'s {day} route is set in the game", {vehicle: vName(), day: day()}),
   });
 }
 
-/* --- what is inspected -------------------------------------------------------- */
 function sfPicked(){
   if(!sfPick) return null;
   const assets = sfMapView && sfMapView.assets;
-  /* A checked place of the route's kind; one of the other kind (the vehicle
-     changed since) is inspected as the ground it stands on. */
   if(sfPick.spot){
     const x = sfSpotById(sfPick.spot);
     if(x) return {spot: x, key: null, opp: null, name: sfSpotName(x), address: "", hood: null, type: null, x: x.x, z: x.z};
@@ -17649,7 +13913,6 @@ function sfPicked(){
   }
   return Number.isFinite(sfPick.x) ? {key: null, opp: null, name: tt("map.sf.spot", "Spot on the map"), address: "", hood: null, type: null, x: sfPick.x, z: sfPick.z} : null;
 }
-/* A day's saved hours, as the save gives them: [start, end], or a list of them. */
 function sfHoursText(o, day){
   if(!o || !Array.isArray(o.hours)) return tt("map.sf.hours.unknown", "No opening hours are saved for it.");
   const h = o.hours[day];
@@ -17673,7 +13936,6 @@ function sfFound(){
   return sfOpps().filter(o => `${o.name || ""} ${o.address || ""} ${o.type || ""} ${o.hood ? hoodName(o.hood) : ""}`.toLowerCase().includes(q)).slice(0, 8);
 }
 
-/* --- drawing ------------------------------------------------------------- */
 function sfStatusChip(){
   const s = sfData(), st = s ? s.status : "absent";
   const day = s && Number.isFinite(s.day) ? s.day : null;
@@ -17724,7 +13986,6 @@ function sfLayersHtml(){
     : `<span class="sf-key quiet">${tt("map.sf.spots.keyNone", "No checked stopping places in this build")}</span>`;
   return `${kinds}${spotKey}${chips ? `<span class="sf-laybreak" aria-hidden="true"></span>${chips}<span class="sf-key quiet">${tt("map.sf.layers.key", "Faint: closed then. Dashed: no saved hours.")}</span>` : ""}`;
 }
-/* The places whose name or address holds what was typed, up to eight. */
 function sfFoundHtml(){
   if(!sfQuery.trim()) return "";
   const found = sfFound();
@@ -17745,7 +14006,6 @@ function sfInspectHtml(){
     return `<li><i data-sf="${lay}"></i><button type="button" data-sf-pick="${attr(r.key)}">${spEsc(r.name || r.address || "")}</button><span class="quiet">${spEsc(lay ? sfLayerName(lay) : r.type || "")}</span><span class="mono">${sfDist(r.distance)}</span><span class="sf-ow ${sfOpenCls(st)}">${spEsc(sfOpenWord(st))}</span></li>`;
   }).join("");
   const plan = sfPlan(), max = sfRules().schedules?.maxStops ?? 6, kind = sfKindNow();
-  /* A stop row that stands on no checked place may be moved onto this one. */
   const unchecked = p.spot && plan ? ((sfCheck(plan) || {issues: []}).issues).filter(i => i.code === "unverified_stop" && i.stopId)
     .map(i => plan.stops.findIndex(x => x.id === i.stopId)).filter(k => k >= 0) : [];
   const add = p.spot ? `<button type="button" class="os-cta sm" data-sf-add>${icon("plus")}${plan ? tt("map.sf.inspect.add", "Add as stop {n}", {n: plan.stops.length + 1}) : tt("map.sf.inspect.start", "Start a route here")}</button>${
@@ -17771,9 +14031,6 @@ function sfInspectHtml(){
     ${nearRows ? `<ul class="sf-near">${nearRows}</ul>${near.length > 12 ? `<p class="quiet">${tt("map.sf.inspect.more", {one: "and {n} more place", other: "and {n} more places"}, {n: near.length - 12})}</p>` : ""}`
       : `<p class="quiet">${sfM() ? tt("map.sf.inspect.none", "No recorded places within {r} m.", {r: radius}) : tt("map.sf.inspect.nomodel", "Nearby places need the route checks, which this build lacks.")}</p>`}</div>`;
 }
-/* The checked places of the route's kind near an inspected place, to choose
-   one from: nearest first, none chosen. Without a catalogue, or with none
-   near, the reason, and no way to add. */
 function sfSpotsHtml(p, kind){
   if(!sfStopCatalogue()) return `<p class="quiet sf-nospot">${tt("map.sf.spots.unavailable", "Checked stopping places are not available, so no stop can be added here.")} ${tt("map.sf.spots.unavailableKept", "Stops already in a route stay.")}</p>`;
   const near = p.x != null ? sfStopsNear(p, kind) : [];
@@ -17786,8 +14043,6 @@ function sfSpotsHtml(p, kind){
     spEsc(sfSpotName(x))}</button><span class="mono">${sfDist(x.distance)}</span></li>`).join("")}</ul>${
     near.length > 6 ? `<p class="quiet">${tt("map.sf.spots.more", {one: "and {n} more nearby", other: "and {n} more nearby"}, {n: near.length - 6})}</p>` : ""}`;
 }
-/* A time field: HH:MM, and the minutes past midnight stand for the next day
-   (a close at or before the open, or an open the player marks "+1"). */
 function sfTimeField(stop, which, n){
   const v = stop[which], label = which === "open" ? tt("map.sf.stop.openAria", "Stop {n} opens", {n}) : tt("map.sf.stop.closeAria", "Stop {n} closes", {n});
   return `<input type="time" step="900" value="${sfHm(v)}" data-sf-time="${which}" data-sf-stop="${attr(stop.id)}" aria-label="${attr(label)}">${v >= 1440 ? `<small class="sf-p1" title="${attr(tt("map.sf.time.nextTip", "After midnight, on the next day"))}">+1</small>` : ""}`;
@@ -17825,7 +14080,6 @@ function sfPlanHtml(){
   const total = tp && plan.stops.length > 1 ? (parks ? tt("map.sf.plan.totalHome", "Estimated travel, from where it parks and back: {t}{d}.", tp)
     : tt("map.sf.plan.total", "Estimated travel between stops: {t}{d}.", tp)) : "";
   const crewNote = sfVehicleFor(plan).draft ? tt("map.sf.plan.draftNote", "Crew is checked once the route names one of your vehicles.") : "";
-  /* Travel at the game's normal speed unless the link read the speed it runs at. */
   const basis = sfData() && sfData().travelBasis === "live" ? tt("map.sf.plan.basisLive", "Travel uses the speed the game runs at now.")
     : tt("map.sf.plan.basisDefault", "Travel assumes the game's normal speed.");
   return `<div class="sf-box">
@@ -17840,9 +14094,6 @@ function sfPlanHtml(){
         : tt("map.sf.plan.kept", "Kept in this browser. The game is not changed; set the route in the game yourself, or link the game to set it from here.")].filter(Boolean).join(" "))}</p>
     ${sfWriteButton(plan, issues)}</div>`;
 }
-/* The day as a strip: the stops at their times in the player's order, the
-   travel after each, the crew's saved hours under them, and the time the map
-   shows, which the player drags. 00:00 to the latest close (03:00 +1). */
 function sfRibbonHtml(){
   const plan = sfPlan(), day = sfDayNow(), minute = sfMinuteNow();
   const end = sfRules().schedules?.latestCloseMinute ?? 1620;
@@ -17876,7 +14127,6 @@ function sfRibbonHtml(){
     <div class="sf-rib">${ticks.join("")}${blocks}<span class="sf-now" style="left:${pct(minute)}" aria-hidden="true"></span>
       <input type="range" class="sf-cursor" min="0" max="${end}" step="15" value="${minute}" data-sf-at aria-label="${attr(tt("map.sf.ribbon.cursor", "Time the map shows"))}" aria-valuetext="${attr(sfClock(minute))}"></div>`;
 }
-/* The fleet as the save has it: supporting context for a plan, never its subject. */
 function sfFleetHtml(){
   const s = sfData(), vehicles = sfVehicles();
   if(!s || s.status === "absent" || !vehicles.length) return "";
@@ -17899,8 +14149,6 @@ function sfFleetHtml(){
       : tt("map.sf.fleet.note", "As the save has them. A copied route is a new plan; your other routes stay as they are."))})
     + `<ul class="sf-vlist">${rows}</ul>`;
 }
-/* The map's picture of the moment: which footprints and places are lit, open
-   or not, the plan's stops, the ring and the fleet. */
 function sfMapState(){
   const opps = sfOpps(), day = sfDayNow(), minute = sfMinuteNow();
   const layerOf = new Map(), open = new Map(), points = [];
@@ -17914,8 +14162,6 @@ function sfMapState(){
   const plan = sfPlan(), check = sfCheck(plan);
   const bad = new Set((check ? check.issues : []).map(i => i.stopId).filter(Boolean));
   const p = sfPicked();
-  /* The checked places of the route's kind, the ones near the inspected
-     place lit, the picked one marked. */
   const kind = sfKindNow();
   return {layerOf, open, points, radius: sfRules().radiusMetres || 50,
     spotBase: sfSpotsOf(kind), spotKind: kind, spotWord: sfSpotTitle(kind),
@@ -17926,9 +14172,6 @@ function sfMapState(){
     litStop: sfLit, vehicles: sfVehicles().filter(v => v.position && Number.isFinite(v.position.x))};
 }
 function sfPaintMap(){ if(sfMapView) sfMapView.show(sfMapState()); }
-/* The camera on the open plan's stops, else on the fleet, else on the
-   places: once as the map arrives, and again when another route is picked
-   (`again`). */
 function sfFitMap(again = false){
   if(!sfMapView || typeof sfMapView.fitTo !== "function" || (sfMapView.fitted && !again)) return;
   const plan = sfPlan(), stops = plan ? plan.stops.filter(s => s.x != null) : [];
@@ -17948,7 +14191,6 @@ function sfShowMap(){
         sfPick = x ? {spot: x.id, x: x.x, z: x.z} : pick && pick.spot ? null : pick;
         sfLit = null; sfRemember(); sfRedraw(true);
       },
-      /* The assets carry the buildings' world positions: the places and the pick read again. */
       onReady: () => { sfOppMemo.assets = undefined; sfRedraw(true); sfFitMap(); },
     });
   }
@@ -17969,8 +14211,6 @@ function drawStreetFood(){
   sfShowMap();
   sfRedraw();
 }
-/* Everything but the map's own stage, and the map's picture. `keepFocus`
-   (a pick on the map) leaves the keyboard where it was. */
 function sfRedraw(keepFocus = false){
   if(!hasData() || !$("secStreetFood") || !odReady("streetFood")) return;
   const active = document.activeElement, sel = !keepFocus && active && active.closest && active.closest("#secStreetFood, #viewCtl") ? sfFocusKey(active) : null;
@@ -17985,7 +14225,6 @@ function sfRedraw(keepFocus = false){
   wireTips();
   if(sel){ const el = q(sel); if(el && typeof el.focus === "function") el.focus({preventScroll: true}); }
 }
-/* A control's identity across a redraw, so the keyboard stays on it. */
 function sfFocusKey(el){
   const esc = v => typeof CSS !== "undefined" && CSS.escape ? CSS.escape(v) : String(v).replace(/["\\]/g, "\\$&");
   for(const a of ["data-sf-time", "data-sf-up", "data-sf-down", "data-sf-del", "data-sf-show", "data-sf-day", "data-sf-lay", "data-sf-pick", "data-sf-import", "data-sf-spot", "data-sf-kind", "data-sf-move"]){
@@ -17996,7 +14235,6 @@ function sfFocusKey(el){
   for(const a of ["data-sf-name", "data-sf-veh", "data-sf-plan", "data-sf-find", "data-sf-at", "data-sf-add", "data-sf-new", "data-sf-copy"]) if(el.hasAttribute && el.hasAttribute(a)) return `[${a}]`;
   return null;
 }
-/* The inspected place and time ride on the history entry (nxSf). */
 function sfRemember(){
   try{
     const st = Object.assign({}, history.state || {});
@@ -18059,7 +14297,6 @@ function wireMods(){
       s.open = v;
       if(s.close <= s.open) s.close = Math.min(s.open + 60, 1620);
     } else {
-      /* A close at or before the open is past midnight, on the next day. */
       if(v <= s.open) v += 1440;
       s.close = v;
     }
@@ -18096,8 +14333,6 @@ function wireMods(){
     sfPick = {spot: x.id, x: x.x, z: x.z}; sfLit = null; sfRemember(); sfRedraw();
     if(sfMapView) sfMapView.focusOn(x);
   });
-  /* The kind of checked place shown: the draft's own, or the one explored
-     with no route; an owned vehicle's kind is its own. */
   on("click", "[data-sf-kind]", el => {
     if(el.getAttribute("aria-disabled") === "true") return;
     const k = el.dataset.sfKind === "truck" ? "truck" : "cart";
@@ -18111,7 +14346,6 @@ function wireMods(){
     const host = q("#sfInspect .sf-foundhost");
     if(host) host.innerHTML = sfFoundHtml();
   });
-  /* Dragging the line repaints the map, the inspected place and the label, not the plan. */
   on("input", "[data-sf-at]", el => {
     sfMinute = +el.value;
     const label = q("[data-sf-atlabel]"), now = q("#sfRibbon .sf-now");
@@ -18124,15 +14358,6 @@ function wireMods(){
   on("change", "[data-sf-at]", () => sfRemember());
 }
 
-/* --- the redesign's adapters: counts, Standards, prices, Staffing ------------
-   The views the new routes open while the redesign brings their final
-   presentation (docs/architecture.md, Pages): each lists what the board already
-   knows and opens the existing evidence -- a business's page, a Supply tab --
-   with the right business or block in view. Nothing here computes a figure of
-   its own. */
-
-/* All tools: the count beside a task is how many findings on the list it
-   answers; with no factory the factory task says so rather than a count. */
 function drawTools(){
   if(!$("toolPanels") || !hasData()) return;
   const lines = alertLines().filter(a => !kindOff(a));
@@ -18156,14 +14381,9 @@ function drawTools(){
   set("standards", count(["satisfaction", "promotion", "uniform", "bathroom", "toiletprivacy", "sink", "music", "interior"]));
   set("hire", 0);
 }
-/* Every finding of these kinds, above the line or under it, switched on or
-   off: the adapters list them all. */
 const nxFindings = kinds => [...alertLines(), ...(alertMinor().rows || [])].filter(a => kinds.includes(a.group));
-/* The businesses a set of findings is about, each once, in the list's order. */
 const nxSites = rows => [...new Map(rows.map(a => alertSite(a)).filter(Boolean).map(b => [b.key, b])).values()];
 
-/* Businesses › Standards: satisfaction, promotion, amenities and uniforms, the
-   subjects the portfolio's Operations comparison below answers for. */
 const STD_SUBJECTS = [
   {id: "satisfaction", icon: "standards", kinds: ["satisfaction"], block: "#sp-standards", get label(){ return tt("co.std.satisfaction", "Satisfaction"); }},
   {id: "promotion", icon: "magnet", kinds: ["promotion"], block: "#sp-pull", get label(){ return tt("co.std.promotion", "Promotion"); }},
@@ -18181,15 +14401,9 @@ function drawStandards(){
       return `<button type="button" class="nx-card" data-std="${sj.id}"${sites.length ? ` data-site="${attr(sites[0].key)}"` : ""}><b>${spIcon(sj.icon)}${spEsc(sj.label)}</b>`
         + `<span class="n warn">${num(rows.length)}</span><small>${tt("co.std.at2", "at {sites}", {sites: more})}</small></button>`;
     }).join("") || `<p class="quiet">${tt("co.std.none", "Nothing flagged")}</p>`}</div>`;
-  /* In linked mode, marketing for every shop and office at once. */
   const mk = gwMkAll("mix") + gwMkAll("setup", true);
   host.innerHTML = sechead(tt("co.std.title", "Standards"), {sr: true}) + cards + (mk ? `<div class="gw-acts gw-panel bz-mk">${mk}</div>` : "") + stdTable();
 }
-/* The comparison: one row a shop or office, the lowest satisfaction first
-   and the ones not scored yet last. Each reading is the business's own
-   (satisfaction, promotion, the amenity lamps, the uniform gaps); a lamp is
-   found, missing or not known yet, never guessed. The uniform write is the
-   one supported by the game link, with its progress beside it. */
 const STD_AMENITIES = ["bathroom", "toiletprivacy", "sink", "music", "interior"];
 const STD_KINDS = ["satisfaction", "promotion", "uniform", "bathroom", "toiletprivacy", "sink", "music", "interior"];
 function stdTable(){
@@ -18237,11 +14451,6 @@ function stdTable(){
     <tbody>${order.map(row).join("")}</tbody></table></div>`;
 }
 
-/* Businesses › Results › Company finances: cash is not profit. What the cash
-   did over the days the board has watched it, against the profit the books
-   earned over the same days; what is owed on loans and what they cost a day
-   (inside the company costs outside sites); and how far back each history
-   reaches, since a trend needs one. Nothing here is a forecast. */
 function drawFinance(){
   const host = $("secFinance");
   if(!host || !hasData()) return;
@@ -18266,7 +14475,6 @@ function drawFinance(){
     : tt("co.fin.owed.none", "No loans in this save.");
   const first = (D.daily || [])[0];
   const web = !!$("forgetHistory");
-  /* Where the history is kept is Preferences › History's to say. */
   const histV = first ? tt("co.fin.hist.v", "day {d}", {d: first.day}) : "—";
   const histSub = [
     first ? tt("co.fin.hist.daily", {one: "Daily results: {n} day, from the save's own books", other: "Daily results: {n} days, from the save's own books"}, {n: D.daily.length})
@@ -18281,12 +14489,6 @@ function drawFinance(){
     ${web ? `<p class="bz-foot">${tt("co.fin.prefs", "History controls: {link}.", {link: `<a class="link" href="#" data-open-prefs="history">${tt("nav.more.prefs2", "Preferences")}</a>`})}</p>` : ""}`;
 }
 
-/* Businesses › Products & prices: pick a shop (or an office, for its fees),
-   and its prices stand beside the market's: the price set on the shelf, the
-   lowest price the save shows for the item in the shop's neighbourhood, and
-   what the shelf sold at. Comparisons, never a recommended price: the board
-   has no pricing model. The company's sales follow (drawProducts()). The shop
-   on screen is kept on the history entry (nxPrice). */
 let bzPriceLit = null;
 const bzPriceSites = () => D.businesses.filter(b => b.status === "retail" || b.status === "office");
 function bzPriceKeep(){
@@ -18303,7 +14505,6 @@ function drawPriceShops(){
     return;
   }
   if(!sites.some(b => b.key === bzPriceLit)){
-    /* The first shop the company's sales lead with, else the first shop. */
     const busy = sites.filter(b => b.status === "retail").sort((a, z) => (z.revenue || 0) - (a.revenue || 0))[0];
     bzPriceLit = (busy || sites[0]).key;
   }
@@ -18315,7 +14516,6 @@ function drawPriceShops(){
   ctlRelease(host);
   host.innerHTML = chips + bzPriceTable(b);
 }
-/* One business's prices against the market's lowest in its neighbourhood. */
 function bzPriceTable(b){
   const office = b.status === "office";
   const market = new Map(((D.market || {}).rows || []).map(r => [r.slug, r]));
@@ -18328,10 +14528,7 @@ function bzPriceTable(b){
     const mine = money2(set) && set > 0 ? money2(set) : null;
     const cell = ((market.get(l.slug) || {}).cells || []).find(c => c && c.hood === b.neighbourhood);
     const low = cell ? money2(cell.marketPrice) : null;
-    /* Extraction's own average (takings over units, unrounded); a board
-       without it says nothing rather than dividing rounded figures. */
     const sold = Number.isFinite(l.soldPrice) ? l.soldPrice : null;
-    // The two prices sit side by side: only a missing price is said.
     const cmp = !mine ? `<span class="bz-cmp warn">${tt("co.prices.cmp.none", "no price")}</span>` : "";
     return `<tr><td class="l"><b>${spEsc(l.item)}</b></td><td>${mine || `<span class="bz-q">${tt("wiki.prices.notSet", "Not set")}</span>`}</td>
       <td>${low !== null ? low : `<span class="bz-q">${spEsc(wikiUnavailableWord())}</span>${cell && cell.marketPriceNote ? `<span class="sub">${spEsc(cell.marketPriceNote)}</span>` : ""}`}</td>
@@ -18339,8 +14536,6 @@ function bzPriceTable(b){
   };
   const guide = typeof wikiTypeHref === "function" && b.typeSlug && wikiTypeHref(b.typeSlug, "prices")
     ? `<a class="link" href="${attr(wikiTypeHref(b.typeSlug, "prices"))}" data-price-guide="${attr(b.typeSlug)}">${tt("co.prices.guide.link2", "Wiki › {type} › Prices in your save", {type: spEsc(b.type || "")})}</a>` : "";
-  /* The lit chip names the business; the heading is for screen readers. What
-     each column holds is its header's tip. */
   const th = (label, tip) => `<th data-tip="${attr(tip)}">${label}</th>`;
   return `<div class="bz-phead"><h2 class="nx-sr">${tt("co.prices.at.name", "Prices at {name}", {name: spEsc(shortName(b))})}</h2><span class="bz-tag save">${tt("co.prices.tag.save", "your save")}</span><span class="bz-tag">${
     tt("co.prices.tag.market", "market reconstruction")}</span><span class="bz-sp"></span>${guide}<button type="button" class="nx-btn sm" data-price-site="${attr(b.key)}">${
@@ -18355,32 +14550,19 @@ function bzPriceTable(b){
         : th(tt("co.prices.col.sells", "Sells / day"), tt("co.prices.tip.sells", "Units sold a day, the last seven days."))}<th></th></tr></thead><tbody>${lines.map(row).join("")}</tbody></table></div>`
       : `<p class="quiet">${office ? tt("sp.fees.none", "Nothing billed here yet.") : tt("sp.shelf.none", "Nothing stocked here.")}</p>`);
 }
-/* The wiki's word for a market price the save does not carry. */
 const wikiUnavailableWord = () => tt("wiki.prices.unavailable", "Unavailable");
 
-/* Staffing › Schedules: every shop and office with the state of its plan in a
-   list, and the chosen one's scheduling beside it -- the same planner a
-   business's page carries (spRosterBlock(), spOfficeRoster()), with its day
-   tabs, its now and plan, its ticks and its write. The factories' staffing is
-   planned with their running hours, on Supply › Production. `schedLit` is
-   the business on screen: a task's, a finding's, the search's or the
-   reader's, kept on the history entry (nxSch). */
 let schedLit = null;
-/* The planner's day and its now / plan view as the reader left them on
-   Schedules: kept with the business on the history entry (nxSch), put back
-   after every draw, and let go when another business is picked. */
 let schedDay = null, schedView = null;
 function schedPick(key){
   if((key || null) !== schedLit){ schedDay = null; schedView = null; }
   schedLit = key || null;
   if(hasData()) drawSchedules();
 }
-/* The entry on screen keeps the business on screen, its day and its view. */
 function schedKeep(){
   if(page !== "staffing") return;
   try{ history.replaceState({...(history.state || {}), nxSch: {pick: schedLit, day: schedDay, view: schedView}}, "", location.hash); }catch(e){}
 }
-/* The kept day and view on the planner just drawn, as a click would set them. */
 function schedApplyView(){
   const s = $("sp-roster");
   if(!s || !s.closest("#schDetail")) return;
@@ -18396,11 +14578,9 @@ function schedApplyView(){
     if(g) g.classList.toggle("sp-now", schedView === "now");
   }
 }
-/* The plan's words for one business, as its line in the list says them. */
 function schedStatus(b){
   const plans = new Map((D.staffing || []).map(r => [r.key, r]));
   if(b.status === "office"){
-    /* The office default where it plans the office (spOfficeRoster()). */
     const o = gwOfficeRow(b.key);
     if(o?.variant === "open") return tt("sp.pick.openall", "Every open hour");
     if(o && o.demandBased) return tt("co.sched.office.demand", "Office: staffing follows customer demand");
@@ -18413,7 +14593,6 @@ function schedStatus(b){
   if(!base) return tt("co.sched.none", "No plan yet");
   if(base.unavailable === "modCompatibility") return mcStaffText(base);
   if(base.failed) return tt("co.sched.failed", "No plan: the planner could not read this shop");
-  /* The plan the shop's own Staffing shows, full cover where it was picked. */
   const r = spRowLess(spShownRow(base));
   if(!(r.shifts || []).length) return tt("co.sched.nothing", "Nothing to schedule yet");
   const c = spRosterCounts(r), people = c.hire ? spPlanPosts(r) : 0;
@@ -18421,9 +14600,6 @@ function schedStatus(b){
       {now: c.now, week: c.staffed, n: people})
     : tt("co.sched.plan", "{now} entries now, {week} in the plan", {now: c.now, week: c.staffed});
 }
-/* A business's progress on its week: a write's state where there was one
-   (Applied until a later read shows the week's shift print, then Confirmed),
-   else Marked by you once every entry the board can mark is ticked. */
 function schedProgress(b){
   const rec = pgOfFamily("schedule").find(r => r.target && r.target.site === b.key);
   if(rec) return {state: rec.state === "confirmed" ? "confirmed" : rec.state === "changed" ? "changed" : "applied", rec};
@@ -18434,8 +14610,6 @@ function schedProgress(b){
   if(tickable.length && spTyped(row, tickable, spTicksRead(spTickKey(row))) === tickable.length) return {state: "marked", rec: null};
   return null;
 }
-/* The business the view shows: the one asked for, else the one the Overview's
-   task names, else the first shop with a plan, else the first business. */
 function schedChosen(sites){
   const has = key => sites.some(b => b.key === key);
   if(schedLit && has(schedLit)) return schedLit;
@@ -18470,8 +14644,6 @@ function drawSchedules(){
     const block = b.status === "office" ? spOfficeRoster(b) : spRosterBlock(b);
     const body = block ? block
       : `<div class="sch-empty">${spIcon("crew")}<p>${tt("co.sched.office.none", "The office default plans nothing here. Its staff and computers are on the business page.")}</p></div>`;
-    /* The evidence a staffing finding stands on is the business's own
-       customer hours: named here, one link away. */
     const finds = [...alertLines(), ...(alertMinor().rows || [])].filter(a => (a.group === "idlestaff" || (a.group === "staff" && !ovAtFactory(a))) && alertSite(a) === b);
     const pg = schedProgress(b);
     const pgLine = pg && pg.state !== "marked" ? `<p class="sch-pg">${pgPill(pg.state, pg.rec)}<span>${pg.state === "confirmed"
@@ -18490,11 +14662,6 @@ function drawSchedules(){
   featureDiscovery.refresh();
 }
 
-/* Staffing › Staff needs: one page. First what the people ask for (the staff
-   demands the findings name, company-wide ones included, each opening the
-   crew that shows it), and the last hire made from here with its state; then
-   whom to hire and move, main's Staff page (drawStaff(),
-   docs/dashboard-reference.md) under its own heading, with Payroll a link away. */
 function drawNeeds(){
   const host = $("secNeeds");
   if(!host || !hasData()) return;
@@ -18520,24 +14687,18 @@ function drawNeeds(){
     }).join("")}</div></div>` : "");
 }
 
-/* The running game, when this board is linked to a mod that sends it. */
 function footRunning(){
   if(typeof SOURCE === "undefined" || !SOURCE.link) return null;
   const link = SOURCE.link();
   const game = link && link.runningBuild;
   return Number.isInteger(game) && game > 0 ? game : null;
 }
-/* What the footer last painted for the link: "" when this board is not
-   linked, "link" when the running build is unknown, "link:N" when it is
-   known. A source reset repaints only when this changes. */
 let shownFootLink = "";
 function footLinkKey(){
   if(typeof SOURCE === "undefined" || !SOURCE.link || !SOURCE.link()) return "";
   const game = footRunning();
   return game == null ? "link" : `link:${game}`;
 }
-/* The footer's build line. A folder or a file has only the save's stamp.
-   A link names the running game and the save, and says which half is unknown. */
 function footGameLine(m){
   const save = Number.isInteger(m.build) && m.build > 0 ? m.build : null;
   const linked = typeof SOURCE !== "undefined" && SOURCE.link && SOURCE.link();
@@ -18550,46 +14711,25 @@ function footGameLine(m){
 }
 function drawFooter(){
   const m = D.meta;
-  const f = $("footFile");  // the CLI's page only: the site names the save in its source strip
+  const f = $("footFile");
   if(f){
     f.textContent = tt("foot.file.text", "{file} · saved {when}", {file: m.source, when: m.saved});
     f.dataset.tip = tt("foot.file.tip", "Board built {when}", {when: m.generated});
   }
   $("footBuild").textContent = footGameLine(m);
   shownFootLink = footLinkKey();
-  /* At 1500 px and under, where the masthead has no room to spare, the
-     difficulty chip stands beside the game build instead; the stylesheet shows
-     one or the other. */
   const diff = $("footDiff");
   if(diff) diff.innerHTML = fvDiffChip(m.houseRules, "foot", m.difficulty);
 }
 
-/* The difficulty popover: one element at body level, placed against whichever
-   chip opened it, the way #alertPop is -- a section's paint containment would
-   clip one rendered inside it. Built on first use, refilled on every render so
-   a live refresh cannot leave stale settings in it. */
 let fvDiffPop = null, fvDiffAnchor = null, fvDiffUi = null;
-/* Which chip has focus right now ("mast" or "foot"), or null. renderAll()
-   asks before drawMast() and drawFooter() replace the chips, and hands the
-   answer to drawDifficulty(), so a refresh gives focus back to the chip that
-   had it and to nothing else. */
 const fvChipFocus = () => {
   const a = document.activeElement;
   return a && a.matches && a.matches("button.fv-diff") ? a.dataset.fvAt : null;
 };
-/* The chip the popover can hang from right now: the masthead's at 1501 px
-   and over, the footer's at 1500 px and under, whichever the stylesheet
-   shows. */
 const fvShownChip = () => [...document.querySelectorAll("button.fv-diff")].find(b => b.getClientRects().length) || null;
 function fvPlaceDiffPop(){
   if(!fvDiffPop || !fvDiffAnchor) return;
-  /* A resize across 1500 px hides the chip it hung from and shows the other,
-     which may be a page away (the footer's). Following it could leave the
-     popover off screen, so it closes instead. Focus moves only if it is in
-     the popover or on a chip right now, and then to the chip now shown when
-     that is in the window, else back to the page without scrolling. Focus the
-     reader put anywhere else stays where it is, and so does focus the browser
-     already dropped to the page with the chip it hid. */
   if(!fvDiffAnchor.getClientRects().length){
     const active = document.activeElement;
     const ours = !!active && active !== document.body
@@ -18610,17 +14750,12 @@ function fvPlaceDiffPop(){
   const vw = document.documentElement.clientWidth || window.innerWidth;
   const vh = document.documentElement.clientHeight || window.innerHeight;
   const r = fvDiffAnchor.getBoundingClientRect(), w = fvDiffPop.offsetWidth, h = fvDiffPop.offsetHeight;
-  /* Under the chip, its right edge on the chip's; above it when the window
-     has no room below, as the footer's chip usually does. */
   let y = r.bottom + 10;
   if(y + h > vh - 12) y = Math.max(12, r.top - 10 - h);
   fvDiffPop.classList.toggle("fv-up", y < r.top);
   fvDiffPop.style.left = Math.max(12, Math.min(r.right - w, vw - w - 12)) + "px";
   fvDiffPop.style.top = Math.max(12, y) + "px";
 }
-/* `restore` hands focus back to the chip (Esc, or the chip clicked again); an
-   outside click leaves it wherever that click put it. The chip's own tooltip
-   would open on that focus, over a popover just closed, so it is put away. */
 function fvCloseDiff(restore){ if(fvDiffUi) fvDiffUi.close(restore); }
 function fvOpenDiff(anchor){
   const h = D && D.meta && D.meta.houseRules;
@@ -18631,19 +14766,12 @@ function fvOpenDiff(anchor){
   hideTip();
   fvDiffUi.open();
   wireTips();
-  /* Into the dialog, so a keyboard reads it and tabs through its settings. */
   fvDiffPop.focus({preventScroll: true});
 }
-/* `hadFocus` is fvChipFocus() as it stood before this render replaced the
-   chips. */
 function drawDifficulty(hadFocus = null){
   if(!fvDiffPop){
-    /* Either chip is the toggle; a resize places it again (fvPlaceDiffPop()
-       closes it when the chip it hung from is hidden). */
     fvDiffUi = bodyPopover({id: "fvDiffPop", className: "fv-pop", label: "Difficulty", focusable: true, onClass: "on",
       anchor: () => fvDiffAnchor, toggles: "button.fv-diff", place: () => fvPlaceDiffPop(),
-      /* "What am I playing on?" lit the chip while the popover is its answer;
-         Esc and a resize close it without a click the landing would hear. */
       onClose: () => ssCheckLanding()});
     fvDiffPop = fvDiffUi.el;
     document.addEventListener("click", e => {
@@ -18654,14 +14782,10 @@ function drawDifficulty(hadFocus = null){
       else { fvCloseDiff(false); fvOpenDiff(chip); }
     });
   }
-  /* A live refresh (drawMast, drawFooter) replaced the chip that had focus
-     just before it: give focus to the replacement, and only then. */
   if(hadFocus && !fvChipFocus()){
     const again = document.querySelector(`button.fv-diff[data-fv-at="${hadFocus}"]`);
     if(again && again.getClientRects().length){ again.focus({preventScroll: true}); hideTip(); }
   }
-  /* A redraw replaced the chip the popover hung from: follow the chip in the
-     same place, or close when the save has no difficulty to show. */
   const h = D && D.meta && D.meta.houseRules;
   if(!fvDiffUi.isOpen()) return;
   if(!h){ fvCloseDiff(false); return; }
@@ -18680,31 +14804,16 @@ function drawDifficulty(hadFocus = null){
 
 /*__WIKI_SCRIPT__*/
 
-/* Everything the board draws from the numbers. A live refresh of the same
-   company (renderCalm(), with calmLazy set) draws only the page and view on
-   screen, plus everything outside the pages; the rest is marked out of date
-   (PAGE_DRAWS, pageStale) and drawn as it is opened (drawStale()). The
-   first boot also draws only its resolved view; another company or save
-   redraws every row to clear the previous company's markup. */
 let calmLazy = false;
 function renderAll(initial = false){
-  /* Every write's progress, judged on this board if it is a later one. */
   try{ pgEvaluate(); }catch(e){ console.error(e); }
-  /* Asked before drawMast() and drawFooter() replace the difficulty chips. */
   const diffFocus = fvChipFocus();
   const here = calmLazy || initial ? viewOf(page) : null;
   indexTrends();
-  /* Painted back straight after the fresh dot, so a row that throws below
-     cannot leave it green, and again once the rows that drew have cleared
-     their marks. */
   const marked = !!(staleSource || staleDraws.size);
   drawMast();
   if(marked) paintStale();
-  /* A row that throws is kept out of date and marks the dot, as in
-     drawStale(); the rows after it, the footer and the wiring still run. */
   const typing = calmLazy ? impDraft() : null;
-  /* A row of a view not on screen draws what the board holds and asks for no
-     section (odNeed()); it asks once its view opens (drawStale()). */
   const shown = viewOf(page);
   PAGE_DRAWS.forEach(row => {
     if(here !== null && row[0] && !row[0].split(" ").includes(here)){ pageStale.add(row); return; }
@@ -18724,31 +14833,10 @@ function renderAll(initial = false){
   drawDifficulty(diffFocus);
   wireAll();
   refreshCityMaps();
-  /* The wiki is the game's own text and does not move with a save, but the one
-     strip on it that does is redrawn with everything else. */
   ssDataChanged();
   ssCheckLanding();
 }
 
-/* A live refresh: the board already on screen takes the new numbers in place.
-   Entrances play when the reader causes an arrival (the first boot, a page or
-   view not visited yet, a site opened, a row unfolded), never because the save
-   moved on. renderAll() rebuilds the markup, so what it puts back arrives
-   silently (rvSettle), and every finite animation or transition the rebuild
-   started -- a block fading in, a truck driving on, an open row sliding down
-   again -- is run to its end before the frame is painted. A row's "this
-   changed" flash (tr.bump) is the refresh's own signal and plays; loops
-   (a ping, a belt) are not entrances and go on. The element under a still
-   pointer is new too, and the browser gives it its hover a frame or two
-   later (and with it the demand grid's lit row and column): transitions on
-   what the refresh drew that start in those two frames are run to the end
-   as well, so the finding under the pointer does not unfold again in slow
-   motion. Anything else started in those frames is the reader's and plays.
-   Only the board is settled: an open dialog (a game-link write's "ready
-   again" nod) and the write toast are the reader's own and play through a
-   refresh. The search palette is settled too: a refresh rebuilds its list
-   (ssDataChanged()), and the lit row's hop would replay on every one; what
-   the reader set going in it before the refresh is in `was` and plays on. */
 const calmSignal = a => a.animationName === "bump";
 const CALM_OWN = "dialog[open], #gwToast";
 function calmSettle(skip, only){
@@ -18763,12 +14851,9 @@ function calmSettle(skip, only){
     try{ a.finish(); }catch(e){}
   });
 }
-/* `lazy`: the same company's next numbers, so only what is on screen is
-   drawn now (see renderAll()); false for another company or save. */
 function renderCalm(lazy = true){
   let was;
   try{ was = new Set(document.getAnimations()); }catch(e){ was = new Set(); }
-  /* What the rebuild inserts, read back synchronously below. */
   const drawn = new MutationObserver(() => {});
   drawn.observe(document.body, {childList: true, subtree: true});
   rvCalm = true; calmLazy = lazy;
@@ -18779,24 +14864,12 @@ function renderCalm(lazy = true){
   if(typeof CSSTransition === "undefined" || !fresh.size) return;
   try{ was = new Set(document.getAnimations()); }catch(e){ return; }
   const drew = el => { for(let n = el; n; n = n.parentNode) if(fresh.has(n)) return true; return false; };
-  /* Never the Live dot's: it is about to say "new". */
   const ours = a => a instanceof CSSTransition && !!a.effect.target && a.effect.target.isConnected
     && !a.effect.target.closest(".live") && drew(a.effect.target);
   requestAnimationFrame(() => { calmSettle(was, ours); requestAnimationFrame(() => calmSettle(was, ours)); });
 }
 
-/* --- pages ------------------------------------------------------------ */
-/* One page at a time. The pages below are the hosts: the markup each place is
-   drawn into. What the reader sees and what the address bar says is a route
-   (ROUTES, further down): five destinations -- Overview, Businesses, Supply,
-   Staffing, Expansion -- each with its own views, and the City map and the
-   Game guide beside them. A route names the host page and view that shows it
-   today; the redesign's later chunks change what a route shows, never its id
-   (docs/architecture.md, Routes). Which page and which view are remembered on
-   this device and mirrored in the hash. */
-/* Registry: "A view or a page" (only if: see the checklist). */
 const PAGES = [
-  /* Each label is read in the UI language every time it is asked for. */
   {id:"today",   get label(){ return tt("nav.area.overview", "Overview"); },     host:"pageToday"},
   {id:"company", get label(){ return tt("nav.area.businesses", "Businesses"); }, host:"pageCompany"},
   {id:"supply",  get label(){ return tt("nav.area.supply", "Supply"); },   host:"pageSupply"},
@@ -18805,39 +14878,20 @@ const PAGES = [
   {id:"estate",  get label(){ return tt("nav.area.estate", "Real estate"); },   host:"pageEstate"},
   {id:"mods",    get label(){ return tt("nav.area.mods", "Mods"); },   host:"pageMods"},
   {id:"map", get label(){ return tt("nav.ref.map", "City map"); }, host:"pageMap", newFeature:"map"},
-  /* A build without the wiki files carries no Game guide: an empty page is
-     worse than no page at all. */
   ...(typeof showWikiRoute === "function" ? [{id:"wiki", get label(){ return tt("nav.ref.wiki2", "Wiki"); }, host:"pageWiki", newFeature:"wiki"}] : []),
 ];
-/* A view of a page, [id, label, anchor], its label (index 1) read in the UI
-   language every time. */
 function navView(id, label, anchor){
   const v = [id, "", anchor];
   Object.defineProperty(v, 1, {get: label, enumerable: true});
   return v;
 }
-/* Hashes that named a page which has since become a view of another. Every link
-   already saved, printed or shared keeps working, without a page behind it. */
-/* Registry: "A view or a page" (only if: see the checklist). */
 const PAGE_ALIASES = {results: ["company", "results"]};
-/* The board opens on the Game guide with no save at all, so everything the
-   pages do with numbers asks first. */
 const hasData = () => !!D;
-/* The views of each page. */
-/* Registry: "A view or a page" (docs/architecture.md, Registries). Author
-   shared identity in VIEW_META; navigation labels/items, every SEC_PAGE row,
-   area views, route identity, route needs, the draw rows' sections, search's
-   default entries and HOST_ROUTES derive from it. Keep markup, draw rows,
-   search's own words, aliases and route hooks explicit. */
 const navItems = host => VIEW_META.filter(v => v.host[0] === host && v.section)
   .map(v => navView(v.host[1], v.label, v.section));
-/* Registry: "A view or a page" (navigation items from VIEW_META; host settings below). */
 const SUBS = {
   company: {host:"pageCompany", nav:"companyNav", key:"ba_dash_company", start:"results",
             items:navItems("company")},
-  /* Supply's five task views (chunk 2 of the redesign); shops, warehouses
-     and factories are each view's scope (sbScope). The goods-flow picture
-     follows Goods flow (sbShown()). */
   supply: {host:"pageSupply", nav:"supplyNav", key:"ba_dash_supply", start:"changes",
            items:navItems("supply"),
            shown: k => sbShown(k)},
@@ -18845,19 +14899,14 @@ const SUBS = {
              items:navItems("staffing")},
   growth: {host:"pageGrowth", nav:"growthNav", key:"ba_dash_growth", start:"market",
            items:navItems("growth")},
-  /* Real estate's two views (mockup/real-estate). */
   estate: {host:"pageEstate", nav:"estateNav", key:"ba_dash_estate", start:"buildings",
            items:navItems("estate")},
-  /* Mods: the catalogue, and the Street Food route planner. */
   mods: {host:"pageMods", nav:"modsNav", key:"ba_dash_mods", start:"browse",
          items:navItems("mods")},
 };
 const PAGE_KEY = "ba_dash_page";
 let page = "today";
 const sub = {};
-/* Supply's views before the redesign, and the view each is now: the R13
-   tabs (Shops, Warehouses, Factories) and the ones before them (Checks,
-   Goods flow, Orders). A remembered diagram is Goods flow. */
 const SUPPLY_WAS = {shops: "deliveries", warehouses: "imports", factories: "production", checks: "deliveries", map: "flow", orders: "changes"};
 Object.entries(SUBS).forEach(([id, sv]) => {
   let saved = remembered(sv.key);
@@ -18865,9 +14914,6 @@ Object.entries(SUBS).forEach(([id, sv]) => {
     saved = remembered("ba_dash_supply_view") === "diagram" && saved !== "orders" ? "flow" : SUPPLY_WAS[saved];
     remember(sv.key, saved);
   }
-  /* Company's Payroll became Staff (issue #89), and both are Staffing's views
-     now: Payroll its own, Staff its Staff needs. A device that remembered
-     either keeps it, on Staffing (and as the route to open with no hash). */
   if(id === "company" && (saved === "payroll" || saved === "staff")){
     const view = saved === "payroll" ? "payroll" : "needs";
     if(remembered("ba_dash_staffing") === null) remember("ba_dash_staffing", view);
@@ -18877,17 +14923,7 @@ Object.entries(SUBS).forEach(([id, sv]) => {
   sub[id] = sv.items.some(([k]) => k === saved) ? saved : sv.start;
 });
 
-/* --- the shell's routes ----------------------------------------------------
-   The canonical address of every place the reader can be, one table for the
-   masthead, the area's row of views, a finding's action, All tools, search and
-   the address bar. A route is "area/view" (or "overview", "map", "wiki"); its
-   `host` is the page and view that shows it while the redesign moves its
-   presentation there, and `scopes`, on Supply, are the tabs the route may be
-   read on. docs/architecture.md, Routes, says how an address resolves; the old
-   hashes are ROUTE_ALIASES, PAGE_ALIASES, SEC_PAGE and SEC_MOVED. */
-/* An area's views, in VIEW_META's order. */
 const areaViews = area => VIEW_META.filter(v => v.route.startsWith(`${area}/`)).map(v => v.route.split("/")[1]);
-/* Registry: "A view or a page" (for a route: see the checklist). */
 const AREAS = [
   {id:"overview", icon:"today", get label(){ return tt("nav.area.overview", "Overview"); }},
   {id:"businesses", icon:"company", get label(){ return tt("nav.area.businesses", "Businesses"); },
@@ -18900,7 +14936,6 @@ const AREAS = [
    views:areaViews("expansion"), start:"demand"},
   {id:"estate", icon:"estate", get label(){ return tt("nav.area.estate", "Real estate"); },
    views:areaViews("estate"), start:"buildings"},
-  /* A phone's bar keeps the six places; Mods is in its Map & more drawer. */
   {id:"mods", icon:"mods", phone:false, get label(){ return tt("nav.area.mods", "Mods"); },
    views:areaViews("mods"), start:"browse"},
 ];
@@ -18908,22 +14943,13 @@ const REFS = [
   {id:"map", icon:"map", newFeature:"map", get label(){ return tt("nav.ref.map", "City map"); }},
   ...(typeof showWikiRoute === "function" ? [{id:"wiki", icon:"wiki", newFeature:"wiki", get label(){ return tt("nav.ref.wiki2", "Wiki"); }}] : []),
 ];
-/* Registry: "A view or a page" (docs/architecture.md, Registries). Author
-   shared identity in VIEW_META; navigation labels/items, every SEC_PAGE row,
-   area views, route identity, route needs, the draw rows' sections, search's
-   default entries and HOST_ROUTES derive from it. Keep markup, draw rows,
-   search's own words, aliases and route hooks explicit. */
 const ROUTE_BEHAVIOR = {
-  /* The portfolio is one table on two views: Standards shows its
-     Operations comparison, and Results gets back the view it had before. */
   "businesses/results": {enter(){
     const more = $("portMore"), label = $("portMoreLabel");
     if(more) more.open = true; if(label) label.hidden = true;
     if(routeStdWas !== null){
     if(view === "ops") view = routeStdWas;
     routeStdWas = null; sortKey = null; if(hasData()) drawPortfolio(); } }},
-  /* The shop whose prices are on screen: a task's or the reader's, kept on
-     the history entry (nxPrice), so Back, Forward and a reload give it back. */
   "businesses/prices": {after(o){
     if(!hasData()) return;
     const kept = o.historyMode && o.historyMode !== "push" ? (routeState().nxPrice || {}).pick : null;
@@ -18931,112 +14957,70 @@ const ROUTE_BEHAVIOR = {
     drawPriceShops(); bzPriceKeep();
     wireAll();
   }},
-  /* The portfolio's Operations comparison is the Standards view's body. */
   "businesses/standards": {enter(){
     const more = $("portMore"), label = $("portMoreLabel");
     if(more) more.open = false; if(label) label.hidden = false;
     if(view !== "ops"){
     routeStdWas = view; view = "ops"; sortKey = null; if(hasData()) drawPortfolio(); } }},
-  /* Supply's five views. Back, Forward and a reload give a view back its
-     scope, Needs a change / Everything, the reviewed import and the followed
-     site from the entry (nxSb); a new visit keeps what this visit last had. */
   "supply/changes": {enter: routeSupplyEnter, after: routeSupplyAfter},
   "supply/roles": {enter: routeSupplyEnter, after(o){ routeSupplyAfter(o); featureDiscovery.visit("plans-contracts"); }},
   "supply/imports": {enter: routeSupplyEnter, after: routeSupplyAfter},
   "supply/deliveries": {enter: routeSupplyEnter, after: routeSupplyAfter},
   "supply/production": {enter: routeSupplyEnter, after: routeSupplyAfter},
   "supply/flow": {enter: routeSupplyEnter, after: routeSupplyAfter},
-  /* A task or the search may name the shop; the list lights it. */
   "staffing/schedules": {after(o){
     const was = o.historyMode && o.historyMode !== "push" ? routeState().nxSch || {} : {};
     const kept = was.pick || null;
-    /* Back, Forward and a reload give the business back with its day and view. */
     if(kept && !o.pick){ schedLit = kept; schedDay = was.day ?? null; schedView = was.view ?? null; }
     schedPick(o.pick || kept || schedLit);
     schedKeep();
     wireAll();
     if(o.into === "#sp-roster") settleScroll($("sp-roster") || $("schDetail"));
   }},
-  /* Back from Find a location (or a reload) comes back to the cell that
-     asked, kept on the entry (nxDem): its row ringed and the cell focused. */
   "expansion/demand": {after(o){
     const kept = o.historyMode && o.historyMode !== "push" ? routeState().nxDem : null;
     if(kept && hasData()) demArrive(kept);
   }},
-  /* The finder is a mode of the City map's page (web/map.js). */
-  /* A task or a Demand cell asks a question (a preset); Back, Forward, a
-     reload or the area's own row come back to the finder as it was left. */
   "expansion/finder": {after(o){
     if(o.preset && typeof openFinder === "function") openFinder(o.preset, !!o.focus);
     else if(typeof showFinder === "function") showFinder(o.historyMode || "push");
     if(typeof cityMapPage !== "undefined" && cityMapPage) cityMapPage.ready.then(() => drawFinderCtx()); }},
-  /* A Demand cell's "Open a store here" starts a plan for its type and
-     neighbourhood (o.osType, o.osHood); any visit marks the view's New badge seen. */
   "expansion/open": {after(o){
     featureDiscovery.visit("open-store");
     if(o.osType && hasData()) osStart(o.osType, o.osHood || null);
   }},
-  /* Any visit marks the view's New badge seen (the factory flow, #172). */
   "expansion/factory": {after(){ featureDiscovery.visit("factory-flow"); }},
-  /* Real estate's views: each New until its first visit. */
   "estate/buildings": {after(){ featureDiscovery.visit("real-estate-buildings"); }},
   "estate/buy": {after(){ featureDiscovery.visit("real-estate-buy"); }},
-  /* Back, Forward and a reload give Street Food the place and time it was
-     inspecting (nxSf); the plans themselves are kept per character. */
   "mods/street-food": {after(o){ if(o.historyMode && o.historyMode !== "push") sfRestore(routeState().nxSf); }},
-  /* The map as the reader left it: with the finder on, that is Find a
-     location, and the address says so (routeFor()). */
-  /* The City map is the plain map: reached with the finder on (the
-     masthead, Back from Find a location) it switches the finder off. Find a
-     location is its own route, and Back moves between the two. */
   "map": {after(){
     if(routeFinderOn()){ cityMapPage.fs.on = false; cityMapPage.deselect(); cityMapPage.saveFinder(); cityMapPage.update(); }
     routeSync(); drawFinderCtx(); }},
 };
-/* Registry: "A view or a page" (identity from VIEW_META; hooks from ROUTE_BEHAVIOR). */
 const ROUTES = Object.fromEntries(VIEW_META.map(v => [v.route,
   {host: v.host, get needs(){ return routeNeeds(v); }, ...ROUTE_BEHAVIOR[v.route]}]));
-/* The sections a route reads, as its VIEW_META record declares them, a fresh
-   list each time it is asked. */
 function routeNeeds(v){
   return [...(v.needs || [])];
 }
-/* The route a host page and view shows when nothing more precise was asked
-   for: a finding, a search or the reader's own click on a scope tab. */
-/* Registry: "A view or a page" (only if: see the checklist). */
 const HOST_ROUTES = Object.fromEntries(VIEW_META.filter(v => v.defaultHost !== false)
   .map(v => [v.host.join("/"), v.route]));
 const ROUTE_KEY = "ba_dash_route";
-/* The portfolio's view before Standards switched it to Operations. */
 let routeStdWas = null;
 let route = "overview";
-/* A route asked for by the navigation about to happen (openRoute(), a finding,
-   a task), and the arrival it carries: why the reader is going there. Both are
-   taken by the next showPage() that writes the address. */
 let routeNext = null, arrivalNext = null;
-/* Why the reader is on the entry on screen ({what, pos, back, backLabel,
-   finding, depth, ov}); kept in the entry's state as nxArr. */
 let routeArrival = null;
-/* Set by the visit that carries an arrival: the strip takes the keyboard. */
 let nxFocusArrival = false;
-/* The view last shown in each area, this session: a click on an area comes
-   back to it; the first click of a visit opens the area's first view (Supply
-   opens Changes). */
 const areaLast = {};
 const routeArea = id => id === "overview" || id === "map" || id === "wiki" ? id : String(id).split("/")[0];
-/* The words of each view, for the area's row, a crumb and the arrival strip. */
 function routeViewLabel(id){
   const v = viewMetaForRoute(id);
   return v ? v.label() : id;
 }
 
-/* "Supply › Imports": where a route is, in the words on screen. */
 function routePath(id){
   const a = AREAS.find(x => x.id === routeArea(id));
   return a && a.views ? tt("nav.path", "{area} › {view}", {area: a.label, view: routeViewLabel(id)}) : routeViewLabel(id);
 }
-/* The route a click on an area opens: the view it was last left on this
-   session, else its first view. */
 function areaEntry(id){
   if(ROUTES[id]) return id;
   const a = AREAS.find(x => x.id === id);
@@ -19048,8 +15032,6 @@ function areaEntry(id){
    views, issue #89) are Staffing's, the Wiki is the Game guide. */
 /* Registry: "A view or a page" (only if: see the checklist). */
 const ROUTE_ALIASES = {today: "overview", payroll: "staffing/payroll", staff: "staffing/needs", guide: "wiki"};
-/* Where an old word lands inside its route: #staff was main's Staff page, the
-   hiring block on Staff needs (after the staff demands). */
 const ROUTE_ALIAS_INTO = {staff: "#secStaff"};
 function routeResolve(h){
   if(typeof h !== "string" || !h) return null;
@@ -19057,15 +15039,11 @@ function routeResolve(h){
   if(AREAS.some(a => a.id === h)) return areaEntry(h);
   return ROUTE_ALIASES[h] || null;
 }
-/* Can `id` stand for what host page `p` shows now? */
 function routeAccepts(id, p){
   const r = ROUTES[id];
   if(!r || r.host[0] !== p) return false;
   return !r.host[1] || r.host[1] === sub[p];
 }
-/* The City map's page is two places: the plain map, and Expansion › Find a
-   location when the finder is switched on. The switch decides which is on
-   screen (it lasts the session, and a new load starts with the plain map). */
 const routeFinderOn = () => typeof cityMapPage !== "undefined" && !!cityMapPage && !!cityMapPage.fs
   && !!cityMapPage.fs.on;
 function routeFor(p){
@@ -19073,16 +15051,11 @@ function routeFor(p){
   if(routeAccepts(route, p)) return route;
   return HOST_ROUTES[SUBS[p] ? `${p}/${sub[p]}` : p] || HOST_ROUTES[p] || "overview";
 }
-/* What a history entry says about the shell: the route a site's page was
-   opened under, and why the reader arrived. */
 function routeState(){ try{ return history.state || {}; }catch(e){ return {}; } }
 function routeStateArrival(){
   const a = routeState().nxArr;
   return a && typeof a === "object" && typeof a.what === "string" ? a : null;
 }
-/* The history entry's state for a write: the site's crumb (siteHistoryState()),
-   the route a site's page stands under when it is not Businesses, and the
-   arrival -- a new entry's own, a replaced entry's as it was. */
 function routeHistoryState(replace, arrival){
   const state = siteHistoryState(replace) || {};
   if(siteOpen && page === "company" && route !== "businesses/results") state.nxRoute = route;
@@ -19090,8 +15063,6 @@ function routeHistoryState(replace, arrival){
   if(!replace){ delete state.nxArr; delete state.nxOv; if(arrival) state.nxArr = arrival; }
   return Object.keys(state).length ? state : null;
 }
-/* A Supply view opened: a replayed or reloaded entry gives the views the
-   state it kept (nxSb); a new visit leaves an earlier landing behind. */
 function routeSupplyEnter(o = {}){
   if(o.historyMode && o.historyMode !== "push"){
     const x = routeState().nxSb;
@@ -19105,10 +15076,6 @@ function routeSupplyAfter(){
   wireAll();
   sbKeep();
 }
-/* Open a route: its host view, then its page. `o.historyMode` as showPage();
-   `o.arrival` is why the reader is going (the strip at the top of the page);
-   `o.restore` gives the Overview back as it was left; `o.into` a block to
-   land on. */
 function openRoute(id, o = {}){
   const target = routeResolve(id);
   const r = target && ROUTES[target];
@@ -19117,8 +15084,6 @@ function openRoute(id, o = {}){
   (r.needs || []).forEach(odNeed);
   const mode = o.historyMode || "push";
   siteShut();
-  /* Asked for first, so a view the route changes on the page on screen does
-     not settle a route of its own (routeSync()). */
   routeNext = target;
   if(r.enter) r.enter(o);
   const [p, sv] = r.host;
@@ -19132,58 +15097,22 @@ function openRoute(id, o = {}){
   const into = o.into || (mode === "push" ? r.into : null);
   if(into) settleScroll(q(into));
   if(p === "today") ovArrive(o.restore || (mode !== "push" ? routeState().nxOv : null));
-  /* A fresh visit ranked the list again: the order it shows is kept from now
-     on, so the next refresh appends and announces rather than re-ranks. */
   if(p === "today" && !ovOrder && hasData()) drawAlerts();
   return true;
 }
-/* An area's view with the arrival carried along, when the reader moves on
-   inside the area they arrived in. */
 function routeCarry(id){
   const a = routeArrival;
-  /* An arrival whose way back is the route being opened would lead nowhere
-     (Find a location's demand card, back to Demand): the browser's Back is
-     the way back there. */
   if(a && a.back === id) return null;
   return a && routeArea(id) === routeArea(route) && routeArea(route) !== "overview" ? {...a, depth: (a.depth || 1) + 1} : null;
 }
 
-/* What each draw function fills, in the order renderAll() draws them: the
-   page or view ("page/view") its markup is on, space-separated when it is on
-   two, or "" for one a live refresh always draws. Read from what each writes
-   into and what other code reads back, not from the names:
-   - drawSupplyStrip() is the Overview's too: the change checklist paints the
-     Calculate import amounts task there, and it counts every Supply tab's
-     changes, so it is drawn on each of them. The tabs read the same rows
-     (sbData()).
-   - drawSite() is drawn every time: it hides the site panel when no site is
-     open (cheap), draws the open one where it is (on Company > Results, the
-     view on screen whenever a site is open), and resets the factory view the
-     site kinds are read from (spViewCache).
-   - drawOptimizeStaffing() asks for shop plans on Today and names the site
-     its task opens; drawFindLocation() passively fills in if premises is ready.
-   Everything outside the pages -- the masthead, the footer, the difficulty
-   chips, the city maps (the location-map dialog opens from any page), the
-   search index -- is drawn by renderAll() itself on every refresh. Each row
-   calls its function by name when it runs, so a test that swaps one out is
-   heard. */
 function drawWikiSections(){
   if(odHidden || page !== "wiki"){ odWanted = true; return; }
   wikiVisit();
 }
-/* The sections a draw row reads when it does not name them: what the views
-   it is tagged with ask for, each the VIEW_META `needs` of the route the view
-   shows by default (HOST_ROUTES). A "" row has no view and reads none. */
 const rowNeeds = tags => [...new Set(tags.split(" ").filter(Boolean)
   .flatMap(t => (viewMetaForRoute(HOST_ROUTES[t]) || {}).needs || []))];
-/* Registry: "A view or a page" (docs/architecture.md, Registries). Author
-   shared identity in VIEW_META; navigation labels/items, every SEC_PAGE row,
-   area views, route identity, route needs, the draw rows' sections, search's
-   default entries and HOST_ROUTES derive from it. Keep markup, draw rows,
-   search's own words, aliases and route hooks explicit. */
 const PAGE_DRAWS = [
-  // A fourth element of [] is a row that reads none of its view's sections:
-  // it draws from the core alone, so a refresh redraws it at once while they load.
   ["today", () => drawKpis(), null, []], ["today", () => drawAlerts(), null, []], ["today", () => drawTools(), null, []],
   ["company/results", () => drawChart()], ["company/results", () => drawFinance()], ["company/results company/standards", () => drawPortfolio()],
   ["company/standards", () => drawStandards()],
@@ -19192,30 +15121,20 @@ const PAGE_DRAWS = [
   ["supply/changes", () => drawChangesView()], ["supply/roles", () => drawRolesView()], ["supply/imports", () => drawImportsView()], ["supply/deliveries", () => drawDeliveriesView()],
   ["supply/production", () => drawProductionView()], ["supply/flow", () => drawFlowView()], ["supply/flow", () => drawFlow()],
   ["growth/market", () => drawMovers()], ["growth/market", () => drawMarket()], ["growth/open", () => drawOpenStore()],
-  ["growth/plan", () => drawPlan()],  // changed for growth: no drawExpansion()
+  ["growth/plan", () => drawPlan()],
   ["growth/rivals", () => drawRivals()],
   ["estate/buildings", () => drawEstate()], ["estate/buy", () => drawEstateBuy()],
   ["mods/browse", () => drawMods()], ["mods/streetfood", () => drawStreetFood()],
   ["company/products", () => drawPriceShops(), null, []], ["company/products", () => drawProducts()],
-  // A third element names a row other code marks stale on its own (hrStale(), nxSchedStale()).
   ["staffing/schedules", () => drawSchedules(), "schedules"], ["staffing/needs", () => drawNeeds(), null, []], ["staffing/needs", () => drawStaff(), "staff"],
   ["staffing/payroll", () => drawPayroll()],
   ["company/milestones", () => drawGoals()], ["", () => drawFindLocation()], ["today", () => drawOptimizeStaffing()],
   ["", () => drawShellCounts()],
   ["wiki", () => drawWikiSections()],
 ].map(([tags, draw, stale = null, needs = rowNeeds(tags)]) => [tags, draw, stale, needs]);
-/* The rows a live refresh left out: drawn for older numbers than D. */
 const pageStale = new Set();
-/* The Live dot's "Stale". Two things hold it, each cleared only by its own
-   side: the source, when the save moved on but the board would not rebuild
-   (stale(why) from SOURCE.watch(), cleared by its next good read), and the
-   board, when a row left out of date by a live refresh would not draw as its
-   view was opened (drawStale(); cleared when that row draws, or by the next
-   board). drawMast() puts a fresh dot up on every render, so renderAll()
-   paints the mark back. Without a live source, or once the dot is off, it
-   does nothing. */
 let staleSource = "";
-const staleDraws = new Map();  // a PAGE_DRAWS row -> what it threw
+const staleDraws = new Map();
 function markStale(why){ staleSource = why || ""; paintStale(); if(why) odSourceFailed(why); }
 function paintStale(){
   const dot = $("live");
@@ -19228,27 +15147,14 @@ function paintStale(){
     : drew ? tt("nav.stale.draw", "A page could not be drawn with the latest numbers and shows older ones: {why}", {why: drew}) : "";
   window.BigCopilotCommunity?.paintOnline();
 }
-/* The page, with its view where it has views: "today", "staffing/payroll". */
 const viewOf = id => SUBS[id] ? `${id}/${sub[id]}` : id;
-/* Draw what a live refresh left out of date on the page's view about to show,
-   before it shows (showPage(), showSub()). It is drawn while still hidden, as
-   the refresh would have drawn it, so it arrives the same way: a block rebuilt
-   where an arrived block stood is simply there (rvSettle), and a view never
-   visited yet still arrives when it opens. A draw that throws stays out of
-   date, is tried again on the next visit and marks the Live dot Stale (the
-   view shows older numbers than the dot would otherwise claim); the page
-   still opens, and the other rows due on it still draw. */
 function drawStale(pageId){
   if(pageId === page) odWantView(viewOf(pageId));
   if(!pageStale.size || !hasData()) return;
   const view = viewOf(pageId);
-  /* A row drawn on every refresh ("") is only out of date when it threw, and
-     is tried again on whatever page opens next. */
   const due = PAGE_DRAWS.filter(row => pageStale.has(row) && (!row[0] || row[0].split(" ").includes(view)));
   if(!due.length) return;
   const had = new Set($$(".rv")), marked = [...staleDraws.values()].join("\n");
-  /* A view picked on a page not on screen (showSub() at boot) is drawn
-     hidden: it asks for no section yet (odNeed()). */
   const hidden = pageId !== page;
   due.forEach(row => {
     if(!hidden && odKeepRow(row, view)) return;
@@ -19264,9 +15170,6 @@ function drawStale(pageId){
   wireAll();
 }
 
-/* A page's row of views, the one on screen lit; a view may carry an icon
-   before its label and a badge after it. Supply's row is its scope; the other
-   pages' rows are kept for their hash links, under the area's own row. */
 function paintSubNav(pageId){
   const sv = SUBS[pageId];
   if(!sv) return;
@@ -19279,30 +15182,19 @@ function showSub(pageId, id){
   odLeftView();
   const sv = SUBS[pageId];
   if(!sv || !sv.items.some(([k]) => k === id)) return;
-  /* A site's page lives on Results; any other Company view takes it down. */
   if(pageId === "company" && id !== "results") siteShut();
   sub[pageId] = id;
   drawStale(pageId);
   document.querySelectorAll(`#${sv.host} [data-sub]`).forEach(el => { el.hidden = !String(el.dataset.sub || "").split(" ").includes(id); });
-  /* Plan a factory's Ingredients stand only in step 1, for a factory you run. */
   if(pageId === "growth" && id === "plan") ofIngShow();
-  /* The site panel is only on screen while a site is open, so it owns its own
-     visibility and the sweep above is corrected by the panel itself. */
   if(pageId === "company" && hasData()) drawSite();
   paintSubNav(pageId);
   remember(sv.key, id);
   if(sv.shown && hasData()) sv.shown(id);
-  /* A view that was hidden until now measured nothing while it was: the chart
-     inside Results has to be drawn again once its container is on screen. Same
-     rule as in showPage. */
   if(page === pageId && id === "results" && !siteOpen && hasData()) drawChart();
-  /* A scope picked on the page on screen (a Supply tab): the route follows,
-     in place, as the view did before routes. */
   if(page === pageId && !siteOpen && routeNext === null) routeSync();
   wireReveal();
 }
-/* The route for the page on screen after its view changed in place; the entry
-   is replaced, never added, and keeps its state. */
 function routeSync(){
   const next = routeFor(page);
   if(next === route) return;
@@ -19312,21 +15204,12 @@ function routeSync(){
   try{ if(location.hash !== "#" + route && !SITE_HASH.test(location.hash.slice(1))) history.replaceState(routeHistoryState(true), "", "#" + route); }catch(e){}
   paintShell();
 }
-/* Another page takes an open site's page down. Company itself does not: the
-   site's page is on it, and the ways onto Company that mean the portfolio (the
-   nav, a hash, a section) take the site down themselves. */
 function showPage(id, scroll = true, historyMode = "push"){
   odLeftView();
-  /* Deferred finder restoration belongs to the visit that opened it. Any
-     navigation ends that visit; showFinder() creates the next one's token. */
   if(typeof cityMapPage !== "undefined" && cityMapPage){
     cityMapPage.finderRestore = null;
     odThens = odThens.filter(t => t.key !== "finder-restore");
   }
-  /* Leaving the Overview by any way (the nav, a task, a finding, a name):
-     its entry keeps the list as it stands -- filters, "Show N more", open
-     Details, the place -- so Back finds it so. A finding or a task has just
-     done so with the row or the directory as its place (ovRemember()). */
   if(page === "today" && id !== "today" && historyMode === "push" && hasData()){
     if(ovLeft) ovLeft = false; else ovRemember(null);
   }
@@ -19336,16 +15219,11 @@ function showPage(id, scroll = true, historyMode = "push"){
   const from = page;
   if(id !== "company") siteShut();
   page = id;
-  /* The route: the one asked for, where this page can show it; a site's page
-     stands under whichever area opened it (the entry's state on Back, Forward
-     or a reload), Businesses otherwise; anything else is the page's own. */
   const next = routeNext;
   routeNext = null;
   const sameSite = id === "company" && siteOpen && from === "company" && location.hash === siteHref(siteKey);
   route = id === "company" && siteOpen
     ? next || (historyMode !== "push" ? routeState().nxRoute || "businesses/results"
-      /* The page on screen shown again (landing on one of its blocks) keeps
-         the route it stands under. */
       : sameSite && ROUTES[route] ? route : "businesses/results")
     : next && routeAccepts(next, id) ? next : routeFor(id);
   if(!ROUTES[route]) route = routeFor(id);
@@ -19354,15 +15232,6 @@ function showPage(id, scroll = true, historyMode = "push"){
   PAGES.forEach(p => { $(p.host).hidden = p.id !== id; });
   remember(PAGE_KEY, id);
   if(!(id === "company" && siteOpen)) remember(ROUTE_KEY, route);
-  /* Clicks add a visit; boot normalises the current entry. History replay
-     only renders, so Back/Forward never changes the stack it is traversing. A
-     hash that already resolves to this page is left alone while normalising, so
-     a section link or a wiki page survives a reload -- but not a site's
-     address, which is only kept while that site is the one on screen. An open
-     site writes its own address, and the page it was reached from rides along
-     in the entry's state, so the crumb can name it again after Back, Forward
-     or a reload. So does the arrival: a new entry carries its own, a replayed
-     or normalised one shows what its state says. */
   const arrival = arrivalNext;
   arrivalNext = null;
   try{
@@ -19382,27 +15251,19 @@ function showPage(id, scroll = true, historyMode = "push"){
     }
   }catch(e){}
   paintShell();
-  /* Sent somewhere by a finding or a task: the keyboard goes with the reader,
-     to the strip that says why they are here (its way back is the next Tab). */
   if(nxFocusArrival){
     nxFocusArrival = false;
     const strip = $("arrive");
     if(strip && !strip.hidden && typeof strip.focus === "function") strip.focus({preventScroll: true});
   }
-  /* The chart is drawn again when its page shows, since it may have been
-     drawn into a hidden container. */
   if(id === "company" && sub.company === "results" && !siteOpen && hasData()) drawChart();
   if(id === "map") showCityMap();
   if(id === "wiki") wikiVisit(from !== "wiki");
   featureDiscovery.visit(PAGES.find(p => p.id === id).newFeature);
-  /* The sidebar stays put, so the top of the new page is the top of the window. */
   if(scroll && window.scrollY > 0) window.scrollTo(0, 0);
   wireReveal();
   requestAnimationFrame(inkHome);
 }
-/* The sidebar: the five places, then the two references; the utilities are
-   the foot's ···. A place's link is its area; the Overview's carries the
-   critical count, the others a chevron where their views are folded away. */
 const NX_ICON = {
   back: PATHS.back,
   chevd: PATHS.chevDown,
@@ -19415,14 +15276,10 @@ function navHtml(){
     a.id === "overview" ? `<span class="nx-n" data-nav-crit hidden></span>` : ""}${
     a.views ? `<svg class="nx-i sd-cv" viewBox="0 0 24 24" aria-hidden="true">${NX_ICON.chevr}</svg>` : ""}</a>`).join("");
 }
-/* The City map and the Game guide, under the places. */
 function refsHtml(){
   return REFS.map(r => `<a href="#${r.id}" data-id="${r.id}">${icon(r.icon)}<span>${r.label}</span>${
     r.newFeature ? `<span class="feature-new" data-new-feature="${r.newFeature}" hidden>${tt("nav.new", "New")}</span>` : ""}</a>`).join("");
 }
-/* The foot's two buttons: ··· (the utilities; a host page's own ··· takes them
-   in and this one steps aside, docs/architecture.md "The sidebar") and the
-   sidebar's own fold. */
 function sdFootPaint(){
   const more = $("navMore"), tog = $("sdToggle");
   if(more && more.setAttribute){
@@ -19437,8 +15294,6 @@ function sdFootPaint(){
     if(tog.dataset) tog.dataset.tip = words;
   }
 }
-/* The phone's bar: the six places and Map & more, which opens the references
-   and the utilities. */
 function phoneNavHtml(){
   return AREAS.filter(a => a.phone !== false).map(a => `<a href="#${a.id}" data-id="${a.id}">${icon(a.icon)}<span>${a.label}</span>${
     a.id === "overview" ? `<span class="nx-n" data-nav-crit hidden></span>` : ""}</a>`).join("")
@@ -19449,16 +15304,7 @@ if($("navRefs")) $("navRefs").innerHTML = refsHtml();
 if($("phoneNav")) $("phoneNav").innerHTML = phoneNavHtml();
 featureDiscovery.refresh();
 
-/* --- the sidebar: full, a rail, or a phone's drawer -------------------------
-   Full (256 px), the open area's views sit under its place and the top of the
-   page carries only the view's own controls. Collapsed to its 64 px rail --
-   the foot's fold button, remembered on this device, or by default in a window
-   under 1100 px -- it keeps the icons, and the views go back to the top of the
-   page beside the controls. On a phone it is a drawer, opened from the bar's
-   Map & more. The inline script at the top of .sd-app set the rail before
-   the first paint; sdLayout() owns it from here. */
 const SD_KEY = "ba_dash_sidebar";
-/* This visit's choice, for a device that will not store it. */
 let sdChoice = "";
 function sdPref(){
   let v = sdChoice;
@@ -19466,14 +15312,11 @@ function sdPref(){
   return v === "rail" || v === "full" ? v : "";
 }
 const sdPhone = () => !!(window.matchMedia && matchMedia("(max-width:560px)").matches);
-/* The body's classes. */
 const sdBody = () => document.body.classList;
 const sdRail = () => sdBody().contains("sd-rail");
 let sdWas = null;
 function sdLayout(){
   const phone = sdPhone(), pref = sdPref();
-  /* A narrow window (a game beside the board, snapped to half the screen)
-     takes the rail whatever was chosen wide; only a chosen rail holds there. */
   const narrow = (window.innerWidth || 1440) <= 1100;
   const rail = !phone && (pref === "rail" || narrow && !sdNarrowFull);
   const now = `${rail}/${phone}`;
@@ -19482,13 +15325,9 @@ function sdLayout(){
   document.body.classList.toggle("sd-rail", rail);
   if(!phone) sdDrawer(false);
   sdFootPaint();
-  /* The rail's tips and the views' place; the places are first painted by
-     the boot (paintNav()), never from here. */
   if(navPainted) paintNav(); else sdPlaceViews();
-  /* The sphere's shelf moves with the head (wireSphere()). */
   if($("mast") && $("mast").dispatchEvent) $("mast").dispatchEvent(new Event("nxfit"));
 }
-/* Unfolded by hand in a narrow window: full for this visit only. */
 let sdNarrowFull = false;
 function sdSet(rail){
   sdNarrowFull = !rail && (window.innerWidth || 1440) <= 1100;
@@ -19496,8 +15335,6 @@ function sdSet(rail){
   remember(SD_KEY, sdChoice);
   sdLayout();
 }
-/* The phone's drawer, over the page behind a scrim; Escape, the scrim or a
-   place picked closes it. The scrim is made the first time it opens. */
 let sdScrim = null;
 function sdDrawer(open){
   const on = !!open && sdPhone(), was = sdBody().contains("sd-open");
@@ -19513,8 +15350,6 @@ function sdDrawer(open){
   if(on && !was){ const f = q("#nav a.on") || q("#nav a"); if(f && f.focus) f.focus({preventScroll: true}); }
   else if(!on && was && b && b.focus && $("mast") && $("mast").contains(document.activeElement)) b.focus({preventScroll: true});
 }
-/* Escape closes one thing at a time: a menu open in the drawer first (seen
-   before its own handler closes it), the drawer on the next press. */
 document.addEventListener("keydown", e => {
   if(e.key !== "Escape" || !sdBody().contains("sd-open")) return;
   const menu = $("nxMenu"), src = document.querySelector("#srcMenu.open");
@@ -19524,9 +15359,6 @@ document.addEventListener("keydown", e => {
 if($("sdToggle") && $("sdToggle").addEventListener) $("sdToggle").addEventListener("click", () => sdSet(!sdRail()));
 let sdSoon = false;
 window.addEventListener("resize", () => { if(sdSoon) return; sdSoon = true; requestAnimationFrame(() => { sdSoon = false; sdLayout(); }); });
-/* The sidebar is the window's height less what is above it: the news strip
-   (the hosted board's) until it scrolls away, so the foot is on screen from
-   the start. */
 let sdCut = -1;
 function sdFit(){
   const app = $("sdApp"), side = $("mast");
@@ -19536,13 +15368,9 @@ function sdFit(){
   sdCut = cut;
   side.style.setProperty("--sd-cut", cut + "px");
 }
-/* Measured as it happens, one rect read and a write only when it changed:
-   no frame is asked for, so a page at rest (or hidden) stays asleep. */
 window.addEventListener("scroll", sdFit, {passive: true});
 window.addEventListener("resize", sdFit);
 if(window.ResizeObserver && document.body) new ResizeObserver(() => sdFit()).observe(document.body);
-/* The open area's views: under its place while the sidebar is full, else at
-   the top of the page, beside the view's controls. */
 function sdPlaceViews(){
   const views = $("localNav"), row = $("localRow"), areas = $("nav");
   if(!views || !row || !areas || typeof areas.querySelectorAll !== "function" || typeof views.after !== "function") return;
@@ -19552,16 +15380,11 @@ function sdPlaceViews(){
   else if(views.parentNode !== row) row.prepend(views);
   areas.querySelectorAll("a[data-id]").forEach(x => x.classList.toggle("sd-open", !!a && x === a));
 }
-/* How much of the top of the window stays covered as the page scrolls: the
-   app's update banner while one is up (web/update.js). The sidebar covers
-   none of it. */
 function nxTopLine(){
   if(typeof getComputedStyle !== "function" || !document.documentElement) return 0;
   const v = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--release-height"));
   return isFinite(v) ? v : 0;
 }
-/* The area's own row of views, the one on screen lit, and the place's lit
-   link in the masthead and the phone's bar. */
 function paintShell(){
   const r = ROUTES[route] ? route : "overview";
   const area = routeArea(r);
@@ -19570,18 +15393,12 @@ function paintShell(){
     a.classList.toggle("on", on);
     if(on) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
   });
-  /* The page's one h1, for screen readers: the lit area and view already
-     show where the reader is. */
   const h1 = $("pageTitle");
   if(h1) h1.textContent = routePath(r);
   paintLocal();
   paintArrival();
-  /* A place picked in the phone's drawer is where the reader is going. */
   sdDrawer(false);
 }
-/* A view that is new carries the New badge in its area's row until it is
-   opened (featureDiscovery); docs/contributing.md, "New feature badges". A var:
-   paintLocal() runs before this line on load, as viewTips below does. */
 var VIEW_NEW = {"supply/roles": "plans-contracts", "expansion/open": "open-store", "expansion/factory": "factory-flow",
   "estate/buildings": "real-estate-buildings", "estate/buy": "real-estate-buy"};
 function paintLocal(){
@@ -19592,7 +15409,6 @@ function paintLocal(){
   if(!a || !a.views || !hasData()){ host.hidden = true; host.innerHTML = ""; sdPlaceViews(); ctlHoist(); return; }
   host.hidden = false;
   host.setAttribute("aria-label", tt("nav.local.label", "{area} views", {area: a.label}));
-  // The lit area tab above names the row; the nav's label says it to a screen reader (declutter G2).
   host.innerHTML = a.views.map(v => {
     const id = `${a.id}/${v}`, n = routeCount(id);
     const tip = viewTips[id];
@@ -19605,23 +15421,13 @@ function paintLocal(){
   sdPlaceViews();
   ctlHoist();
 }
-/* A view's summary, said as its tab's tip rather than a line under the
-   controls (declutter round 2): the rows and their status column show the
-   state; this keeps the counts said nowhere else. */
-var viewTips = {};  // var: paintLocal() runs before this line on load
+var viewTips = {};
 function viewTip(id, html){
   const text = String(html || "").replace(/<[^>]*>/g, "").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
   if(text) viewTips[id] = text; else delete viewTips[id];
   const a = q(`#localNav a[data-route="${id}"]`);
   if(a){ if(text) a.dataset.tip = text; else delete a.dataset.tip; }
 }
-/* --- the view's controls beside its tabs -----------------------------------
-   A view marks its control row with data-view-ctl="<route>". While that
-   route is on screen the row stands in #viewCtl, beside the tabs, and a
-   comment keeps its place in the view; it goes back when the route changes.
-   A view that draws its markup again releases it first (ctlRelease()), so
-   an id is never in the page twice; the observer below moves the new one. */
-/* The row, where the page has one. */
 const ctlSlot = () => $("viewCtl");
 function ctlRelease(host){
   const slot = ctlSlot();
@@ -19648,8 +15454,6 @@ function ctlHoist(){
     if(had && had.isConnected && had.focus) had.focus({preventScroll: true});
   }
   slot.hidden = !slot.children.length;
-  /* The row is the controls, and the views when the sidebar is not holding
-     them (sdPlaceViews()); a view with neither starts with its content. */
   const row = $("localRow"), nav = $("localNav");
   if(row) row.hidden = slot.hidden && !(nav && !nav.hidden && nav.parentNode === row);
 }
@@ -19657,13 +15461,10 @@ if(typeof MutationObserver !== "undefined"){
   const ctlWatch = new MutationObserver(() => ctlHoist());
   document.querySelectorAll("#main > .page").forEach(p => ctlWatch.observe(p, {childList: true, subtree: true}));
 }
-/* The count beside a view in the area's row: what is still to do there. */
 function routeCount(id){
   if(!hasData()) return 0;
   if(id === "supply/changes") return sbLeft ? Object.values(sbLeft).reduce((s, n) => s + n, 0) : 0;
   if(id === "supply/roles") return D.supply ? srCount() : 0;
-  /* Real estate: the buildings off their best price (a pending one counts as
-     set), and Buy a building only on the last day before tax day. */
   if(id === "estate/buildings") return reCounts().flagged || 0;
   if(id === "estate/buy") return reCounts().taxEve ? 1 : 0;
   if(/^supply\/(imports|deliveries|production)$/.test(id)) return sbLeft ? sbLeft[id.split("/")[1]] || 0 : 0;
@@ -19671,8 +15472,6 @@ function routeCount(id){
     return alertLines().filter(a => (a.group === "jobdemand" || a.group === "companydemand") && !kindOff(a)).length;
   return 0;
 }
-/* Why the reader is here and the way back: a finding's place and kind, or
-   the task they picked. */
 function paintArrival(){
   const el = $("arrive");
   if(!el) return;
@@ -19680,30 +15479,22 @@ function paintArrival(){
   if(!a || !hasData()){ el.hidden = true; el.innerHTML = ""; if(document.body && document.body.classList) document.body.classList.remove("nx-arrived"); return; }
   el.hidden = false;
   if(document.body && document.body.classList) document.body.classList.add("nx-arrived");
-  /* The back button says where the reader came from; beside it only what
-     they came about, and where it stands in its list. */
   const said = [a.what ? `<b>${spEsc(a.what)}</b>` : "", a.pos ? spEsc(a.pos) : ""].filter(Boolean).join(" · ");
   el.innerHTML = `<button type="button" class="nx-back" data-nx="back">${nxIcon("back")}<span>${spEsc(a.backLabel || tt("nav.from.overview", "Needs attention"))}</span></button>`
     + (said ? `<span>${said}</span>` : "");
 }
-/* The way back: Back itself when the entry before is the one the reader came
-   from, so the Overview comes back as it was; otherwise a new visit to it,
-   given the state it was left in. */
 function arrivalReturn(){
   const a = routeArrival;
   if(!a) return;
   let direct = false;
   try{ direct = (a.depth || 1) === 1 && !!(history.state && history.state.nxArr); }catch(e){}
   if(direct){ history.back(); return; }
-  // From a business's page: that page again, not the list it sits in.
   if(a.site && hasData() && D.businesses.some(b => b.key === a.site) && openSite(a.site, true, null, "push")) return;
   openRoute(a.back || "overview", {restore: a.ov || null});
 }
 if($("arrive")) $("arrive").addEventListener("click", e => {
   if(e.target.closest && e.target.closest("[data-nx=back]")) arrivalReturn();
 });
-/* Which places a reader can be on. Without a save only the Game guide has
-   anything to show, so the rest say so rather than opening blank. */
 let navPainted = false;
 function paintNav(){
   navPainted = true;
@@ -19712,7 +15503,6 @@ function paintNav(){
     const off = !open && a.dataset.id !== "wiki";
     a.classList.toggle("off", off);
     a.setAttribute("aria-disabled", String(off));
-    /* The rail shows icons alone: each says its name on hover. */
     const word = rail && a.closest && a.closest("#mast") ? (a.querySelector("span") || {}).textContent : "";
     if(off) a.dataset.tip = tt("nav.off.tip", "Open a save to see this page");
     else if(word) a.dataset.tip = word;
@@ -19720,13 +15510,7 @@ function paintNav(){
   });
   paintLocal();
 }
-/* The chrome written once at load, written again in the UI language when it
-   changes (web/i18n.js): the places, their views, the tabs' tips and the
-   New badges the script wrote, the landing footer's game build, and the
-   masthead clock's tip before a save is open. A board with a save redraws the
-   masthead and the footer itself (renderAll()). */
 function navRelabel(){
-  /* The views ride under a place in the sidebar: kept out of the rewrite. */
   if($("localRow") && $("localNav") && $("nav").contains($("localNav"))) $("localRow").prepend($("localNav"));
   $("nav").innerHTML = navHtml();
   if($("navRefs")) $("navRefs").innerHTML = refsHtml();
@@ -19747,16 +15531,12 @@ function navRelabel(){
   requestAnimationFrame(inkHome);
 }
 if(typeof ttOnChange === "function") ttOnChange(navRelabel);
-/* A place in the sidebar or the phone's bar: its area, on the view it was
-   last left on this visit (Supply opens Changes the first time). The bar's
-   Map & more opens the sidebar as a drawer. */
 function navClick(e){
   if(e.target.closest && e.target.closest("#phoneMore")){ sdDrawer(!sdBody().contains("sd-open")); return; }
   const a = e.target.closest("a[data-id]");
   if(!a || e.button > 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
   e.preventDefault();
   if(!hasData() && a.dataset.id !== "wiki") return;
-  /* Businesses from the nav is the portfolio, even from a site's own page. */
   siteShut();
   openRoute(a.dataset.id);
 }
@@ -19765,8 +15545,6 @@ if($("navRefs")) $("navRefs").addEventListener("click", navClick);
 if($("phoneNav")) $("phoneNav").addEventListener("click", navClick);
 if($("navMore") && $("navMore").addEventListener) $("navMore").addEventListener("click", () => nxMenuToggle($("navMore")));
 sdLayout();
-/* The area's row: a view, with the arrival carried while the reader stays in
-   the area they were sent to. */
 if($("localNav")) $("localNav").addEventListener("click", e => {
   const a = e.target.closest && e.target.closest("a[data-route]");
   if(!a || e.button > 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
@@ -19779,10 +15557,6 @@ Object.entries(SUBS).forEach(([id, sv]) => $(sv.nav).addEventListener("click", e
   e.preventDefault();
   showSub(id, a.dataset.id);
 }));
-/* What a hash opens: a route (#supply/imports) or an area (#supply), a page,
-   an old page name that has become a view, one of the wiki's own routes
-   (#wiki/<page>), a site's own page (#site/<slug>), which lives on Company, or
-   a section, which knows its page and view. Anything else is not ours. */
 function pageFromHash(h){
   const r = routeResolve(h);
   if(r) return ROUTES[r].host[0];
@@ -19810,26 +15584,8 @@ function openHash(h, historyMode = "none"){
   return true;
 }
 
-/* --- a site's own page ------------------------------------------------- */
-/* Every site has an address on the board, #site/<slug>, and a home the player
-   rents has one too (it opens from its map card). It is what the address bar
-   shows while the site is open, so a reload reopens it and Back and Forward
-   walk between sites. A site with no key has no address and opens as it
-   always has, under #company. */
 const SITE_HASH = /^site\//;
 let siteFrom = null, siteFor, siteKeysFor = [], siteKeySet = new Set();
-/* The slug is the site's key and nothing else, written so that it reads and
-   so that it can be read back: the one rule. The "ba:street_" every key
-   starts with is dropped; a-z and 0-9 stay; "#" (between the street and the
-   number) is written "-"; every other character -- a literal "-" and capitals
-   included -- is percent-encoded, UTF-8, in lower-case hex. So
-   ba:street_fifthavenue#57 is fifthavenue-57, and ba:street_a-1 is a%2d1. A
-   key without that head (none today) starts "%x", which no encoding of a
-   headed key can, since "x" is no hex digit; and the bare head, whose rest
-   would write nothing, is "%x" alone -- a key without the head is never
-   empty, so "%x" is never followed by nothing otherwise. An empty slug is no
-   site on either side. Two keys never share a slug, and no other site decides
-   a site's slug: it is the same in every save that holds the site. */
 const SITE_KEY_HEAD = "ba:street_";
 function siteSlugOf(key){
   if(typeof key !== "string" || key === "") return "";
@@ -19843,12 +15599,9 @@ function siteSlugOf(key){
       else if(c.charCodeAt(0) < 128) out += "%" + c.charCodeAt(0).toString(16).padStart(2, "0");
       else out += encodeURIComponent(c).toLowerCase();
     }
-  }catch(e){ return ""; }  // a lone surrogate has no UTF-8
+  }catch(e){ return ""; }
   return out;
 }
-/* The inverse of every slug siteSlugOf() writes; other spellings (capitals,
-   upper-case hex, needless escapes) read back too, since the slug writes
-   none of them. null if it is no slug. */
 function siteKeyOf(slug){
   let s = String(slug ?? "").toLowerCase(), key = SITE_KEY_HEAD;
   if(s === "") return null;
@@ -19865,8 +15618,6 @@ function siteKeyOf(slug){
   }
   return key;
 }
-/* The keys the board can open: every business and every home. Counted again
-   whenever the data object or either list is replaced. */
 function siteKeys(){
   const data = hasData() ? D : null;
   const of = [data, data && data.businesses, data && data.homes];
@@ -19878,8 +15629,6 @@ function siteKeys(){
   siteKeysFor = of;
   return siteKeySet;
 }
-/* A site's address as a link target, "#site/fifthavenue-57", or "" for a
-   site the board cannot address. Anything that links to a site uses this. */
 function siteHref(key){
   const slug = siteKeys().has(key) ? siteSlugOf(key) : "";
   return slug ? `#site/${slug}` : "";
@@ -19888,17 +15637,11 @@ function siteBySlug(slug){
   const key = siteKeyOf(slug);
   return key !== null && siteKeys().has(key) ? key : null;
 }
-/* Where a finding (or a search, or a question) sent the reader from, for the
-   crumb that leads back: the view's own word where the page has views
-   ("Checks"), else the page's ("Today"), and the address that was on screen. */
 function siteCameFrom(){
   if(!PAGES.some(x => x.id === page)) return null;
   return {label: route === "overview" ? tt("nav.from.overview", "Needs attention") : routeViewLabel(route),
     hash: location.hash || "#" + route};
 }
-/* The state a history entry carries: a new entry starts empty, a replaced one
-   keeps what others stored on it, and either carries the crumb's way back
-   while a site opened from a finding is up. */
 function siteHistoryState(replace){
   let state = {};
   if(replace){ try{ state = {...(history.state || {})}; }catch(e){} }
@@ -19906,8 +15649,6 @@ function siteHistoryState(replace){
   if(siteOpen && siteFrom) state.ssFrom = siteFrom;
   return Object.keys(state).length ? state : null;
 }
-/* The company a site's page was opened in: a save of another character can
-   hold a business at the same address, which is not the site that was open. */
 const siteCharacter = () => !hasData() ? null
   : (D.meta && D.meta.character) || (D.supply && D.supply.factories && D.supply.factories.character) || (D.meta && D.meta.save) || null;
 function siteStateFrom(){
@@ -19916,19 +15657,8 @@ function siteStateFrom(){
     return s && typeof s.label === "string" && typeof s.hash === "string" ? s : null;
   }catch(e){ return null; }
 }
-/* A site opens from its portfolio row, its name anywhere on the board, the
-   picker, a map card or a finding. `finding` is the finding's id, which the
-   page lights as the reason for coming; a finding also names the page it was
-   clicked on for the crumb, and so does a search or a question (`cameFrom`,
-   which ssOpenSite() sets): each is asked from somewhere and leads away from
-   it. `cameFrom` can also be the way back itself ({label, hash}), for a site
-   opened from another site's page (siteHereFrom()). `scroll` puts the page's
-   top at the top of the window; a caller landing on a block inside it passes
-   false and reveals that block itself. */
 function openSite(key, scroll = true, finding = null, historyMode = "push", cameFrom = finding !== null){
   if(!hasData() || !D.businesses.some(b => b.key === key) && !spHome(key)) return false;
-  /* The site already on screen, opened again (its name, a search), keeps the
-     way back it had. */
   const again = page === "company" && siteOpen && key === siteKey;
   const from = historyMode !== "push" ? siteStateFrom()
     : again ? siteFrom
@@ -19942,37 +15672,26 @@ function openSite(key, scroll = true, finding = null, historyMode = "push", came
   drawPortfolio();
   return true;
 }
-/* Take the site's page down without going anywhere: the caller is on its way
-   to another page or view. */
 function siteShut(){
   if(!siteOpen) return false;
   siteOpen = false; spArrived = null; siteFrom = null;
   if(hasData()){ drawSite(); drawPortfolio(); }
   return true;
 }
-/* Back to the portfolio, landing on it -- or, given a chain, on that chain's
-   row with its sites unfolded. */
 function closeSite(chain = null){
   siteShut();
   if(chain !== null && hasData()){ openChains.add(chain); drawPortfolio(); }
   reveal("secPortfolio", "push",
     chain !== null && typeof CSS !== "undefined" ? `#portfolio tr.chain[data-chain="${CSS.escape(chain)}"]` : null);
 }
-/* Any other spelling that reads back to the open site's key -- capitals,
-   upper-case hex, needless escapes -- gives way to its own. Nothing else is
-   ever rewritten. The entry is replaced, never added, and keeps its state. */
 function siteSyncAddress(){
   if(!siteOpen || page !== "company") return;
   const want = siteHref(siteKey), now = location.hash;
   if(!want || now === want || !SITE_HASH.test(now.slice(1)) || siteBySlug(now.slice(6)) !== siteKey) return;
   try{ history.replaceState(siteHistoryState(true), "", want); }catch(e){}
 }
-/* A #site/ hash, typed, reloaded or replayed. An address that no longer
-   answers -- a site given up, a link from another save -- lands on the
-   portfolio, and the address bar says so. */
 function openSiteHash(h, historyMode = "none"){
   if(!SITE_HASH.test(h)) return false;
-  /* Never decodeURIComponent() first: the slug's own escapes are the key's. */
   const key = siteBySlug(h.slice(5));
   if(key !== null && openSite(key, false, null, historyMode)) return true;
   siteShut();
@@ -19980,23 +15699,11 @@ function openSiteHash(h, historyMode = "none"){
   showPage("company", false, "replace");
   return true;
 }
-/* A site's name is a plain link to its address, so it opens in a new tab like
-   any link. A plain click opens the page here instead, from the top. The
-   click still travels on, so a popover that closes on a click elsewhere still
-   hears it; the row the name sits in (a finding, a portfolio row) asks
-   inSiteLink() and leaves a click on the name alone, keeping its own click for
-   everywhere else on it. */
 const inSiteLink = e => !!(e.target && e.target.closest && e.target.closest('a[href^="#site/"]'));
 function siteLinkClick(e){
   const a = e.target.closest && e.target.closest('a[href^="#site/"]');
-  /* A site's row in the search palette opens through the palette, which
-     remembers the place, closes itself and names where it was asked from. */
   if(!a || !hasData() || a.closest(".ss-pal")) return;
-  /* The crumb row's own links (its way back to another site's page) are the
-     crumb's: wireSiteCrumbs() makes that one the browser's Back. */
   if(a.closest(".ss-crumbs") && a.dataset.ss) return;
-  /* A name that opens its page under its own route (Standards' comparison,
-     the prices' shop list) is its view's to open. */
   if(a.hasAttribute && a.hasAttribute("data-route-open")) return;
   if(e.button > 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
   const key = siteBySlug(a.getAttribute("href").slice(6));
@@ -20004,17 +15711,9 @@ function siteLinkClick(e){
   e.preventDefault();
   const dialog = $("locationMapDialog");
   if(dialog && dialog.open) dialog.close();
-  /* A name says where it was clicked, as a finding does: the page or view it
-     sat on, or the other site's page -- but not on the portfolio, whose own
-     way back is the portfolio, nor in a site's picker, which walks between
-     sites. */
   siteOpenOver(key, a.closest("#secPortfolio, #sitePick") ? false : siteHereFrom());
 }
 document.addEventListener("click", siteLinkClick, true);
-/* A site opened from over the search palette -- the map a palette row showed,
-   and its card's "its page" -- takes the palette down with it, and was found
-   by a search: the crumb names the page the palette was opened on. With no
-   palette up, `cameFrom` is openSite()'s own. */
 function siteOpenOver(key, cameFrom = siteHereFrom()){
   if(!ssIsOpen()) return openSite(key, true, null, "push", cameFrom);
   ssClose(false);
@@ -20022,34 +15721,22 @@ function siteOpenOver(key, cameFrom = siteHereFrom()){
   ssTicket++; ssPending = null;
   return openSite(key, true, null, "push", siteHereFrom());
 }
-/* The way back for a site found by a search or a question: the page it was
-   asked on (true, which openSite() reads through siteCameFrom()), or, asked
-   on another site's page, that site -- which is where Back goes, since the
-   palette adds no visit of its own. */
 function siteHereFrom(){
   if(!(page === "company" && siteOpen) || !hasData()) return true;
   const b = D.businesses.find(x => x.key === siteKey), h = !b && spHome(siteKey);
   const label = b ? shortName(b) : h ? h.address || "Home" : "";
   return label ? {label, hash: siteHref(siteKey) || location.hash || "#company"} : true;
 }
-/* The wiki module, when the build carries it, owns everything under #wiki.
-   `entered` is true when the Wiki has just replaced another page, by a link
-   or by Back, so a link into one of its sections lands there however often
-   it is followed. */
 function wikiVisit(entered = false){
   if(typeof showWikiRoute === "function") showWikiRoute(location.hash.slice(1), entered);
 }
 window.addEventListener("hashchange", () => {
-  // A hosted board whose JS/CSS failed must stay in the shell's reload state.
   if(window.LEDGER_ASSET_FAILURE) return;
   const h = location.hash.slice(1);
-  /* With no save open only the wiki has anything behind it; the rest would be
-     empty chrome, so the nav's own lock holds for a typed hash too. */
   if(!hasData() && pageFromHash(h) !== "wiki") return;
   openHash(h, "none");
 });
 
-/* --- which kinds of finding make the list ------------------------------- */
 const ALERT_SETTINGS_KEY = "ba_dash_alert_groups";
 /* What is stored is only what the player switched: {v: 2, set: {kind: on}}, so
    a kind whose default changes later moves with it unless the player chose.
@@ -20077,8 +15764,6 @@ function kindPrefs(choices){
   ALERT_GROUPS.forEach(g => { prefs[g.id] = Object.hasOwn(choices, g.id) ? !!choices[g.id] : g.on; });
   return prefs;
 }
-/* A switch flipped back to its kind's default is no longer a choice: it is
-   dropped, so the kind follows a later change of default again. */
 function setKindChoice(choices, id, on){
   const next = Object.assign({}, choices);
   const g = ALERT_GROUPS.find(x => x.id === id);
@@ -20094,9 +15779,6 @@ let alertKindChoices = {};
 const KINDS_TOGGLE = "#alertSection .sechead .ibtn, [data-kinds], #alertKindsToggle";
 let kindsPop = null, kindsAnchor = null, kindsUi = null;
 
-/* How many findings each kind puts on the board today — read from the whole
-   unfiltered set, the read-out lines and the smaller ones counted below them
-   together, so the number does not change as the switches move. */
 function kindCounts(){
   const n = {};
   const add = rows => (rows || []).forEach(r => { n[r.group] = (n[r.group] || 0) + 1; });
@@ -20117,8 +15799,6 @@ function drawKindRows(){
   }).join("");
   host.scrollTop = at;
 }
-/* The panel's own words, written each time its rows are, so it opens in the
-   language on screen. */
 function kindsChrome(){
   if(!kindsPop) return;
   const title = tt("today.kinds.title", "Which kinds make the list");
@@ -20127,9 +15807,6 @@ function kindsChrome(){
   kindsPop.querySelector("[data-kinds-reset]").textContent = tt("today.kinds.reset", "reset to the board's defaults");
   kindsPop.querySelector("[data-kinds-done]").textContent = tt("today.kinds.done", "Done");
 }
-/* Where the panel sits: under the button that opened it, its right edge in
-   line with the button's, clamped into the window. With no button on the page
-   yet it hangs off the top right of the Needs attention section. */
 function placeKindsPop(){
   const vw = document.documentElement.clientWidth || window.innerWidth;
   const vh = document.documentElement.clientHeight || window.innerHeight;
@@ -20144,9 +15821,6 @@ function placeKindsPop(){
   if(rows) rows.style.maxHeight = "";
   let h = kindsPop.offsetHeight;
   const y0 = r.bottom + 10, room = vh - 12 - y0;
-  /* Twenty-six kinds are taller than a short window. The rows give up whatever
-     height the window cannot spare, down to a floor; only past that does the
-     panel leave the button it hangs from. */
   if(rows && h > room && room > 240){
     rows.style.maxHeight = Math.max(200, rows.offsetHeight - (h - room)) + "px";
     h = kindsPop.offsetHeight;
@@ -20166,19 +15840,11 @@ function openKindsPanel(anchor){
   drawKindRows();
   kindsUi.open();
 }
-/* The one entry point the Needs attention head calls: the tune button toggles
-   the panel and anchors it under itself. */
 function toggleKindsPanel(anchor){
   if(kindsUi && kindsUi.isOpen()) closeKindsPanel();
   else openKindsPanel(anchor);
 }
 
-/* The panel is a body-level popover (bodyPopover()). Any of KINDS_TOGGLE is
-   its toggle; Escape hands focus back to the button, scrolling it into view.
-   Built once, on boot, because the preferences it reads have to be in place
-   before the first drawAlerts(); the
-   counts are filled in each time it opens, so a live refresh cannot leave a
-   stale number behind. */
 function buildAlertSettingsPanel(){
   const saved = rememberedJson(ALERT_SETTINGS_KEY);
   alertKindChoices = readKindChoices(saved);
@@ -20198,14 +15864,11 @@ function buildAlertSettingsPanel(){
     + `<a class="btn2 primary" href="#" data-kinds-done></a></div>`;
   drawKindRows();
 
-  /* The switches themselves are wired by wireKinds(), with everything else. */
   kindsPop.addEventListener("click", e => {
     if(!e.target.closest) return;
     if(e.target.closest("[data-kinds-done]")){ e.preventDefault(); closeKindsPanel(); return; }
     if(!e.target.closest("[data-kinds-reset]")) return;
     e.preventDefault();
-    /* Back to the board's defaults, and out of storage entirely, so a later
-       change to a default is picked up rather than frozen. */
     alertKindChoices = {};
     Object.assign(alertGroupPrefs, kindPrefs(alertKindChoices));
     forget(ALERT_SETTINGS_KEY);
@@ -20213,7 +15876,6 @@ function buildAlertSettingsPanel(){
     drawAlerts();
     refreshCityMaps();
   });
-  /* A switch is not a button, so the keyboard needs saying out loud. */
   kindsPop.addEventListener("keydown", e => {
     const sw = e.target.closest && e.target.closest(".sw");
     if(!sw || (e.key !== "Enter" && e.key !== " ")) return;
@@ -20229,123 +15891,14 @@ function buildAlertSettingsPanel(){
 }
 buildAlertSettingsPanel();
 
-/* --- the redesign's interactions ---------------------------------------------
-   MARKUP CONTRACT. Each wire*() below works on whatever is in the DOM, found by
-   class and data attribute; a view only has to emit the markup. Pointer and
-   click handlers are delegated on document and bound once, so wireAll() runs
-   after every renderAll() without doubling up. Sticky UI state — which
-   severities are filtered, which findings are silenced, which chart series are
-   hidden, which chains are open, which flow node is picked — lives in the sets
-   below and is re-applied to fresh markup by the same wire*() call, so a live
-   refresh does not undo what the reader chose.
-
-   Any view:
-     tooltip   data-tip="sentence" on any element. Class "tr" right-aligns the
-               note under the element; class "why" is the ? mark whose note
-               opens to its right (why(text) builds it); a .cell's note opens
-               above it. One body-level #tip, so section containment never clips
-               a note. wireTips() gives non-focusable carriers tabindex=0.
-     reveal    class="rv" on a section, tile or card: slides in when it enters
-               the viewport, once. wireReveal() after render; no replay.
-     sechead   sechead(title, {why, quiet, aside, after}) -> <div class="sechead">
-     seg       seg(host, [[id,label],...], read, write, redraw) fills a .seg with
-               <a data-id> links; the view's redraw rebuilds it.
-     chip      chipHtml(kind, text, tip) -> <span class="chip ok|bad|warn|dim">
-     hood      hoodHtml(b) -> <span class="hood">LM</span> from b.code
-     money     money(v) -> $3.57M / $751k / $98 (compact())
-     icon      icon(name) -> inline stroke SVG from ICON
-     links     an <a href="#"> never navigates; give real targets a real hash.
-
-   Today — wireTiles, wireSev, wireFinds, wireCards:
-     .kpi                 spotlight under the pointer (--mx/--my); inside it
-                          .spark[data-vals="l1|l2|…"] with a <polyline points>
-                          in a 0..100 x space, circle.pt and span.scrub.
-     .sev[data-kind=crit|watch|opp]   click toggles .off and hides .find.<kind>.
-     .find.crit|watch|opp[data-id]    a row; its .mark silences the row, data-id
-                          is remembered under localStorage ba_dash_silenced;
-                          #silenced is <p class="silenced"><b></b> · <a class="link">undo</a></p>.
-                          A row's own click handler should ignore clicks on .mark
-                          (they are stopped in the capture phase, so an onclick
-                          on the row never sees them).
-     .move (and .drop)    tilts toward the pointer (--rx/--ry).
-
-   FilterKinds — wireKinds:
-     .sw[data-kind=<alert group id>]  click toggles .on, flips alertGroupPrefs,
-                          saves under ALERT_SETTINGS_KEY, redraws the findings
-                          and the map's Findings layer.
-                          A .sw without data-kind is left to its own handler.
-     the panel itself    a body-level popover (#alertPop), built once by
-                          buildAlertSettingsPanel(). toggleKindsPanel(anchor)
-                          opens and closes it under whatever element is passed.
-                          The tune button needs no wiring of its own: a click
-                          on any KINDS_TOGGLE match — ".sechead .ibtn" inside
-                          #alertSection, or anything marked data-kinds — opens
-                          it and anchors it there.
-
-   Results — wireChart, wirePortfolio, wireSiteReads, wireSiteFinds, wireSiteChips:
-     .chartbox[data-chart][data-xs][data-ys][data-labels]  JSON arrays, one per
-                          day, and data-plot "left,right", the hover bounds
-                          (first and last bar's outer edge) in viewBox units; inside it an svg with <g class="xh"><line/><circle/></g>,
-                          a .readout line, and .legend a[data-series] toggling
-                          g[data-series] (choices kept in seriesState across renders).
-     tr.chain[data-chain]  click toggles .open and .show on tr.kid[data-parent=…];
-                          open chains are the existing openChains set. A row
-                          carrying its own onclick (the legacy table) is left alone.
-     [data-readzone]      one .sp-readout line per block: hovering anything inside
-                          carrying data-read writes it there. The hour grid's
-                          #hourRead is the same line.
-     .sp-find             hover lights the block named in data-ev and pulses the
-                          [data-el] things named in data-hit; click scrolls to it.
-     .sp-rbtn             click opens a role row of a big crew into its people.
-     .sp-hchip[data-show] hover dims the section's .hours grid and lights the
-                          cells whose data-caps match the chip's kind:role
-                          tokens — one ceiling's own cells, or the idle ones.
-
-   Supply — bindSupply, wireFlow:
-     .sb-tick[data-sb-keys]  click ticks the checklist rows it names (indexes
-                          into sbData().rows) and repaints the strip.
-     tr.sb-gr[data-kids]  click opens the tr[data-kid] rows of its group.
-     [data-sb-crumb]      click drops the landing a finding made.
-     .up                  a suggested change to enter in-game; never changes
-                          the saved setting shown in the table.
-     svg.flow             g.node[data-id], path.pipe#pipeN[data-a][data-b],
-                          circle.cargo[data-pipe=pipeN]: pipe hover moves cargo,
-                          node click opens the site's rows (sbNodeOpen()).
-     #flowChain           the same graph under 950 px of box: [data-fc-id] follows
-                          a site (flowFocus()), [data-fc-group] opens a group,
-                          [data-fc-back] returns, [data-fc-open] opens the rows,
-                          [data-fc-site] the site page.
-
-   Growth — wireHeat, wirePlan:
-     .heat                .h[data-c], .r[data-r][data-slug], .cell[data-r][data-c][data-tip]:
-                          hover lights row and column; a cell with a finder
-                          preset (role=button) opens the Map finder on its type
-                          and neighbourhood, by click, Enter or Space;
-                          .r .mk-plan[data-plan] opens Plan a chain on that
-                          type, and an office row has none; showGrowthRow()
-                          rings a type's row (.mk-arrive).
-     tr.line[data-m][data-rate][data-ing="Name:factor,…"][data-kit][data-slug][data-max]
-                          with .step a[data-d=-1|1], .step b, .machines, .made,
-                          .covers, .ing; totals in #vFootWs #vFootMade #vRaw
-                          #vKit; ingredient rows go into #ingBody, the total
-                          into #ingFoot, and "nothing to import" into
-                          #ingNote. The nearest ancestor with data-pershop
-                          (units a day per shop), data-shops (shops owned),
-                          data-peak and data-products sizes the surplus;
-                          data-slug keeps planCounts in step with the stepper.
-   ------------------------------------------------------------------------- */
 const REDUCED = !!(window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches);
 const q = (s, r) => (r || document).querySelector(s);
 const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
 const closest = (e, sel) => e.target && e.target.closest ? e.target.closest(sel) : null;
-/* Delegation: one listener on document per (event, selector). isConnected
-   skips an element a handler earlier in the chain has already re-rendered away. */
 const on = (type, sel, fn, capture) => document.addEventListener(type, e => {
   const t = closest(e, sel);
   if(t && t.isConnected) fn(t, e);
 }, !!capture);
-/* mouseenter/mouseleave do not bubble; mouseover/out with a relatedTarget test
-   give the same "entered this element" semantics from one listener. */
 const onEnter = (sel, fn) => document.addEventListener("mouseover", e => {
   const t = closest(e, sel);
   if(t && !(e.relatedTarget && t.contains(e.relatedTarget))) fn(t, e);
@@ -20355,7 +15908,6 @@ const onLeave = (sel, fn) => document.addEventListener("mouseout", e => {
   if(t && !(e.relatedTarget && t.contains(e.relatedTarget))) fn(t, e);
 });
 const once = fn => { let done = false; return () => { if(done) return; done = true; fn(); }; };
-/* A bare "#" link is a control, never a navigation. */
 document.addEventListener("click", e => { const a = closest(e, 'a[href="#"]'); if(a) e.preventDefault(); });
 
 /* --- body-level popovers -----------------------------------------------------
@@ -20434,11 +15986,6 @@ function bodyPopover(o){
   }, true);
   return pop;
 }
-/* A list's placement (the Add product picker, the language picker): under its
-   anchor `gap` px away while it fits there, else on whichever side has more
-   room, where its rows scroll (never under 120 px tall). Never out of the
-   window; its left edge on the anchor's; the rows stay where they were
-   scrolled. */
 function popFit(el, r, gap){
   const vw = document.documentElement.clientWidth || window.innerWidth;
   const vh = document.documentElement.clientHeight || window.innerHeight;
@@ -20453,7 +16000,6 @@ function popFit(el, r, gap){
   el.scrollTop = keep;
 }
 
-/* tooltips: one element at body level, placed from the carrier's rect ------- */
 const tipEl = document.createElement("div");
 tipEl.id = "tip"; tipEl.setAttribute("role", "tooltip");
 document.body.appendChild(tipEl);
@@ -20476,15 +16022,12 @@ function placeTip(t){
   tipEl.style.left = x + "px"; tipEl.style.top = y + "px";
 }
 function showTip(t){
-  /* An All tools task keeps its sentence out of sight, as its tip. */
   const text = t.dataset.tip || (t.classList.contains("ov-task") ? (q(".what", t) || {}).textContent || "" : "");
   if(!text) return;
   tipFor = t; tipEl.textContent = text;
   placeTip(t); tipEl.classList.add("on");
 }
 function hideTip(t){ if(t && t !== tipFor) return; tipFor = null; tipEl.classList.remove("on"); }
-/* The host page (the in-browser board) closes a note when it opens its own
-   menu over the same button, so both live on window. */
 window.showTip = showTip; window.hideTip = hideTip;
 const bindTips = once(() => {
   onEnter("[data-tip]", showTip);
@@ -20501,22 +16044,12 @@ function wireTips(){
   });
 }
 
-/* sections arrive as they come into view (and after a beat regardless) ------ */
 let rvIO = null;
-/* The stagger delay is for the arrival only. Left on the element it delays
-   every later transition too, so a card that tilts toward the pointer would
-   wait up to half a second before each move and never follow it. */
 function arrive(el){
   if(el.classList.contains("in")) return;
   el.classList.add("in");
   setTimeout(() => { el.style.transitionDelay = ""; }, 600 + (parseFloat(el.style.transitionDelay) || 0));
 }
-/* A live refresh (renderCalm) rebuilds blocks the reader has already seen
-   arrive. What it puts back stands where an arrived block stood, so it is
-   simply there: the nearest .rv around it says whether that place has
-   arrived, and with none around it, being on the page now does. A block on a
-   page or view never visited yet is left to arrive when the reader goes
-   there. Document order puts a block before what it holds. */
 let rvCalm = false;
 function rvSettle(el){
   let host = el.parentElement;
@@ -20544,23 +16077,11 @@ function wireReveal(){
   setTimeout(() => rest.forEach(arrive), 2500);
 }
 
-/* the sphere is the dot grown up: it leaves the wordmark and rolls to the
-   right end of the sidebar head's rule, where it rests (on the rail, the
-   middle of the head). It watches the pointer and squishes when clicked.
-   Clicking the wordmark rolls out another one, up to three, each resting to
-   the left of the last; on the fourth the first ball on the shelf gulps its
-   neighbour to make room. As the page scrolls the balls roll left along the
-   rule, as far as it is free. Wired once, on boot; the web shell shows the
-   board only after the first build, so it waits for layout. */
 let sphereWired = false;
 function wireSphere(){
   if(sphereWired) return;
-  /* By id: the web front door keeps its own landing orb (.orb too) in the
-     DOM until the board has been shown, and that one is about to be removed. */
   const first = $("orb"), dotEl = $("dot"), navEl = $("nav");
   if(!first || !dotEl || !navEl) return;
-  /* A phone's closed drawer hides the sphere: it is wired once the window
-     is wide enough to show it. */
   if(!first.isConnected || !navEl.getBoundingClientRect().width || !first.offsetParent){
     if(first.isConnected && navEl.isConnected && getComputedStyle(first).display === "none"){
       window.addEventListener("resize", () => wireSphere(), {once: true});
@@ -20569,37 +16090,31 @@ function wireSphere(){
     setTimeout(wireSphere, 200); return;
   }
   sphereWired = true;
-  inkHome();  // the underline was homed while the board was hidden, so its width is 0
-  /* The shelf is the head's rule: the balls rest on it, under the wordmark. */
+  inkHome();
   const parent = first.offsetParent || first.parentElement;
   const GAP = 10, MAX = 3, SIZES = [36, 28, 22], SIZES_RAIL = [34];
   let p0, base;
   const measure = () => {
     p0 = parent.getBoundingClientRect();
     const rail = sdRail(), s = SIZES_RAIL[0];
-    /* Full, the shelf runs the head's width, its right end a little short of
-       the edge; on the rail it is the one ball's place, in the middle. */
     base = rail ? { rail, x: (p0.width - s) / 2, end: (p0.width + s) / 2, floor: p0.height - 6 }
       : { rail, x: 4, end: p0.width - 4, floor: p0.height };
   };
   measure();
   const balls = [];
   const sizeOf = k => (base.rail ? SIZES_RAIL : SIZES)[Math.min(k, (base.rail ? SIZES_RAIL : SIZES).length - 1)];
-  /* The first ball rests at the right end, each later one to its left. */
   const restX = k => base.end - balls.slice(0, k).reduce((a, b) => a + b.size + GAP, 0) - sizeOf(k);
   const topOf = size => base.floor - size;
   const wall = () => base.end;
   const room = () => wall() - base.x;
   const maxRun = () => {
-    /* Include pointer/animation movement: the leftmost ball as it stands. */
     const left = Math.min(...balls.map(b => b.rest + b.px));
     return balls.length ? Math.max(0, left - base.x) : 0;
   };
-  /* How far the scroll has rolled the balls: leftwards, so negative. */
   const rollOf = () => -Math.min(maxRun(), REDUCED ? 0 : window.scrollY * .6);
   const paint = (b) => {
     const roll = rollOf();
-    const x = Math.ceil((b.px + roll) * 10) / 10; // never round past the limit
+    const x = Math.ceil((b.px + roll) * 10) / 10;
     b.el.style.transform = 'translate(' + x.toFixed(1) + 'px,' + b.py.toFixed(1) + 'px) scale(' + b.sc.toFixed(3) + ')';
     b.seam.style.transform = 'rotate(' + (((b.px - b.sx) + roll) / (Math.PI * b.size) * 360).toFixed(1) + 'deg)';
   };
@@ -20610,7 +16125,6 @@ function wireSphere(){
   const makeBall = (el, k) => {
     const size = sizeOf(k), rest = restX(k), top = topOf(size);
     el.style.width = el.style.height = size + 'px'; el.style.left = rest + 'px'; el.style.top = top + 'px';
-    /* Out of the dot; on the rail, which shows no dot, it drops in where it rests. */
     const d0 = dotEl.getBoundingClientRect(), dot = d0.width > 0;
     const sx = dot ? d0.left - p0.left + d0.width / 2 - (rest + size / 2) : 0,
       sy = dot ? d0.top - p0.top + d0.height / 2 - (top + size / 2) : -size, s0 = dot ? d0.width / size : .3;
@@ -20659,15 +16173,9 @@ function wireSphere(){
   };
   balls.push(makeBall(first, 0)); enter(balls[0], 400);
   requestAnimationFrame(() => fitShelf());
-  /* Something on the page (the ball on the map) may swallow every ball on the
-     shelf: they fly to the given viewport point one after another and vanish. */
   window.__consumeBalls = (tx, ty, onEach) => {
-    /* Returns how many balls it took; 0 when the shelf is empty, busy or hidden
-       (a phone's closed drawer hides the balls but keeps them in the DOM). */
     if (!balls.length || balls.some(b => b.busy) || getComputedStyle(balls[0].el).display === 'none') return 0;
     const roll = rollOf(), taken = balls.splice(0, balls.length);
-    /* The first ball is the clone template for spawn(); it must not keep the
-       animation's final opacity or transform. */
     const gone = (b) => { b.el.style.opacity = ''; b.el.style.transform = ''; b.el.remove(); onEach && onEach(); };
     if (REDUCED) { taken.forEach(gone); return taken.length; }
     taken.forEach((b, i) => {
@@ -20681,11 +16189,7 @@ function wireSphere(){
     });
     return taken.length;
   };
-  /* For the tests: true once every ball on the shelf has settled, which is when
-     __consumeBalls and a wordmark click take effect. */
   window.__sphereIdle = () => balls.length > 0 && !balls.some(b => b.busy);
-  /* The board's own name: the web page's landing keeps its .wordmark in the
-     page until the board replaces it. */
   const wordmark = $("title") || q('.wordmark');
   if (wordmark) wordmark.addEventListener('click', spawn);
   document.addEventListener('mousemove', (e) => balls.forEach(b => {
@@ -20696,8 +16200,6 @@ function wireSphere(){
     b.el.style.setProperty('--hx', (34 + dx / d * 20) + '%'); b.el.style.setProperty('--hy', (32 + dy / d * 20) + '%');
     wake();
   }));
-  // Decorative motion sleeps once settled; a visible second monitor must not
-  // keep this tab scheduling frames for hours while the player watches video.
   let frame = null;
   const wake = () => {
     if(frame === null && !REDUCED && !document.hidden && balls.some(b => b.el.offsetParent))
@@ -20722,12 +16224,7 @@ function wireSphere(){
     if(document.hidden){ cancelAnimationFrame(frame); frame = null; }
     else wake();
   });
-  /* The shelf moves when the window or the fonts do. */
-  /* A ball the shelf has no room for (the rail's one place) steps off it,
-     and out of the pointer's way, until there is room again. */
   const fitShelf = () => balls.forEach(b => b.el.classList.toggle("nx-off", b.rest < base.x - 1 || b.rest + b.size > wall() + 1));
-  /* Measured again whenever the sidebar changes (nxfit, from sdLayout() and
-     nxFitMast()): full or a rail, the balls take its sizes and its room. */
   const relayout = () => { measure(); balls.forEach((b, k) => { b.size = sizeOf(k); b.el.style.width = b.el.style.height = b.size + 'px';
     b.rest = restX(k); b.el.style.left = b.rest + 'px'; b.el.style.top = topOf(b.size) + 'px'; paint(b); });
     fitShelf(); wake(); };
@@ -20736,28 +16233,12 @@ function wireSphere(){
   if(document.fonts && document.fonts.ready) document.fonts.ready.then(relayout);
 }
 
-/* --- search the board, and ask it ---------------------------------------------
-   One field in the sidebar, under its head (an icon on the rail), opens a palette over
-   the board; / or Ctrl+K opens it from anywhere but a field being typed in. It
-   finds pages and views, sites, products, finding kinds, Find-a-location presets
-   and the wiki's own pages, grouped, best group first, keyboard first. The
-   palette hangs off <body> with position:fixed, the #tip rule: inside a section
-   its content-visibility would clip it.
-
-   Ask the board is the same seven questions twice: a quiet row under Today's
-   Next moves (folded into a button in that head once one has been used), and the
-   palette's empty state. Each lands on the view that answers it, with the answer
-   lit and the rest dimmed, the site panel's lighting rule.
-
-   The board script, web/map.js and web/wiki.js share one scope, so every
-   top-level name here starts with ss or SS. */
 const SS_GROUPS = [navView("views", () => tt("nav.search.group.views", "Pages & views")),
   navView("sites", () => tt("nav.search.group.sites", "Sites")),
   navView("products", () => tt("nav.search.group.products", "Products")),
   navView("kinds", () => tt("nav.search.group.kinds", "Finding kinds")),
   navView("finder", () => tt("nav.search.group.finder", "Find a location")),
   navView("wiki", () => tt("nav.search.group.wiki2", "Wiki"))];
-/* "4 more sites ›" under a group cut short, and where that row goes. */
 function ssGroupMore(g, n){
   switch(g){
     case "views": return tt("nav.search.more.views", {one: "{n} more page or view ›", other: "{n} more pages & views ›"}, {n});
@@ -20768,7 +16249,6 @@ function ssGroupMore(g, n){
     default: return tt("nav.search.more.wiki", {one: "{n} more wiki ›", other: "{n} more wiki ›"}, {n});
   }
 }
-/* Your own sites lead a tie; the wiki is reference, and waits. */
 const SS_BIAS = {sites: 10, wiki: -15};
 const SS_PER = 4, SS_PER_PHONE = 3;
 const SS_RECENT_KEY = "ba_dash_search_recent";
@@ -20787,29 +16267,16 @@ const ssPhone = () => !!(window.matchMedia && matchMedia("(max-width:560px)").ma
 const ssTyping = t => !!t && (t.isContentEditable || /^(input|textarea|select)$/i.test(t.tagName || ""));
 const ssNum = n => num(Math.round(n || 0));
 
-/* --- where things land ----------------------------------------------------- */
-/* Every way into one site from a finding, a search or a question goes through
-   here: the site's own page at its address (openSite()), and with `into` one
-   block of it, ringed. `o.finding` marks the finding a landing came from, `o.hit`
-   the rows in the block to pulse. Whichever it was, the page's crumb leads back
-   to where it was asked from. */
 function ssOpenSite(key, into = "", o = {}){
   if(!key || !openSite(key, !into, o.finding || null, "push", o.finding ? true : siteHereFrom())){ reveal("secPortfolio"); return false; }
   if(into) xlArrive(into, o.hit || "");
   return true;
 }
-/* One of Supply's views, from the top, on a kind of site where one is
-   named: search's Shops opens Deliveries on the shops, its Warehouses Imports
-   on the warehouses. */
 function ssSupply(view, scope = null){
   sbArrive = null;
   if(scope && sbScope[view] !== undefined) sbScope[view] = scope;
   openRoute(`supply/${view}`);
 }
-/* The difficulty chip R15 put on the masthead's build line (the footer's at
-   1500 px and under), with its popover open: every setting against Normal. A
-   board that knows only the difficulty's name has a chip with nothing to open,
-   which is rung instead. */
 const ssDiffOpen = () => !!(fvDiffPop && fvDiffPop.classList.contains("on"));
 function ssDifficulty(){
   const chip = fvShownChip();
@@ -20826,17 +16293,12 @@ function ssFinder(preset){
   else if(odOnDemand()) openRoute("expansion/finder", {preset});
   else showPage("map");
 }
-/* A hash the board already routes (#wiki/...): the hash listener opens it.
-   Another answer picked on the strip replaces the answer's own entry
-   (ssRepick), so the question stays one visit and the strip's Back one step. */
 let ssRepick = false;
 function ssHash(h){
   if(location.hash === h) openHash(h.slice(1), "none");
   else if(ssRepick) location.replace(h);
   else location.hash = h;
 }
-/* The company's own shop types, the best-selling first: each has its own
-   price guide in the wiki. */
 function ssOwnTypes(){
   const by = {};
   (hasData() ? D.businesses : []).filter(b => b.status === "retail" && b.typeSlug).forEach(b => {
@@ -20845,46 +16307,27 @@ function ssOwnTypes(){
   });
   return Object.values(by).sort((a, z) => z.revenue - a.revenue || gnCompare(a.type, z.type));
 }
-/* The type "Are my prices right?" answers for: the one last picked on its
-   strip while the company still runs it, else the best-selling one. */
 let ssPricesPick = "";
 function ssPricesType(){
   const own = ssOwnTypes();
   return own.find(t => t.slug === ssPricesPick) || own[0] || null;
 }
-/* A company with no shop lands on the wiki itself. */
 function ssPrices(slug){
   const t = (slug && ssOwnTypes().find(x => x.slug === slug)) || ssPricesType();
   const href = t && typeof wikiTypeHref === "function" ? wikiTypeHref(t.slug, "prices") : "";
   if(href) ssHash(href); else showPage("wiki");
 }
-/* The site Optimize staffing would choose from this board's ready plans. */
 const ssStaffingSite = () => {
   if(!odReady("staffing")) return "";
   const done = (D.staffing || []).filter(r => !r.failed && r.demandDataComplete);
   return (done.length ? spPickRoster(done, () => 0).key : spBestRoster()?.row.key) || "";
 };
-/* Ring one tile or row a palette entry landed on, the way the Roster rings. */
 function ssRing(el){
   if(!el) return;
   el.classList.remove("ss-ring"); void el.offsetWidth; el.classList.add("ss-ring");
   setTimeout(() => el.classList.remove("ss-ring"), 2600);
 }
 
-/* --- Ask the board ----------------------------------------------------------
-   The seven questions and where each lands: `go` navigates, `page` is the page it
-   has to arrive on, `lit` is the block that answers (a selector, or a function
-   returning the element), `wait` gives a block drawn after a file loads time to
-   appear, `dim: false` keeps the page around it at full strength, and `holds`,
-   given the landing ({hash, site}), says whether what is lit is still the
-   answer to it (see ssLandingHolds()). `choices`, where a question can answer
-   for more than one thing, lists them ({id, label, on}) for its strip, and
-   `choose(id)` takes the pick before the question is asked again. A question
-   with no `page` answers outside every page, where the reader already is:
-   "What am I playing on?" is the difficulty chip (R15) and its popover, and
-   needs no strip. One table, so a question can move in one place: "Is my
-   factory fed?" and "Whom should I hire?" move once the factory pages (R8) and
-   the company-wide Staff list (R14) exist. */
 const SS_QUESTIONS = [
   {id: "profit", get q(){ return tt("nav.ask.profit.q", "Why did profit move?"); },
    lands: () => tt("nav.ask.profit.lands", "Businesses › Results · the portfolio sorted by week on week"), page: "company",
@@ -20903,8 +16346,6 @@ const SS_QUESTIONS = [
   {id: "fed", get q(){ return tt("nav.ask.fed.q", "Is my factory fed?"); },
    lands: () => tt("nav.ask.fed.lands", "Supply › Production · lines and factory inputs"), page: "supply",
    go: () => openRoute("supply/production"), lit: "#secProduction", holds: () => page === "supply" && sub.supply === "production"},
-  /* Hiring's home is Staffing › Staff needs (main's Staff page, issue #89):
-     the open places by role, the candidates and Quick hire, for every site. */
   {id: "hire", get q(){ return tt("nav.ask.hire.q", "Whom should I hire?"); }, page: "staffing",
    lands: () => tt("nav.ask.hire.lands.needs", "Staffing › Staff needs · open places and candidates"),
    go: () => openRoute("staffing/needs", {into: "#secStaff"}), lit: "#secStaff",
@@ -20913,7 +16354,6 @@ const SS_QUESTIONS = [
    lands: () => { const t = ssPricesType();
      return t ? tt("nav.ask.prices.lands.type2", "Wiki › {type} › Prices in your save", {type: t.type}) : tt("nav.ask.prices.lands.none2", "Wiki"); },
    go: () => ssPrices(), lit: "#wk-prices", wait: true, holds: a => location.hash === a.hash,
-   /* A company with several kinds of shop picks which one's prices to read. */
    choices(){ const own = ssOwnTypes(), t = ssPricesType();
      return own.length > 1 ? own.map(x => ({id: x.slug, label: x.type, on: !!t && x.slug === t.slug})) : null; },
    choose(slug){ ssPricesPick = slug; }},
@@ -20926,10 +16366,6 @@ const SS_QUESTIONS = [
 ];
 const ssLands = qn => typeof qn.lands === "function" ? qn.lands() : qn.lands;
 
-/* Ask the board used to be a row under Next moves as well, folded into a
-   button once used. The Overview's All tools replaced both (the redesign's
-   task directory); the questions remain
-   the palette's empty state. */
 function ssAskUsed(){
   return remembered(SS_ASK_KEY) === "1";
 }
@@ -20939,12 +16375,7 @@ function ssAskPaint(){
   if($("ssAskMini")) $("ssAskMini").hidden = !used;
 }
 
-/* The landing on screen ({qn, strip, lit, litId, host, hash, site}), and the
-   landing still on its way, with the address its question opened. */
 let ssAsked = null, ssTicket = 0, ssPending = null;
-/* Where a question was asked: the address, and the site whose page it was
-   asked on. Its strip names that site and goes Back to it (ssLand()); asked
-   again for another answer, it keeps the same way back. */
 function ssAsk(id, from = page, origin = null){
   const qn = SS_QUESTIONS.find(x => x.id === id);
   if(!qn || !hasData()) return;
@@ -20958,28 +16389,18 @@ function ssAsk(id, from = page, origin = null){
   ssLand(qn, from, ticket, 0, asked);
 }
 function ssLand(qn, from, ticket, tries = 0, origin = null){
-  /* A later question, a search that went elsewhere, or the reader's own
-     navigation takes over from a landing still on its way. */
   if(ticket !== ssTicket || !ssPending || ssPending.ticket !== ticket){
-    /* Only a guard: every ssTicket++ elsewhere clears ssPending itself. */
     if(ssPending && ssPending.ticket === ticket) ssPending = null;
     return;
   }
   if(location.hash !== ssPending.hash){ ssPending = null; return; }
   const host = qn.page ? $((PAGES.find(p => p.id === qn.page) || {}).host) : document.body;
-  /* Only the answer on the page the question opened, and on screen: a copy
-     left in a hidden page from last time is not it. */
   const arrived = (!qn.page || page === qn.page) && !!host;
   const found = arrived ? (typeof qn.lit === "function" ? qn.lit() : q(qn.lit)) : null;
   const el = found && host.contains(found) && found.getClientRects().length ? found : null;
-  /* The wiki opens its page once the address has changed, and draws its guide
-     once its file is in; the map draws its finder once its file is: wait. */
   if(!el && qn.wait && tries < 40){ setTimeout(() => ssLand(qn, from, ticket, tries + 1, origin), 100); return; }
   ssPending = null;
-  /* No answer on screen, nothing to point at. */
   if(!el) return;
-  /* An answer outside the pages is lit where it is, with no strip: the
-     reader has not gone anywhere to come back from. */
   if(!qn.page){
     ssAsked = {qn, strip: null, lit: el, litId: "", host, hash: location.hash, site: siteOpen ? siteKey : null};
     ssPlace();
@@ -20988,12 +16409,8 @@ function ssLand(qn, from, ticket, tries = 0, origin = null){
   const strip = document.createElement("div");
   strip.className = "ss-asked"; strip.setAttribute("role", "status");
   const back = PAGES.find(p => p.id === from) || PAGES[0];
-  /* A landing on a site's page goes back the way the page's own crumb does:
-     the browser's Back, to where it was asked, or with no way back recorded
-     (the site was open already) the portfolio. */
   const onSite = siteOpen && page === "company";
   const viaSite = onSite && siteFrom ? siteFrom : null;
-  /* Asked on a site's page and answered elsewhere: the way back is that page. */
   const askedOn = !onSite && origin && origin.site ? D.businesses.find(b => b.key === origin.site) : null;
   const backLabel = viaSite ? viaSite.label : onSite ? tt("nav.ask.portfolio", "Portfolio") : askedOn ? shortName(askedOn) : back.label;
   const choices = qn.choices ? qn.choices() : null;
@@ -21005,35 +16422,25 @@ function ssLand(qn, from, ticket, tries = 0, origin = null){
     + `<span class="go"><button type="button" data-ss="back">${
       ssEsc(tt("nav.ask.back", "‹ Back to {page}", {page: backLabel}))}</button>`
     + `<button type="button" data-ss="another">${tt("nav.ask.another", "Ask another")}</button>`
-    /* × puts the strip away and leaves the reader on the answer's page. */
     + `<button type="button" class="ss-askx" data-ss="close" aria-label="${attr(tt("nav.ask.close", "Dismiss"))}" title="${attr(tt("nav.ask.close", "Dismiss"))}"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 4 8 8m0-8-8 8"/></svg></button></span>`;
   strip.addEventListener("click", e => {
     const b = e.target.closest("[data-ss]");
     if(!b) return;
     if(b.dataset.ss === "another"){ ssOpen(); return; }
     if(b.dataset.ss === "close"){ ssClearAsked(); return; }
-    /* Another of the question's answers: asked again, with the same way back. */
     if(b.dataset.ss === "pick"){
       e.preventDefault(); qn.choose(b.dataset.pick);
-      /* The entry on screen is the answer's own only when the question was
-         asked somewhere else: asked on the first answer's own page (its guide
-         open), that page is the reader's and a re-pick adds a visit. */
       ssRepick = !origin || location.hash !== origin.hash;
       try{ ssAsk(qn.id, from, origin); } finally { ssRepick = false; }
       return;
     }
     ssClearAsked();
-    /* The crumb's own rule: Back while the entry carries the way back, else
-       its address, else the portfolio. */
     if(viaSite && siteOpen){
       if(siteStateFrom()) history.back();
       else if(!openHash(viaSite.hash.slice(1), "push")) closeSite();
       return;
     }
     if(onSite && siteOpen){ closeSite(); return; }
-    /* An answer that went somewhere new goes Back there, the browser's Back,
-       so a site's page, a view's scope and the list's place come back as
-       they were; an answer on the page it was asked from has no visit to undo. */
     if(origin && origin.hash !== undefined && location.hash !== origin.hash){ history.back(); return; }
     showPage(back.id);
   });
@@ -21041,9 +16448,6 @@ function ssLand(qn, from, ticket, tries = 0, origin = null){
   ssPlace();
   settleScroll(strip);
 }
-/* The strip sits right above the section that answers, so the two are read
-   together. An answer outside any section (the finder beside the map) has it
-   on top of the page. Then the answer is lit. */
 function ssPlace(){
   const {strip, lit, host, qn} = ssAsked;
   const anchor = lit.closest("section");
@@ -21054,16 +16458,11 @@ function ssPlace(){
   ssUnlight();
   ssLight(lit, qn.dim !== false, host);
 }
-/* The site panel's lighting rule, anywhere: the answer outlined and tagged, and
-   everything beside it on the way up to the page dimmed, except heads. Sections
-   on the way up show their overflow while lit, or their paint containment would
-   cut the outline and the tag off. */
 function ssLight(el, dim, host){
   el.classList.add("ss-lit");
   if(getComputedStyle(el).position === "static") el.classList.add("ss-litpos");
   for(let s = el.closest("section"); s; s = s.parentElement && s.parentElement.closest("section")) s.classList.add("ss-host");
   if(!dim) return;
-  /* A section's head stays lit, bare or in the box a draw fills with it alone. */
   const keep = c => c.matches(".sechead, .subhead, .sitehead, .ss-asked, script, style")
     || (c.children.length === 1 && c.firstElementChild.matches(".sechead"));
   for(let node = el; node && node !== host && node.parentElement; node = node.parentElement)
@@ -21078,14 +16477,6 @@ function ssClearAsked(){
   ssAsked = null;
   ssUnlight();
 }
-/* The one rule a landing lives by: it stays while what is lit is still the
-   answer. That is its block on the page and on screen, and its question's
-   `holds` still true (the Checks still on Feed the factories, the portfolio
-   still on profit and loss, the same site open, the finder still on). A block
-   its own page has drawn again (a live refresh, the roster's plan pick) is
-   found again and lit again, strip and all: the same block, by the id it had
-   when it was lit, and only a block with no id is asked of the question again
-   (whose answer may since have moved, as the staffing card's pick does). */
 function ssLandingHolds(){
   const a = ssAsked;
   if(!a) return false;
@@ -21101,10 +16492,6 @@ function ssLandingHolds(){
 function ssCheckLanding(){
   if(ssAsked && !ssLandingHolds()) ssClearAsked();
 }
-/* Checked after anything that can change what is on screen has done its work:
-   every click, every change of a form control (the site picker, by keyboard or
-   touch), a change of address, and every render (renderAll() calls it). A
-   landing still on its way is dropped once the address has moved on. */
 const ssAfter = () => setTimeout(() => {
   if(ssPending && location.hash !== ssPending.hash){ ssTicket++; ssPending = null; }
   ssCheckLanding();
@@ -21114,17 +16501,9 @@ document.addEventListener("change", ssAfter);
 window.addEventListener("popstate", ssAfter);
 window.addEventListener("hashchange", ssAfter);
 
-/* --- the index ----------------------------------------------------------------
-   Built each time the palette opens, from what is already on the page, so the
-   counts on it are today's. Each entry: g group, t title, p the line under it,
-   ic icon, syn the words players use for it, kw words its line does not show,
-   tag/dot the live state beside it, map a key for the map button, href a
-   site's address (its name is a link to it), land where Enter goes (said in
-   the footer), go what Enter does. */
 function ssEntry(o){
   const e = Object.assign({syn: [], kw: [], tag: "", dot: "", hood: "", map: "", mapLabel: "", land: "", href: "", en: ""}, o);
   e.lt = e.t.toLowerCase(); e.lp = e.p.toLowerCase();
-  /* A game name shown in another language answers to its English name too. */
   if(e.en === e.t) e.en = "";
   e.le = e.en.toLowerCase();
   e.kwRaw = e.kw.map(s => String(s));
@@ -21136,38 +16515,20 @@ const SS_SEV = {critical: "crit", warn: "watch", info: "opp"};
 const SS_SEV_RANK = {crit: 3, watch: 2, opp: 1};
 const ssWorst = rows => rows.map(r => SS_SEV[r.level] || "opp")
   .sort((a, z) => SS_SEV_RANK[z] - SS_SEV_RANK[a])[0] || "";
-/* The board's pages and views, and the words players use for them. Every
-   VIEW_META view has an entry: the one here that names its `route`, laid over
-   the view's own (ssViewEntry(): its label, where it is, its area's icon, and
-   Enter opens it), or that default alone for a view no entry names. An entry
-   gives only what differs from its view's: search's own title and line, the
-   words players use, another icon or another way in. The entries without a
-   `route` are not views (a block, a sheet, the changelog). `need` is false
-   for what works without a save, and `each`, where one view answers for
-   several things, gives one entry per thing (its own id, line and go) in
-   place of the view's single one. */
 function ssViewEntry(v){
   if(!v) throw new Error("SS_VIEWS names a route that is not in VIEW_META");
   return {id: v.route, get t(){ return v.label(); }, get p(){ return routePath(v.route); },
     ic: (AREAS.find(a => a.id === routeArea(v.route)) || {icon: routeArea(v.route)}).icon, syn: [],
     go: () => openRoute(v.route)};
 }
-/* The hand entries, each view's laid over its default (getters kept, so the
-   words follow the language), then a default entry for each view none names. */
 function ssViews(hand){
   const named = new Set(hand.map(e => e.route).filter(Boolean));
   return [...hand.map(e => e.route ? Object.defineProperties(ssViewEntry(viewMetaForRoute(e.route)), Object.getOwnPropertyDescriptors(e)) : e),
     ...VIEW_META.filter(v => !named.has(v.route)).map(ssViewEntry)];
 }
-/* Registry: "A view or a page" (docs/architecture.md, Registries). Author
-   shared identity in VIEW_META; navigation labels/items, every SEC_PAGE row,
-   area views, route identity, route needs, the draw rows' sections, search's
-   default entries and HOST_ROUTES derive from it. Keep markup, draw rows,
-   search's own words, aliases and route hooks explicit. */
 const SS_VIEWS = ssViews([
   {id: "alerts", route: "overview", get t(){ return tt("nav.search.alerts.title", "Needs attention"); },
    get p(){ return tt("nav.search.alerts.line", "Overview"); }, syn: ["problems", "alerts", "warnings", "findings", "to do", "today"],
-   /* What the list reads out, for the sizing on screen: above the gate, and of a kind still on. */
    live: () => ({tag: tt("nav.search.today", "{n} today", {n: alertLines().filter(a => !kindOff(a)).length})})},
   {id: "moves", get t(){ return tt("nav.search.moves.title", "All tools"); },
    get p(){ return tt("nav.search.moves.line", "Overview"); }, ic: "today", syn: ["tools", "what next", "next moves", "tasks"],
@@ -21195,14 +16556,12 @@ const SS_VIEWS = ssViews([
   {id: "portfolio", get t(){ return tt("nav.search.portfolio.title", "Portfolio"); },
    get p(){ return tt("nav.search.portfolio.line", "Businesses › Results · profit and loss by chain"); }, ic: "company",
    syn: ["sites", "chains", "margin", "break even", "payback", "losing money"],
-   /* Break-even is the portfolio's Payback column, per chain and per site. */
    synP: {get "break even"(){ return tt("nav.search.portfolio.breakeven", "the Payback column · Businesses › Results · break-even day by chain and site"); },
           get "payback"(){ return tt("nav.search.portfolio.payback", "the Payback column · Businesses › Results · break-even day by chain and site"); }},
    go(){ view = "pnl"; sortKey = null; drawPortfolio(); reveal("secPortfolio"); paybackIntoView(); }},
   {id: "ops", route: "businesses/standards", get t(){ return tt("nav.search.ops.title", "Standards"); },
    get p(){ return tt("nav.search.ops.line", "Businesses › Standards · satisfaction, promotion, amenities, uniforms"); },
    syn: ["satisfaction", "promotion", "foot traffic", "marketing", "security", "standards", "pull", "operations", "amenities", "uniforms"]},
-  /* Weekly rhythm is By weekday in the Daily result chart now (R15). */
   {id: "rhythm", get t(){ return tt("nav.search.rhythm.title", "By weekday"); },
    get p(){ return tt("nav.search.rhythm.line", "Businesses › Results · Daily result"); }, ic: "week",
    syn: ["weekly rhythm", "weekday", "busiest day", "peak day", "rhythm"],
@@ -21222,7 +16581,6 @@ const SS_VIEWS = ssViews([
   {id: "milestones", route: "businesses/milestones", get t(){ return tt("nav.search.milestones.title", "Milestones"); },
    get p(){ return tt("nav.search.milestones.line", "Businesses › Milestones · career totals"); }, ic: "flag",
    syn: ["goals", "diplomas", "rivals", "career", "buildings owned", "tax paid", "leaderboard", "rank", "first place"], go: () => reveal("secGoals")},
-  /* The game's settings are the difficulty chip and its popover (R15). */
   {id: "difficulty", get t(){ return tt("nav.search.difficulty.title", "Difficulty"); },
    get p(){ return tt("nav.search.difficulty.line", "every setting against Normal"); }, ic: "tune",
    syn: ["settings", "game settings", "house rules", "custom", "tax rate", "what am i playing on"],
@@ -21237,8 +16595,6 @@ const SS_VIEWS = ssViews([
    syn: ["logistics manager", "purchasing agent", "delivery plan", "import contract", "managers", "agents", "who delivers", "vehicles", "drivers", "importers"]},
   {id: "imports", route: "supply/imports", get t(){ return tt("nav.search.imports.title", "Imports"); },
    get p(){ return tt("nav.search.imports.line", "Supply › Imports · weekly contracts"); }, ic: "truck", syn: ["import", "importer", "contracts", "weekly order", "what should i import", "orders", "weekly imports", "import amounts"]},
-  /* Top-ups are on every tab (a shelf's, a depot's, a factory input's): the
-     tab with the most still to type, else Shops. */
   {id: "topups", route: "supply/deliveries", get t(){ return tt("nav.search.topups.title", "Deliveries"); },
    get p(){ return tt("nav.search.topups.line", "Supply › Deliveries · daily top-ups and wholesale"); }, ic: "route", syn: ["top-up", "distribution", "logistics", "delivery plan", "daily top-ups", "delivery targets", "wholesale", "shopping list", "weekly shopping", "seven days"]},
   {id: "shops", get t(){ return tt("nav.search.shops.title", "Shops"); },
@@ -21305,7 +16661,6 @@ const SS_VIEWS = ssViews([
    get p(){ return tt("nav.search.crew.line", "Staffing › Staff needs · demands and hiring"); }, ic: "crew", syn: ["hire", "demands", "quit", "people", "crew", "whom to hire"]},
   {id: "prices", get t(){ return tt("nav.search.prices.title", "Prices in your save"); },
    get p(){ return tt("nav.search.prices.line2", "Wiki"); }, ic: "tag", syn: ["prices", "pricing", "market price", "too expensive", "are my prices right"],
-   /* One entry for each kind of shop the company runs, each opening its own guide. */
    each: () => ssOwnTypes().map(t => ({id: `view:prices:${t.slug}`, p: tt("nav.search.prices.guide2", "Wiki › {type}", {type: t.type}),
      kw: [t.type, ...ssEnglish([t.slug])], go: () => ssPrices(t.slug)})), go: () => ssPrices()},
   {id: "wiki", route: "wiki", get t(){ return tt("nav.search.wiki.title2", "Wiki"); },
@@ -21314,12 +16669,10 @@ const SS_VIEWS = ssViews([
    get p(){ return tt("nav.search.changelog.line", "More · what's new"); }, ic: "list", syn: ["new", "updates", "release notes"], need: false,
    go(){ openChangelog(); }},
 ]);
-/* The words players use for the wiki's pages, by title. */
 const SS_WIKI_SYN = {"MyEmployees App": ["hire", "hiring", "fire"], "Headhunter": ["hire", "recruit"],
   "Employee Schedule": ["schedule", "shifts"], "Loans / Investments": ["debt", "loan", "interest"],
   "Sizes / Types": ["floor size", "m²", "building size"], "IRS / Taxes": ["tax"],
   "How rent works": ["rent", "break even"], "Customer Capacity": ["capacity", "door cap"]};
-/* Where a kind of finding is spelt out, in the words of the page it opens. */
 function ssKindLands(id){
   const link = ALERT_LINKS[id] || {};
   if(link.site) return tt("nav.search.kind.site", "its site's page");
@@ -21335,10 +16688,7 @@ function ssKindLands(id){
 }
 function ssKindGo(id){
   const rows = [...alertLines(), ...(alertMinor().rows || [])].filter(a => a.group === id);
-  /* The finding's own link: goToAlert() opens any site through ssOpenSite(). */
   if(rows.length){ goToAlert(rows[0]); return; }
-  /* Nothing of the kind today: the list's own switch for it, so the player
-     sees what it is and whether it is on. */
   reveal("alertSection");
   setTimeout(() => {
     const t = q(KINDS_TOGGLE);
@@ -21349,11 +16699,7 @@ function ssKindGo(id){
     if(row){ row.scrollIntoView({block: "nearest"}); ssRing(row); }
   }, 450);
 }
-/* The English names of some game keys, where the page shows them in another
-   language: extra words a search answers to. */
 const ssEnglish = keys => gnLang === "en" ? [] : keys.filter(Boolean).map(k => englishName(k)).filter(Boolean);
-/* The tab holding the most idle rows. */
-/* The inputs Python judged not fed as the machines need, by name. */
 function ssShortInputs(){
   const names = [];
   ((D.supply && D.supply.factories && D.supply.factories.sites) || []).forEach(f => (f.needs || []).forEach(n => {
@@ -21378,8 +16724,6 @@ function ssBuild(){
     const eats = {};
     const eatSlugs = {};
     facSites.forEach(f => { eats[f.s] = (f.needs || []).map(n => n.item); eatSlugs[f.s] = (f.needs || []).map(n => n.slug); });
-    /* A site's dot is the worst finding the list reads out for it: a kind
-       switched off does not colour it. */
     const siteRows = {};
     alertLines().forEach(a => { if(a.siteKey && !kindOff(a)) (siteRows[a.siteKey] = siteRows[a.siteKey] || []).push(a); });
     D.businesses.forEach((b, i) => {
@@ -21394,9 +16738,6 @@ function ssBuild(){
         dot: ssWorst(siteRows[b.key] || []), map: b.key, mapLabel: b.name, land: b.name, href: siteHref(b.key),
         go: () => ssOpenSite(b.key)}));
     });
-    /* One entry per item: what the factories eat first, then what sells, then
-       what they make, with anything sitting idle said after it. */
-    /* By the item's key; the name is only the entry's title. */
     const items = new Map();
     const item = (slug, name) => { if(!items.has(slug)) items.set(slug, {name, parts: []}); return items.get(slug); };
     facSites.forEach(f => {
@@ -21457,8 +16798,6 @@ function ssBuild(){
           : n ? tt("nav.search.today", "{n} today", {n}) : "",
         dot: !on ? "off" : n ? ssWorst(rows) : "", go: () => ssKindGo(g.id)}));
     });
-    /* A preset per business type the save reports demand for: the
-       neighbourhood that wants it most. */
     const best = new Map();
     Object.entries((D.premises || {}).demand || {}).forEach(([hood, list]) => (list || []).forEach(d => {
       const had = best.get(d.slug);
@@ -21474,7 +16813,6 @@ function ssBuild(){
       }));
     }
     [...best.values()].sort((a, z) => z.demand - a.demand || gnCompare(a.type, z.type)).forEach(d => {
-      /* English puts "an" before a vowel; the UI language decides for itself. */
       out.push(ssEntry({id: `finder:${d.slug}`, g: "finder",
         t: /^[AEIOU]/i.test(d.type) ? tt("nav.search.finder.an", "Open an {type}", {type: d.type}) : tt("nav.search.finder.a", "Open a {type}", {type: d.type}),
         kw: ssEnglish([d.slug, d.hood]),
@@ -21486,9 +16824,6 @@ function ssBuild(){
       p: tt("nav.search.finder.rent.line", "Expansion › Find a location · Warehouse · by m²"), ic: "crate", syn: ["depot", "storage", "floor size", "warehouse"],
       go: () => ssFinder({cat: "warehouse", type: "", hoods: null})}));
   }
-  /* The wiki's own index (wikiIndex() in web/wiki.js), once its file is in. */
-  /* A page titled with a game name is listed under the name as shown, and
-     answers to its English title too (`en`), as the wiki's own search does. */
   if(typeof wikiData !== "undefined" && wikiData && wikiData.search) wikiData.search.forEach(w => {
     const shown = typeof wikiName === "function" ? wikiName(w.key, w.title) : w.title;
     out.push(ssEntry({id: `wiki:${w.id}`, g: "wiki", t: shown, en: w.title,
@@ -21499,12 +16834,6 @@ function ssBuild(){
   return out;
 }
 
-/* --- matching -------------------------------------------------------------
-   The canvas's search(): a title that starts with the words beats one where
-   they start a word, which beats one that only holds them; a synonym comes in
-   between, and a word of a site's address, neighbourhood or type counts almost
-   as its title. The line under a title, and the words it does not show, only
-   count from three letters. A match in those words ("kw") names the word. */
 const ssRx = s => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 function ssScore(e, qq, ws){
   if(e.lt.startsWith(qq)) return [100, "t", ""];
@@ -21519,8 +16848,6 @@ function ssScore(e, qq, ws){
   if(qq.length >= 3 && k >= 0) return [40, "kw", e.kwRaw[k]];
   return [0, "", ""];
 }
-/* Grouped hits, best group first; each group keeps its best `per` unless it
-   has been opened in full. */
 function ssSearch(query, index, per = SS_PER, whole = {}){
   const qq = String(query || "").trim().toLowerCase();
   if(!qq) return [];
@@ -21542,7 +16869,6 @@ function ssSearch(query, index, per = SS_PER, whole = {}){
     || order.indexOf(a.g) - order.indexOf(z.g));
   return out;
 }
-/* The text with its first match marked, escaped either side. */
 function ssMark(text, qq, wordStart = false){
   const low = String(text).toLowerCase();
   let k = -1;
@@ -21551,8 +16877,6 @@ function ssMark(text, qq, wordStart = false){
   if(k < 0 || !qq) return ssEsc(text);
   return ssEsc(text.slice(0, k)) + "<mark>" + ssEsc(text.slice(k, k + qq.length)) + "</mark>" + ssEsc(text.slice(k + qq.length));
 }
-/* A near word for a search that found nothing: the closest word the index
-   knows, within a letter or two. */
 function ssNear(query, index){
   const qq = String(query || "").trim().toLowerCase();
   if(qq.length < 3) return "";
@@ -21581,31 +16905,21 @@ function ssDistance(a, b){
   return prev[b.length];
 }
 
-/* --- the sidebar's field and the palette ------------------------------------------ */
 const ssField = document.createElement("button");
 ssField.type = "button"; ssField.className = "ss-q"; ssField.id = "ssField";
 ssField.setAttribute("aria-label", tt("nav.search.field.label", "Search the board (/ or Ctrl+K)"));
 ssField.setAttribute("aria-keyshortcuts", "/ Control+K");
-/* Search is new: both forms of the control wear the New badge until the
-   palette has been opened once (featureDiscovery, id "board-search"). The
-   badge hangs off the control's edge, so it takes no room. */
 const SS_NEW = `<span class="feature-new ss-new" data-new-feature="board-search" aria-hidden="true" hidden>${tt("nav.new", "New")}</span>`;
 ssField.innerHTML = `<span class="ss-lens">${ssSvg("search")}</span><span class="ss-ql">${tt("nav.search.field.text", "Search the board")}</span><span class="ss-kbd" aria-hidden="true">/</span>${SS_NEW}`;
 const ssFieldBtn = document.createElement("button");
 ssFieldBtn.type = "button"; ssFieldBtn.className = "ibtn ss-qbtn"; ssFieldBtn.id = "ssFieldBtn";
 ssFieldBtn.setAttribute("aria-label", tt("nav.search.field.text", "Search the board"));
 ssFieldBtn.innerHTML = ssSvg("search") + SS_NEW;
-/* Under the sidebar's head: the field while it is full, the icon on its rail. */
 if($("sdHead") && $("sdHead").after) $("sdHead").after(ssField, ssFieldBtn);
 featureDiscovery.refresh();
 ssField.addEventListener("click", () => ssOpen());
 ssFieldBtn.addEventListener("click", () => ssOpen());
 [ssField, ssFieldBtn].forEach(el => el.addEventListener("focus", () => { if(hasData()) odNeed("products"); }));
-/* The sidebar gives the field its own row, full width, so nothing is fitted
-   any more (the masthead's row shared it with the places and the sphere):
-   what is left is the layout (sdLayout()) and the sphere's shelf, which
-   follows whatever moved the head (a language, the fonts, a host page's
-   Update). */
 function nxFitMast(){
   const mast = $("mast");
   if(!mast) return;
@@ -21613,10 +16927,6 @@ function nxFitMast(){
   mast.dispatchEvent(new Event("nxfit"));
 }
 window.addEventListener("resize", nxFitMast);
-/* Watched through the parts whose size moves it, fitted before the next paint,
-   so the sphere's shelf is never drawn or measured stale;
-   a change nxFitMast() makes itself (the class) settles in one pass. A change
-   of language waits a frame for the new words. */
 let nxFitting = false;
 const nxFitSoon = () => { if(nxFitting) return; nxFitting = true; requestAnimationFrame(() => { nxFitting = false; nxFitMast(); }); };
 if(window.ResizeObserver) ["brand"].forEach(id => { if($(id)) new ResizeObserver(() => nxFitMast()).observe($(id)); });
@@ -21628,8 +16938,6 @@ ssScrim.className = "ss-scrim"; ssScrim.hidden = true;
 const ssPal = document.createElement("div");
 ssPal.className = "ss-pal"; ssPal.id = "ssPal"; ssPal.hidden = true;
 ssPal.setAttribute("role", "dialog"); ssPal.setAttribute("aria-modal", "true"); ssPal.setAttribute("aria-label", tt("nav.search.field.text", "Search the board"));
-/* The keys under the list; written again, like the rest of the palette's
-   chrome, when the UI language changes (ssChrome()). */
 const ssKeysHtml = () => `<span><span class="ss-kbd">↑</span><span class="ss-kbd">↓</span>${tt("nav.search.key.move", "move")}</span>`
   + `<span><span class="ss-kbd">↵</span>${tt("nav.search.key.open", "open")}</span><span><span class="ss-kbd">⇧↵</span>${tt("nav.search.key.map", "on the map")}</span>`;
 ssPal.innerHTML = `<div class="ss-in"><button type="button" class="ss-back" aria-label="${attr(tt("nav.search.back", "Close search"))}">${ssSvg("back")}</button>`
@@ -21643,14 +16951,10 @@ ssPal.innerHTML = `<div class="ss-in"><button type="button" class="ss-back" aria
   + `<div class="ss-foot">${ssKeysHtml()}<span class="ss-say" id="ssSay"></span></div>`;
 document.body.append(ssScrim, ssPal);
 const ssInput = $("ssInput"), ssRes = $("ssRes");
-/* The words of an element that also holds icons: its own first text. */
 function ssSetWords(el, words){
   const n = el && [...el.childNodes].find(c => c.nodeType === 3 && c.nodeValue.trim());
   if(n) n.nodeValue = words;
 }
-/* Everything the search wrote once at load, in the UI language again: the
-   masthead field, the palette's chrome and the Ask the board row. The list
-   itself is drawn again when the palette is open. navRelabel() calls it. */
 function ssChrome(){
   ssField.setAttribute("aria-label", tt("nav.search.field.label", "Search the board (/ or Ctrl+K)"));
   const ql = q(".ss-ql", ssField);
@@ -21688,16 +16992,11 @@ function ssOpen(text = ""){
   ssPointer = null;
   ssIndex = ssBuild();
   if(kindsPop && kindsPop.classList.contains("on")) closeKindsPanel();
-  /* The difficulty's popover stands above the palette: it goes too, and
-     closing the palette later hands focus to its chip, not to the popover
-     now hidden. */
   if(ssDiffOpen()){
     if(ssReturn && fvDiffPop.contains(ssReturn))
       ssReturn = fvDiffAnchor && fvDiffAnchor.isConnected && fvDiffAnchor.getClientRects().length ? fvDiffAnchor : fvShownChip();
     fvCloseDiff(false);
   }
-  /* The wiki's pages join once its file is in: ask for it now, and look again
-     while it loads. */
   if(typeof loadWikiData === "function" && typeof wikiStatus !== "undefined" && wikiStatus === "idle") loadWikiData();
   ssWatchWiki();
   ssScrim.hidden = ssPal.hidden = false;
@@ -21711,17 +17010,12 @@ function ssOpen(text = ""){
   ssRender();
   ssInput.focus({preventScroll: true});
 }
-/* A live refresh, or another save, while the palette is open: the index is
-   today's again, and the lit row stays lit if it is still there. The next
-   open rebuilds anyway. renderAll() calls this. */
 function ssDataChanged(){
   if(!ssIsOpen()) return;
   odNeed("products");
   ssIndex = ssBuild();
   ssRender(true);
 }
-/* On a phone the sheet is the visible viewport, so the on-screen keyboard
-   never covers the results. */
 function ssFitSheet(){
   const vv = window.visualViewport;
   const fit = ssIsOpen() && ssPhone() && vv;
@@ -21741,18 +17035,13 @@ function ssClose(restore = true){
   ssWatchViewport(false);
   ssFitSheet();
   clearTimeout(ssWikiWait);
-  /* Focus must not stay in the hidden field, or the next / would be read as
-     typing in it. */
   if(ssPal.contains(document.activeElement)) document.activeElement.blur();
   let back = ssReturn;
   ssReturn = null;
-  /* A difficulty chip hidden or replaced while the palette was up (a resize
-     across 1500 px, a live refresh) hands over to the chip shown now. */
   if(back && back.matches && back.matches("button.fv-diff") && (!back.isConnected || !back.getClientRects().length))
     back = fvShownChip();
   if(restore && back && back.isConnected && back !== document.body && typeof back.focus === "function")
     try{ back.focus({preventScroll: true}); }catch(e){}
-  /* A chip given focus back would open its tooltip over the page. */
   hideTip();
 }
 function ssWatchWiki(){
@@ -21765,7 +17054,6 @@ function ssWatchWiki(){
   }, 250);
 }
 
-/* Where you were: the last three places the palette opened, newest first. */
 function ssRecent(){
   const list = rememberedJson(SS_RECENT_KEY) || [];
   return Array.isArray(list) ? list.filter(x => x && typeof x.id === "string") : [];
@@ -21774,8 +17062,6 @@ function ssRemember(e){
   const list = [{id: e.id, g: e.g, t: e.t, p: e.p}, ...ssRecent().filter(x => x.id !== e.id)].slice(0, 3);
   rememberJson(SS_RECENT_KEY, list);
 }
-/* A remembered place still has to be on this board; a wiki page read before its
-   file is in comes back from what was remembered. */
 function ssRecentEntries(){
   return ssRecent().map(r => {
     const live = ssIndex.find(e => e.id === r.id)
@@ -21787,7 +17073,6 @@ function ssRecentEntries(){
   }).filter(Boolean);
 }
 
-/* One row. Its index in ssRows is what the keys and the pointer act on. */
 function ssRow(item, qq){
   const k = ssRows.push(item) - 1;
   if(item.more) return `<button type="button" class="ss-more" id="ssr-${k}" data-k="${k}" role="option" aria-selected="false">${
@@ -21800,17 +17085,10 @@ function ssRow(item, qq){
   }
   const {e, where, syn} = item;
   let title = where === "t" ? ssMark(e.t, qq, true) : ssEsc(e.t);
-  /* A site's name is a link to its address, so Ctrl+click or a middle click
-     opens its page in a new tab. A plain click or Enter opens it here, through
-     ssGoTo(); the keys stay in the field, so the link takes no Tab stop, and a
-     screen reader hears the option, not a link inside it: the name is read
-     from a hidden copy. */
   if(e.href) title = `<a class="ss-sl" href="${ssEsc(e.href)}" tabindex="-1" aria-hidden="true">${title}</a>`;
   const said = e.href ? `<span class="sf-sr">${ssEsc(e.t)}</span>` : "";
   if(where === "syn") title += `<span class="ss-syn" title="${ssEsc(tt("nav.search.syn", "The word you typed; the board calls it {name}", {name: e.t}))}"><b>≈</b> ${ssMark(syn, qq, true)}</span>`;
   let line = where === "syn" && e.synP && e.synP[syn] ? e.synP[syn] : e.p;
-  /* A word the line does not show (a neighbourhood, say) joins it, so the
-     reader sees what matched. */
   if(where === "kw" && !line.toLowerCase().includes(syn.toLowerCase())) line += ` · ${syn}`;
   const sub = where === "p" || where === "kw" ? ssMark(line, qq, true) : ssEsc(line);
   const ic = e.hood ? `<span class="ic hood"${hoodColorAttr(e.hoodKey)} aria-hidden="true">${ssEsc(e.hood)}</span>` : `<span class="ic" aria-hidden="true">${ssSvg(e.ic)}</span>`;
@@ -21827,15 +17105,12 @@ function ssRender(keep = false){
   const names = Object.fromEntries(SS_GROUPS);
   const per = ssPhone() ? SS_PER_PHONE : SS_PER;
   const data = hasData();
-  /* Rows are numbered as they are written, so the questions are written only
-     where they show. */
   const asks = () => data ? SS_QUESTIONS.map(x => ssRow({ask: x}, qq)).join("") : "";
   let html = "", say = "", count = "";
   if(!qq){
     const ask = asks();
     const recent = ssRecentEntries().map(e => ssRow({e, where: "", syn: ""}, qq)).join("");
     const askHead = tt("nav.ask.label", "Ask the board"), wasHead = tt("nav.search.recent.head", "Where you were");
-    /* The placeholder says what to type, examples and all (declutter X1). */
     html = (ask ? `<div class="ss-grp" role="group" aria-label="${ssEsc(askHead)}"><div class="ss-gh">${ssEsc(askHead)}</div>${ask}</div>` : "")
       + (recent ? `<div class="ss-grp" role="group" aria-label="${ssEsc(wasHead)}"><div class="ss-gh">${ssEsc(wasHead)}</div>${recent}</div>` : "");
   } else {
@@ -21851,7 +17126,6 @@ function ssRender(keep = false){
     });
     if(!total){
       const near = ssNear(qq, ssIndex);
-      /* The footer's own Bugs and feedback link, by its mark rather than its words. */
       const feedback = $$("a[data-sf-feedback]")[0];
       html = `<div class="ss-none"><div class="ss-ball" aria-hidden="true"><i></i></div>`
         + `<p>${tt("nav.search.none", "Nothing on the board or in the wiki is called {q}.", {q: `<b>${ssEsc(ssInput.value.trim())}</b>`})}</p><div class="ss-sugg">`
@@ -21871,7 +17145,6 @@ function ssRender(keep = false){
   const same = r => r === was || (r.e && was.e && r.e.id === was.e.id)
     || (r.ask && was.ask && r.ask.id === was.ask.id) || (r.more && was.more && r.g === was.g);
   let at = was ? ssRows.findIndex(same) : -1;
-  /* Nothing found: the list below is a way on, not an answer, so nothing is lit. */
   if(at < 0 && (!qq || ssRows.some(r => r.e))) at = ssRows.findIndex(r => !r.more);
   ssPick(at, false);
   if(say) $("ssSay").textContent = say;
@@ -21885,14 +17158,12 @@ function ssPick(k, scroll = true){
   el.classList.add("on"); el.setAttribute("aria-selected", "true");
   ssInput.setAttribute("aria-activedescendant", el.id);
   if(scroll) el.scrollIntoView({block: "nearest"});
-  // The lit row's own line says where it opens (declutter X2).
   say.textContent = "";
 }
 function ssGoTo(k, onMap = false){
   const item = ssRows[k];
   if(!item) return;
   if(item.more){
-    /* The group opens in full, and the first row it had kept back is lit. */
     ssWhole[item.g] = true;
     ssRender();
     const rows = ssRows.map((r, i) => r.e && r.e.g === item.g ? i : -1).filter(i => i >= 0);
@@ -21911,7 +17182,6 @@ function ssGoTo(k, onMap = false){
 
 ssInput.addEventListener("input", () => { ssRender(); ssRes.scrollTop = 0; });
 ssInput.addEventListener("keydown", e => {
-  /* Keys that pick a word in an input method are that method's. */
   if(e.isComposing || e.keyCode === 229) return;
   const n = ssRows.length, at = ssLitIndex();
   if(e.key === "ArrowDown"){ e.preventDefault(); if(n) ssPick(at < 0 ? 0 : Math.min(n - 1, at + 1)); }
@@ -21919,8 +17189,6 @@ ssInput.addEventListener("keydown", e => {
   else if(e.key === "Enter"){ e.preventDefault(); if(at >= 0) ssGoTo(at, e.shiftKey); }
   else if(e.key === "Escape"){ e.preventDefault(); e.stopPropagation(); ssClose(); }
 });
-/* Keyboard first: focus stays in the field, and Tab does not wander off behind
-   the scrim. */
 ssPal.addEventListener("keydown", e => {
   if(e.key === "Escape" && e.target !== ssInput){ e.preventDefault(); e.stopPropagation(); ssClose(); return; }
   if(e.key !== "Tab") return;
@@ -21930,9 +17198,6 @@ ssPal.addEventListener("keydown", e => {
   e.preventDefault();
   stops[(i + (e.shiftKey ? -1 : 1) + stops.length) % stops.length].focus();
 });
-/* The pointer lights a row only when it moves: a pointer resting where the
-   rows are redrawn or scrolled under it must not take the light from the keys.
-   The first move after opening only says where it is. */
 ssRes.addEventListener("pointermove", e => {
   if(e.pointerType !== "mouse" && e.pointerType !== "pen") return;
   const at = `${e.clientX},${e.clientY}`;
@@ -21943,8 +17208,7 @@ ssRes.addEventListener("pointermove", e => {
   if(r && !r.classList.contains("on")) ssPick(+r.dataset.k, false);
 });
 ssRes.addEventListener("click", e => {
-  if(e.target.closest("[data-map-key]")) return;  // the map button does its own job
-  /* A modified click on a site's name is the browser's: a new tab at its address. */
+  if(e.target.closest("[data-map-key]")) return;
   if(e.target.closest("a[href]") && (e.button > 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey)) return;
   const chip = e.target.closest(".ss-chip");
   if(chip){
@@ -21957,19 +17221,11 @@ ssRes.addEventListener("click", e => {
   e.preventDefault();
   ssGoTo(+r.dataset.k);
 });
-/* A site's name is a link hidden from screen readers: a press on it, a
-   Ctrl+click included, leaves focus in the field. The new tab still opens. */
 ssRes.addEventListener("mousedown", e => { if(e.target.closest("a.ss-sl")) e.preventDefault(); });
 ssScrim.addEventListener("click", () => ssClose());
-/* The map a site row opens sits over the palette; closing it hands the keys back. */
 if($("locationMapDialog")) $("locationMapDialog").addEventListener("close", () => { if(ssIsOpen()) setTimeout(() => ssInput.focus({preventScroll: true}), 0); });
 q(".ss-back", ssPal).addEventListener("click", () => ssClose());
 q(".ss-cancel", ssPal).addEventListener("click", () => ssClose());
-/* / and Ctrl+K (Cmd+K on a Mac; the K key's place on a layout without Latin
-   letters, never on one whose K sits elsewhere) from anywhere on the
-   board; / is left alone while a field is being typed in. Nothing opens or
-   closes under a dialog (the map a row opened sits over the palette), or
-   before the board itself is on screen. */
 document.addEventListener("keydown", e => {
   if(e.defaultPrevented || e.altKey) return;
   const mast = $("mast");
@@ -21987,16 +17243,11 @@ document.addEventListener("keydown", e => {
     ssOpen();
   }
 });
-/* A UI table already in force before this script ran (a fast fetch, or the
-   CLI's --lang page) wrote the chrome above in its language; the landing's
-   footer and the clock's first tip still need it. */
 if(typeof ttLang !== "undefined" && ttLang !== "en") navRelabel();
 
-/* nav underline follows the pointer, then goes home --------------------------- */
 function inkHome(){
   const nav = $("nav"); if(!nav) return;
   const a = nav.querySelector("a.on");
-  /* On the City map or the Game guide no place is lit, and nor is the line. */
   if(!a){ nav.style.setProperty("--nw", "0px"); return; }
   const r = a.getBoundingClientRect(), n = nav.getBoundingClientRect();
   nav.style.setProperty("--nx", (r.left - n.left) + "px"); nav.style.setProperty("--nw", r.width + "px");
@@ -22012,7 +17263,6 @@ const wireNav = once(() => {
   if(document.fonts && document.fonts.ready) document.fonts.ready.then(inkHome);
 });
 
-/* the green dot is a coin: click it and it pays out ---------------------------- */
 const wireCoin = once(() => {
   const dot = $("dot"); if(!dot) return;
   dot.addEventListener("click", () => {
@@ -22030,7 +17280,6 @@ const wireCoin = once(() => {
   });
 });
 
-/* tiles: a spotlight under the pointer, and the sparkline reads out where you are */
 const wireTiles = once(() => {
   document.addEventListener("mousemove", e => {
     const t = closest(e, ".kpi"); if(!t) return;
@@ -22048,13 +17297,6 @@ const wireTiles = once(() => {
   });
 });
 
-/* the Overview's own controls, bound once and delegated ------------------------
-   Details opens a finding's pane in place and remembers it (ovOpen), "Show N
-   more" unfolds the rest of the list, All tools jumps to the directory and
-   hands it the keyboard, and a task row opens its route with the way back.
-   The three rows that carry what they know about this save keep the Next
-   moves cards' ids (planImportsCard, optimizeStaffingCard, findLocationCard),
-   and wireCards() is still the name wireAll() and the tests call. */
 function ovJumpTools(){
   const head = $("tools"), title = $("toolsTitle");
   if(!head) return;
@@ -22094,9 +17336,6 @@ const wireCards = once(() => {
     host.classList.toggle("ov-kopen", open);
     btn.setAttribute("aria-expanded", String(open));
   });
-  /* A task row, a Details link or the changes line: its route, with the way
-     back. Find a suitable location opens the finder on retail, as the card
-     did; a modified click is the browser's. */
   on("click", "[data-ov-route]", (a, e) => {
     if(e.button > 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
     e.preventDefault(); e.stopPropagation();
@@ -22107,11 +17346,8 @@ const wireCards = once(() => {
     if(a.dataset.ovInto) o.into = a.dataset.ovInto;
     if(a.dataset.ovFollow) flowPickId = a.dataset.ovFollow;
     if(id === "expansion/finder") o.preset = {cat: "retail", type: "", hoods: null};
-    /* Supply › Production with no factory: Plan a factory on a new one. */
     if(a.dataset.ofTarget) ofPreset({target: a.dataset.ofTarget});
-    /* Build shop schedules opens on the shop it names. */
     if(a.id === "optimizeStaffingCard" && a.dataset.site) o.pick = a.dataset.site;
-    /* A finding's own link: the way back is Needs attention, not All tools. */
     const back = {pos: "", back: "overview", backLabel: tt("nav.from.overview", "Needs attention"), depth: 1};
     if(a.closest("#alerts")){
       const row = a.closest(".find");
@@ -22122,9 +17358,6 @@ const wireCards = once(() => {
   window.addEventListener("resize", () => { if(page === "today") ovStickyCheck(); });
 });
 
-/* the adapters' own buttons, bound once: each opens the existing evidence
-   under the route it belongs to, so the shell and a site's crumb say where the
-   reader came from. */
 function routeOpenSite(key, into, id){
   routeNext = id;
   try{ ssOpenSite(key, into); } finally { routeNext = null; }
@@ -22134,8 +17367,6 @@ const wireAdapters = once(() => {
     e.preventDefault();
     const sj = STD_SUBJECTS.find(x => x.id === btn.dataset.std);
     if(!sj) return;
-    /* Promotion is the comparison right below; the others open the first
-       business that needs them, on its Standards block. */
     if(sj.id === "promotion" || !btn.dataset.site){ $("portMore").open = true; settleScroll($("secPortfolio")); return; }
     routeOpenSite(btn.dataset.site, sj.block, "businesses/standards");
   });
@@ -22154,8 +17385,6 @@ const wireAdapters = once(() => {
     ctlHoist();
     q("[data-price-select]")?.focus({preventScroll: true});
   });
-  /* A business in Standards' comparison opens on its own Satisfaction block,
-     under Standards. A modified click is the browser's (a new tab). */
   on("click", "[data-std-site]", (a, e) => {
     if(e.button > 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
     e.preventDefault(); e.stopPropagation();
@@ -22184,20 +17413,17 @@ const wireAdapters = once(() => {
   on("click", "#finderCtx [data-fx]", (a, e) => {
     if(e.button > 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
     const fx = a.dataset.fx;
-    if(fx === "guide") return;  // a wiki link: the hash listener opens it
+    if(fx === "guide") return;
     e.preventDefault();
     if(fx === "factory"){ openRoute("expansion/factory", {arrival: routeCarry("expansion/factory")}); return; }
     openRoute("expansion/demand", {arrival: routeCarry("expansion/demand")});
     if(a.dataset.fxType) showGrowthRow(a.dataset.fxType);
   });
-  /* A business's page to one of its planners, the business picked or in
-     scope, with the way back to the page. */
   on("click", "[data-site-go]", (btn, e) => {
     e.preventDefault();
     const key = btn.dataset.siteKey, id = btn.dataset.siteGo;
     const b = D.businesses.find(x => x.key === key);
     if(!b) return;
-    // The back button names the business; the strip has nothing more to say.
     const o = {arrival: {what: "", pos: "", back: "businesses/results", backLabel: shortName(b), site: key, depth: 1}};
     if(id === "staffing/schedules" || id === "businesses/prices") o.pick = key;
     const view = id.startsWith("supply/") ? id.split("/")[1] : null;
@@ -22212,12 +17438,6 @@ const wireAdapters = once(() => {
   });
 });
 
-/* the utilities: ··· at the sidebar's foot ------------------------------------
-   One menu hung off <body> (a section would clip it): what's new, the
-   preferences and help in the footer. Arrow keys move through it, Escape
-   closes it and gives the keyboard back to the button that opened it. The
-   hosted board's own ··· (its save source) takes these in instead, so the
-   sidebar has one ··· (nxMenuInto()). */
 const nxMenu = document.createElement("div");
 nxMenu.className = "nx-menu"; nxMenu.id = "nxMenu"; nxMenu.hidden = true;
 nxMenu.setAttribute("role", "menu");
@@ -22249,8 +17469,6 @@ function nxMenuToggle(btn){
   btn.setAttribute("aria-expanded", "true");
   const r = btn.getBoundingClientRect(), w = nxMenu.offsetWidth, h = nxMenu.offsetHeight;
   const vw = document.documentElement.clientWidth, vh = document.documentElement.clientHeight;
-  /* From the sidebar's foot it opens beside the sidebar, its foot level with
-     the button's; in the phone's drawer, above the button. */
   const side = btn.closest && btn.closest("#mast");
   const up = phone || (side && sdPhone());
   const left = side && !up ? $("mast").getBoundingClientRect().right + 8 : up ? r.left : r.right - w;
@@ -22265,9 +17483,6 @@ function nxMenuClose(focus){
   if(nxMenuFrom){ nxMenuFrom.setAttribute("aria-expanded", "false"); if(focus && nxMenuFrom.isConnected) nxMenuFrom.focus({preventScroll: true}); }
   nxMenuFrom = null;
 }
-/* The hosted board's ··· (web/app.js) keeps a slot for the utilities under
-   its save source: they are drawn there, the sidebar's own ··· steps aside,
-   and the host hands each click back to nxMenuDo(). */
 let nxHostSlot = null;
 function nxMenuInto(slot){
   if(!slot) return;
@@ -22289,8 +17504,6 @@ function nxMenuDo(id, from = null){
     openChangelog();
     return;
   }
-  /* Preferences and Help & feedback are sheets over the board (pxOpen()),
-     the keyboard going back to the menu's button when they close. */
   if(id === "prefs" || id === "help") pxOpen(id, from || $("navMore"));
 }
 nxMenu.addEventListener("click", e => {
@@ -22317,20 +17530,6 @@ if(typeof document !== "undefined" && typeof document.addEventListener === "func
 });
 window.addEventListener("resize", () => nxMenuClose(false));
 
-/* --- Preferences and Help & feedback: two sheets over the board -------------
-   Opened from the sidebar's ··· (on the hosted board, its save-source menu), and
-   from a link in context (Company finances' history). Each is a panel hung
-   off <body> beside a scrim, under the board's own popovers (z-index 55; the
-   language list, the checks panel and the difficulty popover are 60), so a
-   control in a sheet that opens one of them works as it does in the footer.
-   Nothing here is a setting of its own: each row reuses the control that
-   already exists -- the theme buttons (data-theme-set), a copy of the
-   footer's Language picker, the web page's game-text chip and Forget
-   history, the checks panel (data-kinds), the difficulty chip -- so a choice
-   made in a sheet is the same choice made anywhere else. Escape, the close
-   button and the scrim close it, and the keyboard goes back to the control
-   that opened it. The Rivals leaderboard row is the exception: a switch of
-   its own (RL_HIDE_KEY), since no other control decides it. */
 let pxWhich = null, pxFrom = null;
 const pxScrim = document.createElement("div");
 pxScrim.className = "px-scrim"; pxScrim.hidden = true;
@@ -22339,11 +17538,8 @@ pxSheet.className = "px-sheet"; pxSheet.id = "pxSheet"; pxSheet.hidden = true;
 pxSheet.setAttribute("role", "dialog"); pxSheet.setAttribute("aria-modal", "true");
 pxSheet.setAttribute("aria-labelledby", "pxTitle"); pxSheet.tabIndex = -1;
 document.body.append(pxScrim, pxSheet);
-/* A row is a div, not a section: sections skip their painting off screen
-   (content-visibility), which a sheet's rows must never do. */
 const pxRow = (id, title, lead, body) => `<div class="px-row" role="group" aria-labelledby="pxh-${id}" data-px="${id}"><div class="px-l"><h3 id="pxh-${id}">${title}</h3>${lead ? `<p>${lead}</p>` : ""}</div><div class="px-c">${body}</div></div>`;
 function pxPrefsHtml(){
-  /* Theme and language live in the footer, on every page (declutter X5). */
   const chip = $("localeChip"), reset = $("localeReset");
   const gametext = chip ? pxRow("gametext", tt("nav.px.text.title", "Game text"), tt("nav.px.text.lead", "Names, recipes and station capacities come with the page. A newer game's own en.json wins over them."),
     `<p class="px-state">${spEsc(chip.textContent.trim())}</p><div class="px-acts"><button type="button" class="nx-btn sm" data-px-do="locale">${tt("nav.px.text.choose", "Choose en.json")}</button>${
@@ -22362,8 +17558,6 @@ function pxPrefsHtml(){
   const context = pxRow("context", tt("nav.px.ctx.title", "Game context"), "",
     diff ? `<div class="px-acts">${diff}<span class="px-state">${tt("nav.px.ctx.diff", "Difficulty settings compared with the game's Normal preset")}</span></div>`
       : `<p class="px-note">${tt("nav.px.ctx.none", "Open a save to see the difficulty it is played on.")}</p>`);
-  /* The one setting of the sheet's own: whether the Rivals leaderboard shows
-     (rlShown()), kept in this browser. */
   const rlOn = remembered(RL_HIDE_KEY) !== "1";
   const rivalry = pxRow("rivalry", tt("nav.px.rv.title", "Rivals leaderboard"), tt("nav.px.rv.lead", "Your place among the rivals by weekly income: a figure on the Overview and a block on Milestones."),
     `<div class="px-acts"><button type="button" class="nx-btn sm" data-px-do="rivalry">${rlOn ? tt("nav.px.rv.hide", "Hide it") : tt("nav.px.rv.show", "Show it")}</button><span class="px-state">${
@@ -22375,17 +17569,11 @@ function pxPrefsHtml(){
 function pxHelpHtml(){
   const foot = q(".wrap > .sitefoot") || q(".sitefoot");
   const out = sel => foot ? [...foot.querySelectorAll(sel)] : [];
-  /* A footer link's words, without its New badge or its icons. */
   const words = a => { const c = a.cloneNode(true); c.querySelectorAll(".feature-new, svg, .sf-sr").forEach(x => x.remove()); return c.textContent.trim().replace(/\s+/g, " "); };
   const link = a => a ? `<a class="nx-btn sm" href="${attr(a.getAttribute("href"))}" target="_blank" rel="noopener">${spEsc(words(a))}${icon("go")}</a>` : "";
   const feedback = out("a[data-sf-feedback]")[0];
-  /* The site's footer has a Report a bug control (the CLI's has not); a copy
-     keeps its data-bug-report mark, so web/app.js opens the form from either. */
   const report = out("[data-bug-report]")[0];
   const vote = out("[data-vote-card]")[0];
-  /* Search, the save's help, What's new, the vote and the project's links are
-     the masthead's, the ··· menu's and the footer's, on the same page under
-     the sheet (declutter X6): Help keeps the one prompt they do not have. */
   const find = pxRow("find", tt("nav.px.help.find.title", "Can't find something?"), tt("nav.px.help.find.lead", "Tell us the task in your own words: it is how the names and the places on the board get better."),
     feedback ? `<div class="px-acts">${link(feedback)}</div>` : "");
   const bug = report ? pxRow("bug", tt("nav.px.help.bug.title", "Found a bug?"), tt("nav.px.help.bug.lead", "Send a report with your save attached. Your text becomes an issue on GitHub; the save is kept privately."),
@@ -22407,21 +17595,16 @@ function pxOpen(which, from = null, focusRow = null){
   wireTips();
   const row = focusRow ? pxSheet.querySelector(`[data-px="${focusRow}"]`) : null;
   if(row){
-    /* The row itself takes the keyboard, not its first control: from
-       Company finances that would be Forget history, one click from gone. */
     row.classList.add("px-lit"); row.tabIndex = -1; row.scrollIntoView({block: "nearest"});
     row.focus({preventScroll: true});
     return;
   }
   $("pxTitle").focus({preventScroll: true});
 }
-/* The sheet's markup, in the UI language now in force. */
 function pxRender(which){
   const title = which === "help" ? tt("nav.more.help", "Help & feedback") : tt("nav.more.prefs2", "Preferences");
   pxSheet.innerHTML = `<div class="px-head"><h2 id="pxTitle" tabindex="-1">${title}</h2><button type="button" class="ibtn px-x" data-px-close aria-label="${attr(tt("nav.dlg.close", "Close"))}">${gwSvg("close")}</button></div>`
     + `<div class="px-body">${which === "help" ? pxHelpHtml() : pxPrefsHtml()}</div>`;
-  /* The Language row is the footer's own picker, copied: the same choice,
-     wired the same way. */
   const slot = $("pxGn"), pick = q(".sitefoot .gn-pick") || q(".gn-pick");
   if(slot && pick){
     const copy = pick.cloneNode(true);
@@ -22433,10 +17616,6 @@ function pxRender(which){
     wireGameNames();
   }
 }
-/* A new UI language while a sheet is open (its own Language picker, or any
-   other): the sheet is drawn again in it, where it was scrolled, and the
-   keyboard goes back where it was -- the picker, whose copy is drawn anew,
-   or the row it was in. */
 if(typeof ttOnChange === "function") ttOnChange(() => {
   if(pxSheet.hidden || !pxWhich) return;
   const at = document.activeElement;
@@ -22456,7 +17635,6 @@ function pxClose(focus = true){
   if(gnPopFor && pxSheet.contains(gnPopFor)) gnClose(false);
   pxSheet.hidden = true; pxScrim.hidden = true; pxWhich = null;
   document.body.classList.remove("px-on");
-  /* The language copy leaves with the sheet. */
   pxSheet.innerHTML = "";
   if(focus && pxFrom && pxFrom.isConnected && pxFrom.focus) pxFrom.focus({preventScroll: true});
   pxFrom = null;
@@ -22479,8 +17657,6 @@ pxSheet.addEventListener("click", e => {
     const f = $("forgetHistory");
     if(!f) return;
     f.click();
-    /* Said in the row, where the reader is: the web page's own note goes to
-       the source strip, under the sheet. */
     const row = b.closest("[data-px]");
     let said = row && q(".px-said", row);
     if(row && !said){ said = document.createElement("p"); said.className = "px-note px-said"; said.setAttribute("role", "status"); b.closest(".px-c").appendChild(said); }
@@ -22488,7 +17664,6 @@ pxSheet.addEventListener("click", e => {
   }
   else if(what === "search"){ pxClose(false); ssOpen(); }
   else if(what === "saves"){
-    /* The save-location help lives in the source menu on the web page. */
     pxClose(false);
     const menu = $("menuBtn");
     if(menu && menu.getAttribute("aria-expanded") !== "true") menu.click();
@@ -22501,17 +17676,11 @@ pxSheet.addEventListener('change', e=>{
   if(!['rent','utility'].includes(key)) return;
   const value=key==='utility'?Number(e.target.value):e.target.value;
   eeSetPreferences({...eePreferences(),[key]:value});
-  // Redraw through the existing page/section adapters. Cached planner inputs
-  // include eeRules(), so marketing, finance and finder sorting all refresh.
   if(odReady('openStore')) drawOpenStore();
   if(odReady('openFactory')) ofDraw();
   if(typeof refreshCityMaps==='function') refreshCityMaps();
   pxRender('prefs');wireTips();
 });
-/* Escape closes the sheet, unless a popover the sheet opened is up: that one
-   closes first (each listens itself). Listened to in the capture phase, so
-   it asks before a popover's own listener has closed it. Tab stays inside
-   the sheet. */
 document.addEventListener("keydown", e => {
   if(pxSheet.hidden) return;
   const inPop = e.target && e.target.closest && e.target.closest("#gnPop, #alertPop, #fvDiffPop, dialog[open]");
@@ -22528,29 +17697,22 @@ document.addEventListener("keydown", e => {
   if(e.shiftKey && (document.activeElement === first || !pxSheet.contains(document.activeElement))){ e.preventDefault(); last.focus(); }
   else if(!e.shiftKey && (document.activeElement === last || !pxSheet.contains(document.activeElement))){ e.preventDefault(); first.focus(); }
 }, true);
-/* A link in context: Company finances' "Preferences" opens the History row. */
 if(typeof document !== "undefined" && typeof document.addEventListener === "function") document.addEventListener("click", e => {
   const a = e.target.closest && e.target.closest("[data-open-prefs]");
   if(!a) return;
   e.preventDefault();
   pxOpen("prefs", a, a.dataset.openPrefs || null);
 });
-/* severity dots filter the list; the dot on a row silences it ------------------ */
 const sevOff = new Set();
 function applySev(){
   $$(".sev[data-kind]").forEach(s => {
     s.classList.toggle("off", sevOff.has(s.dataset.kind));
     if(s.tagName === "BUTTON") s.setAttribute("aria-pressed", String(!sevOff.has(s.dataset.kind)));
   });
-  /* The main list only: the smaller findings under "show" are filtered by
-     kind alone, as they always were. A group's heading goes with its rows,
-     and a list the filters have emptied says so rather than looking healthy. */
   $$("#alerts .find").forEach(f => f.classList.toggle("hide", [...sevOff].some(k => f.classList.contains(k))));
   $$("#alerts .ov-band").forEach(b => b.classList.toggle("hide", sevOff.has(b.dataset.kind)));
   const all = $$("#alerts .find"), none = $("ovFiltered");
   if(none) none.hidden = !(all.length && all.every(f => f.classList.contains("hide")));
-  /* A filter unfolds every row it keeps, so a filtered list is never an empty
-     one with the rest folded away behind "Show N more". */
   const box = $("alerts");
   if(box) box.classList.toggle("ov-sev", sevOff.size > 0);
   if($("ovMore") && $("ovMore").innerHTML) $("ovMore").hidden = sevOff.size > 0;
@@ -22558,8 +17720,6 @@ function applySev(){
 const bindSev = once(() => on("click", ".sev[data-kind]", s => {
   sevOff.has(s.dataset.kind) ? sevOff.delete(s.dataset.kind) : sevOff.add(s.dataset.kind);
   applySev();
-  /* An all-sites button whose row the filter hid moves to the first row
-     still shown: the list is drawn again, the focus kept on the filter. */
   const kind = s.dataset.kind;
   if(ovMovePicks()){
     const again = document.querySelector(`#alertHead .sev[data-kind="${kind}"]`);
@@ -22579,36 +17739,26 @@ function silencedLine(){
   const b = line.querySelector("b");
   if(b) b.textContent = tt("today.silenced", {one: "{n} finding silenced", other: "{n} findings silenced"}, {n});
 }
-/* A silenced row folds away, and leaves the Tab order with it. */
 function findGone(f, on){ f.classList.toggle("gone", on); f.inert = on; }
 const bindFinds = once(() => {
-  /* Capture phase: the mark sits inside the row's link, and the row must not
-     follow the click. */
   on("click", ".find .mark", (m, e) => {
     e.preventDefault(); e.stopPropagation();
     const f = m.closest(".find"); findGone(f, true);
     if(f.dataset.id){ silencedIds.add(f.dataset.id); saveSilenced(); }
     silencedLine();
     gwRelabelAll();
-    /* It carried an all-sites button: the list is drawn again so the button
-       moves to the next row shown, and the focus goes to the silenced line. */
     if(ovMovePicks()){ const undo = document.querySelector("#silenced a"); if(undo) undo.focus(); }
   }, true);
   on("click", ".silenced a", (a, e) => {
     e.preventDefault();
-    const last = [...silencedIds].pop();  // the row silenced last
+    const last = [...silencedIds].pop();
     silencedIds.clear(); saveSilenced();
     $$(".find.gone").forEach(f => findGone(f, false));
     silencedLine();
-    /* The rows are back, an all-sites button with them. This line folds
-       away, so the focus goes to the row silenced last, in the list or
-       among the smaller findings, or to the first row shown. */
     ovMovePicks();
     const shown = f => f && !f.closest(".hide") && f.getClientRects().length > 0;
     const row = [...document.querySelectorAll("#alerts .find, #alertMinor .find")].find(f => f.dataset.id === last && shown(f))
       || [...document.querySelectorAll("#alerts .find:not(.hide), #alertMinor .find:not(.hide)")].find(shown);
-    /* No row shown at all (the filters hide every one): the severity filter
-       of the row's band, else the first, which is always there. */
     const was = [...document.querySelectorAll(".find")].find(f => f.dataset.id === last);
     const band = was && ["crit", "watch", "opp"].find(k => was.classList.contains(k));
     const to = (row && row.querySelector(".what"))
@@ -22622,7 +17772,6 @@ function wireFinds(){
   silencedLine();
 }
 
-/* daily chart: a crosshair reads the day into the reserved line above the plot -- */
 const seriesState = {};
 function applySeries(){
   $$(".chartbox[data-chart]").forEach(cb => {
@@ -22643,10 +17792,6 @@ const bindChart = once(() => {
     if(!line || !dotc || !out) return;
     let xs, ys, labels;
     try{ xs = JSON.parse(cb.dataset.xs); ys = JSON.parse(cb.dataset.ys); labels = JSON.parse(cb.dataset.labels); }catch(err){ return; }
-    /* The viewBox is fixed; preserveAspectRatio scales it down in a narrow box
-       and centres it at 1:1 in a wide one, so the pointer goes through the
-       svg's own screen transform. Beside the first and last bars (the y axis,
-       the empty margins) no day is read. */
     const ctm = svg.getScreenCTM(); if(!ctm) return;
     const x = new DOMPoint(e.clientX, e.clientY).matrixTransform(ctm.inverse()).x;
     const [lo, hi] = (cb.dataset.plot || "").split(",").map(Number);
@@ -22658,7 +17803,6 @@ const bindChart = once(() => {
     dotc.setAttribute("cx", xs[k]); dotc.setAttribute("cy", ys[k]);
     out.innerHTML = labels[k];
   });
-  /* Leaving the chart ends where leaving through a margin does: on the last day. */
   onLeave(".chartbox[data-chart]", cb => {
     const out = q(".readout", cb);
     try{ const labels = JSON.parse(cb.dataset.labels); if(out && labels.length) out.innerHTML = labels[labels.length - 1]; }catch(err){}
@@ -22671,7 +17815,6 @@ const bindChart = once(() => {
 });
 function wireChart(){ bindChart(); applySeries(); }
 
-/* portfolio: a chain opens its sites ------------------------------------------- */
 function applyChains(){
   $$("tr.chain[data-chain]").forEach(tr => {
     if(tr.onclick) return;
@@ -22688,7 +17831,6 @@ const bindPortfolio = once(() => on("click", "tr.chain[data-chain]", tr => {
 }));
 function wirePortfolio(){ bindPortfolio(); applyChains(); }
 
-/* supply map: a pipe carries cargo while hovered; a node lights its own pipes --- */
 let flowPickId = null;
 function applyFlow(){
   const nodes = $$(".flow .node"); if(!nodes.length) return;
@@ -22704,10 +17846,7 @@ const bindFlow = once(() => {
   const cargoOf = p => q(`.cargo[data-pipe="${CSS.escape(p.id)}"]`);
   onEnter(".flow .pipe", p => { const c = cargoOf(p); if(c) c.classList.add("go"); });
   onLeave(".flow .pipe", p => { const c = cargoOf(p); if(c) c.classList.remove("go"); });
-  /* A site on the diagram opens its rows in the list, lit (R13). */
   on("click", ".flow .node[data-id]", n => { if(!flowDragged) sbNodeOpen(n.dataset.id); });
-  /* The chain on a narrow screen: a card follows its site, a group opens its
-     shops, the crumb goes back to the whole chain (#148). */
   on("click", "#flowChain [data-fc-id]", (el, e) => { e.preventDefault(); flowFocus(el.dataset.fcId); });
   on("click", "#flowChain [data-fc-group]", (el, e) => {
     e.preventDefault();
@@ -22722,15 +17861,12 @@ const bindFlow = once(() => {
 });
 function wireFlow(){ bindFlow(); applyFlow(); }
 
-/* demand grid: rows and columns light up together; a cell opens the finder ---- */
 const wireHeat = once(() => {
   onEnter(".heat .cell", c => {
     $$(`.cell[data-r="${CSS.escape(c.dataset.r)}"], .cell[data-c="${CSS.escape(c.dataset.c)}"]`).forEach(x => x.classList.add("hl"));
     $$(`.heat .h[data-c="${CSS.escape(c.dataset.c)}"], .heat .r[data-r="${CSS.escape(c.dataset.r)}"]`).forEach(x => x.classList.add("hl"));
   });
   onLeave(".heat .cell", () => $$(".hl").forEach(x => x.classList.remove("hl")));
-  /* A cell asks what to do there (demCellPop()): open a store of this type
-     here, or find a location; Enter and Space do what a click does. */
   on("click", ".heat .cell", c => {
     if(!finderPreset(c.dataset.slug, c.dataset.hood)) return;
     if(demPopCell === c && demUi && demUi.isOpen()){ demPopClose(true); return; }
@@ -22750,15 +17886,11 @@ const wireHeat = once(() => {
   });
   on("click", "#market .mk-plan[data-plan]", (a, e) => {
     e.preventDefault();
-    // The type already open keeps the machines the player stepped.
     if(planType !== a.dataset.plan) ofPreset({type: a.dataset.plan});
     drawPlan();
     reveal("secPlan");
   });
 });
-/* A cell's two ways on, the way back returning to it (nxDem on Demand's
-   entry): the finder on its type with only its neighbourhood left standing,
-   or a new plan in Expansion › Open a store. */
 function demFindLocation(slug, hood){
   const go = finderPreset(slug, hood);
   if(!go) return;
@@ -22773,10 +17905,6 @@ function demOpenStore(slug, hood){
   openRoute("expansion/open", {osType: slug, osHood: hood, arrival: {what: tt("gr.arrive.cell", "Demand for {type} in {hood}",
     {type, hood: hoodName(hood)}), pos: "", back: "expansion/demand", backLabel: tt("nav.view.demand", "Demand"), depth: 1}});
 }
-/* The cell's popover: its demand, the sellers there and the buildings of its
-   kind to rent, then Open a store here (where Open a store knows the type)
-   and Find a location. A body-level popover (bodyPopover()), placed against
-   the cell; a resize closes it. */
 let demPop = null, demPopCell = null, demUi = null;
 function demCellPop(cell, focus = true){
   const slug = cell.dataset.slug, hood = cell.dataset.hood, go = finderPreset(slug, hood);
@@ -22814,8 +17942,6 @@ function demPopPlace(){
   const vw = document.documentElement.clientWidth || window.innerWidth;
   const vh = document.documentElement.clientHeight || window.innerHeight;
   const r = demPopCell.getBoundingClientRect(), w = demPop.offsetWidth, h = demPop.offsetHeight;
-  /* Under the cell, its arrow on the cell's middle; above it when the window
-     has no room below. */
   let y = r.bottom + 10;
   const up = y + h > vh - 12 && r.top - 10 - h >= 12;
   if(up) y = r.top - 10 - h;
@@ -22825,11 +17951,7 @@ function demPopPlace(){
   demPop.style.top = `${Math.max(12, y)}px`;
   demPop.style.setProperty("--arrow", `${Math.max(16, Math.min(w - 16, r.left + r.width / 2 - x))}px`);
 }
-/* `restore` hands focus back to the cell (Esc, or the cell clicked again). */
 function demPopClose(restore){ if(demUi) demUi.close(restore); }
-/* The finder preset a Growth cell opens: its type, the type's category and
-   only its neighbourhood. A cell with no demand reading has no type to look
-   for, and a board built before the premises payload has nowhere to send it. */
 function finderPreset(slug, hood){
   if(!slug || !hood || (!D.premises && !odOnDemand())) return null;
   const M = D.market || {}, at = (M.hoods || []).indexOf(hood);
@@ -22839,33 +17961,23 @@ function finderPreset(slug, hood){
     : slug === "ba:businesstype_cinema" ? "cinema" : slug === "ba:businesstype_theater" ? "theater" : "retail" : null;
   return cat ? {cat, type: slug, hoods: [hood]} : null;
 }
-/* The City map's and Find a location's heading, for screen readers; the
-   ways on are the tabs, the masthead and the arrival strip. */
 function drawFinderCtx(){
   const host = $("finderCtx");
   if(!host) return;
   const on = hasData() && route === "expansion/finder" && typeof cityMapPage !== "undefined" && !!cityMapPage && cityMapPage.finderOn();
-  /* The page's own heading: the City map, or Find a location on it. */
   const head = $("mapHead");
-  /* The lit tab names the page: the heading is for screen readers, and the
-     page starts with the map (declutter G1, G9). */
   if(head) head.innerHTML = `<h2 class="nx-sr">${on ? tt("nav.view.finder", "Find a location") : tt("nav.ref.map", "City map")}</h2>`;
-  /* Demand, Plan a factory and the Game guide are the tabs and the masthead
-     beside it: no cards repeat them under the map (declutter E4). */
   host.hidden = true;
   host.innerHTML = "";
 }
-/* A cell's type as the grid names it. */
 function demTypeName(slug, hood){
   const d = ((D.premises || {}).demand || {})[hood] || [];
   const hit = d.find(x => x.slug === slug);
   return hit && hit.type ? hit.type : gnLocal(slug) || slug;
 }
-/* Demand's entry keeps the cell that opened the finder. */
 function demRemember(cell){
   try{ history.replaceState({...(history.state || {}), nxDem: cell}, "", location.hash); }catch(e){}
 }
-/* Back on Demand: the view the cell was in, its row ringed, the cell focused. */
 function demArrive(cell){
   if(!cell || !cell.slug) return;
   if(cell.view && cell.view !== marketView && ["types", "mine", "new"].includes(cell.view)){
@@ -22881,11 +17993,7 @@ function demArrive(cell){
   if(!at.hasAttribute("tabindex")) at.setAttribute("tabindex", "-1");
   at.focus({preventScroll: true});
 }
-/* A cell that opens its popover (the finder, a new store) is a button to the keyboard as well. */
 const cellGo = (slug, hood) => finderPreset(slug, hood) ? ` role="button" tabindex="0" aria-haspopup="dialog" aria-expanded="false"` : "";
-/* The finder's Demand figure comes back here: the By type view, the type's row
-   scrolled to and ringed once, its cells with it. A type the grid has no row
-   for lands on the grid itself. */
 function showGrowthRow(slug){
   const sel = `#market .r[data-slug="${CSS.escape(slug || "")}"]`;
   if(marketView !== "types"){
@@ -22900,14 +18008,11 @@ function showGrowthRow(slug){
     el.classList.remove("mk-arrive"); void el.offsetWidth; el.classList.add("mk-arrive");
     setTimeout(() => el.classList.remove("mk-arrive"), 2600);
   });
-  /* The link that brought the player here is on a hidden page now; the
-     keyboard lands on the row it came for. */
   const to = cells.find(c => c.getAttribute("role") === "button") || row;
   if(!to.hasAttribute("tabindex")) to.setAttribute("tabindex", "-1");
   to.focus({preventScroll: true});
 }
 
-/* plan a chain: every line runs 24/7; step a line's machines and everything follows */
 function planDraw(){
   const lines = $$("tr.line[data-m][data-rate]");
   if(!lines.length){
@@ -22917,32 +18022,23 @@ function planDraw(){
   }
   const host = lines[0].closest("table");
   const perShopWeek = host ? (+host.dataset.pershop || 0) * 7 : 0, shopsOwned = host ? (+host.dataset.shops || 0) : 0;
-  /* How many shops a line supplies is judged on a shop's busiest day: the
-     chain's weekly peak over its average, so a line that only keeps up on a
-     Tuesday does not count as covering the shop. The surplus stays weekly. */
   const peakDay = host ? (+host.dataset.pershop || 0) * (+host.dataset.peak || 1) : 0;
-  const wantWeek = perShopWeek * shopsOwned;  // one product, every shop, a week
+  const wantWeek = perShopWeek * shopsOwned;
   const fmtN = n => num(Math.round(n));
   let machines = 0, made = 0, raw = 0, exportWeek = 0, takeWeek = 0, saves = 0, savesAny = false, savesUnknown = false, raws = 0;
   const ing = {}, kitCount = {};
   lines.forEach(tr => {
     const m = +tr.dataset.m, rate = +tr.dataset.rate, wk = m * rate * HOURS * 7;
     machines += m; made += wk;
-    /* An added product carries its own rate a shop (measured or typed); every
-       other line sells at the type's. */
     const ownRate = tr.dataset.pershop !== undefined;
     const lineWant = ownRate ? (+tr.dataset.pershop || 0) * 7 * shopsOwned : wantWeek;
     const linePeak = ownRate ? (+tr.dataset.pershop || 0) * (host ? +host.dataset.peak || 1 : 1) : peakDay;
     takeWeek += lineWant;
-    /* The line runs flat out; what the shops do not take is exported, and a
-       line under what they take is short. */
     const surplus = wk - lineWant;
     if(surplus > 0 && (!ofCustom() || lineWant > 0)) exportWeek += surplus;
     const set = (sel, v) => { const n = q(sel, tr); if(n) n.textContent = v; };
     set(".step b", m); set(".made", fmtN(wk));
     const covers = linePeak ? wk / 7 / linePeak : null;
-    /* A typed rate's field sits in the same cell; only the figure above it is
-       rewritten, so typing keeps the caret where it is. */
     const coversEl = q(".covers .pc-cov", tr) || q(".covers", tr);
     if(coversEl) coversEl.innerHTML = (ofCustom() ? (lineWant ? "" : tt("gr.of.custom.unmeasured", "No measured sales")) : covers === null ? "—"
         : covers === 1 ? tt("gr.line.coversOne", "{n:.1f} shop", {n: covers}) : tt("gr.line.covers", "{n:.1f} shops", {n: covers}))
@@ -22958,8 +18054,6 @@ function planDraw(){
     });
     const ingEl = q(".ing", tr);
     if(ingEl) ingEl.innerHTML = grList(parts.map(([name, f]) => `<b>${fmtN(wk * f)}</b> ${spEsc(name)}`));
-    /* What the line saves a week against imports (the factory flow's prices):
-       measured shops only, since with none there is nothing to replace. */
     const savesEl = q(".saves", tr);
     if(savesEl){
       const v = lineWant > 0 && tr.dataset.slug ? ofSaves({slug: tr.dataset.slug, made: wk, want: lineWant}) : null;
@@ -22976,8 +18070,6 @@ function planDraw(){
     });
     const box = q(".machines", tr);
     if(box){
-      /* A dozen squares is as many as the row can carry; past that the count
-         says the rest. Squares already there keep still; new ones pop. */
       const SQUARES = 12, shown = Math.min(m, SQUARES);
       const more = q("em", box); if(more) more.remove();
       Array.from(box.children).forEach((i, k) => { if(k >= shown) i.remove(); else i.classList.remove("new"); });
@@ -22986,23 +18078,15 @@ function planDraw(){
     }
   });
   const put = (id, v) => { const n = $(id); if(n) n.textContent = v; };
-  /* Shelf demand counts every product of the type, the bought-in ones too:
-     the shops take a week of each whether or not a line makes it. */
   const products = host ? (+host.dataset.products || lines.length) : lines.length;
-  /* The bought-in products take their week too: an added one at its own rate,
-     the rest at the type's. */
   const boughtRows = host ? $$("tbody tr:not(.line):not(.pc-addrow)", host) : [];
   const boughtOwn = boughtRows.filter(tr => tr.dataset.pershop !== undefined);
   takeWeek += Math.max(0, products - lines.length - boughtOwn.length) * wantWeek
     + boughtOwn.reduce((a, tr) => a + (+tr.dataset.pershop || 0) * 7 * shopsOwned, 0);
   put("vRaw", fmtN(raw));
-  /* The table's total row: workstations, made, raw material at import prices and the saving. */
   put("vFootWs", tt("gr.foot.ws", {one: "{n} workstation", other: "{n} workstations"}, {n: machines}));
   put("vFootMade", fmtN(made)); put("vFootRawCost", raws===null ? mcEstimateMoney(null) : raws ? fmt(raws) : "");
   put("vFootSaves", savesUnknown ? mcEstimateMoney(null) : savesAny ? fmt(saves) : "");
-  /* What the shops take of that sits behind the Made total, not in a tile or a
-     sentence of its own; a line short of the shelves is red in its Supplies
-     cell (declutter E8). */
   const madeTile = $("vFootMade");
   if(madeTile) madeTile.dataset.tip = ofCustom() && takeWeek
     ? tt("gr.of.custom.measured", "Your shops take {take:,} units a week; {surplus:,} is surplus from products with measured sales. Products without measured sales are excluded from the surplus estimate.", {take: Math.round(takeWeek), surplus: Math.round(exportWeek)})
@@ -23012,34 +18096,19 @@ function planDraw(){
     : shopsOwned ? tt("gr.made.unknown", {one: "Demand is unknown: the {n} shop sells services or goods this planner cannot measure, so shop coverage and export surplus cannot be estimated",
       other: "Demand is unknown: the {n} shops sell services or goods this planner cannot measure, so shop coverage and export surplus cannot be estimated"}, {n: shopsOwned})
     : tt("gr.made.none", "Nothing measured yet: all {n:,} units a week are surplus for export until the shops exist", {n: Math.round(made)});
-  /* What the factory has to buy: each workstation's kit, times the machines
-     on every line that uses it. */
   const kitList = Object.entries(kitCount).sort((a, b) => b[1] - a[1]);
   put("vKit", !machines ? tt("gr.kit.none", "No machines set, so nothing is being made.")
     : kitList.length ? tt("gr.kit.buy", "Machines to buy: {list} · {n} in all",
       {list: grList(kitList.map(([k, n]) => `${k} ×${n}`)), n: kitList.reduce((a, b) => a + b[1], 0)})
     : tt("gr.kit.bought", "Nothing in this range is manufactured; it is all bought in."));
-  /* the ingredient table: one row per material, summed over the lines that share it */
   const body = $("ingBody");
   if(body){
-    // changed for growth: the host's data-ingmeta (JSON, name -> {tip, ordered,
-    // active, paused, contracts, from, baseline, unit}) puts what is on order
-    // today under each ingredient's name, and fills the target, change and
-    // cash columns.
     let meta = {}; try{ meta = host && host.dataset.ingmeta ? JSON.parse(host.dataset.ingmeta) : {}; }catch(e){}
     const prev = {};
     Array.from(body.children).forEach(tr => { const w = q(".wk", tr); if(w) prev[tr.dataset.name] = w.textContent; });
     let cash = 0, priced = 0, total = 0, targetSum = 0, changes = 0;
     body.innerHTML = Object.entries(ing).sort((a, b) => b[1].week - a[1].week).map(([name, r]) => {
       const i = meta[name] || {}, ordered = i.ordered ?? null, unit = i.unit ?? null;
-      /* changed for growth: Company target and Change come from planOrder() —
-         at least the range's own week, and more where the range adds beyond
-         what real factories already eat, on top of every active contract.
-         Per day, per week and cash stay the range's own
-         figures. Nothing on order counts as zero for the target and keeps the
-         "not ordered" wording; a positive target there is a new order to
-         place, not a change. Paused contracts are shown apart and never
-         counted. */
       const o = planOrder(r.week, i.baseline || 0, ordered);
       targetSum += o.target;
       const gap = ordered === null ? (o.target > 0 ? o.target : null) : o.gap;
@@ -23064,26 +18133,19 @@ function planDraw(){
         : chipHtml("dim", num(Math.floor(gap)))}</td>` +
       `<td class="cash">${value === null ? `<span class="quiet">${tt("gr.ing.noPrice", "no price")}</span>` : fmt(value)}</td></tr>`;
     }).join("");
-    /* No price known anywhere: the column goes, and the ? says why. */
     const table = $("ingTable");
     if(table) table.classList.toggle("nocash", !priced);
-    /* A column with nothing to change in it is not shown. */
     if(table) table.classList.toggle("nochange", !changes);
-    /* A factory not yet built has no contracts to compare against: the order
-       columns go, and the amounts are what the new contracts need (#442). */
     const newSite = !ofIsOwned();
     if(table) table.classList.toggle("ingnew", newSite);
     $$("#secIngredients .sechead .why").forEach(w => { w.hidden = w.classList.contains("ing-whynew") !== newSite; });
     const foot = $("ingFoot");
     if(foot) foot.innerHTML = total ? `<tr><td class="l">${tt("gr.ing.total", "Total")}</td><td></td><td>${fmtN(raw / 7)}</td><td>${fmtN(raw)}</td><td class="ord">${fmtN(targetSum)}</td><td class="ord"></td><td class="chg"></td><td class="cash">${cash ? fmt(cash) : ""}</td></tr>` : "";
-    /* The Total row is the week's cost; where the prices come from is the
-       Cash / week head's tip, not a sentence under the table (A14). */
     const cashHead = table && q("th.cash", table);
     if(cashHead) cashHead.dataset.tip = tt("gr.ing.cash.tip", "What you paid {span}; an ingredient this company does not buy yet shows no price", {span: priceSpan()});
     const note = $("ingNote");
     if(note) note.textContent = !total ? tt("gr.ing.none", "Nothing to import; this range is bought as finished goods.") : "";
   }
-  /* The flow's figures around the lines follow every step of a line. */
   ofAfterLines();
 }
 const bindPlan = once(() => {
@@ -23091,16 +18153,12 @@ const bindPlan = once(() => {
     e.preventDefault();
     const tr = a.closest("tr.line");
     const max = +tr.dataset.max || 99;
-    // changed for growth: data-min="0" lets a line be switched off (bought in instead)
     const min = tr.dataset.min !== undefined ? +tr.dataset.min : 1;
     tr.dataset.m = Math.max(min, Math.min(max, +tr.dataset.m + +a.dataset.d));
     if(tr.dataset.slug) planCounts[tr.dataset.slug] = +tr.dataset.m;
     ofStepped();
     planDraw();
   });
-  /* Add product: the toggle opens the picker, a pick adds a line, the × on an
-     added line takes it out again. Each redraws the range; a typed rate only
-     reworks the figures, so the field keeps its focus. */
   on("click", "[data-pc-toggle]", (b, e) => {
     e.preventDefault();
     if(pcUi && pcUi.isOpen() && pcPopFor === b) pcPopClose(true); else pcPopOpen(b);
@@ -23121,8 +18179,6 @@ const bindPlan = once(() => {
     pcPopClose(false);
     drawPlan();
     if(ofCustom()){ ofEnsure(); ofSave(); ofDraw(); }
-    /* Focus stays with the range: the Add product button while there is more
-       to add, else the new line's own remove button. */
     const back = q("#planBody [data-pc-toggle]") || $$("#planBody [data-pc-x]").find(x => x.dataset.pcX === o.dataset.pcPick);
     if(back) back.focus({preventScroll: true});
   });
@@ -23145,7 +18201,6 @@ const bindPlan = once(() => {
     if(back) back.focus({preventScroll: true});
   });
   on("input", "[data-pc-rate]", el => {
-    /* The text stays as typed; only the figure read from it moves the plan. */
     const v = planRateParse(el.value);
     const all = planExtraAll();
     (all[planType] || (all[planType] = {}))[el.dataset.pcRate] = v;
@@ -23155,8 +18210,6 @@ const bindPlan = once(() => {
     planDraw();
   });
 });
-/* The picker: a body-level popover (bodyPopover()) under the Add product
-   button. Escape and a press outside close it, and so does a resize. */
 function pcPopOpen(btn){
   const entry = ofCustom() ? ofCustomEntry() : ((D.plan || {}).catalogue || {})[planType];
   if(!entry) return;
@@ -23204,27 +18257,15 @@ function pcPopOpen(btn){
   wireTips();
   (pcPop.querySelector(".pc-search") || pcPop.querySelector(".pc-opt:not(.on)") || pcPop.querySelector(".pc-opt") || pcPop).focus({preventScroll: true});
 }
-/* Under the button, its left edge on the button's; above it when only there
-   is room. In a window too short for either, it takes the larger space and its
-   list scrolls (popFit()). A button gone from the page closes it. */
 function pcPopPlace(){
   if(!pcUi || !pcUi.isOpen() || !pcPopFor) return;
   if(!pcPopFor.isConnected || !pcPopFor.getClientRects().length){ pcPopClose(false); return; }
   popFit(pcPop, pcPopFor.getBoundingClientRect(), 8);
 }
-/* `restore` hands focus back to the button (Escape, or the button again). */
 function pcPopClose(restore){ if(pcUi) pcUi.close(restore); }
 function wirePlan(){ bindPlan(); if(odReady("openFactory") && odReady("openStore")) planDraw(); }
 
-/* site detail: the panel answers the pointer -------------------------------------
-   A block reads out on its own line whatever inside it carries data-read, a
-   finding lights the block holding its evidence and pulses the things named in
-   data-hit, and an hour chip picks its hours out of the grid. All delegated, so
-   a redraw needs no rebinding. */
 const wireSiteReads = once(() => {
-  /* Each line opens on a reading of its own -- the worst hour, the thinnest
-     line -- so the block says something before anything is pointed at. A
-     pointer replaces it, and leaving the block puts it back. */
   const show = el => {
     const out = q(".sp-readout", el.closest("[data-readzone]"));
     if(!out) return;
@@ -23240,10 +18281,6 @@ const wireSiteReads = once(() => {
   on("focusout", "[data-readzone]", (zone, e) => {
     if(!(e.relatedTarget && zone.contains(e.relatedTarget))) rest(zone);
   });
-  /* The same line on focus: every read-out in the panel was a hover away, so a
-     keyboard could reach a shift bar and still not find out whose it was --
-     and tabbing to a bar has to be able to say that without the click that
-     would tick it off. */
   on("focusin", "[data-readzone] [data-read]", show);
 });
 const wireSiteFinds = once(() => {
@@ -23252,10 +18289,6 @@ const wireSiteFinds = once(() => {
     panel.classList.toggle("sp-focus", lit);
     const blk = f.dataset.ev && q(`[data-block="${f.dataset.ev}"]`, panel);
     if(blk) blk.classList.toggle("sp-lit", lit);
-    /* Inside the block that is lit, the same host spPruneHits() checked
-       against: a factory makes Dough on one line and eats it on another, and
-       only the one the finding is about should pulse — the other sits in a
-       block this row has just dimmed. */
     (f.dataset.hit || "").split(" ").filter(Boolean).forEach(h =>
       $$(`[data-el~="${h}"]`, blk || panel).forEach(el => el.classList.toggle("sp-hit", lit)));
   };
@@ -23272,8 +18305,6 @@ const wireSiteFinds = once(() => {
     b.setAttribute("aria-expanded", String(open));
   });
 });
-/* Hovering an input picks out the lines that draw on it: the rest of the
-   table steps back rather than the row lighting up alone. */
 const wireSiteLines = once(() => {
   const light = (tr, on) => {
     const host = q("#sp-lines .sp-lines");
@@ -23287,18 +18318,12 @@ const wireSiteLines = once(() => {
 });
 const wireSiteChips = once(() => {
   const grid = c => q(".hours", c.closest("section"));
-  /* A chip asks for hours by kind and role at once, so the match is on the
-     cell's own tokens rather than on a class per kind: two findings of one
-     kind on two different roles would otherwise light each other's hours. A
-     chip naming two tied answers wants the hours where both held, which is
-     every token matching, not any of them. */
   const light = (c, on) => {
     const g = grid(c);
     if(!g) return;
     g.classList.toggle("sp-dim", on);
     const want = (c.dataset.show || "").split(" ").filter(Boolean);
     $$(".hc", g).forEach(cell => {
-      /* The idle chip names the week's hours, so it lights those. */
       const has = c.dataset.show === "idle"
         ? (cell.dataset.el || "").split(" ").includes("idle")
         : want.length && want.every(t => (cell.dataset.caps || "").split(" ").includes(t));
@@ -23309,24 +18334,16 @@ const wireSiteChips = once(() => {
   onLeave(".sp-hchip[data-show]", c => light(c, false));
 });
 
-/* The roster: the day tabs, the now/plan toggle, and the ticks. A tick is the
-   one thing on the panel the player owns, so it is written straight back to
-   this browser and read again on the next draw. Everything is delegated off
-   the panel, so a redraw needs no rebinding. */
 const wireRoster = once(() => {
   const sec = el => el.closest("section");
   const site = el => (sec(el) || {dataset: {}}).dataset.site || "";
-  /* Clear ticks, after anything that changes what is ticked. */
   const retally = s => {
     const clear = q(".sp-clear", s);
     if(clear) clear.hidden = !$$(".sp-shift.sp-done", s).length;
   };
-  /* Each plan keeps its own ticks: see spTickKey(). */
   const ticksOf = s => s.dataset.ticks ?? s.dataset.site ?? "";
   const store = s => spTicksWrite(ticksOf(s),
     new Set($$(".sp-shift.sp-done", s).map(el => el.dataset.tick)));
-  /* The pick between the two plans redraws this block alone, in place, and
-     remembers the pick for the site. */
   on("click", "[data-block=roster] [data-plan]", (a, e) => {
     e.preventDefault();
     const s = sec(a);
@@ -23334,11 +18351,8 @@ const wireRoster = once(() => {
     spPlanWrite(site(a), a.dataset.plan);
     const b = (D.businesses || []).find(x => x.key === site(a));
     if(!b) return;
-    /* The office's Every open hour pick is its New badge's feature. */
     const seen = () => b.status === "office" && a.dataset.plan === "open"
       ? featureDiscovery.visit("office-open-hours") : featureDiscovery.refresh();
-    /* On Staffing › Schedules the list beside the planner says the plan
-       picked, so the view is drawn again, the pick keeping the keyboard. */
     if(s.closest("#schDetail")){
       drawSchedules(); wireAll();
       const back = q(`#sp-roster [data-plan="${a.dataset.plan}"]`);
@@ -23384,29 +18398,21 @@ const wireRoster = once(() => {
     spTicksWrite(ticksOf(s), new Set());
     retally(s);
   });
-  /* One person, wherever they are named: a shift, a bench step, a demand the
-     plan would fail, and their pill in the Crew block. */
   const mark = (el, on) => { const host = el.closest("#sitePanel, #schDetail"); if(host) $$(`[data-p="${el.dataset.p}"]`, host).forEach(x => x.classList.toggle("sp-me", on)); };
   onEnter("[data-block=roster] [data-p]", el => mark(el, true));
   onLeave("[data-block=roster] [data-p]", el => mark(el, false));
 });
 
-/* kinds popover: a switch with a data-kind flips, and flips the preference --- */
 const bindKinds = once(() => on("click", ".sw[data-kind]", s => {
   s.classList.toggle("on");
-  /* changed for kinds: the switch is a span carrying role="switch", so the
-     state a screen reader hears has to move with the class. */
   if(s.getAttribute("role") === "switch") s.setAttribute("aria-checked", String(s.classList.contains("on")));
   const kind = s.dataset.kind; if(!kind) return;
   alertGroupPrefs[kind] = s.classList.contains("on");
   alertKindChoices = setKindChoice(alertKindChoices, kind, alertGroupPrefs[kind]);
   rememberJson(ALERT_SETTINGS_KEY, {v: 2, set: alertKindChoices});
   drawAlerts();
-  /* The map's Findings layer reads the same switches. */
   refreshCityMaps();
 }));
-/* changed for kinds: bound once as before, plus the "n today" counts of an
-   open panel, which a live refresh would otherwise leave a day behind. */
 function wireKinds(){
   bindKinds();
   if(kindsPop && kindsPop.classList.contains("on")) drawKindRows();
@@ -23414,23 +18420,16 @@ function wireKinds(){
 
 /*__BOARD_WRITE__*/
 
-/* Everything above, after every render. Delegated handlers bind once; the
-   state-carrying ones re-apply their state to the fresh markup. */
 function wireAll(){
   wireTips(); wireTiles(); wireCards(); wireAdapters();
   wireSev(); wireFinds(); wireKinds();
   wireChart(); wirePortfolio(); wireSiteReads();
-  /* The planner's own handlers: Staffing › Schedules carries it, whether or
-     not a business's page has been drawn in this visit. */
   wireRoster();
   wireFlow(); bindSupply();
   wireHeat(); wirePlan(); wireOpenStore(); wireOpenFactory();
   wireReveal(); wireWrites(); wireStaff(); bindEstate(); wireMods();
 }
 
-/* The board with no numbers in it: the Wiki reads straight from the game's own
-   help, so it opens on its own, with the rest of the top row saying it needs a
-   save. The first delivery boots the rest without moving the reader. */
 let shellOnly = false;
 function bootShell(){
   if(hasData() || shellOnly || !PAGES.some(p => p.id === "wiki")) return;
@@ -23446,9 +18445,6 @@ function boot(){
   const h = location.hash.slice(1);
   const r = routeResolve(h) || (h ? null : routeResolve(remembered(ROUTE_KEY) || "")
     || ROUTE_ALIASES[remembered(PAGE_KEY)] || null);
-  /* Select the host before any page draws. Route entry, history, map/wiki
-     visits and site restoration still run through the ordinary navigation
-     below, after shared chrome and the active view exist. */
   if(!shellOnly){
     const fallback = pageFromHash(h) || remembered(PAGE_KEY) || "today";
     const host = SITE_HASH.test(h) ? ["company", "results"]
@@ -23459,8 +18455,6 @@ function boot(){
   }
   odBooting = true;
   try{
-    /* Set the visibility of every remembered view before drawing, without
-       visiting it or running a hidden view's arrival hooks. */
     Object.entries(SUBS).forEach(([id, sv]) => {
       document.querySelectorAll(`#${sv.host} [data-sub]`).forEach(el => {
         el.hidden = !String(el.dataset.sub || "").split(" ").includes(sub[id]);
@@ -23475,8 +18469,6 @@ function boot(){
     if(page === "growth" && sub.growth === "plan") ofIngShow();
   }
   if(shellOnly){
-    /* A save arriving while the wiki is open: the numbers fill in behind it and
-       the reader stays on the page being read. */
     shellOnly = false;
     document.body.classList.remove("no-save");
     paintNav();
@@ -23493,30 +18485,18 @@ function boot(){
     if(r) openRoute(r, {historyMode: "replace", scroll: false, into: ROUTE_ALIAS_INTO[h]});
     else showPage(PAGE_ALIASES[h] ? h : pageFromHash(h) || remembered(PAGE_KEY) || "today", false, "replace");
   }
-  /* Bound once: the nav underline, the coin, and the sphere's entrance. A live
-     refresh re-renders the numbers but never replays these. */
   wireNav(); wireCoin(); wireSphere();
   pgJudged = -1; pgEvaluate(); odThensAsk();
 }
-/* A page written with its numbers boots now. One that receives them later,
-   as the in-browser board does, boots on the first delivery. */
 if(D) takeData(D);
 if(D) boot();
-/* The footer's "Language": a choice kept from an earlier visit is fetched now
-   (its page words already are, by web/i18n.js), and a board that arrives first
-   is drawn in English and again once the table is in. A page built with --lang
-   has its tables already and no picker. */
 wireGameNames();
 if(!GN_EMBED && gnPickers().length){
   const want = gnStored();
-  /* The picker shows the kept language while its tables load, so picking
-     another (English included) is a change that wins over the load. */
   if(want && want !== "en" && gnKnown(want)){ gnPaint(want); setGameNames(want); }
   else if(!want) gnOffer();
 }
 
-/* What a host page may ask of the board. The web front door offers the wiki
-   from its landing, before any save is open; everything else waits for one. */
 window.BigCopilotBoard = {
   hasWiki: () => typeof showWikiRoute === "function",
   hasData,
@@ -23527,15 +18507,8 @@ window.BigCopilotBoard = {
   },
 };
 
-/* --- live refresh --------------------------------------------------- */
-/* Two payloads of one company: the same character and the same save name,
-   as each autosave of a game in play is. Anything else is a new board. */
 const sameCompany = (a, b) => !!(a && b && a.meta && b.meta)
   && a.meta.character === b.meta.character && a.meta.save === b.meta.save;
-/* The footer and the unchecked flag, without a new board. drawMast builds
-   the live dot afresh, so the one on screen is put back as it was. "just"
-   is a short flash: its timeout still names the node just replaced, and
-   copying that class would leave the new dot lit. */
 function paintLinkedBuild(){
   if(typeof D === "undefined" || !D || !D.meta) return;
   const live = $("live");
@@ -23551,58 +18524,34 @@ function paintLinkedBuild(){
   const em = again.querySelector("em");
   if(em) em.textContent = word;
 }
-/* The save on disk only changes when the game writes one, so this polls a
-   cheap stamp and pulls fresh numbers only when that stamp moves. */
 function startWatching(){
-  /* A failing rebuild otherwise reads as "nothing has changed" -- a green
-     Live dot over an hour-old board -- so the source says why it is stuck and
-     the dot shows it (markStale()). The last good board stays on screen. */
   SOURCE.watch({
     changed(data){
       const first = !D;
-      /* The same company's next numbers redraw what is on screen and leave the
-         rest to be drawn as it is opened; another company or save redraws it
-         all. */
       const same = !first && sameCompany(D, data);
       takeData(data);
-      gwMkSig = gwMkOpenSig();  // the gates this board is drawn with
-      gwTerms.clear();  // what the game said of caps belongs to the board it was said about
+      gwMkSig = gwMkOpenSig();
+      gwTerms.clear();
       gwReadStuck = false;
-      gwGate(true, false);  // an undo's gate: a board built since
-      /* A row that would not draw failed on older numbers than these: the
-         next board clears its mark, and it is tried again when it opens. One
-         that throws on these numbers marks the dot again (renderAll()). */
+      gwGate(true, false);
       staleDraws.clear();
       if(first) boot(); else renderCalm(same);
       const dot = $("live");
       if(dot){ dot.classList.add("just"); setTimeout(() => dot.classList.remove("just"), 1600); }
     },
     stale: markStale,
-    /* The read that follows a write gave up, or its build failed. */
     followFailed: () => gwFollowFailed(),
-    /* The read that follows a write ended well, with a board built or the one
-       on screen found current: an undo's gate may open. */
     followDone: () => gwGate(true, true),
-    /* Another source, with no new board yet: an undo's gate closes again. */
-    /* A section left loading for the build just cancelled will not come for
-       this board either: it says so (odSourceFailed()), and a new board asks anew. */
     linkChanged: () => {
       odThens = odThens.filter(t => odSameScope(t.scope, odScope()));
       gwGate(false, true);
       odSourceFailed(tt("app.reader.superseded", "Save selection changed"));
-      /* The link may have gone with no new board. The footer and the
-         unchecked flag still name the old game until they are painted again. */
       if(footLinkKey() !== shownFootLink) paintLinkedBuild();
     },
-    /* The game's clock moved with no new board: the marketing gates follow it. */
     linkClock: () => gwMkTick(),
-    /* The running build arrived, or dropped off, with no new save bytes.
-       Repaint the footer and the unchecked flag, and put the live dot back
-       as it was: drawMast builds that span afresh. */
     runningBuild(){ paintLinkedBuild(); },
     lost(){
       const dot = $("live");
-      /* "Not live" replaces a Stale mark: nothing repaints an off dot. */
       if(dot){ dot.classList.remove("stale"); dot.title = ""; dot.classList.add("off"); dot.querySelector("em").textContent = tt("nav.notlive.word", "Not live"); }
     },
   });

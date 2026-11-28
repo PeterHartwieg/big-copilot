@@ -1,6 +1,3 @@
-/* Street Food planning arithmetic. No DOM, storage, or game writes.
-   Travel follows FoodTrucks.Core.Fleet.Travel; distances are estimates along
-   straight lines, not a navigation graph. Monday is weekday zero here. */
 const StreetFoodModel = (() => {
   const finite = n => typeof n === 'number' && Number.isFinite(n);
   const point = p => p && finite(p.x) && finite(p.z) && Math.abs(p.x) <= 1e6 && Math.abs(p.z) <= 1e6;
@@ -44,7 +41,6 @@ const StreetFoodModel = (() => {
       .sort((a, b) => a.distance - b.distance || String(a.id).localeCompare(String(b.id)));
   }
   function stopLocation(stop, kind, catalogue) {
-    // Coordinates, not a persisted id or building key, establish the place.
     return nearbyStops(stop, kind, catalogue, .05)[0] || null;
   }
   function travelMinutes(from, to, vehicle, rules, gameSpeed = 1) {

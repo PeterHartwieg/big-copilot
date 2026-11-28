@@ -1,4 +1,3 @@
-"""Synthetic, independent checks of the public companion joins and accounting bases."""
 import copy
 import json
 import struct

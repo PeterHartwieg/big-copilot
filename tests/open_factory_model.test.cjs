@@ -1,5 +1,4 @@
 'use strict';
-// Arithmetic runs through the same module Python embeds, without a board or DOM.
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const {create} = require('../template/open-factory-model.js');
@@ -39,7 +38,7 @@ test('new factory prices kits, shared mounts, rounded storage, delivery and both
   const model = create(frozen(fixture()));
   const input = frozen({counts: {beer: 2}, building: factory});
   const inv = model.investment(input);
-  assert.equal(inv.boxes, 157); // 48 beer + 68 water + 41 grain
+  assert.equal(inv.boxes, 157);
   assert.equal(inv.shelves, 3);
   assert.deepEqual(inv.out.lines, [['machine', 2, 'ws'], ['mount', 2, 'ws'], ['shelf', 3, 'shelf']]);
   assert.deepEqual(inv.stores, [{key: 'equipment', lines: [0, 1]}, {key: 'storage', lines: [2]}]);
@@ -180,7 +179,6 @@ test('missing game tables, prices, recipes and buildings retain existing fallbac
   assert.equal(create(frozen(noBox)).boxes({beer: 2}), 116);
 });
 
-/* The game values come from the payload alone (issue #347). */
 test('a missing game value fails loudly instead of being guessed', () => {
   for(const [where, key] of [['game', 'driverHours'], ['game', 'hqHours']]){
     const {facts, ...rest} = fixture();

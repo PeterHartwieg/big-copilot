@@ -1,11 +1,3 @@
-"""While a plan waits on a hire, nobody here is moved off the hours they cover (issue #446).
-
-A schedule write sends only the entries of people already at the site; a
-hire's stay empty until the player adds them. A plan that moved somebody off
-an hour they work now and gave it to a hire would, written before the hire
-comes, leave that hour with fewer people than the game has. Synthetic
-fixtures only.
-"""
 import collections
 import itertools
 import unittest
@@ -33,7 +25,6 @@ def entry(pid, wd, station="pc0", start=OPEN[0], end=OPEN[1]):
 
 
 def place(people, current, keep, stations=1, wanted=None):
-    """_place_week() on `stations` computers wanted OPEN every day (or only `wanted` ones)."""
     posts = [{"id": f"pc{i}", "skill": SKILL, "rate": 1, "name": f"PC{i}"} for i in range(stations)]
     grid = {"roles": [{"skill": SKILL, "label": "x"}], "stations": posts}
     staffed = range(stations) if wanted is None else wanted
@@ -53,11 +44,6 @@ WEEKDAYS = (0, 1, 2, 3, 4)
 
 
 def place_roles(people, current, keep, roles, bench=()):
-    """_place_week() on several roles: {skill: {station id: {weekday: (from, to)}}}.
-
-    `bench` are people of `people` not assigned here (addr None), offered as
-    the unassigned bench. Goes through _place_week(), blackout re-cut and all.
-    """
     posts, need = [], {}
     for skill, stations in roles.items():
         runs = {}
@@ -76,7 +62,6 @@ def place_roles(people, current, keep, roles, bench=()):
 
 
 def workers(week):
-    """(people here with hours, bench members drawn, hires)."""
     here = {s["employee"] for s in week["shifts"]
             if s["employee"] is not None and not s.get("fromBench")}
     bench = {s["employee"] for s in week["shifts"] if s.get("fromBench")}
@@ -92,7 +77,6 @@ def hours_of(week):
 
 
 def fewer(week, current):
-    """Person-hours the plan, written before its hires come, leaves short of now."""
     now, here, planned = (collections.Counter() for _ in range(3))
     for row in current:
         for hour in range(row["from"], row["to"]):
@@ -116,10 +100,6 @@ def days_of(week, pid):
 class KeepCurrentTest(unittest.TestCase):
 
     def test_the_plain_week_moves_somebody_off_their_days(self):
-        """The case the issue found: one computer open 09-21 every day and one
-        full-timer on it Thursday to Sunday. The plain placement fills their
-        week from Monday and hands Thursday to Sunday to the hire, so written
-        before the hire comes, three days have nobody where they have one now."""
         current = [entry("a", wd) for wd in (3, 4, 5, 6)]
         week, _need = place([person("a")], current, keep=False)
         self.assertGreater(fewer(week, current), 0)
@@ -131,13 +111,11 @@ class KeepCurrentTest(unittest.TestCase):
         week, need = place([person("a")], current, keep=True)
         self.assertEqual(fewer(week, current), 0)
         self.assertEqual(days_of(week, "a"), [3, 4, 5, 6])
-        # The plan still covers every hour it wants, with as many hires.
         self.assertEqual(hires(week), hires(plain))
         self.assertEqual(week["need"], need)
         self.assertEqual(sum(s["to"] - s["from"] for s in week["shifts"]), 7 * 12)
 
     def test_a_week_that_needs_nobody_new_is_the_plain_one(self):
-        # Two people for one computer: nobody is waited on, so nothing is held.
         current = [entry("a", wd) for wd in (3, 4, 5, 6)]
         people = [person("a"), person("b")]
         plain, _ = place(people, current, keep=False)
@@ -146,7 +124,6 @@ class KeepCurrentTest(unittest.TestCase):
         self.assertEqual(week["shifts"], plain["shifts"])
 
     def test_an_entry_on_a_computer_the_plan_leaves_empty_moves_to_one_it_staffs(self):
-        # Two computers, the plan staffs the first only; they sit at the second.
         current = [entry("a", wd, station="pc1") for wd in (3, 4, 5, 6)]
         week, _ = place([person("a")], current, keep=True, stations=2, wanted=[0])
         self.assertEqual(fewer(week, current), 0)
@@ -155,9 +132,6 @@ class KeepCurrentTest(unittest.TestCase):
         self.assertEqual({s["station"] for s in mine}, {"pc0"})
 
     def test_never_more_people_waited_on_and_never_fewer_people_in_an_hour(self):
-        """Across small sites with people on rotated days now: the held week is
-        kept only where it waits on no more people than the plain one, and where
-        it is kept, no hour has fewer people than now."""
         for stations, crew, days in itertools.product(
                 (1, 2, 3), (1, 2, 3, 4), ((0, 1, 2, 3), (3, 4, 5, 6), (0, 2, 4, 6))):
             people = [person(f"p{i}") for i in range(crew)]
@@ -176,7 +150,6 @@ class KeepCurrentTest(unittest.TestCase):
 
 
 def without_keep():
-    """The placer as it was before issue #446, for a test to show the drop."""
     real = ba_dashboard._place_week
 
     def plain(*args, **kwargs):
@@ -189,8 +162,6 @@ def staffed_days(plan_row):
 
 
 class CallersTest(unittest.TestCase):
-    """The plans a write replaces the week with hold: a shop's demand and open-hours plans, an office's demand plan."""
-
     def shop(self, opens=((9, 21),)):
         crew = [ts.employee("a", [ts.SERVICE], demands=(ts.FULLTIME,))]
         shifts = [{"wd": wd, "employeeId": "a", "itemInstanceId": 1, "startingHour": 9,
@@ -199,8 +170,6 @@ class CallersTest(unittest.TestCase):
                        opens=opens, shifts=shifts)
 
     def office(self):
-        # One computer measured busy 08-16 every day; the one lawyer works it
-        # Thursday to Sunday now.
         employees = [lawyer("l0")]
         employees[0]["demands"] = {"$items": []}
         shifts = [dict(wd=wd, employeeId="l0", itemInstanceId="pc0", startingHour=8, endingHour=16,
@@ -224,10 +193,6 @@ class CallersTest(unittest.TestCase):
 
     def test_a_shop_keeps_its_cashier_on_their_days(self):
         row = self.shop()
-        # The demand plan and the open-hours plan. Full cover holds only where
-        # the shop is open around the clock already (a speed call); this one is
-        # open 09-21, so its full cover is the plain week, and the write review
-        # says the hours it leaves short (gwFewerNow()).
         for plan_row in (row, row["openCover"]):
             self.assertTrue({3, 4, 5, 6} <= set(staffed_days(plan_row)), staffed_days(plan_row))
         with without_keep():
@@ -236,7 +201,6 @@ class CallersTest(unittest.TestCase):
         self.assertEqual(row["fullCover"]["shifts"], plain["fullCover"]["shifts"])
 
     def test_a_shop_open_around_the_clock_keeps_its_cashier_in_full_cover(self):
-        # keep=_open_all_hours(): full cover is the hours the shop runs now.
         row = self.shop(opens=((0, 24),))
         for plan_row in (row["fullCover"], row["openCover"]):
             self.assertTrue({3, 4, 5, 6} <= set(staffed_days(plan_row)), staffed_days(plan_row))
@@ -253,10 +217,6 @@ class CallersTest(unittest.TestCase):
 
 
 class FewestPeopleTest(unittest.TestCase):
-    """Review round 1 on PR #459: holding entries never costs the owner's rule,
-    the fewest people for the needed hours (spares go to 0 h, nobody surplus is
-    kept by trimming a colleague, a held week hires nobody more)."""
-
     def assertNoMorePeople(self, plain, week):
         here, bench, hired = workers(week)
         here0, bench0, hired0 = workers(plain)
@@ -265,9 +225,6 @@ class FewestPeopleTest(unittest.TestCase):
         self.assertLessEqual(hired, hired0)
 
     def test_a_role_with_no_short_hour_is_left_as_planned(self):
-        # Role A waits on a hire; role B needs one person and has two now. The
-        # plain week gives b1 the whole of B and leaves b2 spare at 0 h; holding
-        # b2's Wednesday and Thursday would cut b1 to 24 h to keep a surplus person.
         roles = {SKILL: {"pc0": {wd: OPEN for wd in range(7)}},
                  OTHER: {"desk": {wd: OPEN for wd in (0, 1, 2, 3)}}}
         people = [person("a"), person("b1", skills={OTHER}), person("b2", skills={OTHER})]
@@ -280,13 +237,10 @@ class FewestPeopleTest(unittest.TestCase):
         self.assertEqual(hours_of(week)["b2"], 0)
         self.assertEqual(hours_of(week)["b1"], hours_of(plain)["b1"])
         self.assertNoMorePeople(plain, week)
-        # Role A's own drop is still held.
         self.assertEqual(sorted(s["wd"] for s in week["shifts"] if s["employee"] == "a"),
                          [3, 4, 5, 6])
 
     def test_nobody_the_plain_week_leaves_spare_is_given_hours(self):
-        # Three weekday-only people for one station 09-21 every day: the plain
-        # week is two of them and a hire for the weekend.
         roles = {SKILL: {"pc0": {wd: OPEN for wd in range(7)}}}
         people = [person(f"e{i}", weekendsOff=True) for i in range(3)]
         current = [entry("e0", 0), entry("e0", 1), entry("e1", 2), entry("e1", 3), entry("e2", 4)]
@@ -295,8 +249,6 @@ class FewestPeopleTest(unittest.TestCase):
         self.assertNoMorePeople(plain, week)
 
     def test_a_bench_member_is_never_traded_for_a_hire(self):
-        # A weekday-only employee, a part-timer and a weekday-only bench member
-        # who keeps the mornings free.
         roles = {SKILL: {"pc0": {wd: OPEN for wd in range(7)}}}
         people = [person("e", weekendsOff=True), person("p", band=(10, 30)),
                   person("z", weekendsOff=True, blackouts=[(0, 12)], addr=None)]
@@ -307,9 +259,6 @@ class FewestPeopleTest(unittest.TestCase):
         self.assertNoMorePeople(plain, week)
 
     def test_sweep_across_roles(self):
-        """Small one- and two-role sites with people on rotated days now: a
-        held week never puts anybody to work the plain week leaves at 0 h,
-        never draws other bench members and never hires more."""
         shapes = [(0, 1, 2, 3), (3, 4, 5, 6), (0, 2, 4, 6), (1, 2)]
         for crew, second, days, weekends_off in itertools.product(
                 (1, 2, 3), (0, 1, 2), shapes, (False, True)):
@@ -334,8 +283,6 @@ class FewestPeopleTest(unittest.TestCase):
 
 
 class HoldRowsTest(unittest.TestCase):
-    """_hold_rows(): an entry as it stands is kept only as far as the rules allow."""
-
     def slots(self, station="pc0"):
         return [{"wd": wd, "station": station, "skill": SKILL, "from": 9, "to": 21,
                  "kind": "serve"} for wd in range(7)]
@@ -356,7 +303,6 @@ class HoldRowsTest(unittest.TestCase):
         self.assertEqual((pin["from"], pin["to"]), (9, 14))
 
     def test_not_past_their_ceiling(self):
-        # Five twelve-hour days now with a 50-hour ceiling: the fifth stays out.
         pins = self.hold([entry("a", wd) for wd in range(5)], [person("a")])
         self.assertEqual(sum(p["to"] - p["from"] for p in pins), 48)
 

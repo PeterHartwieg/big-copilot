@@ -1,6 +1,3 @@
-// The game link's writes: the game's approval (asked, kept, dropped, waited
-// out) and how the page reads each answer to a dry run or an apply. Setup and
-// helpers are tests/_game_link_write.cjs.
 const {test} = require('node:test');
 const H = require('./_game_link_write.cjs');
 const {assert, en, enRe, APPROVAL, ORIGIN, GIFTS, BARE, configure, applied, linked, button, passOn, holdRefresh, dialog, pair, WAITING, ready, kept} = H;
@@ -14,7 +11,6 @@ for (const [outcome, said] of [['deny', en('nav.dlg.say.notallowed')], ['expire'
     await dialog(page).getByText(said, {exact: true}).waitFor();
     assert.equal(await pair(page).count(), 0);
     assert.equal(await kept(page), null);
-    // Ask again asks the game once more.
     await configure({pair: 'approve'});
     await dialog(page).locator('[data-gw-again]').click();
     await ready(page);
@@ -22,7 +18,6 @@ for (const [outcome, said] of [['deny', en('nav.dlg.say.notallowed')], ['expire'
 }
 test('the game\'s approval: the wait after repeated denials is said, and Ask again waits it out', async (t) => {
   const page = await linked(t);
-  // The first denial costs nothing here, the second 3 s.
   await configure({pair: 'deny', pairCooldowns: [0, 3]});
   const asks = [];
   page.on('request', (req) => { if (req.url().endsWith('/pair/request')) asks.push(Date.now()); });
@@ -31,12 +26,10 @@ test('the game\'s approval: the wait after repeated denials is said, and Ask aga
   await dialog(page).locator('[data-gw-again]').click();
   await dialog(page).getByText(en("nav.dlg.say.notallowed"), {exact: true}).waitFor();
   await dialog(page).locator('[data-gw-again]').click();
-  // A wait after a denial is never waited out on its own, however short.
   await dialog(page).getByText(en("nav.dlg.throttled.text", {"n":3})).waitFor();
   const again = dialog(page).locator('[data-gw-again]');
   assert.equal(await again.isDisabled(), true);
   const sent = asks.length;
-  // Ask again comes back once the wait has run out.
   await page.waitForFunction(() => {
     const b = document.querySelector('dialog.gw-dlg [data-gw-again]');
     return b && !b.disabled;
@@ -92,7 +85,6 @@ test('cancelling the wait sends nothing more, and the next ask picks the open qu
   page.on('request', (req) => sent.push(new URL(req.url()).pathname));
   await button(page, GIFTS).click();
   await pair(page).getByText(WAITING).waitFor();
-  // The sketch is a picture. Allow is not a button on this page.
   const scene = pair(page).locator('.gw-scene');
   assert.equal(await scene.evaluate((el) => getComputedStyle(el).pointerEvents), 'none');
   assert.equal(await scene.evaluate((el) => getComputedStyle(el).cursor), 'default');
@@ -104,14 +96,11 @@ test('cancelling the wait sends nothing more, and the next ask picks the open qu
   assert.equal(await scene.locator('.gw-pop').getAttribute('aria-hidden'), 'true');
   await pair(page).getByText(en('nav.dlg.waiting.where')).waitFor();
   await pair(page).getByText(en('nav.dlg.scene')).waitFor();
-  // The caption sits on the trailing edge of the picture's title bar.
   assert.equal(await scene.evaluate(el => {
     const cap = el.querySelector('.gw-cap');
     const bar = el.querySelector('.gw-sbar');
     return bar.getBoundingClientRect().right - cap.getBoundingClientRect().right < 12;
   }), true);
-  // This fixture's save has no build stamp. The link still names the running
-  // game, and a stamp painted onto the board is shown beside it.
   const health = await (await fetch(H.mockUrl + '/health')).json();
   assert.equal(await page.locator('#footBuild').innerText(), `Game ${health.runningBuild}, save unknown`);
   await page.evaluate(() => { D.meta.build = 3670; drawFooter(); });
@@ -119,16 +108,11 @@ test('cancelling the wait sends nothing more, and the next ask picks the open qu
   await pair(page).getByRole('button', {name: en("nav.dlg.cancel")}).click();
   await dialog(page).getByText(en("nav.dlg.say.notapproved"), {exact: true}).waitFor();
   const at = sent.length;
-  // A negative check: run three virtual seconds, past the one-second
-  // pair-status poll, so any timer left behind by the Cancel fires. A request
-  // reaches the 'request' listener a moment after it is sent, so give the
-  // events a short real settle before looking.
   await page.clock.runFor(3000);
   await page.waitForTimeout(300);
   assert.deepEqual(sent.slice(at).filter((p) => p.startsWith('/write/') || p.startsWith('/pair/')), [],
     'no write and no further look at the request');
   assert.equal((await applied()).length, 0);
-  // The game's question is still open: asking again waits on it, not a second one.
   await dialog(page).locator('[data-gw-again]').click();
   await pair(page).getByText(en("nav.dlg.waiting.open")).waitFor();
   await configure({pairDelay: 0});
@@ -168,7 +152,6 @@ test('a new source ends an approval still waiting, and its write', async (t) => 
   page.on('request', (req) => { if (new URL(req.url()).pathname.startsWith('/write/')) writes.push(req.url()); });
   await button(page, GIFTS).click();
   await pair(page).getByText(WAITING).waitFor();
-  // The player reads a save from a file instead.
   await page.evaluate(() => {
     const input = document.getElementById('folderPick');
     const file = new File(['x'], 'Link Co.hsg', {lastModified: Date.now()});
@@ -204,7 +187,6 @@ test('a short wait on the game is waited out once, a second is said', async (t) 
   await button(page, GIFTS).click();
   await pair(page).getByText(enRe('nav.dlg.retry.text', {n:1})).waitFor();
   await ready(page);
-  // Refused twice in one ask, on a page with no approval: the second wait is the player's.
   const other = await linked(t);
   await other.route(`${H.mockUrl}/pair/request`, (route) => route.fulfill({status: 429,
     json: {error: 'throttled', retryAfter: 1}, headers: {'Access-Control-Allow-Origin': ORIGIN}}));
@@ -233,7 +215,6 @@ test('a 401 drops only the approval that was sent, and another tab\'s newer one 
   await page.route(`${H.mockUrl}/write/uniforms`, async (route) => {
     if (route.request().method() !== 'POST' || !first) return route.continue();
     first = false;
-    // Another tab stored a newer approval while this write was on its way.
     await page.evaluate(({key, link}) => localStorage.setItem(key, JSON.stringify({[link]: 'newer'})),
       {key: APPROVAL, link: H.mockUrl});
     await route.fulfill({status: 401, json: {error: 'not_paired'}, headers: {'Access-Control-Allow-Origin': ORIGIN}});
@@ -250,7 +231,6 @@ test('one Apply click asks the game once: the dry run after it uses the approval
   const page = await linked(t, {approved: true});
   await button(page, GIFTS).click();
   await ready(page);
-  // The approval is gone before Apply, and the game turns down every token from here on.
   await page.evaluate((key) => localStorage.removeItem(key), APPROVAL);
   await configure({rejectTokens: true});
   let asks = 0;
@@ -264,9 +244,6 @@ test('one Apply click asks the game once: the dry run after it uses the approval
 test('the game\'s approval: after 30 s the dialog asks whether the game can be seen, and its clock runs on', async (t) => {
   const page = await linked(t, {clock: true});
   await configure({pairDelay: 60});
-  // This scenario tests the dialog's elapsed time. Keep the status reply in
-  // the browser's clock domain: advancing virtual seconds can otherwise
-  // abort a real HTTP poll before the mock gets any wall-clock time to answer.
   await page.evaluate(base => {
     const realFetch = window.fetch.bind(window);
     window.fetch = (input, init) => String(input?.url || input).startsWith(base + '/pair/status?')
@@ -277,7 +254,6 @@ test('the game\'s approval: after 30 s the dialog asks whether the game can be s
   await pair(page).getByText(WAITING).waitFor();
   const cancel = pair(page).locator('.gw-foot').getByRole('button', {name: en("nav.dlg.cancel")});
   await cancel.focus();
-  // Freeze after setup so assertion polling cannot hide a late prompt.
   await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000));
   // Run every interval tick: fastForward skips recurring callbacks and models
   // a suspended tab, not the continuously visible approval clock tested here.
@@ -288,11 +264,9 @@ test('the game\'s approval: after 30 s the dialog asks whether the game can be s
   assert.equal(await pair(page).getByText(en("nav.dlg.quiet.lead")).isVisible(), true);
   assert.equal(await pair(page).getByText(en("nav.dlg.waiting.where")).isVisible(), true);
   assert.equal(await pair(page).locator('.gw-scene').count(), 0, 'the picture is gone once the dialog asks if the game can be seen');
-  // The keyboard stays on Cancel through the repaint.
   assert.equal(await page.evaluate(() => document.activeElement.dataset.gwB), en('nav.dlg.cancel'));
   const meta = pair(page).locator('.gw-meta');
   const before = await meta.textContent();
-  // The clock keeps going without waiting another real second.
   await page.clock.runFor(1000);
   assert.notEqual(await meta.textContent(), before, 'the clock keeps going');
   await cancel.click();
@@ -310,8 +284,6 @@ test('an approval the game keeps turning down is asked for once per click', asyn
 
 test('a 401, the game\'s approval, a busy game and a 401 again ask the game once', async (t) => {
   const page = await linked(t, {stored: {link: H.mockUrl, token: 'forgottenByTheGame'}});
-  // The kept approval is turned down; the new one meets a busy game, then is
-  // turned down too: the write asked for it itself, so it asks no second time.
   const answers = [[401, {error: 'not_paired'}], [503, {error: 'busy'}], [401, {error: 'not_paired'}]];
   await page.route(`${H.mockUrl}/write/uniforms`, (route) => {
     if (route.request().method() !== 'POST' || !answers.length) return route.continue();
@@ -338,7 +310,6 @@ test('an approval gone between the dry run and Apply: nothing is applied, the ga
   await page.evaluate((key) => localStorage.removeItem(key), APPROVAL);
   await dialog(page).locator('[data-gw-b="apply"]').click();
   await pair(page).getByText(WAITING).waitFor();
-  // Approved: the player reviews the game's answer afresh before anything is applied.
   await ready(page);
   assert.equal(applies, 0);
   assert.equal(dryRuns, 2);
@@ -352,7 +323,6 @@ test('a source changed between the game\'s approval and the write sends nothing'
   await page.route(`${H.mockUrl}/pair/status**`, async (route) => {
     const res = await route.fetch();
     const body = await res.json();
-    // The player approves in the game, and at that moment reads a save from a file instead.
     if (body.state === 'approved') await page.evaluate(() => {
       const input = document.getElementById('folderPick');
       const file = new File(['x'], 'Link Co.hsg', {lastModified: Date.now()});
@@ -375,7 +345,6 @@ test('another company in the same game ends an approval still waiting, and its w
   page.on('request', (req) => { if (new URL(req.url()).pathname.startsWith('/write/')) writes.push(req.url()); });
   await button(page, GIFTS).click();
   await pair(page).getByText(WAITING).waitFor();
-  // The same character, another company: the game has loaded another of its saves.
   await page.route(`${H.mockUrl}/health`, async (route) => {
     const res = await route.fetch();
     const body = await res.json();
@@ -404,7 +373,7 @@ test('a 401 during Apply asks for approval, then shows the game\'s answer again:
     && JSON.parse(req.postData() || '{}').dryRun && applies === 1);
   await dialog(page).locator('[data-gw-b="apply"]').click();
   await pair(page).getByText(WAITING).waitFor();
-  await dryRuns;  // asked afresh, for the player to review
+  await dryRuns;
   await ready(page);
   assert.equal(applies, 1);
   assert.equal((await applied()).length, 0);
@@ -421,7 +390,7 @@ test('a game that moved on answers 409 changed, and the dialog offers a refresh'
   await dialog(page).getByText(en("nav.dlg.say.moved"), {exact: true}).waitFor();
   const refresh = page.waitForRequest((req) => req.url().endsWith('/refresh') && req.method() === 'POST');
   await dialog(page).getByRole('button', {name: en('nav.dlg.refresh')}).click();
-  await refresh;  // Update asked the game for its current state
+  await refresh;
   await dialog(page).waitFor({state: 'detached'});
   assert.equal((await applied()).length, 0);
 });
@@ -434,7 +403,6 @@ test('uniforms name the save they were planned from; another one loaded since an
   });
   await button(page, GIFTS).click();
   await ready(page);
-  // The game loads another of the character's saves; the board has not read it yet.
   await configure({company: 'Other Co'});
   await dialog(page).locator('[data-gw-b="apply"]').click();
   await dialog(page).getByText(en("nav.dlg.say.moved"), {exact: true}).waitFor();
@@ -445,9 +413,7 @@ test('uniforms name the save they were planned from; another one loaded since an
 
 test('a refusal names the rule, the shop and the fix, and Apply stays off', async (t) => {
   const page = await linked(t, {approved: true});
-  // The shop with no locker, asked for directly: the dry run already refuses.
   await page.evaluate((key) => gwUniforms([key]), BARE);
-  // One red card a rule: the rule, the shop as a chip, the fix on its own line.
   const refusal = dialog(page).locator('.gw-no');
   await refusal.getByText(en('nav.dlg.refuse.nolocker.rule') + '.').waitFor();
   assert.equal(await refusal.count(), 1);
@@ -456,7 +422,6 @@ test('a refusal names the rule, the shop and the fix, and Apply stays off', asyn
   assert.match(await dialog(page).locator('.gw-verdict').innerText(), enRe("nav.dlg.say.refuses"));
   assert.equal(await dialog(page).locator('[data-gw-b="apply"]').isDisabled(), true);
   await dialog(page).locator('.gw-foot').getByRole('button', {name: en("nav.dlg.close")}).click();
-  // A schedule answer's own refusal is read from siteError, and a 409's leading row is not said twice.
   const said = await page.evaluate(() => [
     gwRefusals({kind: 'schedule', object: () => 'HART. Gifts'}, {siteError: 'headquarters', rows: []}),
     gwRefusals({kind: 'schedule', object: () => 'HART. Gifts'}, {siteError: 'headquarters', rows: [{error: 'headquarters'}]}),
@@ -465,7 +430,6 @@ test('a refusal names the rule, the shop and the fix, and Apply stays off', asyn
     assert.equal((html.match(/class="gw-no"/g) || []).length, 1);
     assert.match(html, enRe("nav.dlg.refuse.hq.rule"));
   }
-  // And an apply the game refuses after a clean dry run.
   await configure({refuseWrite: 'cannot_write:placement'});
   await button(page, GIFTS).click();
   await dialog(page).locator('[data-gw-b="apply"]').click();
@@ -485,7 +449,6 @@ test('a busy game is retried a second apart, three times, then named', async (t)
   await configure({busyWrites: 5});
   await button(page, GIFTS).click();
   await dialog(page).getByText(en("nav.dlg.say.busy"), {exact: true}).waitFor({timeout: 10000});
-  // One try and three retries spent four of the five busy answers.
   assert.equal((await configure({})).busyWrites, 1);
   await dialog(page).getByRole('button', {name: en('nav.dlg.tryagain')}).click();
   await ready(page, 10000);
@@ -493,7 +456,6 @@ test('a busy game is retried a second apart, three times, then named', async (t)
 
 test('an apply that gets no answer is not sent again: the board reads the game, then asks afresh', async (t) => {
   const page = await linked(t, {approved: true});
-  // The apply reaches nothing; the dry runs go through.
   let applies = 0;
   await page.route(`${H.mockUrl}/write/uniforms`, (route) => {
     if (JSON.parse(route.request().postData() || '{}').dryRun) return route.continue();
@@ -506,7 +468,7 @@ test('an apply that gets no answer is not sent again: the board reads the game, 
   await dialog(page).locator('[data-gw-b="apply"]').click();
   await dialog(page).getByText(en("nav.dlg.uncertain.text")).waitFor();
   await release();
-  await refresh;  // the board asks the game for its state first
+  await refresh;
   await ready(page, 20000);
   assert.equal(await dialog(page).locator('[data-gw-b="apply"]').isEnabled(), true);
   assert.equal(applies, 1, 'never sent twice on its own');
@@ -520,7 +482,7 @@ test('an apply whose answer cannot be read is uncertain too', async (t) => {
   await page.route(`${H.mockUrl}/write/uniforms`, async (route) => {
     if (JSON.parse(route.request().postData() || '{}').dryRun) return route.continue();
     applies++;
-    const res = await route.fetch();  // applied in the mock, then the answer is garbled
+    const res = await route.fetch();
     return route.fulfill({response: res, body: '{"ok": tr'});
   });
   const release = await holdRefresh(page);
@@ -530,7 +492,6 @@ test('an apply whose answer cannot be read is uncertain too', async (t) => {
   await release();
   await ready(page, 20000);
   assert.equal(applies, 1);
-  // The fresh dry run shows what the game now holds: the role is dressed.
   assert.equal(await dialog(page).locator('.gw-role.to').count(), 0);
   assert.equal(await dialog(page).locator('.gw-role.kept').count(), 2);
 });
@@ -541,10 +502,9 @@ test('an undo right after an apply is read once the read under way is done', asy
   const held = new Promise((resolve) => { release = resolve; });
   await page.route(`${H.mockUrl}/save`, async (route) => {
     saves++;
-    const res = await route.fetch().catch(() => null);  // the page may be gone
+    const res = await route.fetch().catch(() => null);
     if (!res) return;
-    if (saves === 1) await held;  // the read after the apply, still under way
-    // The test ends once the second read is asked for, before its answer.
+    if (saves === 1) await held;
     await passOn(route, res);
   });
   await button(page, GIFTS).click();

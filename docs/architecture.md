@@ -1106,8 +1106,8 @@ so the page must run the same text in the same order. `tests/_board.cjs` splices
 parts the same way (its `BOARD_PARTS`), and every list that names the board's files
 names the part too: `STAMP_INPUTS` in `build_web.py`, `calls()` in `tools/i18n.py` (its
 `tt()` keys), `tests/global_names.test.cjs`, and the scans in
-`tests/number_locale.test.cjs` and `tests/feature_badges.test.cjs`. A new part is a block
-between two `/* --- ` banners moved whole, with its own placeholder line and a row in
+`tests/number_locale.test.cjs` and `tests/feature_badges.test.cjs`. A new part is a run of
+whole top-level declarations moved as one block, with its own placeholder line and a row in
 `load_template()` and `BOARD_PARTS`.
 
 `OpenStoreModel.create({facts, company})` is the Open a store arithmetic boundary.
@@ -1515,7 +1515,7 @@ banner, never the sidebar.
 The sidebar's ··· (`#navMore`, `nxMenuItems()`) lists What's new, Preferences and Help &
 feedback; on the hosted board they are the last three rows of its save-source menu
 (`#menuUtilSlot`), which that page's ··· opens. Preferences and Help & feedback are sheets over the board
-(`pxOpen()`, `#pxSheet`, the board script's `/* --- Preferences and Help & feedback` section),
+(`pxOpen()` and `#pxSheet` in the board script),
 hung off `<body>` at z-index 55, under the popovers a row can open (the language list, the checks
 panel and the difficulty popover, 60). They hold no setting of their own: each row reuses the
 control that exists — the theme buttons (`data-theme-set`), a copy of the footer's Language
@@ -1637,7 +1637,7 @@ a save of another character arriving under an open site's page (`siteFor` agains
 
 A change on the board has three meanings of done, kept apart so a note of the player's own is
 never taken for the game's word. The code is the board script's
-`/* --- progress: marked by you, applied, confirmed` section; `pgState()` gives a checklist
+`pg*` functions; `pgState()` gives a checklist
 row's state and `pgPill()` draws it with words and a symbol, never colour alone.
 
 | State | Set by | Cleared by |
@@ -1687,9 +1687,8 @@ view search cannot find. Each checklist below names the anchor to grep, what goe
 and the test that covers the table ("none" means no test reads it). A few tables are held
 to each other or to this document, so a missing row fails with its name: the finding-kind
 record (`tests/alert_kinds.test.cjs`), the view tables (`tests/navigation.test.cjs`), and
-the payload table, the private build tokens, the finding groups, and the
-`Registry: "<heading>"` comment each table named in the two checklists below carries
-above its declaration (`tests/test_doc_registries.py`). The other covering tests check the entries that exist
+the payload table, the private build tokens and the finding groups
+(`tests/test_doc_registries.py`). The other covering tests check the entries that exist
 today, so extend them for the new entry. Rows marked
 *only if* apply to some entries, not all. All anchors are in `ba_dashboard.py` unless a row
 says otherwise; "board script" means `template/board.js` with its parts spliced back in
@@ -1880,7 +1879,7 @@ out of it: `ba_msg.py`, the message layer with `msg()`, `Msg`, `tok()`, `plain()
 `_wire_msgs()`, and `ba_alerts.py`, the findings with `_alerts()`, `_finding()` and
 `_condense()`. `STRIPPED` in `build_web.py` names them. Comments are removed and docstrings emptied, and
 every line stays where it was. The virtual filesystem is new on each page load, so Python
-compiles the modules every time, and a third of the source is comments and docstrings.
+compiles the modules every time.
 Because no line moves, tracebacks and `_raised_at()` name the source's line at that
 release. The CLI runs the source itself; the other code files ship verbatim.
 

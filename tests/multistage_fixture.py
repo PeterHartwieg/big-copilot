@@ -1,4 +1,3 @@
-"""Synthetic settled/fallback payloads for the saved-import browser regression."""
 import contextlib
 import io
 import json

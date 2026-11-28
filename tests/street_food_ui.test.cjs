@@ -1,12 +1,3 @@
-// Mods › Street Food's route write in the real page (render(), live), through
-// the board's own review-then-apply dialog (gwConfirm, kind "streetFoodRoute"):
-// importing an owned vehicle's saved route, the game's review of it, Apply
-// bound to that review's quote, and what forces the game to be asked again.
-// The source is a synthetic LEDGER_SOURCE that records every write and answers
-// as the game's mod would; nothing reaches a game. The payload is the
-// synthetic snapshot in tests/fixtures/payload_snapshot with a hand-made
-// Street Food section. Install Playwright and its Chromium browser to run;
-// NODE_PATH may point at an existing Playwright installation.
 'use strict';
 const {test, before} = require('node:test');
 const assert = require('node:assert/strict');
@@ -25,7 +16,6 @@ const STUB = '<script>window.sfWrites = []; window.LEDGER_SOURCE = {label: "Live
 const LINK = {writes: ['streetFoodRoute'], features: ['streetFood.routes'], approved: true, day: 40, hour: 14, minute: 30,
   character: 'PAYLOADco', company: 'Payload Co', source: 'link'};
 const week = span => [0, 1, 2, 3, 4, 5, 6].map(() => [span]);
-/* Tuesday's saved route: two stops a short walk apart. */
 const STREET_FOOD = status => ({
   status, version: '0.10.0', schemaVersion: 1, day: 40, weekday: 1, minute: 720, gameSpeed: 1, travelBasis: 'default',
   rules: {radiusMetres: 50, travel: {driveMinutesPerMetre: 0.04, pushMetresPerSecond: 4, roadFactor: 1},
@@ -39,8 +29,6 @@ const STREET_FOOD = status => ({
     categories: ['office'], hours: week([540, 1020]), closed: false, x: 0, z: 0}],
 });
 const SENT_STOPS = [{x: 0, z: 0, open: 600, close: 720}, {x: 100, z: 0, open: 760, close: 900}];
-/* A synthetic catalogue of checked stopping places: two pavement spots for
-   carts and two parking spots for trucks near the Tower, none far out. */
 const STOPS = {version: 1, status: 'ready', source: {gameBuild: 'test'}, spots: [
   {id: 'cart-a', kind: 'cart', key: 'ba:street_a#1', x: 2, z: 1, y: 0, heading: 90},
   {id: 'cart-b', kind: 'cart', key: 'ba:street_a#1', x: 30, z: 4, y: 0, heading: 270},
@@ -62,7 +50,6 @@ before(() => {
 async function board(t, {link = LINK, status = 'ready', stops = undefined, stored = null} = {}) {
   const {page, context} = await harness.openPage(t, await browser(), {viewport: {width: 1280, height: 1100}, reducedMotion: 'reduce'});
   await context.route('https://streetfood.test/', route => route.fulfill({contentType: harness.MIME['.html'], body: html}));
-  // The city map's geometry and background, as the page fetches them from web/maps.
   await context.route('https://streetfood.test/maps/**', route => {
     const file = path.join(harness.WEB, 'maps', path.basename(new URL(route.request().url()).pathname));
     return fs.existsSync(file) ? route.fulfill({path: file}) : route.fulfill({status: 404, body: ''});
@@ -75,12 +62,9 @@ async function board(t, {link = LINK, status = 'ready', stops = undefined, store
   await page.evaluate(p => { document.body.classList.add('has-board'); window.calmWatch.changed(JSON.parse(p)); }, JSON.stringify(data));
   await page.evaluate(() => openRoute('mods/street-food'));
   await page.waitForSelector('#sfFleet [data-sf-import="veh-7"]');
-  // The city map's stage, built once its geometry has loaded.
   await page.waitForFunction(() => !!(sfMapView && sfMapView.svg));
   return page;
 }
-/* The game's answers: a review moves the first stop 4 m to a legal spot and
-   quotes it; an apply answers the same rows. */
 const answering = page => page.evaluate(() => {
   window.sfQuotes = 0;
   window.sfAnswer = async (kind, body, o) => {
@@ -118,8 +102,6 @@ test('review shows before and after, Apply sends the reviewed quote with the sam
   assert.match(text, /08:00–09:00/, 'the day as the game holds it');
   assert.match(text, /10:00–12:00/);
   assert.match(text, /placed 4 m from your spot/);
-  // The stop in the game now is told by the place it is near, and each
-  // proposed stop by its legal spot and the place it was asked for.
   assert.match(text, /08:00–09:00\s*(at |\d+ m from )[A-Z0-9]/, "named by the place it is at or near, here a map building");
   assert.match(text, /10:00–12:00\s*at Tower\s*for Pier\s*placed 4 m from your spot/);
   assert.match(text, /12:40–15:00\s*.+\s*for Office row/);
@@ -133,7 +115,6 @@ test('review shows before and after, Apply sends the reviewed quote with the sam
   assert.deepEqual(sent[1], {kind: 'streetFoodRoute', dryRun: false,
     body: {vehicleId: 'veh-7', weekday: 1, revision: 'r-0007', stops: SENT_STOPS, quote: 'q-1'}});
   assert.equal(await dlg.locator('[data-gw-b="undo"]').count(), 0, 'no undo for a route write');
-  // The plan stays the player's: the apply did not replace it with the game's answer.
   assert.deepEqual(await page.evaluate(() => sfPlan().stops.map(s => [s.x, s.open, s.close])), [[0, 600, 720], [100, 760, 900]]);
 });
 
@@ -141,7 +122,6 @@ test('an edit after the review, or another company in the game, asks the game ag
   const page = await board(t);
   await answering(page);
   await importAndReview(page);
-  // The plan changes after the review: Apply reviews it again instead of applying.
   await page.evaluate(() => sfEdit(p => { p.stops[1].close = 930; }));
   const dlg = page.locator('dialog.gw-dlg');
   await dlg.locator('.gw-foot [data-gw-b="apply"]').click();
@@ -150,7 +130,6 @@ test('an edit after the review, or another company in the game, asks the game ag
   let sent = await writes(page);
   assert.equal(sent[1].dryRun, true, 'the edit is reviewed, not applied');
   assert.equal(sent[1].body.stops[1].close, 930);
-  // The game now holds another company: Apply asks again rather than sending.
   await page.evaluate(() => { window.sfLink = {...window.sfLink, company: 'Other Co'}; });
   await dlg.locator('.gw-foot [data-gw-b="apply"]').click();
   await page.waitForFunction(() => window.sfWrites.length === 3);
@@ -158,7 +137,6 @@ test('an edit after the review, or another company in the game, asks the game ag
   sent = await writes(page);
   assert.equal(sent[2].dryRun, true, 'another company is reviewed, not applied');
   assert.ok(sent.every(w => w.dryRun), 'nothing was applied');
-  // Only now, with nothing changed since the last review, Apply sends that review's quote.
   await dlg.locator('.gw-foot [data-gw-b="apply"]').click();
   await phase(page, 'done');
   sent = await writes(page);
@@ -172,7 +150,6 @@ test('removing every stop of an owned route reviews the day as cleared, and Appl
   await answering(page);
   await page.click('#sfFleet [data-sf-import="veh-7"]');
   await routeButton(page).waitFor();
-  // Delete both stops in the plan, the last one included.
   await page.click('#sfPlan [data-sf-del]');
   await page.click('#sfPlan [data-sf-del]');
   await page.waitForFunction(() => sfPlan().stops.length === 0);
@@ -223,14 +200,12 @@ test('without the capability, or with stale records, the write stays off and not
   }
 });
 
-/* What the planner shows for the place inspected, and the plan's stops. */
 const inspect = page => page.locator('#sfInspect').innerText();
 const stops = page => page.evaluate(() => (sfPlan() ? sfPlan().stops : []).map(s => ({locationId: s.locationId, x: s.x, z: s.z, y: s.y, heading: s.heading})));
 const pick = (page, p) => page.evaluate(p => { sfPick = p; sfRedraw(); }, p);
 
 test('a building or open ground is inspected only: the checked places near it are listed, and nothing is added at the point', async t => {
   const page = await board(t, {stops: STOPS});
-  // The Tower, as a click on its footprint hands it over.
   await pick(page, {key: 'ba:street_a#1'});
   let text = await inspect(page);
   assert.match(text, /Pavement spots within 40 m/);
@@ -238,7 +213,6 @@ test('a building or open ground is inspected only: the checked places near it ar
   assert.match(text, /30 m/);
   assert.doesNotMatch(text, /6 m|parking/i, 'only the route kind\'s places');
   assert.equal(await page.locator('#sfInspect [data-sf-add]').count(), 0, 'no Add at a building\'s centre');
-  // Open ground with no checked place near: said so, and still nothing to add.
   await pick(page, {x: 400, z: 400});
   text = await inspect(page);
   assert.match(text, /No checked pavement spot is within 40 m/);
@@ -257,7 +231,6 @@ test('picking a checked place, from the list or its dot on the map, adds the sto
   assert.equal(await page.locator('#sfMap .sf-pin.sf-spotsel').count(), 1, 'the picked place has its own marker');
   await page.click('#sfInspect [data-sf-add]');
   assert.deepEqual(await stops(page), [{locationId: 'cart-a', x: 2, z: 1, y: 0, heading: 90}]);
-  // The second, by clicking its dot, which the map shows once zoomed in.
   await page.evaluate(() => sfMapView.focusOn({x: 30, z: 4}));
   await page.waitForFunction(() => document.querySelector('#sfMap .stage').classList.contains('zoomed'));
   await page.waitForTimeout(900);
@@ -266,7 +239,6 @@ test('picking a checked place, from the list or its dot on the map, adds the sto
   await page.click('#sfInspect [data-sf-add]');
   assert.deepEqual(await stops(page), [{locationId: 'cart-a', x: 2, z: 1, y: 0, heading: 90}, {locationId: 'cart-b', x: 30, z: 4, y: 0, heading: 270}]);
   assert.doesNotMatch(await page.locator('#sfPlan').innerText(), /not on a checked/);
-  // Kept across a reload, exactly.
   const kept = await page.evaluate(k => JSON.parse(localStorage.getItem(k)).plans[0].stops.map(s => [s.locationId, s.x, s.z, s.heading]), STORE_KEY);
   assert.deepEqual(kept, [['cart-a', 2, 1, 90], ['cart-b', 30, 4, 270]]);
 });
@@ -276,7 +248,6 @@ test('another kind of vehicle shows its own places, flags stops that no longer f
   await pick(page, {key: 'ba:street_a#1'});
   await page.click('#sfInspect [data-sf-spot="cart-a"]');
   await page.click('#sfInspect [data-sf-add]');
-  // The draft becomes a truck: parking spots now, and the cart's stop is flagged, not moved.
   await page.click('#sfLayers [data-sf-kind="truck"]');
   assert.equal(await page.evaluate(() => sfPlan().kind), 'truck');
   assert.match(await page.locator('#sfPlan').innerText(), /Stop 1 is not on a checked parking spot/);
@@ -289,7 +260,6 @@ test('another kind of vehicle shows its own places, flags stops that no longer f
   await page.click('#sfInspect [data-sf-move]');
   assert.deepEqual(await stops(page), [{locationId: 'truck-a', x: 6, z: -3, y: 0.5, heading: 180}]);
   assert.doesNotMatch(await page.locator('#sfPlan').innerText(), /not on a checked/);
-  // An owned vehicle's kind is its own: the switch does not change it.
   await page.evaluate(() => sfEdit(p => { p.vehicleId = 'veh-7'; }));
   assert.equal(await page.locator('#sfLayers [data-sf-kind="truck"]').getAttribute('aria-disabled'), 'true');
 });
@@ -300,7 +270,6 @@ test('without checked places nothing new can be added, and a route copied from t
   await pick(page, {key: 'ba:street_a#1'});
   assert.match(await inspect(page), /Checked stopping places are not available/);
   assert.equal(await page.locator('#sfInspect [data-sf-add]').count(), 0);
-  // The vehicle's own saved stops are its game positions: kept as they are, and the review may go ahead.
   await page.click('#sfFleet [data-sf-import="veh-7"]');
   assert.deepEqual((await stops(page)).map(s => [s.x, s.z]), [[0, 0], [100, 0]]);
   assert.doesNotMatch(await page.locator('#sfPlan').innerText(), /not on a checked/);
@@ -320,7 +289,6 @@ test('a kept draft with a freely placed stop says how to fix it, and the game is
   assert.equal(await page.locator('dialog.gw-dlg').count(), 0);
   assert.deepEqual(await writes(page), []);
   assert.deepEqual(await stops(page), [{locationId: undefined, x: 50, z: 50, y: undefined, heading: undefined}], 'the kept stop is not moved');
-  // Moved onto a checked place at the player's word, the review is offered.
   await pick(page, {key: 'ba:street_a#1'});
   await page.click('#sfInspect [data-sf-spot="cart-b"]');
   await page.click('#sfInspect [data-sf-move="free"]');
@@ -329,7 +297,6 @@ test('a kept draft with a freely placed stop says how to fix it, and the game is
 });
 
 test('a payload without a stop catalogue fails closed: an old free-placed draft is blocked, nothing new is added, the game\'s own stops pass', async t => {
-  // No stopLocations at all, as an older cached payload has.
   const page = await board(t, {stored: {current: 'old', plans: [{id: 'old', name: 'Old draft', vehicleId: 'veh-7', kind: 'cart', weekday: 1,
     stops: [{id: 'free', name: 'Somewhere', key: null, x: 50, z: 50, open: 600, close: 700}]}]}});
   await answering(page);
@@ -341,13 +308,11 @@ test('a payload without a stop catalogue fails closed: an old free-placed draft 
   await routeButton(page).click({force: true});
   assert.equal(await page.locator('dialog.gw-dlg').count(), 0);
   assert.deepEqual(await writes(page), [], 'the old point never reaches the game');
-  // Nothing new can be placed without the catalogue.
   await pick(page, {key: 'ba:street_a#1'});
   assert.match(await inspect(page), /Checked stopping places are not available/);
   assert.equal(await page.locator('#sfInspect [data-sf-add]').count(), 0);
   await pick(page, {spot: 'cart-a', x: 2, z: 1});
   assert.equal(await page.locator('#sfInspect [data-sf-add]').count(), 0, 'a remembered spot id adds nothing without the catalogue');
-  // The vehicle's own saved stops are still accepted, and reviewed.
   await page.click('#sfFleet [data-sf-import="veh-7"]');
   plan = await page.locator('#sfPlan').innerText();
   assert.doesNotMatch(plan, /not on a checked/);

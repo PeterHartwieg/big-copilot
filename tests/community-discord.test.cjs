@@ -1,7 +1,4 @@
 'use strict';
-// The Discord changelog announcer (server/discord_announcer.mjs) through the Worker's
-// scheduled() handler: the bundled Worker runs in a node:vm context with a mocked
-// fetch and ASSETS, over Miniflare's in-memory D1 with every migration applied.
 const {test, before, beforeEach, after} = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
@@ -9,7 +6,7 @@ const {Miniflare, convertV4MiniflareOptions} = require('miniflare');
 const {migrate, vmWorkerSource} = require('./_community.cjs');
 
 const WEBHOOK = 'https://discord.com/api/webhooks/123456789/synthetic_Token-1';
-const DUE = Date.UTC(2026, 9, 30, 12, 7); // :07, a due minute
+const DUE = Date.UTC(2026, 9, 30, 12, 7);
 let mf, db, script;
 
 before(async () => {
@@ -33,8 +30,6 @@ const all = async (sql) => (await db.prepare(sql).all()).results;
 const state = async () => (await all('SELECT * FROM discord_announcer_state'))[0];
 const outcomes = (events) => events.map(([line]) => line.outcome);
 
-// A Worker whose outbound fetch answers with `discord` (default: a new message id
-// each post); returns the posts it received and its log lines.
 function setup({changelog, discord, database = db, webhook = WEBHOOK, assets} = {}) {
   const posts = [], events = [];
   const context = {
@@ -188,7 +183,6 @@ test('discord: the documented resolution records a delivered pending entry', asy
   await tick();
   log = [entry(3), entry(2), entry(1)];
   await assert.rejects(tick());
-  // docs/community-features.md, "Discord announcements": the message was delivered.
   await db.prepare('INSERT OR IGNORE INTO discord_announced(key, announced_at) SELECT pending_key, unixepoch() FROM discord_announcer_state WHERE id = 1 AND pending_key IS NOT NULL').run();
   await db.prepare('UPDATE discord_announcer_state SET pending_key = NULL, pending_payload = NULL WHERE id = 1').run();
   fail = false;

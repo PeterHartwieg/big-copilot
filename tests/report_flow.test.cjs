@@ -1,9 +1,3 @@
-// The bug report form in the built page: a failed read offers it, it keeps the
-// failed save and the whole traceback, sends only what is ticked, and points to
-// the Discord channel when the API cannot take the report. The real
-// web/index.html, web/app.js and web/report.js run against a stand-in reader
-// and a stubbed /api/report; nothing reaches GitHub. Run
-// `python build_web.py --assemble` first.
 const {test, before, after} = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -32,7 +26,6 @@ async function setup(t, {api = 'created', delay = 0, width = 1280, height = 900}
   t.after(() => context.close());
   await context.addInitScript(() => {
     localStorage.setItem('ledger_history', 'private-history-sentinel');
-    // A page that draws from the fixture's thin payload (as restore.test.cjs does).
     localStorage.setItem('ba_dash_page', 'supply');
     localStorage.setItem('ba_dash_supply', 'shops');
     localStorage.setItem('ledger_link_approval', '{"x":"private-approval-sentinel"}');
@@ -41,9 +34,6 @@ async function setup(t, {api = 'created', delay = 0, width = 1280, height = 900}
       constructor() { fixture.worker = this; }
       postMessage(msg) {
         fixture.messages.push(msg);
-        // The reader's copy of the failed save, and its game build.
-        // The reader's copy of the save it holds, or (asked for the build) the
-        // failed save's game build.
         if (msg.kind === 'held') setTimeout(() => this.onmessage({data: {kind: 'held', id: msg.id,
           bytes: msg.build ? null : new Uint8Array([9, 9, 9]).buffer, build: msg.build ? 3682 : null, name: fixture.lastName}}));
         if (msg.kind === 'build') fixture.lastName = msg.name;
@@ -76,7 +66,6 @@ async function setup(t, {api = 'created', delay = 0, width = 1280, height = 900}
   return {page, posts};
 }
 
-// A save chosen as one file, whose read fails in the reader.
 async function failRead(page) {
   await page.setInputFiles('#savePick', {name: SAVE_NAME, mimeType: 'application/octet-stream', buffer: SAVE});
   await page.waitForFunction(() => fixture.messages.some((m) => m.kind === 'build'));
@@ -107,7 +96,6 @@ test('a failed read attaches the save by default and the traceback only when tic
   await page.waitForFunction(() => !document.getElementById('brSave').disabled);
   await page.locator('#brText').fill('The board stopped while reading.');
   await page.locator('#brDetails').check();
-  // The preview shows the public part, the game build the reader found included.
   await page.locator('.br-preview summary').click();
   await page.waitForFunction(() => /3682/.test(document.querySelector('.br-preview-list').textContent));
   assert.doesNotMatch(await page.locator('.br-preview-list').innerText(), /Alice|Smith/);
@@ -136,8 +124,6 @@ test('a failed read attaches the save by default and the traceback only when tic
 });
 
 test('a tab still on an app.js without the dialog helper opens the form and sends', async (t) => {
-  // Opened before a deploy: the old app.js has no window.BigCopilotDialog, but
-  // the report.js it fetches on the first click is the new one.
   const {page, posts} = await setup(t);
   await failRead(page);
   await page.evaluate(() => { delete window.BigCopilotDialog; });
@@ -152,7 +138,6 @@ test('a tab still on an app.js without the dialog helper opens the form and send
   await page.locator('.br-status a').waitFor();
   assert.equal(await page.locator('.br-status a').getAttribute('href'), 'https://github.com/PeterHartwieg/big-copilot/issues/42');
   assert.deepEqual(Object.keys(await partsOf(posts[0])).sort(), ['report', 'save']);
-  // The backdrop closes it and the focus goes back to the control.
   await page.mouse.click(5, 5);
   await page.waitForFunction(() => !document.querySelector('.br-dialog').open);
   await page.waitForFunction(() => document.activeElement === document.getElementById('reportBtn'));
@@ -189,20 +174,16 @@ test('the footer opens the form on the landing, where no save can be attached', 
   assert.equal(await page.locator('#brSave').isChecked(), false);
   assert.equal(await page.locator('#brSaveHint').innerText(), en('br.save.none'));
   assert.equal(await page.locator('.br-err').isHidden(), true, 'no error to show');
-  // An empty text is not sent.
   await page.locator('.br-foot .primary').click();
   assert.equal(await page.locator('.br-status').innerText(), en('br.empty'));
-  // Control characters alone are empty too: the Worker would drop them.
   await page.locator('#brText').fill('\u0001\u0002');
   await page.locator('.br-foot .primary').click();
   assert.equal(await page.locator('.br-status').innerText(), en('br.empty'));
   assert.equal(posts.length, 0);
-  // A network failure says so too.
   await page.locator('#brText').fill('A wrong number on the Today page.');
   await page.locator('.br-foot .primary').click();
   await page.locator('.br-status a').waitFor();
   assert.equal(JSON.parse((await partsOf(posts[0])).report).source, 'none');
-  // Escape closes it and gives the focus back.
   await page.keyboard.press('Escape');
   assert.equal(await page.locator('.br-dialog[open]').count(), 0);
   assert.equal(await control.evaluate((el) => el === document.activeElement), true);
@@ -214,7 +195,6 @@ test('a delayed save is included by default and never overrides an opt-out', asy
     await failRead(page);
     await page.locator('#reportBtn').click();
     await page.locator('.br-dialog[open]').waitFor();
-    // close() queues its cleanup event; let that finish before opening directly.
     await page.evaluate(() => new Promise(resolve => {
       const dialog = document.querySelector('.br-dialog');
       dialog.addEventListener('close', resolve, {once: true});
@@ -272,7 +252,6 @@ test('when the board cannot draw a save the reader read, the form attaches the r
   const {page, posts} = await setup(t);
   await page.setInputFiles('#savePick', {name: SAVE_NAME, mimeType: 'application/octet-stream', buffer: SAVE});
   await page.waitForFunction(() => fixture.messages.some((m) => m.kind === 'build'));
-  // A payload the board throws on (no kpi): the read worked, the drawing did not.
   await page.evaluate(() => {
     const msg = fixture.messages.find((m) => m.kind === 'build');
     fixture.worker.onmessage({data: {kind: 'built', id: msg.id, history: '', data: JSON.stringify({meta: {save: 'Alice Co', build: 3690}, daily: []})}});
@@ -295,7 +274,6 @@ test('when the board cannot draw a save the reader read, the form attaches the r
 });
 
 test('a send in flight keeps the form open and sends only what it was sent with', async (t) => {
-  // The stub answers after a second, so the checks below run while the send is out.
   const {page, posts} = await setup(t, {delay: 1000});
   await failRead(page);
   await page.locator('#reportBtn').click();
@@ -304,13 +282,11 @@ test('a send in flight keeps the form open and sends only what it was sent with'
   await page.locator('#brText').fill('First.');
   await page.locator('#brSave').uncheck();
   await page.locator('.br-foot .primary').click();
-  // While it is out, neither Cancel nor Escape closes the form.
   assert.equal(await page.locator('.br-foot .btn2:not(.primary)').isDisabled(), true);
   await page.keyboard.press('Escape');
   await page.locator('.br-status a').waitFor();
   assert.equal(await page.locator('.br-dialog[open]').count(), 1);
   assert.deepEqual(Object.keys(await partsOf(posts[0])), ['report'], 'unticked, so nothing else');
-  // Closing lets go of what the form held.
   await page.locator('.br-foot .btn2:not(.primary)').click();
   assert.equal(await page.locator('.br-dialog[open]').count(), 0);
 });
@@ -319,7 +295,6 @@ test('a reader answer that will not decode still leaves the save with the reader
   const {page, posts} = await setup(t);
   await page.setInputFiles('#savePick', {name: SAVE_NAME, mimeType: 'application/octet-stream', buffer: SAVE});
   await page.waitForFunction(() => fixture.messages.some((m) => m.kind === 'build'));
-  // Python can write NaN, which JSON.parse refuses.
   await page.evaluate(() => {
     const msg = fixture.messages.find((m) => m.kind === 'build');
     fixture.worker.onmessage({data: {kind: 'built', id: msg.id, history: '', data: '{"meta":{"save":"x"},"kpi":NaN}'}});
@@ -346,7 +321,6 @@ test('a section of a working board that Python could not work out is what the re
     fixture.worker.onmessage({data: {kind: 'built', id: msg.id, gen: msg.id, history: '', data: JSON.stringify({meta: {save: 'Alice Co', build: 3690}, kpi: {}, daily: []})}});
   });
   await page.waitForFunction(() => document.body.classList.contains('has-board'));
-  // A section asked of this board fails in Python, with its whole traceback.
   await page.evaluate(({trace, name}) => {
     const gen = fixture.messages.find((m) => m.kind === 'build').id;
     window.LEDGER_SOURCE.section('hiring', gen).catch(() => {});
@@ -378,8 +352,6 @@ test('a section failure of a board since replaced is not reported with the new o
     eval(`(${board})`)(msg.id);
   }, board.toString());
   await page.waitForFunction(() => document.body.classList.contains('has-board'));
-  // The section of board 1 is asked; a newer board arrives (a name, here);
-  // then the old section fails.
   await page.evaluate(({trace, board}) => {
     const gen = fixture.messages.find((m) => m.kind === 'build').id;
     window.LEDGER_SOURCE.section('hiring', gen).catch(() => {});

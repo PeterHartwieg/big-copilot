@@ -1,9 +1,4 @@
 const {boardHtml} = require('./_page.cjs');
-// Plan a factory's Add product (issue #162): a type's other products are one
-// click from a line; an added product the shops do not all sell runs on a
-// per-shop rate the player can type, and its raw material joins Ingredients.
-// Browser regressions: install Playwright and its Chromium browser to run.
-// NODE_PATH may point at an existing Playwright installation.
 const {test, before, after} = require('node:test');
 const assert = require('node:assert/strict');
 const {spawnSync} = require('node:child_process');
@@ -15,9 +10,6 @@ const FLORIST = 'ba:businesstype_florist', GIFT = 'ba:businesstype_giftshop', IT
 const KEY = 'ba_plan_extra_v1:plan-fixture';
 let browser, html, plan;
 
-/* The real _plan() over a synthetic save: four florists that sell both
-   flowers at 150 a shop a day and energy drinks at 20; one of them also
-   trials soda at 30. */
 function planData(){
   const code = 'import sys, json; sys.path.insert(0, "tests")\n'
     + 'from test_plan_regressions import PlannerRegressions\n'
@@ -88,29 +80,23 @@ test('adding a product gives it a line, a typed rate reworks Supplies, and its r
     const umbrella = line(page, ITEM + 'umbrella');
     assert.equal(await umbrella.count(), 1);
     assert.match(await page.locator('.pc-add').textContent(), /4 more/);
-    // No shop sells umbrellas: the rate is the player's, starting at 150 x 75%, to the ten.
     const field = umbrella.locator('[data-pc-rate]');
     assert.equal(await field.inputValue(), '110');
     assert.match(await umbrella.locator('.pc-rate').textContent(), /your estimate/);
 
-    // Its raw material is new to the order, used by the umbrella alone.
     const fresh = (await ingRows(page)).filter(r => !before.includes(r.name));
     assert.ok(fresh.length >= 1, 'the umbrella brings raw material of its own');
     const umbrellaName = await umbrella.getAttribute('data-name');
     fresh.forEach(r => assert.equal(r.by, umbrellaName));
 
-    // Typing a rate reworks its Supplies cell and keeps the caret in the field.
     await field.fill('40');
-    assert.match(await umbrella.locator('.covers .sub').textContent(), /shops take 1,120/);  // 40 x 7 days x 4 shops
+    assert.match(await umbrella.locator('.covers .sub').textContent(), /shops take 1,120/);
     assert.equal(await page.evaluate(() => document.activeElement && document.activeElement.dataset.pcRate), ITEM + 'umbrella');
     assert.deepEqual(JSON.parse(await page.evaluate(key => localStorage.getItem(key), KEY)), {[FLORIST]: {[ITEM + 'umbrella']: 40}});
-    // The Made tile sums each line's own take: two flowers at 4,200 and the umbrella at 1,120.
     assert.match(await page.getAttribute('#vFootMade', 'data-tip'), /^The shops take 9,520 units a week/);
 
-    // A main line still sells at the type's own rate.
     assert.match(await line(page, ITEM + 'cheapflower').locator('.covers .sub').textContent(), /shops take 4,200/);
 
-    // × takes the line out, and its raw material with it.
     await umbrella.locator('.pc-x').click();
     assert.equal(await line(page, ITEM + 'umbrella').count(), 0);
     assert.deepEqual((await ingRows(page)).map(r => r.name), before);
@@ -124,7 +110,7 @@ test('a product every shop sells runs on its measured rate, with no field', asyn
     assert.equal(await drink.count(), 1);
     assert.equal(await drink.locator('[data-pc-rate]').count(), 0);
     assert.equal(await drink.getAttribute('data-pershop'), '20');
-    assert.match(await drink.locator('.covers .sub').textContent(), /shops take 560/);  // 20 x 7 days x 4 shops
+    assert.match(await drink.locator('.covers .sub').textContent(), /shops take 560/);
   } finally { await page.close(); }
 });
 
@@ -132,10 +118,9 @@ test('a product only some shops trial is spread over all of them, and stays the 
   const page = await board(added(['sodacan']));
   try{
     const soda = line(page, ITEM + 'sodacan');
-    // One of four sells 30 a day: 30 / 4 a shop, rounded.
     assert.equal(await soda.locator('[data-pc-rate]').inputValue(), '8');
     assert.match(await soda.locator('.pc-rate em').getAttribute('data-tip'), /^1 of your 4 Florist shops sell this/);
-    assert.match(await soda.locator('.covers .sub').textContent(), /shops take 224/);  // 8 x 7 x 4
+    assert.match(await soda.locator('.covers .sub').textContent(), /shops take 224/);
     await soda.locator('[data-pc-rate]').fill('25');
     assert.match(await soda.locator('.covers .sub').textContent(), /shops take 700/);
   } finally { await page.close(); }
@@ -150,7 +135,6 @@ test('a typed rate is restored from storage, and survives a type switch and a li
     await page.evaluate(f => { planType = f; planCounts = {}; drawPlan(); }, FLORIST);
     const field = line(page, ITEM + 'umbrella').locator('[data-pc-rate]');
     assert.equal(await field.inputValue(), '40');
-    // Focus and caret come back after a redraw replaced the field.
     await field.click();
     await page.evaluate(() => { const el = document.querySelector('[data-pc-rate]'); el.setSelectionRange(1, 1); drawPlan(); });
     assert.deepEqual(await page.evaluate(() => {
@@ -171,8 +155,7 @@ test('a typed rate reads a decimal comma or point, thousands separators, and nev
       assert.equal(+(await line(page, ITEM + 'umbrella').getAttribute('data-pershop')), rate, text);
     }
     await field.fill('12,5');
-    assert.match(await line(page, ITEM + 'umbrella').locator('.covers .sub').textContent(), /shops take 350/);  // 12.5 x 7 x 4
-    // An empty field stays empty through a redraw, the caret at its start.
+    assert.match(await line(page, ITEM + 'umbrella').locator('.covers .sub').textContent(), /shops take 350/);
     await field.fill('');
     await page.evaluate(() => drawPlan());
     assert.deepEqual(await page.evaluate(() => { const a = document.activeElement; return [a.dataset.pcRate, a.value]; }),
@@ -188,7 +171,6 @@ test('the Add product row goes once everything is added', async () => {
     await page.click('.pc-add');
     await page.locator('#pcPop [data-pc-pick$="expensivegift"]').click();
     assert.equal(await page.locator('.pc-add').count(), 0);
-    // Focus stays with the range: the new line's remove button.
     assert.equal(await page.evaluate(() => document.activeElement.dataset.pcX), ITEM + 'expensivegift');
   } finally { await page.close(); }
 });
@@ -209,7 +191,6 @@ test('the picker closes on Escape and on a press outside it', async () => {
 test('in a short window the picker stays inside it and its list scrolls', async () => {
   const page = await board(null, {width: 1280, height: 420});
   try{
-    // The button in the middle of the window: no room for the whole list below or above.
     await page.evaluate(() => {
       const b = document.querySelector('.pc-add');
       window.scrollBy(0, b.getBoundingClientRect().top - 194);
@@ -219,7 +200,6 @@ test('in a short window the picker stays inside it and its list scrolls', async 
     const box = await page.locator('#pcPop').boundingBox();
     assert.ok(box.y >= 12 && box.y + box.height <= 420 - 12 + 1, JSON.stringify(box));
     assert.ok(await page.evaluate(() => { const p = document.getElementById('pcPop'); return p.scrollHeight > p.clientHeight; }));
-    // Its own list scrolls with the wheel and stays scrolled (QA, 1 Oct 2026: it snapped back).
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
     for(let i = 0; i < 4; i++) await page.mouse.wheel(0, 200);
     await page.waitForTimeout(200);

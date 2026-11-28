@@ -1,8 +1,3 @@
-"""Versioned runtime building facts and portable, hash-bound save snapshots.
-
-No game libraries, file reads or dashboard imports. The same resolver runs in
-CPython and Pyodide; a Save owns its resolved table, never the module cache.
-"""
 from __future__ import annotations
 
 import base64
@@ -28,7 +23,6 @@ def number(value, minimum=0):
 
 
 def catalogue_amount(value):
-    """Invariant native float amount, before later transaction multipliers."""
     if (not isinstance(value, str) or len(value) > 64 or
             not re.fullmatch(r"(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?", value)):
         raise ValueError("Invalid native catalogue amount")
@@ -90,7 +84,6 @@ def _native_economy(block):
 
 
 def native_economy(facts, name):
-    """None means unknown, including a present newer model; [] is known empty."""
     block = (facts or {}).get("nativeEconomy") or {}
     if block.get("version") == 1 and block.get("model") == NATIVE_ECONOMY_MODEL:
         module = block.get(name) or {}
@@ -100,7 +93,6 @@ def native_economy(facts, name):
 
 
 def lease_quote(row):
-    """The live new-lease quote is separate from an existing signed rent."""
     quote = row.get("newLease") or {}
     if quote.get("version") == 1 and quote.get("status") == "ready":
         return quote["data"]
@@ -108,7 +100,6 @@ def lease_quote(row):
 
 
 def validate(facts, raw=None, stamp=None, character=None):
-    """Reject a bad pairing instead of silently substituting baseline facts."""
     if not isinstance(facts, dict) or facts.get("schemaVersion") != 1 or facts.get("model") != MODEL:
         raise ValueError("Unsupported building facts schema or calculation model")
     if len(json.dumps(facts, allow_nan=False)) > MAX_FACTS:
@@ -143,8 +134,6 @@ def validate(facts, raw=None, stamp=None, character=None):
         for field in ("type", "size", "neighbourhood"):
             if not isinstance(row.get(field), str) or not row[field]:
                 raise ValueError("Incomplete building identity")
-        # The game uses -1 for residential buildings without a numbered layout.
-        # Link captures those too, even when the player owns only retail sites.
         if type(row.get("version")) is not int or row["version"] < -1:
             raise ValueError("Invalid building version")
         for field in ("area", "propertyArea", "traffic"):
@@ -176,7 +165,6 @@ def validate(facts, raw=None, stamp=None, character=None):
                 not all(number(marketing.get(k)) for k in ("reachMultiplier", "strength"))):
             raise ValueError("Invalid marketing multipliers")
     types = facts.get("marketingTypes")
-    # Catalogue validity is independent of this client's calculation support.
     campaign_names = set(CAMPAIGNS)
     if types is not None:
         if not isinstance(types, list) or not types or len(types) > MAX_ROWS:
@@ -232,9 +220,6 @@ def validate(facts, raw=None, stamp=None, character=None):
         if (not isinstance(vehicles, dict) or type(vehicles.get("schemaVersion")) is not int or
                 vehicles["schemaVersion"] < 1 or not isinstance(vehicles.get("model"), str) or not vehicles["model"]):
             raise ValueError("Invalid vehicle price catalogue metadata")
-        # An independently versioned optional block may change its payload
-        # shape. Only this client's supported model has known field rules;
-        # the whole-document finite-number/size check above still applies.
         if vehicles["schemaVersion"] == 1 and vehicles["model"] == VEHICLE_MODEL:
             prices = vehicles.get("prices")
             if (not isinstance(prices, dict) or len(prices) > MAX_ROWS or
@@ -267,7 +252,6 @@ def validate(facts, raw=None, stamp=None, character=None):
 
 
 def marketing_supported(facts):
-    """Calculation support after validate(); absent runtime facts use baseline rules."""
     if not facts:
         return True
     types = facts.get("marketingTypes")
@@ -278,7 +262,6 @@ def marketing_supported(facts):
 
 
 def vehicle_prices(facts):
-    """Validated bank-wealth values, or None when this catalogue is unavailable."""
     block = (facts or {}).get("vehiclePrices")
     if block and block["schemaVersion"] == 1 and block["model"] == VEHICLE_MODEL:
         return dict(block["prices"])
@@ -293,7 +276,6 @@ def pack(raw, facts):
 
 
 def unpack(data):
-    # Leave ordinary/corrupt hsg diagnostics to gzip, as before.
     if not data.lstrip().startswith(b"{"):
         return data, None
     try:
@@ -311,7 +293,6 @@ def _size(value):
 
 
 def _alcware(value):
-    """The inspected Retail Expansion RCR3/4/5 wire formats. Never execute mods."""
     if not isinstance(value, str) or len(value) > MAX_FACTS:
         raise ValueError("Invalid renovation data")
     if not value.startswith(("RCR3:", "RCR4:", "RCR5:")):
@@ -341,23 +322,23 @@ def _alcware(value):
     version = read("<i")
     if value[:5] != f"RCR{version}:" or version not in (3, 4, 5):
         raise ValueError("Unsupported renovation version")
-    read("<i")  # max tiers
-    read("<i")  # max capacity
+    read("<i")
+    read("<i")
     if version == 4:
         read("<i")
     elif version == 5:
         read("<?")
     for _ in range(count()):
-        read("<i"), read("<i")  # price tiers
+        read("<i"), read("<i")
     rows = []
     for _ in range(count()):
         if read("<i") != 1:
             raise ValueError("Unsupported renovation record")
         street, number_ = string(), read("<i")
-        string(), read("<i")  # original layout
+        string(), read("<i")
         original_area = read("<i")
         size, version_ = string(), read("<i")
-        read("<i"), string()  # targetArea is NOT simulation area; finishes
+        read("<i"), string()
         if version >= 4:
             read("<?"), read("<f")
         rows.append((street, number_, _size(size), version_, original_area))
@@ -371,7 +352,6 @@ def _alcware(value):
 
 
 def resolve(save, baseline):
-    """A detached index for this parsed save; baseline rows remain untouched."""
     table = {key: dict(row) for key, row in baseline.items()}
     layouts = {(r.get("t"), r.get("z"), r.get("v")) for r in baseline.values()}
     mod_data = {p.get("$k"): save.deref(p.get("$v"))
@@ -384,8 +364,6 @@ def resolve(save, baseline):
             records = []
             for row in table.values():
                 row.update(factsUnavailable=True, layoutKnown=False, layoutCapacity=None, m=None)
-        # One baseline scan per (type, size), not per record: up to MAX_ROWS
-        # records against the whole table otherwise.
         areas_of = {}
         for street, n, size, version, area in records:
             row = table.get((street, n))
@@ -401,8 +379,6 @@ def resolve(save, baseline):
                        propertyArea=area, factsSource="alcware", layoutKnown=known)
             if not known:
                 row.update(layoutCapacity=None, factsUnavailable=True)
-    # save.facts is set only by ba_save.load_save(), after unpack() validated
-    # it against the save's hash and load_save() matched its character.
     facts = getattr(save, "facts", None)
     if facts:
         types = facts.get("marketingTypes") if marketing_supported(facts) else None

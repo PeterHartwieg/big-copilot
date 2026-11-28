@@ -1,19 +1,3 @@
-// The pseudo-locale sweep: every string of Big Copilot's own text, 40% longer,
-// accented and in brackets, on the real page, at phone and sidebar breakpoint widths, over every page,
-// view and site panel. docs/architecture.md, "UI text".
-//
-// The table is built from the English catalogue (tools/i18n.py extract) and
-// served as web/i18n/de.json, so it reaches the board through the same
-// ?ui=de switch, loader and ttPayload() a real German table does. It fails on
-// - page-level horizontal scroll, and a button, chip, segment, table header or
-//   tile label wider than its box, that the pseudo text causes (each view is
-//   measured in English first, so a pre-existing overflow is not blamed on it);
-// - visible text outside brackets in an area marked converted: English that
-//   bypassed tt() or msg(). Names, numbers and the save's own words are
-//   ignored. CONVERTED is empty until the first area's pull request adds it.
-// The fixture board is tests/game_names_fixture.py's synthetic company, wired
-// as extract() wires it. Install Playwright and its Chromium browser to run;
-// NODE_PATH may point at an existing installation.
 const {test, before} = require('node:test');
 const assert = require('node:assert/strict');
 const {en, enRe} = require('./_i18n.cjs');
@@ -23,100 +7,50 @@ const path = require('node:path');
 const ROOT = path.join(__dirname, '..');
 const WEB = path.join(ROOT, 'web');
 const WIDTHS = [360, 1500, 1501];
-/* Converted areas: key prefix -> the selector of the markup that area owns.
-   A conversion pull request adds its row; from then on English left on
-   screen there fails the sweep. */
 const CONVERTED = {
-  /* The masthead's own lines: its live dot's word is community.js's. The
-     shell's places, references, the area's row, the arrival strip's way back
-     and the phone's bar are the redesign's (docs/architecture.md, "The sidebar"). */
   nav: '#nav, #navRefs, #localNav, #arrive .nx-back, #phoneNav, #companyNav, #supplyNav, #growthNav, #staffingNav, #clock > b, '
     + '#clock > small:not(.fv-diffline), #clock .flag, #clock .fv-diff, #ssField',
   foot: '.sitefoot',
-  /* A finding's headline and its detail, on Today and in the site panel. */
   f: '.find .what, .find .more, .sp-find .what, .sp-find .more',
-  /* The answer on a site's cap chip: _role_words()'s fix, said by the Python
-     alone. The chip's other words are the site panel script's (sp). */
   'sp.py': '#sitePanel .sp-hchip .fix',
   land: '#welcomeLede, #drop, #entryRow, .lg-wiki, #saveLocation, #srcSlot, #help',
   app: '#srcStrip, #srcNote, #srcMenu, #live em',
   upd: '#releaseBanner, #newsStrip',
   comm: '.community-dialog',
-  /* The map's own controls and the finder's; the card's facts and fit line
-     carry names and layout codes, so only its numbers' labels and its link. */
   map: '#cityMapPage .map-head .layers, #cityMapPage .fswitch, #cityMapPage .filters .lab, #cityMapPage .fchip.cat, '
     + '#cityMapPage .fchip.show, #cityMapPage .fchip.num, #cityMapPage .fnew, #cityMapPage .fhead, #cityMapPage .places .empty, '
     + '#cityMapPage .site .nums, #cityMapPage .site .go2',
-  /* The Overview's own words: the figures, the list's head and count lines,
-     its groups, each finding's figure, Details, action and the pane's labels,
-     "Show N more", the silenced line and All tools. The finding sentences are
-     Python's (f); the kinds panel is left out, as its rows are the kinds'
-     names (nav) and it redraws each time it opens. */
   today: '#kpis, #alertHead, #alerts .amt, #alerts .ov-band, #alerts .ov-det, #alerts .ov-act, #alerts .ov-x .lab, '
     + '#ovMore, #ovNews, #alertMinor .td-count, #silenced, #secMoves',
-  /* Supply's own words: the switches, the checklist strip's chrome, each
-     tab's verdict, sizing row, headers, status words, reasons, counts, units
-     and notes, the factory staffing block, and the diagram's legend and
-     column heads. Left out: the names (sites, products, the diagram's boxes)
-     and the order checklist's own reasons (the "Other changes" Why cells),
-     which are sb.ck's. */
   sb: '#sbMode, #sbView, #sbStrip, #pageSupply .sb-verdict, #pageSupply .sb-ramp, '
     + '#pageSupply .sb-more, #pageSupply .sb-part, #pageSupply .sb-clear, #pageSupply thead, #pageSupply .sb-v, '
     + '#pageSupply .sb-stats, #pageSupply .cnt, #pageSupply .how, #pageSupply .sb-chg small, '
     + '#pageSupply .sb-unit, #pageSupply td .sub, #pageSupply .chip, #pageSupply .sb-staff .sechead, #pageSupply .sb-hc, '
     + '#pageSupply .sb-stot, #pageSupply .sb-flowleg, #pageSupply svg text.col, #pageSupply .imp-unit, #pageSupply .up',
-  /* The order checklist's own reasons, in the "Other changes" Why cells. */
   'sb.ck': '#pageSupply .sb-ckwhy',
-  /* The Growth page below its view switch (nav's): the demand grid, the waves,
-     Plan a chain and its Ingredients. */
   gr: '#secMarket, #secPlan, #secIngredients',
-  /* The Company page, but for the names on it: sites, products and roles
-     (the cells of class l, the payroll's roles) and the site panel (sp). */
   co: '#secDaily .sechead, #dailyBox .chartbox, #rhythmSites thead, #rhythmSites td:not(.l), #rhythmSites td.l + td.l, '
     + '#secPortfolio .sechead, #portfolio thead, #portfolio tfoot, #portfolio tr.chain, #portfolio tr.kid td:not(.l), '
     + '#secProducts .sechead, #secProducts thead, #secProducts td:not(.l), #secProducts > p, '
     + '#secPayroll .sechead, #secPayroll > p, #secGoals, '
-    /* The redesign's adapters: Standards' subjects, a shop's prices, and the
-       Staffing lists' heads, states and buttons (the names in them are left
-       out). */
     + '#secStandards .sechead, #secStandards .nx-card b > span, #secPrices .sechead, #secPrices [data-price-guide] small, '
     + '#secSchedules .sechead, #secSchedules .st, #secSchedules .nx-btn, '
     + '#secNeeds .sechead, #secNeeds .nx-btn, #secNeeds p.quiet, '
-    /* Staff needs' hiring page: its heads, filters, counts, notes, the order
-       panel and Quick hire's labels. Left out: the role names (.hs-rn), a
-       single site's name under them, and the names in lists (b, Quick hire's
-       picks). */
     + '#secStaff .hs-head h2, #secStaff .hs-link, #secStaff .hs-fbar, #secStaff thead, #secStaff .hs-roles td:not(.l), '
     + '#secStaff .hs-re, #secStaff .hs-facts2, #secStaff .hs-note, #secStaff .hs-find h4, #secStaff .hs-find li > span, '
     + '#secStaff .hs-find a, #secStaff .hs-find-advice, #secStaff .hs-order, #secStaff .hs-quick .qh, '
     + '#secStaff .hs-quick .fld > span:first-child, #secStaff .hs-quick summary, #secStaff .hs-match.none, #secStaff .hs-quick [data-hq-go]',
-  /* The Wiki's own words: the home view's search row, legend, topic shelf
-     heading and states; a guide's section headings, checklist cards and
-     captions (its labels are guideUi's, keyed wiki.ui.*), tiles, card and lane
-     labels, pills, graph key, save strip and prices. The articles and the
-     categories' names stay English. */
   wiki: '#wikiRoot .wk-top, #wikiRoot .wk-legend, #wikiRoot .sechead h2, #wikiRoot .wk-group > h3, #wikiRoot .wk-sub, #wikiRoot .wk-state, #wikiRoot .wk-foot, '
     + '#wikiRoot .wk-crumb > a:first-child, #wikiRoot .wk-titlerow .chips, #wikiRoot .wk-tiles .lab, #wikiRoot .wk-tiles .kpi:nth-child(3) .sub, '
     + '#wikiRoot .wk-card:not(.svc) dt, #wikiRoot .wk-pill.on, #wikiRoot .wk-pill.no, #wikiRoot .wk-pill.unknown, '
     + '#wikiRoot .wk-lane h3, #wikiRoot .wk-key, #wikiRoot .wk-savebox .wk-lab, #wikiRoot .wk-savebox.empty, '
     + '#wikiRoot #wk-prices > .sechead, #wikiRoot #wk-prices > p, #wikiRoot .wk-prices thead',
-  /* The site panel's own chrome: headings, tile labels, table heads, the
-     roster's steps, tabs and counters, the notes' labels and the empty
-     states. Its read-outs and chips carry site, people and game names, and
-     Python's sentences (f, and the staffing prose), so they are left out. */
   sp: '#sitePanel .ss-crumb:not(.from), #sitePanel .sechead h2, #sitePanel .sstat .lab, #sitePanel .sstat small:not(.sp-tname), '
     + '#sitePanel thead, #sitePanel .sp-step:not(.sp-add), #sitePanel .sp-nowplan, #sitePanel .sp-daytabs, '
     + '#sitePanel .sp-typed, #sitePanel .sp-ba .lab, #sitePanel .sp-findmore, #sitePanel .sp-pick, '
     + '#sitePanel .sp-nhead .lab, #sitePanel .sp-nmore summary, #sitePanel .hours .dd, #sitePanel .sp-days, '
     + '#sitePanel p.quiet, #sitePanel .sp-read:not(.sp-readout), #sitePanel .sp-noplan',
 };
-/* Text that is not Big Copilot's own words even inside a converted area:
-   paths and file names in code, the save's own words (the strip's file line,
-   the save menu's character names, the trigger that names the character, and
-   an entry's detail, which ends in a date), the changelog entry the update
-   banner opens to, and the feature list the community API sends. The save
-   menu's entries themselves are checked: the shell fixture's saves are all
-   autosaves, whose titles are ours ("Autosave 3"). */
 const UNTRANSLATED = 'code, #srcMeta, #releaseDetails, .save-current, .save-group-label, .save-option-meta, .community-card h3, .community-card p';
 const MEASURED = 'button, .chip, .seg a, th, .tile .lab';
 
@@ -139,20 +73,15 @@ test('?ui=de reaches the board: Python\'s messages in the table, and their Engli
   });
   assert.deepEqual(staff, [TABLE['f.staff.none'], PAYLOAD.alerts.find(a => a.group === 'staff').text, PAYLOAD.alerts.find(a => a.group === 'staff').text]);
   assert.ok((await page.locator('#alertSection').innerText()).includes(TABLE['f.staff.none']));
-  // A translated row keeps its amount and its cap chip: both are data beside
-  // the words (amt, heldBy), never read out of them.
   const read = await page.evaluate(() => {
     const wire = {text: ['f.staff.none', {}], limit: ['f.staff.none', {}]};
     const row = ttPayload({group: 'order', text: 'Coffee is 1,500 short of its week', amt: {n: 1500, unit: 'units short'}, i18n: wire});
     const cap = ttPayload({limit: 'the building', heldBy: [['door']], i18n: wire});
     return [row.text !== enOf(row, 'text'), findingAmount(row), cap.limit !== 'the building', spLimitShow(cap)];
   });
-  // The figure is written in the page's numbers.
   assert.deepEqual(read, [true, `1.500<small>${TABLE['today.amt.unitsShort']}</small>`, true, 'door']);
-  // Numbers follow the UI language, on the board and in tt(); back in English, en-US again.
   assert.deepEqual(await page.evaluate(() => [NUM_LOCALE, fmt(1234.4), tt('f.x', '{n:,}', {n: 1234})]),
     ['de-DE', '$1.234', '1.234']);
-  // Pins the wording: switching back restores the fixture's English fallback.
   assert.deepEqual(await page.evaluate(() => { ttSetTable('en', null);
     return [NUM_LOCALE, fmt(1234.4), document.documentElement.lang, D.alerts.find(a => a.group === 'staff').text]; }),
     ['en-US', '$1,234', 'en', 'No staff assigned']);
@@ -170,7 +99,6 @@ test('a cap chip keys on what held its hours, whatever language its words are in
       openSite(key, false);
       const chips = [...document.querySelectorAll('#sitePanel .sp-hchip.cap')].map(e =>
         [e.dataset.show, e.classList.contains('sp-bcap'), e.querySelectorAll('svg').length]);
-      // The ceiling strip lights the door, counter or person each limit names.
       const ceiling = [...document.querySelectorAll('#sitePanel .sp-ceil > span')].map(e => e.className);
       return {chips, ceiling};
     }, findings[0].key);
@@ -193,7 +121,6 @@ test('with no ?ui the page asks for no table and shows the English', async t => 
   assert.deepEqual(errors, []);
 });
 
-/* Every page, every view, and one site panel of each business. */
 async function views(page){
   return page.evaluate(() => {
     const out = [];
@@ -202,9 +129,7 @@ async function views(page){
       else out.push([p.id, null, null]);
     });
     (D.businesses || []).forEach(b => out.push(['company', 'results', b.key]));
-    // The map with the finder on, its first result's card open.
     if(D.premises) out.push(['map', 'finder', null]);
-    // One of the Wiki's guides, beside its home view.
     if(typeof showWikiRoute === 'function') out.push(['wiki', 'guide', null]);
     return out;
   });
@@ -212,7 +137,6 @@ async function views(page){
 async function show(page, [pageId, sub, site]){
   await page.evaluate(async ([pageId, sub, site]) => {
     showPage(pageId, false);
-    /* The map draws once its geometry has loaded. */
     if(pageId === 'map' && typeof cityMapPage !== 'undefined' && cityMapPage){
       await cityMapPage.ready;
       if(sub === 'finder'){
@@ -222,7 +146,6 @@ async function show(page, [pageId, sub, site]){
         if(first) await cityMapPage.select(first.dataset.pick, false);
       }
     } else if(pageId === 'wiki' && typeof wikiStatus !== 'undefined'){
-      /* The wiki draws once its catalogue has loaded. */
       for(let i = 0; i < 400 && wikiStatus !== 'ready' && wikiStatus !== 'error'; i++) await new Promise(r => setTimeout(r, 25));
       showWikiRoute(sub === 'guide' ? 'wiki/businesstypes-bookstore' : 'wiki');
     } else if(sub) showSub(pageId, sub);
@@ -230,13 +153,10 @@ async function show(page, [pageId, sub, site]){
   }, [pageId, sub, site]);
   await page.waitForTimeout(50);
 }
-/* What overflows on screen, and the visible English in converted areas. */
 async function measure(page){
   return page.evaluate(([sel, converted, skip]) => {
     const root = document.documentElement;
     const shown = el => el.offsetParent !== null || el.getClientRects().length > 0;
-    /* A New badge hangs off its control's edge on purpose (the search icon's
-       does), so its words are left out of what an overflow is known by. */
     const own = el => [...el.querySelectorAll('.feature-new')].reduce((s, b) => s.replace(b.textContent, ''), el.textContent);
     const over = [...document.querySelectorAll(sel)]
       .filter(el => shown(el) && el.scrollWidth > el.clientWidth + 1)
@@ -245,20 +165,12 @@ async function measure(page){
     for(const [area, where] of Object.entries(converted)){
       document.querySelectorAll(where).forEach(host => {
         const walk = document.createTreeWalker(host, NodeFilter.SHOW_TEXT);
-        /* A sentence with markup inside it (a bold figure) is several text
-           nodes in one host: the brackets still open in the host carry over. */
         let open = 0;
         for(let n = walk.nextNode(); n; n = walk.nextNode()){
           const carried = open, text = n.textContent;
           open = Math.max(0, open + (text.match(/\[/g) || []).length - (text.match(/\]/g) || []).length);
           if(!n.parentElement || !shown(n.parentElement) || n.parentElement.closest(skip)) continue;
-          /* A name (Big Copilot, YouTube, the studio) is marked translate="no". */
           if(n.parentElement.closest('[translate="no"]')) continue;
-          /* A finding's sentence is cut into headline and detail, so its
-             brackets can open in one text node and close in the next; and a
-             message nests others (a list, a weekday, a finding's detail),
-             so brackets nest. Matched pairs go innermost first; what is left
-             before a lone "]" opened earlier, and after a lone "[" closes later. */
           let outside = '['.repeat(carried) + text;
           for(let was = ''; was !== outside;){ was = outside; outside = outside.replace(/\[[^[\]]*\]/g, ''); }
           outside = outside.replace(/^[^]*\]/, '').replace(/\[[^]*$/, '').replace(/[\d\s.,:;$%+\-–—×·/()!?%'"‹›…#]+/g, '');
@@ -289,11 +201,6 @@ test('the pseudo-locale fits at every width, on every page, view and site panel'
 });
 
 
-/* The landing and the shell around the board, as a player reaches them:
-   app.js with a stand-in for the reader, the folder handle and IndexedDB
-   (so no Python runs), a newer version.json (so the update banner shows)
-   and the community API. `remembered` starts from a folder chosen on an
-   earlier visit, which the page reopens and builds the fixture board from. */
 const LINK_HEALTH = {schemaVersion: 1, stamp: 's1', busy: false, company: 'Costy Co', character: 'alice',
   day: 12, hour: 9, minute: 5, refreshedAt: '2026-09-25T09:05:00Z', writes: []};
 async function shell(t, {ui = '', width = 1280, remembered = false, permission = 'granted', held = false} = {}){
@@ -305,8 +212,6 @@ async function shell(t, {ui = '', width = 1280, remembered = false, permission =
   await context.grantPermissions(['local-network-access']).catch(() => {});
   t.after(() => context.close());
   await context.addInitScript(({remembered, permission, held}) => {
-    // `held`: the first read of a save waits for readSave(fail), which lets
-    // it go on or fail it the way a file the game rewrote meanwhile does.
     let hold = held ? new Promise(resolve => { window.readSave = resolve; }) : null;
     const file = (name, time) => {
       const value = new File(['save'], name, {lastModified: time});
@@ -345,7 +250,6 @@ async function shell(t, {ui = '', width = 1280, remembered = false, permission =
   const json = (route, body) => route.fulfill({contentType: 'application/json', body: JSON.stringify(body)});
   await page.route('**/*', route => {
     const url = new URL(route.request().url());
-    // The Big Copilot Link mod on its default port, for the linked strip.
     if(url.host === '127.0.0.1:8322' && url.pathname === '/health') return json(route, LINK_HEALTH);
     if(url.host === '127.0.0.1:8322' && url.pathname === '/save')
       return route.fulfill({body: 'save', headers: {'X-Game-Link-Stamp': LINK_HEALTH.stamp, 'Access-Control-Allow-Origin': '*',
@@ -376,7 +280,6 @@ async function shell(t, {ui = '', width = 1280, remembered = false, permission =
   return {page, errors};
 }
 
-/* What a player sees of the landing and the shell, one view at a time. */
 const SHELL_VIEWS = {
   landing: async page => { await page.evaluate(() => { document.getElementById('help').open = true; }); },
   menu: async page => {
@@ -441,11 +344,9 @@ test('a change of language says the strip\'s headline and note again, and a para
   const strip = () => page.evaluate(() => [document.getElementById('srcStatus').textContent, document.getElementById('srcNote').textContent]);
   const english = await strip();
   assert.deepEqual(english, [en("app.state.current"), en("app.history.forgotten")]);
-  // The build number reaches a sentence with markup as a param.
   await page.evaluate(() => { document.getElementById('lgHelpAutosave').dataset.build = '<b>x</b><a>y</a><img src=x>&amp;'; });
   await page.evaluate(table => ttSetTable('de', table), TABLE);
   for(const text of await strip()) assert.match(text, /^\[.*\]$/, text);
-  // The sentence has no tags of its own, so any element in it came from the param.
   const help = await page.evaluate(() => {
     const el = document.getElementById('lgHelpAutosave');
     return {tags: el.querySelectorAll('*').length, text: el.textContent};
@@ -461,15 +362,12 @@ test('a change of language writes the strip\'s file line again, for a save and f
   const {page, errors} = await shell(t, {remembered: true});
   const meta = () => page.locator('#srcMeta').textContent();
   const folder = await meta();
-  // Watching is the menu's Watch button's to say, not the strip's (declutter S1).
   assert.match(folder, new RegExp(' \u00b7 ' + enRe('app.file.autosave').source + ' \u00b7 ' + enRe('app.build.took').source.replace('.+?', '\\d+\\.\\d') + '$'));
   await page.evaluate(table => ttSetTable('de', table), TABLE);
   const pseudo = await meta();
-  // Pins the wording: pseudo-localization accents prose while preserving the time spec.
   assert.match(pseudo, /\[áútóšávé fróm .*\] · \[búílt íñ \d+,\d š·+\]$/, pseudo);
   await page.evaluate(() => ttSetTable('en', null));
   assert.equal(await meta(), folder);
-  // Linked to the game: the line names the game's day and the link.
   await page.evaluate(() => document.getElementById('linkBtn').click());
   await page.waitForFunction(() => window.reader.messages.length > 1);
   await page.evaluate(raw => {
@@ -480,16 +378,12 @@ test('a change of language writes the strip\'s file line again, for a save and f
   const linked = await meta();
   assert.match(linked, new RegExp('^Costy Co \u00b7 ' + enRe('app.link.when', {day:12, at:'09:05'}).source + ' \u00b7 ' + enRe('app.link.source').source + ' \u00b7 ' + enRe('app.build.took').source));
   await page.evaluate(table => ttSetTable('de', table), TABLE);
-  // Pins the wording: pseudo-localization preserves link data while expanding its labels.
   assert.match(await meta(), /^Costy Co · \[dáý 12, 09:05·+\] · \[gámé líñk·+\] · \[búílt íñ /);
   await page.evaluate(() => ttSetTable('en', null));
   assert.equal(await meta(), linked);
   assert.deepEqual(errors, []);
 });
 
-/* A build that fails while another is asked for: the strip says why, in
-   words, and the build asked for meanwhile still runs. The second request is
-   the game's en.json, chosen while the first build is under way. */
 const EN_JSON = {name: 'en.json', mimeType: 'application/json',
   buffer: Buffer.from(JSON.stringify({'ba:neighborhood_global': 'Global', menu_options_others_language: 'Language'}))};
 async function askAgain(page){
@@ -497,8 +391,6 @@ async function askAgain(page){
   await page.waitForFunction(() => !!localStorage.getItem('ledger_locale'));
 }
 const stripText = page => page.evaluate(() => [document.getElementById('srcStatus').textContent, document.getElementById('srcMeta').textContent]);
-/* Everything the strip's headline says from now on: the failure is said and
-   then replaced at once by the queued build's "Reading …". */
 const listen = page => page.evaluate(() => {
   const el = document.getElementById('srcStatus');
   window.heard = [];
@@ -513,7 +405,6 @@ test('a save the game rewrote mid-read says so, and the build asked for meanwhil
   await askAgain(page);
   await listen(page);
   await page.evaluate(() => window.readSave(true));
-  // The failed read never reached the reader; the one asked for meanwhile does.
   await page.waitForFunction(() => window.reader.messages.length === 1);
   assert.ok((await heard(page)).includes(en('app.build.failed') + ': ' + en('app.build.rewritten')),
     (await heard(page)).join(' | '));
@@ -529,19 +420,14 @@ test('a reader that answers nonsense says so, and the build asked for meanwhile 
   await page.evaluate(() => { const m = window.reader.messages[0]; window.reader.onmessage({data: {kind: 'nonsense', id: m.id}}); });
   await page.waitForFunction(() => window.reader.messages.length === 2);
   assert.ok((await heard(page)).includes(en('app.build.failed') + ': ' + en('app.reader.invalid.bare')), (await heard(page)).join(' | '));
-  // The queued build fails the same way, and stays on screen: in a new
-  // language it is said again from the error's own words.
   await page.evaluate(() => { const m = window.reader.messages[1]; window.reader.onmessage({data: {kind: 'nonsense', id: m.id}}); });
   await page.waitForFunction(expected => document.getElementById('srcStatus').textContent === expected, en('app.build.failed') + ': ' + en('app.reader.invalid.bare'));
   await page.evaluate(table => ttSetTable('de', table), TABLE);
-  // Pins the wording: the failure reason is retranslated on a language change.
   assert.match((await stripText(page))[0], /^\[.*\]: \[Íñválíd réádér réšpóñšé·+\]$/);
   assert.deepEqual(errors, []);
 });
 
 test('a folder named like a word of the page keeps its name in every language', async t => {
-  // The remembered folder is named "Saves", which is also the save menu's
-  // label (app.pick.list); waiting for a click, the strip names the folder.
   const {page, errors} = await shell(t, {remembered: true, permission: 'prompt'});
   const strip = () => page.evaluate(() => [document.getElementById('srcStatus').textContent, document.getElementById('srcMeta').textContent]);
   await page.waitForFunction(() => document.getElementById('srcMeta').textContent === 'Saves');
@@ -583,12 +469,10 @@ test('plain community landing help preserves the trusted Workshop link with a sa
   assert.equal(await link.textContent(), label);
   assert.equal(await link.locator('*').count(), 0, 'localized action label is written as text');
   assert.equal(await page.locator('#lgHelpLinked').textContent(), wording + ' ' + label);
-  // A second redraw replaces the paragraph without multiplying its action.
   await page.evaluate(({wording, label}) => ttSetTable('it', {
     'land.help.linked': wording, 'app.strip.mod': label,
   }), {wording, label});
   assert.equal(await link.count(), 1);
-  // Bundled rich wording retains its original anchor and formatting.
   await page.evaluate(() => ttSetTable('en', null));
   assert.equal(await link.count(), 1);
   assert.equal(await link.textContent(), 'Big Copilot Link mod');
@@ -596,11 +480,6 @@ test('plain community landing help preserves the trusted Workshop link with a sa
   assert.deepEqual(errors, []);
 });
 
-/* The fixture board has no market and no catalogue, so the Growth page is
-   swept again on the day-47 payload snapshot: its market has hype, a
-   shortage and movers, its plan a recipe, a contract and a price. The game's
-   names stand alone in the grid, the waves and the plan, so a line that is
-   only a name is not English left behind. */
 test('the Growth page fits in the pseudo-locale, with a market and a plan', async t => {
   const payload = JSON.parse(fs.readFileSync(path.join(ROOT, 'tests', 'fixtures', 'payload_snapshot', 'data_day47_history.json'), 'utf8'));
   for(const width of [360, 1280]){
@@ -632,9 +511,6 @@ test('the Growth page fits in the pseudo-locale, with a market and a plan', asyn
       });
       const norm = s => s.replace(/[\d\s.,:;$%+\-–—×·/()!?%'"‹›…#]+/g, '');
       const where = `${width}px growth ${view}`;
-      /* The page's own sideways scroll is the sweep's above; here only what
-         the Growth page itself pushes past the window counts. A table that
-         scrolls inside its own box (.scrollx, Peter's testing A5) pushes nothing. */
       const past = p => p.evaluate(() => [...document.querySelectorAll('#pageGrowth *')]
         .filter(e => e.getClientRects().length && !e.closest('.scrollx') && e.getBoundingClientRect().right > document.documentElement.clientWidth + 1)
         .map(e => `${e.tagName.toLowerCase()}.${String(e.className).split(' ')[0]}`));

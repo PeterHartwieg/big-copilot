@@ -1,22 +1,14 @@
 {
-  // The Worker in server/worker.mjs only handles /api/* (see run_worker_first);
-  // every other request is served straight from the ./web assets folder. The
-  // server code lives outside web/ on purpose: web/worker.js is the existing
-  // in-browser Python worker and must stay independent of this backend.
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "big-copilot",
   "main": "server/worker.mjs",
   "compatibility_date": "2026-09-01",
-  // Keep local request URLs and Origin aligned instead of rewriting to the
-  // production custom domain; these settings apply only to `wrangler dev`.
   "dev": {
     "ip": "127.0.0.1",
     "port": 8789,
     "host": "127.0.0.1:8789",
     "upstream_protocol": "http"
   },
-  // The page's own address. Custom domains: wrangler creates the DNS records and
-  // the certificate itself, since the zone lives in the same Cloudflare account.
   "workers_dev": false,
   "routes": [
     { "pattern": "bigcopilot.com", "custom_domain": true },
@@ -36,16 +28,6 @@
       "migrations_dir": "migrations"
     }
   ],
-  // Best-effort guards for /api/*, per IPv4 address or IPv6 /64. Keys are HMACs
-  // of that identity, so raw IPs never reach D1 or responses. Not a global
-  // enforcement promise. Presence heartbeats have their own budget (a real tab
-  // sends one every five minutes); bug reports have a small one of their own, a
-  // burst guard (it counts per minute and per Cloudflare location). The global
-  // daily cap is a D1 counter (report_budget), not this limiter. Visitor
-  // suggestions also have a separate small budget, and so do
-  // translation suggestions, since each accepted one stores a candidate of up to
-  // 2,000 characters. Every other route, translation votes included, shares
-  // COMMUNITY_LIMITER.
   "ratelimits": [
     {
       "name": "SUGGEST_LIMITER",
@@ -73,10 +55,6 @@
       "simple": { "limit": 10, "period": 60 }
     }
   ],
-  // Bug reports (POST /api/report): the save and the private details, each
-  // report in a folder of its own. The bucket lives in the EU jurisdiction, and
-  // its lifecycle rule deletes every object after 30 days (set once with
-  // `wrangler r2 bucket lifecycle add`; docs/community-features.md).
   "r2_buckets": [
     {
       "binding": "REPORTS",
@@ -84,29 +62,12 @@
       "jurisdiction": "eu"
     }
   ],
-  // Secrets, by name only: the values are set with `npx wrangler secret put`,
-  // and .dev.vars.example has local samples. GITHUB_REPORT_TOKEN is a
-  // fine-grained token with Issues read and write on this one repository.
-  // BIGCOPILOT_DISCORD_WEBHOOK, the Discord webhook the changelog announcer posts
-  // to, is optional and left out of "required" on purpose: unset, the announcer
-  // does nothing and deploys still go through (docs/community-features.md,
-  // "Discord announcements").
   "secrets": {
     "required": ["COMMUNITY_IP_SECRET", "GITHUB_REPORT_TOKEN"]
   },
-  // Daily cleanup of presence rows older than 24 hours, of votes for polls
-  // no longer in server/features.json. Bounded report cleanup runs every minute
-  // to preserve the two-day orphan retention promise across large backlogs, and
-  // the minute cron's :07, :22, :37 and :52 runs also announce new changelog
-  // entries to Discord.
   "triggers": {
     "crons": ["17 3 * * *", "* * * * *"]
   },
-  // No per-request invocation logs or traces (URL, method, country): the
-  // privacy notice promises none. The Worker's own console output, which is
-  // only the bounded failure event, is kept for every request: head sampling
-  // keeps or drops all of a request's log lines, so a rate below 1 would lose
-  // some failure events (docs/community-features.md, "Failure diagnostics").
   "observability": {
     "enabled": true,
     "head_sampling_rate": 1,

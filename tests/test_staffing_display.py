@@ -1,4 +1,3 @@
-"""Staffing summaries retain every gap without repeating identical days."""
 import unittest
 
 from ba_dashboard import _off_hours

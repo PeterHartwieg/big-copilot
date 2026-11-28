@@ -1,12 +1,3 @@
-"""The languages Big Copilot's own text comes in: UI_LANGUAGES in ba_dashboard.py
-is the one table, and every other list of them is read off it or held to it here.
-
-TT_LANGS and TT_NUM_LOCALES in web/i18n.js are copies (the page and the Node
-tests run that file as it is, unbuilt), so they must name the same codes in the
-same order. PLURALS in tools/i18n.py is read off the table. Each language's
-locale and plural categories are checked against Intl in Node, so a new
-language cannot get en-US numbers or English plurals by accident.
-"""
 import json
 import re
 import subprocess
@@ -30,7 +21,6 @@ class UiLanguagesTest(unittest.TestCase):
         for code, lang in UI_LANGUAGES.items():
             with self.subTest(code=code):
                 self.assertEqual(set(lang), {"locale", "plurals", "drafted"})
-                # The locale is the language's own: its first subtag is the code.
                 self.assertEqual(lang["locale"].split("-")[0], code)
                 self.assertIsInstance(lang["drafted"], bool)
                 self.assertIn("other", lang["plurals"])
@@ -39,8 +29,6 @@ class UiLanguagesTest(unittest.TestCase):
         self.assertEqual(UI_LANGS_DRAFTED, tuple(c for c in UI_LANGS if UI_LANGUAGES[c]["drafted"]))
 
     def test_the_order_is_the_footers(self):
-        # The footer lists the whole-page languages in GAME_NAME_LANGS' order,
-        # which names each in its own words; the table keeps that one order.
         self.assertTrue(set(UI_LANGS) <= set(GAME_NAME_LANGS))
         self.assertEqual(list(UI_LANGS), [c for c in GAME_NAME_LANGS if c in UI_LANGUAGES])
 
@@ -63,9 +51,6 @@ class UiLanguagesTest(unittest.TestCase):
         self.assertEqual(ours, sorted(set(UI_LANGS) - {"en"}))
 
     def test_locales_and_plurals_are_what_intl_says(self):
-        # The page formats numbers with Intl.NumberFormat(locale) and picks a
-        # plural form with Intl.PluralRules(code); the catalogue's PLURALS must
-        # be the categories those rules return, in CLDR order.
         probe = (
             "const want = JSON.parse(process.argv[1]); const out = {};"
             "for (const [code, locale] of want) out[code] = {"

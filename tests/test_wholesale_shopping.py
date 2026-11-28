@@ -1,4 +1,3 @@
-"""Wholesale buying and delivery setup from synthetic shops and contracts."""
 import copy
 import unittest
 from unittest.mock import patch
@@ -17,7 +16,7 @@ RULES = {"products": {SODA: {"bx": 50}, BEER: {"bx": 100},
 
 class WholesaleShopping(unittest.TestCase):
     def company(self, stock=100, hour=20, **options):
-        c = Company(day=20, hour=hour)  # a Saturday; a drop on day d lands at d + 8/24
+        c = Company(day=20, hour=hour)
         c.shop(SHOP, "Shop", **options)
         c.hold(SHOP, SODA, stock, rate=100, weekSold=700)
         return c
@@ -69,13 +68,13 @@ class WholesaleShopping(unittest.TestCase):
 
     def test_uses_measured_week_not_seven_trading_days(self):
         c = self.company(stock=0)
-        c.lines[SHOP][SODA]["weekSold"] = 200  # opens two days a week
+        c.lines[SHOP][SODA]["weekSold"] = 200
         [r] = self.rows(c)
         self.assertEqual((r["week"], r["weekly"], r["buy"]), (200, 230, 250))
 
     def test_late_delivery_cannot_hide_the_stock_needed_before_it_arrives(self):
         c = self.company(stock=0)
-        c.wholesale(SHOP, SODA, 900, due=26)  # 5.5 days away
+        c.wholesale(SHOP, SODA, 900, due=26)
         [r] = self.rows(c)
         self.assertEqual((r["scheduled"], r["current"]), (900, 900))
         self.assertEqual((r["buy"], r["boxes"]), (650, 13))
@@ -146,8 +145,6 @@ class WholesaleShopping(unittest.TestCase):
         self.assertEqual(self.rows(c), [])
 
     def test_haircare_counts_paid_bottles_and_each_service_once(self):
-        # Unwatched hours book each service's product as a free sale, watched
-        # hours do not, so the use is the paid bottles plus every service.
         cases = (("unwatched: 35 bottles and 100 free", 135, 100, 100, (135, 160, 200)),
                  ("watched: 20 bottles", 20, None, 65, (85, 100, 100)),
                  ("services only", 0, None, 100, (100, 120, 150)),
@@ -173,7 +170,6 @@ class WholesaleShopping(unittest.TestCase):
                     "retailPrices": {"$items": []}, "itemInstances": {"$items": []},
                     "cachedFulfilledCustomerDemands": {"$items": []}, "uniformsBySkill": {"$items": []}}
         [line] = _business(Save({}, {}, ""), Names({}), building, SHOP, {}, [], {}, 21)["lines"]
-        # Seven trading days, four of them unwatched: 35 bottles and 40 free units.
         self.assertEqual((line["weekSold"], line["weekFree"]), (75, 40))
 
     def test_a_drop_due_this_morning_still_counts_before_08_00(self):
@@ -184,10 +180,8 @@ class WholesaleShopping(unittest.TestCase):
         self.assertEqual(r["deliveries"], [[0.083, 900]])
 
     def test_a_rushed_weekly_contract_stays_weekly_but_its_next_monday_is_not_credited(self):
-        # The game trims that drop to the weekly wholesale limit left, which no
-        # save records, so Buy now does not lean on it.
         c = self.company(stock=0)
-        c.wholesale(SHOP, SODA, 500, due=21)  # Sunday, rushed; Monday is day 22
+        c.wholesale(SHOP, SODA, 500, due=21)
         c.deliveries[0]["isUrgentOrder"] = True
         c.wholesale(SHOP, SODA, 40, due=21, repeating=False)
         [r] = self.rows(c)

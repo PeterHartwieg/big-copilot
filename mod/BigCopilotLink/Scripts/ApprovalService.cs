@@ -10,39 +10,19 @@ using System.Threading.Tasks;
 
 namespace BigCopilotLink
 {
-    /// <summary>
-    /// Which browsers may change the game (docs/game-link-api.md, "Approving a browser").
-    /// The first write from a browser asks the player once, with the game's own confirm
-    /// popup (HudConfirm); an approval is a random token the page keeps and sends back,
-    /// valid only from the origin it was issued to. The mod keeps only each token's
-    /// SHA-256, with the origin, the page's name for the browser and two dates, in
-    /// PlayerPrefs, so an approval outlives the game launch.
-    ///
-    /// Threading. The approved list is an immutable array swapped whole: the HTTP threads
-    /// read it, the main thread replaces it. A pairing request's life (the popup, its
-    /// answer, its expiry) happens on the main thread; the HTTP threads only read a
-    /// request's state, under <see cref="_gate"/>.
-    /// </summary>
     public sealed class ApprovalService
     {
         private const string PrefsKey = "BigCopilotLink.approved";
         private const int MaxApproved = 10;
         private const int IdleDaysBeforeExpiry = 90;
         private const int PopupSeconds = 60;
-        /// <summary>
-        /// How long an origin waits after a refusal or an expiry: longer each time within
-        /// <see cref="StrikeMemoryMinutes"/>, back to the first step after an approval.
-        /// </summary>
         private static readonly int[] CooldownSeconds = { 10, 30, 120 };
         private const int StrikeMemoryMinutes = 10;
 
-        /// <summary>A confirm faster than this after the popup opened is a dismissal: the game also confirms on a key.</summary>
         private const double FastConfirmSeconds = 1.0;
 
-        /// <summary>A request's state is answered for this long, then forgotten.</summary>
         private const int RememberRequestMinutes = 10;
 
-        /// <summary>lastUsed is written back at most this often per browser: a write every request is not worth it.</summary>
         private const int TouchEveryMinutes = 60;
 
         private const int MaxNameLength = 40;
@@ -51,23 +31,16 @@ namespace BigCopilotLink
 
         private static readonly DateTime UnixEpoch = new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc);
 
-        // The popup's one-second and sixty-second rules run on a monotonic clock: a wall
-        // clock the player changes (or that the system corrects) must not stretch them.
         private static readonly System.Diagnostics.Stopwatch Clock = System.Diagnostics.Stopwatch.StartNew();
 
-        // HudConfirmUi keeps the confirm action of the popup it shows in a private field;
-        // comparing it with ours tells our popup from another one.
         private static readonly FieldInfo PopupConfirmAction = typeof(global::HudConfirmUi)
             .GetField("_onConfirmAction", BindingFlags.Instance | BindingFlags.NonPublic);
 
-        // Which HudConfirmUi is the one on screen: its container is active, and it is the
-        // phone's (showInFullMenu) exactly when the phone is open (HudConfirmUi.ShouldShow).
         private static readonly FieldInfo PopupContainer = typeof(global::HudConfirmUi)
             .GetField("container", BindingFlags.Instance | BindingFlags.NonPublic);
         private static readonly FieldInfo PopupInFullMenu = typeof(global::HudConfirmUi)
             .GetField("showInFullMenu", BindingFlags.Instance | BindingFlags.NonPublic);
 
-        /// <summary>One approved browser. Immutable: a change is a new entry in a new array.</summary>
         private sealed class Entry
         {
             public readonly byte[] Hash;
@@ -93,7 +66,6 @@ namespace BigCopilotLink
             public string Name;
             public string State = "pending";
             public string Token;
-            /// <summary>Seconds on <see cref="Clock"/> when the popup opened.</summary>
             public double ShownAt;
             public Action OnConfirm;
         }
@@ -101,10 +73,8 @@ namespace BigCopilotLink
         private volatile Entry[] _entries = new Entry[0];
 
         private readonly object _gate = new object();
-        // Under _gate. Written on the main thread, read by /pair/status.
         private readonly Dictionary<string, Request> _requests = new Dictionary<string, Request>(StringComparer.Ordinal);
         private Request _pending;
-        // Main thread only.
         private sealed class Strikes
         {
             public int Count;
@@ -114,7 +84,6 @@ namespace BigCopilotLink
         private readonly Dictionary<string, Strikes> _strikes = new Dictionary<string, Strikes>(StringComparer.Ordinal);
         private bool _cleared;
 
-        /// <summary>Main thread, at city load: the approvals of earlier launches, the expired ones dropped.</summary>
         public ApprovalService()
         {
             var loaded = Load();
@@ -124,7 +93,6 @@ namespace BigCopilotLink
             if (kept.Count != loaded.Count) Save();
         }
 
-        /// <summary>Main thread, on unload. A request still open ends as expired; the approvals stay stored.</summary>
         public void Clear()
         {
             _cleared = true;
@@ -136,12 +104,6 @@ namespace BigCopilotLink
             }
         }
 
-        // ---- the token check (any thread) --------------------------------------------
-
-        /// <summary>
-        /// True when the request carries a token approved for its own origin. Any thread.
-        /// The hash compare takes the same time whatever it finds.
-        /// </summary>
         public bool IsApproved(HttpListenerRequest request)
         {
             var token = BearerToken(request.Headers["Authorization"]);
@@ -154,8 +116,6 @@ namespace BigCopilotLink
             {
                 if (!FixedTimeEquals(entry.Hash, hash)) continue;
                 if (!string.Equals(entry.Origin, origin, StringComparison.Ordinal) || Idle(entry, now)) return false;
-                // The first use always goes back (an approval in use is never "never
-                // used" to the eviction), later ones at most once an hour.
                 if (entry.LastUsed == entry.Created || now - entry.LastUsed > TouchEveryMinutes * 60L)
                 {
                     var used = entry;
@@ -178,20 +138,15 @@ namespace BigCopilotLink
             return token.Length == 0 ? null : token;
         }
 
-        /// <summary>The request's origin as the bucket its approval lives in: "" for none (curl, the CLI watcher).</summary>
         internal static string OriginOf(HttpListenerRequest request)
         {
             var origin = request.Headers["Origin"];
             return string.IsNullOrEmpty(origin) ? "" : origin.Trim().ToLowerInvariant();
         }
 
-        // ---- POST /pair/request (HTTP thread, then the main thread) -----------------
-
         public WriteAnswer HandleRequest(HttpListenerRequest request, CancellationToken cancellation = default(CancellationToken))
         {
             var origin = OriginOf(request);
-            // A page off the allowlist could not read the answer, but it could still put
-            // a popup in front of the player.
             if (origin.Length > 0 && !LinkHttpServer.IsAllowedOrigin(origin)) return WriteAnswer.Error(403, "origin_not_allowed");
 
             string text;
@@ -208,10 +163,7 @@ namespace BigCopilotLink
                 return WriteAnswer.BadRequest(e.Message);
             }
 
-            // The popup and every decision about it belong to the main thread. A job the
-            // main thread has not started in three seconds is withdrawn, so no popup can
-            // appear for a request the page was told failed.
-            var state = 0; // 0 pending, 1 running, 2 withdrawn
+            var state = 0;
             Task<WriteAnswer> task;
             try
             {
@@ -236,15 +188,6 @@ namespace BigCopilotLink
             return task.Result;
         }
 
-        /// <summary>
-        /// The page's name for the browser, as the popup may show it. A whitelist, since
-        /// every blacklist leaked: TextMeshPro reads tags, decodes literal \uXXXX escapes
-        /// whatever the text (PopulateTextProcessingArray), and Unicode has bidirectional
-        /// and invisible characters in several planes. Only ASCII letters, digits, space
-        /// and . , - ( ) / + are kept; runs of spaces become one; at most 39 characters, so
-        /// the locale-key suffix (StartOnMainThread) keeps it within 40. Nothing left is
-        /// "" here; StartOnMainThread words that.
-        /// </summary>
         private static string CleanName(string name)
         {
             var sb = new StringBuilder();
@@ -277,20 +220,12 @@ namespace BigCopilotLink
             var wait = CooldownLeft(origin, now);
             if (wait > 0) return Throttled(wait);
 
-            // HudConfirm.Show confirms unseen when no popup UI is registered, and drops
-            // the call without a callback when one is already open: refuse both first.
-            // Over the city map no popup is known to show (the map swaps the camera's
-            // culling mask and its own UI in), so the page asks again once it is closed.
             if (global::HudConfirm.onShow == null || global::CityMap.IsOpen) return CannotPair("no_ui");
             if (global::HudConfirm.isOpen) return CannotPair("popup_open");
             if (SaveGameManager.SavingGameInProgress) return CannotPair("saving");
             if (!SaveService.CanSaveNow()) return CannotPair(SaveService.RefusalReason());
             if (SaveGameManager.Current == null) return CannotPair("other");
 
-            // A name that is itself a localisation key would show as the game's text for
-            // that key: change it so it cannot.
-            // Nameless: a browser page is "a browser"; a program with no origin is already
-            // "a program on this computer" and gets no name at all.
             if (name.Length == 0 && origin.Length > 0) name = "a browser";
             if (name.Length > 0 && Localizor.LocalizorManager.IsLocalizedKey(name)) name = name + "_";
             var request = new Request { Id = NewId(), Origin = origin, Name = name, ShownAt = now };
@@ -313,8 +248,6 @@ namespace BigCopilotLink
                 return CannotPair("other");
             }
 
-            // HudConfirmUi.Show sets isOpen only when one of the popups agreed to show
-            // (ShouldShow); none did means nobody sees it and no answer will ever come.
             if (!global::HudConfirm.isOpen) return CannotPair("no_ui");
 
             lock (_gate)
@@ -352,8 +285,6 @@ namespace BigCopilotLink
             return new WriteAnswer(409, w.ToString());
         }
 
-        // ---- the popup's answers (main thread) ---------------------------------------
-
         private void OnConfirm(Request request)
         {
             if (_cleared) return;
@@ -362,12 +293,7 @@ namespace BigCopilotLink
                 if (request.State != "pending") return;
             }
 
-            // The game confirms on its Confirm key too; a confirm this soon after the
-            // popup opened is more likely a key pressed for something else than a
-            // decision, so it counts as a dismissal. One after the deadline is too late:
-            // the pump may simply not have run yet.
             var shownFor = Clock.Elapsed.TotalSeconds - request.ShownAt;
-            // Over the city map the player cannot be looking at our popup.
             if (shownFor < FastConfirmSeconds || global::CityMap.IsOpen)
             {
                 End(request, "denied");
@@ -384,8 +310,6 @@ namespace BigCopilotLink
             var list = new List<Entry>(_entries);
             var added = new Entry(Sha256(token), request.Origin, request.Name, now, now);
             list.Add(added);
-            // At most ten. A browser approved and never used goes first (the oldest such),
-            // then the one used longest ago; never the one approved just now.
             while (list.Count > MaxApproved)
             {
                 var victim = -1;
@@ -409,7 +333,6 @@ namespace BigCopilotLink
             LinkMod.LogInfo("approved a browser (" + (request.Origin.Length == 0 ? "no origin" : request.Origin) + ").");
         }
 
-        /// <summary>Evicted before the other: never used after approval, then used longer ago.</summary>
         private static bool Worse(Entry a, Entry b)
         {
             var aUnused = a.LastUsed == a.Created;
@@ -418,17 +341,12 @@ namespace BigCopilotLink
             return a.LastUsed < b.LastUsed;
         }
 
-        /// <summary>Deny, Escape, the phone opening: the game gives them all the one cancel callback.</summary>
         private void OnCancel(Request request)
         {
             if (_cleared) return;
             End(request, "denied");
         }
 
-        /// <summary>
-        /// Main thread. A request ends unapproved ("denied" or "expired"), and its origin
-        /// waits before it may ask again, longer on each repeat.
-        /// </summary>
         private void End(Request request, string state)
         {
             lock (_gate)
@@ -453,7 +371,6 @@ namespace BigCopilotLink
             strikes.At = now;
         }
 
-        /// <summary>Seconds this origin must still wait; 0 when it may ask.</summary>
         private double CooldownLeft(string origin, double now)
         {
             Strikes strikes;
@@ -463,10 +380,6 @@ namespace BigCopilotLink
             return left > 0 ? left : 0;
         }
 
-        /// <summary>
-        /// Main thread, once a second: a request unanswered for 60 s expires and its popup
-        /// closes, if it is still ours on screen; old requests are forgotten.
-        /// </summary>
         public void PumpOnMainThread()
         {
             if (_cleared) return;
@@ -482,8 +395,6 @@ namespace BigCopilotLink
                         old.Add(pair.Key);
                 foreach (var id in old) _requests.Remove(id);
             }
-            // The city map opened over our popup: the player cannot see it, so it ends as a
-            // dismissal and closes, like Escape would.
             Request hidden = null;
             if (expired == null && global::CityMap.IsOpen)
             {
@@ -496,8 +407,6 @@ namespace BigCopilotLink
                 expired = hidden;
             }
 
-            // Its state is already set, so the cancel callback closing it fires changes
-            // nothing.
             if (expired != null && OurPopupIsOpen(expired))
             {
                 try
@@ -512,18 +421,10 @@ namespace BigCopilotLink
             }
         }
 
-        /// <summary>
-        /// True when the popup on screen is this request's: the displayed HudConfirmUi (its
-        /// container active, and the phone's copy exactly when the phone is open) holds
-        /// its confirm action. Without the private fields (a later build) nothing proves it is
-        /// ours, so it is left open: closing the player's own popup would be worse than
-        /// leaving ours to them.
-        /// </summary>
         private static bool OurPopupIsOpen(Request request)
         {
             if (!global::HudConfirm.isOpen || PopupConfirmAction == null || PopupContainer == null || PopupInFullMenu == null)
                 return false;
-            // Inactive ones too: which popup draws depends on whether the phone is open.
             foreach (var ui in UnityEngine.Resources.FindObjectsOfTypeAll<global::HudConfirmUi>())
             {
                 if (!ReferenceEquals(PopupConfirmAction.GetValue(ui), request.OnConfirm)) continue;
@@ -534,8 +435,6 @@ namespace BigCopilotLink
             }
             return false;
         }
-
-        // ---- GET /pair/status (HTTP thread) ------------------------------------------
 
         public WriteAnswer HandleStatus(HttpListenerRequest request)
         {
@@ -549,7 +448,6 @@ namespace BigCopilotLink
                 w.Prop("state", r.State);
                 if (r.Token != null)
                 {
-                    // Exactly once: the next poll of this request answers without it.
                     w.Prop("token", r.Token);
                     r.Token = null;
                 }
@@ -558,9 +456,6 @@ namespace BigCopilotLink
             return new WriteAnswer(200, w.ToString());
         }
 
-        // ---- forgetting (main thread) ------------------------------------------------
-
-        /// <summary>Main thread, from the options panel: every approval gone; answers how many there were.</summary>
         public int ForgetAll()
         {
             var count = _entries.Length;
@@ -569,16 +464,12 @@ namespace BigCopilotLink
             return count;
         }
 
-        // ---- storage (main thread) ---------------------------------------------------
-
         private void Touch(Entry used, long now)
         {
             if (_cleared) return;
             var list = new List<Entry>(_entries);
             var i = list.IndexOf(used);
-            if (i < 0) return; // forgotten or replaced meanwhile
-            // One second on at least, so a first use in the second of approval still
-            // differs from the creation time.
+            if (i < 0) return;
             list[i] = new Entry(used.Hash, used.Origin, used.Name, used.Created, Math.Max(now, used.Created + 1));
             _entries = list.ToArray();
             Save();
@@ -589,10 +480,6 @@ namespace BigCopilotLink
             return now - entry.LastUsed > IdleDaysBeforeExpiry * 86400L;
         }
 
-        /// <summary>
-        /// UnityEngine.PlayerPrefs by its full name: the game has a PlayerPrefs class of its
-        /// own. The SDK keeps mod options there too.
-        /// </summary>
         private void Save()
         {
             var w = new JsonWriter();
@@ -650,15 +537,11 @@ namespace BigCopilotLink
             }
             catch (Exception e)
             {
-                // A value this mod did not write (or one cut short): start over rather than
-                // fail every write, and never fail the city load.
                 LinkMod.LogWarn("the stored approved browsers could not be read (" + e.Message + "); starting with none.");
                 list.Clear();
             }
             return list;
         }
-
-        // ---- small helpers -----------------------------------------------------------
 
         private static long NowSeconds()
         {

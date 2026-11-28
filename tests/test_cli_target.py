@@ -1,10 +1,3 @@
-"""The CLI says what is wrong when there is no save folder to read.
-
-SAVE_ROOT is built from USERPROFILE, which only Windows sets, so off Windows it
-is a bare relative string rather than a path. A run with no argument used to
-hand that string to os.listdir and print the traceback; --list quietly fell back
-to it when its argument was a typo.
-"""
 import os
 import sys
 import tempfile
@@ -13,9 +6,7 @@ from unittest import mock
 
 import ba_cli
 
-# What SAVE_ROOT holds off Windows: the join with an unset USERPROFILE.
 RELATIVE = os.path.join("", r"AppData\LocalLow\Hovgaard Games\Big Ambitions")
-# A Windows-shaped SAVE_ROOT that is simply not there.
 ABSENT = os.path.join(tempfile.gettempdir(), "big-copilot-no-such-save-folder")
 
 
@@ -31,7 +22,6 @@ class NoSaveFolder(unittest.TestCase):
         self.assertIn("bigcopilot.com", message)
 
     def test_the_message_holds_no_windows_separator_off_windows(self):
-        """Only macOS and Linux see this branch, where a \\ is not a path."""
         with mock.patch.object(ba_cli, "SAVE_ROOT", RELATIVE):
             with self.assertRaises(SystemExit) as cm:
                 ba_cli.resolve_target(None)
@@ -66,7 +56,6 @@ class NoSaveFolder(unittest.TestCase):
                 ba_cli.main()
         message = str(cm.exception)
         self.assertTrue(message.startswith(f"{missing} does not exist"), message)
-        # A dead end would be the old silent fallback in a new coat: say what --list takes.
         self.assertIn("takes the save folder or a save file", message)
 
     def test_list_takes_a_save_file_and_reads_its_folder(self):
@@ -81,7 +70,6 @@ class NoSaveFolder(unittest.TestCase):
         self.assertIn("New Costy Co Save Game", "\n".join(printed))
 
     def test_a_save_file_named_on_its_own_has_a_folder(self):
-        """`--list mysave.hsg` from the folder holding it: dirname is empty."""
         here = os.getcwd()
         with tempfile.TemporaryDirectory() as folder:
             open(os.path.join(folder, "New Costy Co Save Game.hsg"), "wb").close()
@@ -94,7 +82,6 @@ class NoSaveFolder(unittest.TestCase):
                          ["New Costy Co Save Game"])
 
     def test_backfill_from_a_save_named_on_its_own(self):
-        """--backfill has the same empty dirname; the save itself need not parse."""
         here = os.getcwd()
         printed = []
         with tempfile.TemporaryDirectory() as folder:
@@ -107,20 +94,17 @@ class NoSaveFolder(unittest.TestCase):
                     )
             finally:
                 os.chdir(here)
-        self.assertEqual(recorded, 0)  # unparseable, but it was found and tried
+        self.assertEqual(recorded, 0)
         self.assertIn("Seeding demand history from 1 saves", "\n".join(printed))
 
 
 class SaveFolderPresent(unittest.TestCase):
-    """The guard must stay out of the way when the folder is really there."""
-
     def test_no_argument_returns_the_save_folder(self):
         with tempfile.TemporaryDirectory() as folder:
             with mock.patch.object(ba_cli, "SAVE_ROOT", folder):
                 self.assertEqual(ba_cli.resolve_target(None), folder)
 
     def test_list_refuses_a_name_rather_than_ignoring_it(self):
-        """main silently listed everything when --list was handed a name."""
         with tempfile.TemporaryDirectory() as folder:
             character = os.path.join(folder, "0123456789abcdef")
             os.mkdir(character)
