@@ -289,19 +289,26 @@ function yamlComments(text) {
       continue;
     }
     if (!continued) flush(start);
-    let previous = '';
+    let plain = false, flow = 0;
     for (let i = 0; i < line.length; i++) {
       const c = line[i];
+      const spaced = i + 1 >= line.length || /\s/.test(line[i + 1]);
       if (quote) {
         if (quote === "'" && c === "'" && line[i + 1] === "'") i++;
         else if (quote === '"' && c === '\\') i++;
         else if (c === quote) quote = null;
-      } else if ((c === '"' || c === "'") && (previous === '' || /[:\-[{,]/.test(previous))) quote = c;
-      else if (c === '#' && (i === 0 || /\s/.test(line[i - 1]))) {
+      } else if (c === '#' && (i === 0 || /\s/.test(line[i - 1]))) {
         out.push({ start: start + i, end, directive: /^#\s*(?:yaml-language-server|ci-cost-lint):/.test(line.slice(i)) });
         break;
-      }
-      if (!/\s/.test(c)) previous = c;
+      } else if (/\s/.test(c)) continue;
+      else if (plain) {
+        if (c === ':' && (spaced || (flow && /[,\]}]/.test(line[i + 1])))) plain = false;
+        else if (flow && /[,\]}]/.test(c)) { plain = false; if (c !== ',') flow--; }
+      } else if (c === '"' || c === "'") quote = c;
+      else if (c === '[' || c === '{') flow++;
+      else if (flow && (c === ']' || c === '}')) flow--;
+      else if ((flow && c === ',') || ((c === '-' || c === ':' || c === '?') && spaced)) continue;
+      else plain = true;
     }
     const scalar = !continued && !quote && /^\s*(?:-\s+)?([\w.-]+):\s*[|>][+-]?\d*\s*(?:#.*)?$/.exec(line);
     if (scalar) block = { indent, shell: scalar[1] === 'run', from: null };

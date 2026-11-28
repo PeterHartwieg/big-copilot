@@ -195,6 +195,12 @@ test('a YAML quoted value continued over lines is not a comment; a real comment 
   assert.deepEqual(await lines('a.yml', "name: 'first\n  # still the value'\n# why\n"), [3]);
 });
 
+test('a quote inside a YAML plain value opens no quoted value', async () => {
+  const text = 'steps:\n  - run: grep -F "[\'" file.txt\n  # why\n  - run: |\n      echo hi # and why\n';
+  assert.deepEqual(await lines('a.yml', text), [3, 5]);
+  assert.deepEqual(await lines('a.yml', "a: [x, 'y # no', \"z\"] # why\nb: {k: 'v # no'}\nc: it's # why\n"), [1, 3]);
+});
+
 test('C# interpolation: comments in a raw hole count, a format field is literal text', async () => {
   assert.deepEqual(await lines('A.cs', 'class A {\n    string s = $"""{1 /* why */ + 2}""";\n}\n'), [2]);
   assert.deepEqual(await lines('A.cs', 'class A {\n    string s = $$"""{ {{1 /* why */ + 2}} }""";\n    string t = $"""{ "// no" }""";\n}\n'), [2]);
