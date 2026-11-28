@@ -50,7 +50,9 @@ Everything else:
 - linters: `ruff.toml` (Ruff, pyflakes rules only) and `eslint.config.mjs` (ESLint, with
   the page scripts' shared global scope built from their top-level declarations); the
   `lint` stage of `tools/verify.mjs` runs both, then `tools/comment_check.mjs` (no code
-  comments; the excuses it still allows are `tools/comment_excuses.tsv`)
+  comments; the excuses it still allows are `tools/comment_excuses.tsv`) and
+  `tools/md_ban.mjs` (`npm run md:ban`, no new markdown files; `.github/workflows/md-ban.yml`
+  runs it on every pull request and lets the `docs-approved` label through)
 - remembered records (the Open a store, Plan a factory and Street Food plans, the finder's
   filters): `keptRecord()`, `rememberedRecord()` and the `KEEP` rules beside the storage
   functions at the top of `template/board.js`; each reader's field table sits beside it
@@ -211,7 +213,7 @@ checks in the table (`tools/payload_diff.py`, `check_profit_model.py`,
 CI, so run them locally when a row asks for them.
 
 To reproduce a CI failure, `npm run verify` runs the same gate locally through
-`tools/verify.mjs` after dependency and browser setup: assembly, lint (Ruff, ESLint, then the comment check), Python, Node (concurrency 2),
+`tools/verify.mjs` after dependency and browser setup: assembly, lint (Ruff, ESLint, the comment check, then the markdown ban), Python, Node (concurrency 2),
 optimized hosted-page tests, the Worker dry run and the freshness check. It needs no
 installed game, production credentials or clean working tree.
 `npm test` runs the assembled Node suite; `npm test -- tests/name.test.cjs` selects a suite
@@ -237,7 +239,7 @@ stale one fails them.
 | `ba_msg.py` (the message layer) | `python -m unittest discover -s tests -p "test_i18n*.py"` and `node --test tests/i18n_*.test.cjs` |
 | `class ModRules` in `ba_dashboard.py` (what the planners ask the mod adapters) | `python -m unittest tests.test_mods tests.test_open_store tests.test_payback tests.test_marketing_plan tests.test_street_food tests.test_mod_staffing tests.test_open_factory` |
 | `keptRecord()`, `KEEP`, or a reader's field table (`OS_RECORD`, `OF_RECORD`, `SF_RECORD`, `FINDER_KEPT`) | `node --test tests/remembered.test.cjs`, then the reader's own suites: `tests/open_store*.test.cjs`, `tests/open_factory.test.cjs`, `tests/street_food*.test.cjs` or `tests/finder*.test.cjs` |
-| Any `.py`, `.js`, `.mjs` or `.cjs` file, `ruff.toml` or `eslint.config.mjs`, or any other tracked source file (`tools/comment_check.mjs` lists the kinds) | `npm run lint` (`node tools/verify.mjs lint`: Ruff, ESLint, then `tools/comment_check.mjs`). Fix a finding in the code. When the linter is wrong about a file, override the rule for that file in the config, never with an inline disable comment, and open an issue that says why |
+| Any `.py`, `.js`, `.mjs` or `.cjs` file, `ruff.toml` or `eslint.config.mjs`, or any other tracked source file (`tools/comment_check.mjs` lists the kinds) | `npm run lint` (`node tools/verify.mjs lint`: Ruff, ESLint, `tools/comment_check.mjs`, then `tools/md_ban.mjs`). Fix a finding in the code. When the linter is wrong about a file, override the rule for that file in the config, never with an inline disable comment, and open an issue that says why |
 | `template/open-store-model.js` (Open a store arithmetic) | `npm run verify`; its direct arithmetic tests are `tests/open_store_model.test.cjs`, and its board integration uses `tests/open_store.test.cjs`, `tests/open_store_checklist.test.cjs`, `tests/open_store_opened.test.cjs` and `tests/finder_plan.test.cjs`. Compare `python check_profit_model.py <save-root>` before and after locally when owner saves are available; never commit its private outputs |
 | `template/open-factory-model.js` (Plan a factory arithmetic) | `npm run verify`; direct arithmetic: `tests/open_factory_model.test.cjs`, browser flow and persistence: `tests/open_factory.test.cjs` |
 | `tools/verify.mjs`, its sharding helpers, npm verification scripts or the CI stage wiring | `npm test -- tests/verify.test.cjs`, then `npm run verify` |
@@ -416,5 +418,8 @@ login, as a subagent or as `claude -p --model claude-opus-5-5`. GLM through
 is still available when a task asks for it. Both are covered in `docs/agent-cli.md`. Never
 print or persist an API key, and never silently substitute a model. Delegate only when the
 user asks.
+
+Add no new markdown file unless Peter explicitly asks for one (a plan or a review); put status
+in the PR description or the issue instead.
 
 Commit, push and deploy only when your task authorizes it.

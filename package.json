@@ -8,6 +8,7 @@
     "test:community": "node tools/verify.mjs node \"tests/community-*.test.cjs\"",
     "check:worker": "node tools/verify.mjs worker",
     "lint": "node tools/verify.mjs lint",
+    "md:ban": "node tools/md_ban.mjs",
     "deploy": "node tools/deploy.mjs",
     "verify": "node tools/verify.mjs",
     "test:optimized": "node tools/verify.mjs optimized",

@@ -148,6 +148,10 @@ files. Fix a finding in the code. When the linter is wrong about a file, overrid
 for that file in the config, rather than with an inline disable comment, and open an issue
 that says why.
 
+The stage ends with `tools/md_ban.mjs`, which fails when the branch adds a markdown file
+that `origin/main` does not have. The `md-ban` workflow runs the same check on every pull
+request; a new markdown file passes only when Peter adds the `docs-approved` label.
+
 ## Adding text to the page
 
 Every word Big Copilot writes itself goes through a key, so it can be translated: the

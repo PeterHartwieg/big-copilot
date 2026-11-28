@@ -161,6 +161,7 @@ export function verify(args = [], { root = ROOT, env = process.env, spawn = spaw
     commands.push(() => { const [command, prefix] = ruffCommand(root, childEnv, python, spawn, log); return [command, [...prefix, 'check', '.']]; });
     commands.push([process.execPath, [eslintBin(root), '.', '--max-warnings=0']]);
     commands.push([process.execPath, [path.join(root, 'tools', 'comment_check.mjs')]]);
+    commands.push([process.execPath, [path.join(root, 'tools', 'md_ban.mjs')]]);
   }
   if (['all', 'python'].includes(stage)) commands.push([python, modules
     ? ['tools/python_shard.py', ...modules]
