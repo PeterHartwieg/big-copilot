@@ -117,7 +117,8 @@ async function watched(t) {
 for (const [mode, route] of [['raw','/raw'], ['optimized','/']]) test(`${mode} board boots Pyodide and draws its pages under the CSP`, async (t) => {
   const {page, found} = await watched(t);
   const res = await page.goto(base + route);
-  assert.match(res.headers()['content-security-policy'] || '', /frame-ancestors 'none'/, 'the server applies web/_headers');
+  assert.match(res.headers()['content-security-policy'] || '', /frame-ancestors 'self' https:\/\/hartwieg\.com https:\/\/www\.hartwieg\.com(;|$)/, 'the server applies web/_headers');
+  assert.equal(res.headers()['x-frame-options'], undefined, 'frame-ancestors alone decides who may frame the page');
   await page.locator('#savePick').setInputFiles(save);
   await until(page, found, () => document.body.classList.contains('has-board'));
   // The Map: its locations fetched and its background decoded from a blob,

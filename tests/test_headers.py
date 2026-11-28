@@ -143,7 +143,8 @@ class Headers(unittest.TestCase):
 
     def test_every_response_carries_the_security_headers(self):
         self.assertEqual(self.all.get("x-content-type-options"), "nosniff")
-        self.assertEqual(self.all.get("x-frame-options"), "DENY")
+        # frame-ancestors decides framing; X-Frame-Options cannot allow another host.
+        self.assertNotIn("x-frame-options", self.all)
         self.assertEqual(self.all.get("referrer-policy"), "strict-origin-when-cross-origin")
         hsts = self.all.get("strict-transport-security", "")
         self.assertRegex(hsts, r"^max-age=\d{7,}")
@@ -153,7 +154,9 @@ class Headers(unittest.TestCase):
     def test_the_csp_allows_this_site_and_loopback_only(self):
         csp = csp_directives(self.all["content-security-policy"])
         self.assertEqual(csp.get("default-src"), ["'self'"])
-        self.assertEqual(csp.get("frame-ancestors"), ["'none'"])
+        # Framed by this site and the owner's landing page only.
+        self.assertEqual(csp.get("frame-ancestors"),
+                         ["'self'", "https://hartwieg.com", "https://www.hartwieg.com"])
         self.assertEqual(csp.get("object-src"), ["'none'"])
         self.assertEqual(csp.get("base-uri"), ["'self'"])
         # Pyodide compiles WebAssembly; it needs no JavaScript eval.
@@ -164,6 +167,8 @@ class Headers(unittest.TestCase):
         allowed = {"'self'", "'none'", "'unsafe-inline'", "'wasm-unsafe-eval'", "data:", "blob:",
                    "http://127.0.0.1:*", "http://localhost:*"}
         for directive, sources in csp.items():
+            if directive == "frame-ancestors":
+                continue  # who may frame the page, held exactly above
             with self.subTest(directive=directive):
                 self.assertLessEqual(set(sources), allowed, f"{directive} names another host")
         self.assertLessEqual(set(csp["connect-src"]) - {"'self'"}, {"http://127.0.0.1:*", "http://localhost:*"})
