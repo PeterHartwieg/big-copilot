@@ -289,10 +289,12 @@ function yamlComments(text) {
       continue;
     }
     if (!continued) flush(start);
+    const marker = !continued && /^(?:---|\.\.\.)(?:\s|$)/.test(line);
+    if (marker) { plainIndent = null; pending = null; flow = 0; }
     if (plainIndent !== null && line.trim() && indent <= plainIndent) plainIndent = null;
     let plain = plainIndent !== null;
     let owner = plain ? plainIndent : pending ?? indent - 1, token = owner, open = null;
-    for (let i = 0; i < line.length; i++) {
+    for (let i = marker ? 3 : 0; i < line.length; i++) {
       const c = line[i];
       const spaced = i + 1 >= line.length || /\s/.test(line[i + 1]);
       if (quote) {

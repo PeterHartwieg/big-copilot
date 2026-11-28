@@ -220,6 +220,11 @@ test('a YAML plain value continues past the indentation of the node that holds i
   assert.deepEqual(await lines('a.yml', "a:\n  # note\n  one\n  [ two\nb: |\n  echo x # no\n"), [2]);
 });
 
+test('a YAML document marker ends the plain value before it', async () => {
+  assert.deepEqual(await lines('a.yml', "---\n- 'build #42'\n- stable # why\n"), [3]);
+  assert.deepEqual(await lines('a.yml', "a: one\n---\n'b #1': c # why\n...\n- 'd #2'\n"), [3]);
+});
+
 test('C# interpolation: comments in a raw hole count, a format field is literal text', async () => {
   assert.deepEqual(await lines('A.cs', 'class A {\n    string s = $"""{1 /* why */ + 2}""";\n}\n'), [2]);
   assert.deepEqual(await lines('A.cs', 'class A {\n    string s = $$"""{ {{1 /* why */ + 2}} }""";\n    string t = $"""{ "// no" }""";\n}\n'), [2]);
