@@ -207,6 +207,12 @@ test('a YAML flow collection over lines, a quoted flow key and a node property k
   assert.deepEqual(await lines('a.yml', "a: !!str 'x # no'\nb: &x 'v # no'\nc: [!t 'w # no', &y \"z # no\"]\nd: *x # why\n"), [4]);
 });
 
+test('a bracket in a YAML plain value continued over lines opens no flow collection', async () => {
+  const text = "steps:\n  - name: Test the\n      [ key binding\n    run: |\n      printf '%s\\n' 'build #42'\n      echo done;# why\n";
+  assert.deepEqual(await lines('a.yml', text), [6]);
+  assert.deepEqual(await lines('a.yml', 'a: one\n  two {\nb: |\n  echo x # no\nc: d # why\n'), [5]);
+});
+
 test('C# interpolation: comments in a raw hole count, a format field is literal text', async () => {
   assert.deepEqual(await lines('A.cs', 'class A {\n    string s = $"""{1 /* why */ + 2}""";\n}\n'), [2]);
   assert.deepEqual(await lines('A.cs', 'class A {\n    string s = $$"""{ {{1 /* why */ + 2}} }""";\n    string t = $"""{ "// no" }""";\n}\n'), [2]);

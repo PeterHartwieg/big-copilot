@@ -277,7 +277,7 @@ function yamlComments(text) {
     if (block?.shell && block.from !== null) out.push(...shellComments(text.slice(block.from, stop), block.from));
     block = null;
   };
-  let quote = null, flow = 0;
+  let quote = null, flow = 0, plainIndent = null;
   for (let start = 0; start < text.length;) {
     const end = lineEnd(text, start);
     const line = text.slice(start, end);
@@ -289,7 +289,9 @@ function yamlComments(text) {
       continue;
     }
     if (!continued) flush(start);
-    let plain = false;
+    if (plainIndent !== null && line.trim() && indent <= plainIndent) plainIndent = null;
+    let plain = plainIndent !== null;
+    const lineIndent = plain ? plainIndent : indent;
     for (let i = 0; i < line.length; i++) {
       const c = line[i];
       const spaced = i + 1 >= line.length || /\s/.test(line[i + 1]);
@@ -299,6 +301,7 @@ function yamlComments(text) {
         else if (c === quote) { quote = null; if (line[i + 1] === ':') i++; }
       } else if (c === '#' && (i === 0 || /\s/.test(line[i - 1]))) {
         out.push({ start: start + i, end, directive: /^#\s*(?:yaml-language-server|ci-cost-lint):/.test(line.slice(i)) });
+        plain = false;
         break;
       } else if (/\s/.test(c)) continue;
       else if (plain) {
@@ -313,6 +316,7 @@ function yamlComments(text) {
     }
     const scalar = !continued && !quote && !flow && /^\s*(?:-\s+)?([\w.-]+):\s*[|>][+-]?\d*\s*(?:#.*)?$/.exec(line);
     if (scalar) block = { indent, shell: scalar[1] === 'run', from: null };
+    if (line.trim()) plainIndent = plain && !scalar && !quote && !flow ? lineIndent : null;
     start = end + 1;
   }
   flush(text.length);
