@@ -201,6 +201,12 @@ test('a quote inside a YAML plain value opens no quoted value', async () => {
   assert.deepEqual(await lines('a.yml', "a: [x, 'y # no', \"z\"] # why\nb: {k: 'v # no'}\nc: it's # why\n"), [1, 3]);
 });
 
+test('a YAML flow collection over lines, a quoted flow key and a node property keep quoted text a value', async () => {
+  assert.deepEqual(await lines('a.yml', "label: [\n  nightly, 'build #42'\n] # why\n"), [3]);
+  assert.deepEqual(await lines('a.yml', 'env: {"BUILD_LABEL":"build #42"} # why\n'), [1]);
+  assert.deepEqual(await lines('a.yml', "a: !!str 'x # no'\nb: &x 'v # no'\nc: [!t 'w # no', &y \"z # no\"]\nd: *x # why\n"), [4]);
+});
+
 test('C# interpolation: comments in a raw hole count, a format field is literal text', async () => {
   assert.deepEqual(await lines('A.cs', 'class A {\n    string s = $"""{1 /* why */ + 2}""";\n}\n'), [2]);
   assert.deepEqual(await lines('A.cs', 'class A {\n    string s = $$"""{ {{1 /* why */ + 2}} }""";\n    string t = $"""{ "// no" }""";\n}\n'), [2]);

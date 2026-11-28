@@ -277,26 +277,26 @@ function yamlComments(text) {
     if (block?.shell && block.from !== null) out.push(...shellComments(text.slice(block.from, stop), block.from));
     block = null;
   };
-  let quote = null;
+  let quote = null, flow = 0;
   for (let start = 0; start < text.length;) {
     const end = lineEnd(text, start);
     const line = text.slice(start, end);
     const indent = line.length - line.trimStart().length;
     const continued = quote !== null;
-    if (!continued && block && (!line.trim() || indent > block.indent)) {
+    if (!continued && !flow && block && (!line.trim() || indent > block.indent)) {
       if (block.from === null && line.trim()) block.from = start;
       start = end + 1;
       continue;
     }
     if (!continued) flush(start);
-    let plain = false, flow = 0;
+    let plain = false;
     for (let i = 0; i < line.length; i++) {
       const c = line[i];
       const spaced = i + 1 >= line.length || /\s/.test(line[i + 1]);
       if (quote) {
         if (quote === "'" && c === "'" && line[i + 1] === "'") i++;
         else if (quote === '"' && c === '\\') i++;
-        else if (c === quote) quote = null;
+        else if (c === quote) { quote = null; if (line[i + 1] === ':') i++; }
       } else if (c === '#' && (i === 0 || /\s/.test(line[i - 1]))) {
         out.push({ start: start + i, end, directive: /^#\s*(?:yaml-language-server|ci-cost-lint):/.test(line.slice(i)) });
         break;
@@ -305,12 +305,13 @@ function yamlComments(text) {
         if (c === ':' && (spaced || (flow && /[,\]}]/.test(line[i + 1])))) plain = false;
         else if (flow && /[,\]}]/.test(c)) { plain = false; if (c !== ',') flow--; }
       } else if (c === '"' || c === "'") quote = c;
+      else if (c === '!' || c === '&') { while (i + 1 < line.length && !/[\s,[\]{}]/.test(line[i + 1])) i++; }
       else if (c === '[' || c === '{') flow++;
       else if (flow && (c === ']' || c === '}')) flow--;
       else if ((flow && c === ',') || ((c === '-' || c === ':' || c === '?') && spaced)) continue;
       else plain = true;
     }
-    const scalar = !continued && !quote && /^\s*(?:-\s+)?([\w.-]+):\s*[|>][+-]?\d*\s*(?:#.*)?$/.exec(line);
+    const scalar = !continued && !quote && !flow && /^\s*(?:-\s+)?([\w.-]+):\s*[|>][+-]?\d*\s*(?:#.*)?$/.exec(line);
     if (scalar) block = { indent, shell: scalar[1] === 'run', from: null };
     start = end + 1;
   }
