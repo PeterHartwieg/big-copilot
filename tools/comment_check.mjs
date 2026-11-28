@@ -277,7 +277,7 @@ function yamlComments(text) {
     if (block?.shell && block.from !== null) out.push(...shellComments(text.slice(block.from, stop), block.from));
     block = null;
   };
-  let quote = null, flow = 0, plainIndent = null;
+  let quote = null, flow = 0, plainIndent = null, pending = null;
   for (let start = 0; start < text.length;) {
     const end = lineEnd(text, start);
     const line = text.slice(start, end);
@@ -291,32 +291,34 @@ function yamlComments(text) {
     if (!continued) flush(start);
     if (plainIndent !== null && line.trim() && indent <= plainIndent) plainIndent = null;
     let plain = plainIndent !== null;
-    const lineIndent = plain ? plainIndent : indent;
+    let owner = plain ? plainIndent : pending ?? indent - 1, token = owner, open = null;
     for (let i = 0; i < line.length; i++) {
       const c = line[i];
       const spaced = i + 1 >= line.length || /\s/.test(line[i + 1]);
       if (quote) {
         if (quote === "'" && c === "'" && line[i + 1] === "'") i++;
         else if (quote === '"' && c === '\\') i++;
-        else if (c === quote) { quote = null; if (line[i + 1] === ':') i++; }
+        else if (c === quote) { quote = null; open = false; if (line[i + 1] === ':') { i++; owner = token; open = true; } }
       } else if (c === '#' && (i === 0 || /\s/.test(line[i - 1]))) {
         out.push({ start: start + i, end, directive: /^#\s*(?:yaml-language-server|ci-cost-lint):/.test(line.slice(i)) });
         plain = false;
         break;
       } else if (/\s/.test(c)) continue;
       else if (plain) {
-        if (c === ':' && (spaced || (flow && /[,\]}]/.test(line[i + 1])))) plain = false;
+        if (c === ':' && (spaced || (flow && /[,\]}]/.test(line[i + 1])))) { plain = false; owner = token; open = true; }
         else if (flow && /[,\]}]/.test(c)) { plain = false; if (c !== ',') flow--; }
-      } else if (c === '"' || c === "'") quote = c;
+      } else if (c === '"' || c === "'") { quote = c; token = i; open = false; }
       else if (c === '!' || c === '&') { while (i + 1 < line.length && !/[\s,[\]{}]/.test(line[i + 1])) i++; }
-      else if (c === '[' || c === '{') flow++;
+      else if (c === '[' || c === '{') { flow++; open = false; }
       else if (flow && (c === ']' || c === '}')) flow--;
-      else if ((flow && c === ',') || ((c === '-' || c === ':' || c === '?') && spaced)) continue;
-      else plain = true;
+      else if (flow && c === ',') continue;
+      else if ((c === '-' || c === ':' || c === '?') && spaced) { owner = c === ':' ? owner : i; open = true; }
+      else { plain = true; token = i; open = false; }
     }
     const scalar = !continued && !quote && !flow && /^\s*(?:-\s+)?([\w.-]+):\s*[|>][+-]?\d*\s*(?:#.*)?$/.exec(line);
     if (scalar) block = { indent, shell: scalar[1] === 'run', from: null };
-    if (line.trim()) plainIndent = plain && !scalar && !quote && !flow ? lineIndent : null;
+    if (line.trim()) plainIndent = plain && !scalar && !quote && !flow ? owner : null;
+    if (open !== null) pending = open && !flow && !quote ? owner : null;
     start = end + 1;
   }
   flush(text.length);

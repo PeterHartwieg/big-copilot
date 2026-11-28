@@ -213,6 +213,13 @@ test('a bracket in a YAML plain value continued over lines opens no flow collect
   assert.deepEqual(await lines('a.yml', 'a: one\n  two {\nb: |\n  echo x # no\nc: d # why\n'), [5]);
 });
 
+test('a YAML plain value continues past the indentation of the node that holds it, not of its line', async () => {
+  const text = "steps:\n  - name:\n      Test the\n      [ key binding\n    run: |\n      printf '%s\\n' 'build #42'\n      echo done;# why\n";
+  assert.deepEqual(await lines('a.yml', text), [7]);
+  assert.deepEqual(await lines('a.yml', "- platform: linux\n  'release #42': stable\n  b: c # why\n"), [3]);
+  assert.deepEqual(await lines('a.yml', "a:\n  # note\n  one\n  [ two\nb: |\n  echo x # no\n"), [2]);
+});
+
 test('C# interpolation: comments in a raw hole count, a format field is literal text', async () => {
   assert.deepEqual(await lines('A.cs', 'class A {\n    string s = $"""{1 /* why */ + 2}""";\n}\n'), [2]);
   assert.deepEqual(await lines('A.cs', 'class A {\n    string s = $$"""{ {{1 /* why */ + 2}} }""";\n    string t = $"""{ "// no" }""";\n}\n'), [2]);
