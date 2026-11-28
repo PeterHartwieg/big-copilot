@@ -69,14 +69,14 @@ def units(text):
 
 
 def main():
-    files = json.load(sys.stdin)
+    files = json.loads(sys.stdin.buffer.read().decode("utf-8"))
     out = {}
     for path, text in files.items():
         try:
             out[path] = {"units": units(text)}
         except (SyntaxError, tokenize.TokenError, ValueError) as error:
             out[path] = {"error": str(error)}
-    sys.stdout.write(json.dumps(out))
+    sys.stdout.buffer.write(json.dumps(out).encode("utf-8"))
 
 
 if __name__ == "__main__":

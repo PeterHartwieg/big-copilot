@@ -1,4 +1,5 @@
 path	line	category	fingerprint
+.github/workflows/tests.yml	56	workaround	12b95a586b72
 ba_alerts.py	1577	imperfect-choice	d25f3d87c69c
 ba_cli.py	134	known-gap	6750d682446a
 ba_cli.py	219	imperfect-choice	66e59356476c
@@ -95,6 +96,7 @@ tools/i18n.py	229	known-gap	1b6c168e6b3d
 tools/optimize_web.mjs	16	workaround	ed34f267b6de
 tools/wiki_data.py	96	workaround	e3586a4955c0
 tools/wiki_data.py	482	known-gap	db90afb9f361
+web/_headers	1	workaround	c42cef4a2ebe
 web/app.js	248	temporary	47579fb78bee
 web/app.js	605	temporary	ded0bfcfef35
 web/app.js	645	workaround	354f21f626d1

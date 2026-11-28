@@ -1,3 +1,15 @@
+# Every page and file. The CSP backs the privacy notice: scripts, styles,
+# fonts, images and fetches come from this site only, except the game link,
+# which reads the Big Copilot Link mod on the player's own loopback (any port:
+# #link= can move it). Inline scripts and style attributes are part of the
+# built page, so 'unsafe-inline' stays; Pyodide compiles WebAssembly in the
+# worker ('wasm-unsafe-eval'). CSP cannot name an IPv6 literal, so web/app.js
+# ignores a #link= on [::1] and uses the default; the mod listens on
+# 127.0.0.1. Only this site and hartwieg.com (the owner's own landing page,
+# which shows the board in an iframe) may frame it; X-Frame-Options is left out
+# because it cannot name another host, and frame-ancestors supersedes it.
+# tests/test_headers.py checks this block, and tests/csp.test.cjs boots
+# Pyodide and the link under it.
 /*
   Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' http://127.0.0.1:* http://localhost:*; worker-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self' https://hartwieg.com https://www.hartwieg.com
   X-Content-Type-Options: nosniff

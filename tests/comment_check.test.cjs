@@ -171,3 +171,32 @@ test('the committed inventory parses: every row has a path, a line, a category a
   assert.deepEqual(errors, []);
   assert.ok(rows.length > 0);
 });
+
+test('the inventory parses with CRLF line endings, as a Windows checkout writes it', async () => {
+  const { parseInventory } = await scanner;
+  const fs = require('node:fs');
+  const text = fs.readFileSync(path.join(__dirname, '..', 'tools', 'comment_excuses.tsv'), 'utf8');
+  const lf = parseInventory(text);
+  const crlf = parseInventory(text.replace(/\n/g, '\r\n'));
+  assert.deepEqual(crlf.errors, []);
+  assert.deepEqual(crlf.rows, lf.rows);
+});
+
+test('the Python scan reads and writes UTF-8 whatever the host encoding', async () => {
+  const { pythonUnits } = await scanner;
+  const env = { ...process.env, PYTHONIOENCODING: 'cp1252', PYTHONUTF8: '0' };
+  const out = pythonUnits({ 'a.py': 's = "Größe → 東京"\n# warum ✓\n' }, { env });
+  assert.equal(out['a.py'].error, undefined, out['a.py'].error);
+  assert.equal(out['a.py'].units.length, 1);
+});
+
+test('a YAML quoted value continued over lines is not a comment; a real comment after it is', async () => {
+  assert.deepEqual(await lines('a.yml', 'name: "first part\n  # part of the value"\non: push # why\n'), [3]);
+  assert.deepEqual(await lines('a.yml', "name: 'first\n  # still the value'\n# why\n"), [3]);
+});
+
+test('C# interpolation: comments in a raw hole count, a format field is literal text', async () => {
+  assert.deepEqual(await lines('A.cs', 'class A {\n    string s = $"""{1 /* why */ + 2}""";\n}\n'), [2]);
+  assert.deepEqual(await lines('A.cs', 'class A {\n    string s = $$"""{ {{1 /* why */ + 2}} }""";\n    string t = $"""{ "// no" }""";\n}\n'), [2]);
+  assert.deepEqual(await lines('A.cs', 'class A {\n    string s = $"{1:0//0}";\n    string t = $"{F(x: 1),5:0/*no*/}"; // why\n}\n'), [3]);
+});

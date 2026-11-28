@@ -136,14 +136,22 @@ function csharpComments(text) {
   const out = [];
   let i = 0;
   const string = () => {
-    let j = i, interpolated = false, verbatim = false;
-    while (text[j] === '$' || text[j] === '@') { if (text[j] === '$') interpolated = true; else verbatim = true; j++; }
+    let j = i, dollars = 0, verbatim = false;
+    while (text[j] === '$' || text[j] === '@') { if (text[j] === '$') dollars++; else verbatim = true; j++; }
     if (text[j] !== '"') { i = j > i ? j : i + 1; return; }
     let quotes = 0;
     while (text[j + quotes] === '"') quotes++;
     if (!verbatim && quotes >= 3) {
-      const close = text.indexOf('"'.repeat(quotes), j + quotes);
-      i = close < 0 ? text.length : close + quotes;
+      const close = '"'.repeat(quotes);
+      j += quotes;
+      while (j < text.length && !text.startsWith(close, j)) {
+        if (dollars && text[j] === '{') {
+          let run = 0;
+          while (text[j + run] === '{') run++;
+          if (run >= dollars) { i = j + run; code(dollars); j = i; } else j += run;
+        } else j++;
+      }
+      i = Math.min(text.length, j + quotes);
       return;
     }
     j++;
@@ -152,13 +160,13 @@ function csharpComments(text) {
       if (!verbatim && c === '\\') j += 2;
       else if (c === '"' && verbatim && text[j + 1] === '"') j += 2;
       else if (c === '"') { j++; break; }
-      else if (interpolated && c === '{' && text[j + 1] === '{') j += 2;
-      else if (interpolated && c === '{') { i = j + 1; code(true); j = i; }
+      else if (dollars && c === '{' && text[j + 1] === '{') j += 2;
+      else if (dollars && c === '{') { i = j + 1; code(1); j = i; }
       else j++;
     }
     i = j;
   };
-  const code = hole => {
+  const code = (hole = 0) => {
     let depth = 0;
     while (i < text.length) {
       const c = text[i], d = text[i + 1];
@@ -166,12 +174,16 @@ function csharpComments(text) {
       else if (c === '/' && d === '*') { const end = blockEnd(text, i + 2, '*/'); out.push({ start: i, end, directive: false }); i = end; }
       else if (c === "'") i = quoted(text, i, "'");
       else if (c === '"' || ((c === '$' || c === '@') && /[$@"]/.test(d || ''))) string();
-      else if (hole && c === '{') { depth++; i++; }
-      else if (hole && c === '}') { i++; if (depth-- === 0) return; }
+      else if (!hole) i++;
+      else if ('([{'.includes(c)) { depth++; i++; }
+      else if (depth && ')]}'.includes(c)) { depth--; i++; }
+      else if (c === '}') { i += hole; return; }
+      else if (!depth && c === ':' && d === ':') i += 2;
+      else if (!depth && c === ':') { const close = text.indexOf('}', i); i = close < 0 ? text.length : close + hole; return; }
       else i++;
     }
   };
-  code(false);
+  code();
   return out;
 }
 
@@ -265,17 +277,19 @@ function yamlComments(text) {
     if (block?.shell && block.from !== null) out.push(...shellComments(text.slice(block.from, stop), block.from));
     block = null;
   };
+  let quote = null;
   for (let start = 0; start < text.length;) {
     const end = lineEnd(text, start);
     const line = text.slice(start, end);
     const indent = line.length - line.trimStart().length;
-    if (block && (!line.trim() || indent > block.indent)) {
+    const continued = quote !== null;
+    if (!continued && block && (!line.trim() || indent > block.indent)) {
       if (block.from === null && line.trim()) block.from = start;
       start = end + 1;
       continue;
     }
-    flush(start);
-    let quote = null, previous = '';
+    if (!continued) flush(start);
+    let previous = '';
     for (let i = 0; i < line.length; i++) {
       const c = line[i];
       if (quote) {
@@ -289,7 +303,7 @@ function yamlComments(text) {
       }
       if (!/\s/.test(c)) previous = c;
     }
-    const scalar = /^\s*(?:-\s+)?([\w.-]+):\s*[|>][+-]?\d*\s*(?:#.*)?$/.exec(line);
+    const scalar = !continued && !quote && /^\s*(?:-\s+)?([\w.-]+):\s*[|>][+-]?\d*\s*(?:#.*)?$/.exec(line);
     if (scalar) block = { indent, shell: scalar[1] === 'run', from: null };
     start = end + 1;
   }
@@ -311,7 +325,7 @@ const LEXERS = {
 export function pythonUnits(texts, { root = ROOT, env = process.env } = {}) {
   if (!Object.keys(texts).length) return {};
   const python = selectPython(env);
-  const result = spawnSync(python, [path.join(root, 'tools', 'comment_check.py')], { input: JSON.stringify(texts), encoding: 'utf8', maxBuffer: 1 << 30, env });
+  const result = spawnSync(python, [path.join(root, 'tools', 'comment_check.py')], { input: Buffer.from(JSON.stringify(texts), 'utf8'), encoding: 'utf8', maxBuffer: 1 << 30, env: { ...env, PYTHONIOENCODING: 'utf-8' } });
   if (result.error || result.status !== 0) throw new Error(`comment_check.py failed: ${result.error?.message || result.stderr}`);
   return JSON.parse(result.stdout);
 }
@@ -374,7 +388,7 @@ export function commentUnits(files, options = {}) {
 
 export function parseInventory(text) {
   const rows = [], errors = [];
-  const lines = text.split('\n');
+  const lines = text.split(/\r?\n/);
   if (lines[0] !== HEADER) errors.push(`${INVENTORY}:1: the header must be ${JSON.stringify(HEADER)}`);
   lines.slice(1).forEach((line, index) => {
     if (!line) return;
