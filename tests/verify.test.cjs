@@ -180,6 +180,7 @@ test('full gate order, bounded portable enumeration and child environment', asyn
     ['check', '.'],
     [path.join(root,'node_modules','eslint','bin','eslint.js'), '.', '--max-warnings=0'],
     [path.join(root,'tools','comment_check.mjs')],
+    [path.join(root,'tools','md_ban.mjs')],
     ['-m', 'unittest', 'discover', '-s', 'tests'],
     ['--test', '--test-concurrency=2', 'tests/a.test.cjs', 'tests/z.test.cjs'],
     [path.join(root,'tools','optimize_web.mjs')],
@@ -196,18 +197,18 @@ test('full gate order, bounded portable enumeration and child environment', asyn
     assert.equal(call.options.env.PLAYWRIGHT_CHANNEL, 'chrome');
     assert.equal(call.options.cwd, root); assert.equal(call.options.shell, undefined);
   }
-  assert.equal(calls[8].options.env.BOARD_TARGET,'web');
-  assert.equal(calls[5].options.env.BOARD_TARGET,undefined);
-  assert.equal(calls[9].options.env.BOARD_TARGET,undefined);
+  assert.equal(calls[9].options.env.BOARD_TARGET,'web');
+  assert.equal(calls[6].options.env.BOARD_TARGET,undefined);
+  assert.equal(calls[10].options.env.BOARD_TARGET,undefined);
   assert.equal(fs.readFileSync(path.join(root,'unrelated.txt'),'utf8'), 'preserve this dirty file');
 });
 
 test('each failure stops later stages; spawn errors and signals fail safely', async t => {
   const {verify} = await runner; const root = fixture(t);
-  for (let stage = 1; stage <= 12; stage++) {
+  for (let stage = 1; stage <= 13; stage++) {
     const calls = [];
     assert.equal(verify([], {root, spawn: fakeSpawn(calls,stage), log: () => {}}), 7);
-    const restores = stage >= 7 && stage <= 9;
+    const restores = stage >= 8 && stage <= 10;
     assert.equal(calls.length, restores ? stage + 1 : stage);
     if (restores) assert.deepEqual(calls.at(-1).args, ['build_web.py', '--assemble']);
   }
@@ -381,7 +382,7 @@ test('standalone Worker check needs no Python and preserves the environment', as
   assert.deepEqual(calls[0].args.slice(1),['deploy','--dry-run']);
 });
 
-test('lint runs Ruff, ESLint, then the comment check, and probes no Python while Ruff is on PATH', async t => {
+test('lint runs Ruff, ESLint, the comment check, then the markdown ban, and probes no Python while Ruff is on PATH', async t => {
   const {verify} = await runner; const root = fixture(t);
   const eslint = path.join(root,'node_modules','eslint','bin','eslint.js');
   const seen = [], notes = [];
@@ -393,6 +394,7 @@ test('lint runs Ruff, ESLint, then the comment check, and probes no Python while
   assert.deepEqual(seen.map(call => call.line), [
     ['ruff', '--version'], ['ruff', 'check', '.'], [process.execPath, eslint, '.', '--max-warnings=0'],
     [process.execPath, path.join(root, 'tools', 'comment_check.mjs')],
+    [process.execPath, path.join(root, 'tools', 'md_ban.mjs')],
   ]);
   for (const call of seen) {
     assert.equal(call.options.cwd, root); assert.equal(call.options.shell, undefined);
@@ -420,6 +422,7 @@ test('lint falls back to python -m ruff, and names the install when neither runs
     ['ruff', '--version'], ['/Python path/python3', '-m', 'ruff', '--version'], ['/Python path/python3', '-m', 'ruff', 'check', '.'],
     [process.execPath, path.join(root,'node_modules','eslint','bin','eslint.js'), '.', '--max-warnings=0'],
     [process.execPath, path.join(root,'tools','comment_check.mjs')],
+    [process.execPath, path.join(root,'tools','md_ban.mjs')],
   ]);
   assert.ok(!notes.some(line => line.startsWith('note:')), 'the pinned version needs no note');
   seen.length = 0;
