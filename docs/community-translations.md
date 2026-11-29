@@ -1,130 +1,111 @@
 # Community translations
 
-The hosted translation page at `/translate/` lets players find wording, suggest a
-correction and vote without an account or a save file. It uses the existing
-Cloudflare Worker and community D1 database. The page follows the board's typography,
-colours and compact controls; corrections open beside the phrase being changed.
+The hosted page at [bigcopilot.com/translate/](https://bigcopilot.com/translate/) lets
+players find wording, suggest a correction and vote without an account, Python, GitHub or a
+save file. It uses the community Worker and D1 database; its tables are
+`migrations/0002_translations.sql`. How keys and plurals work is in
+[UI text](architecture.md#ui-text).
 
-## Finding a phrase
+## Contributing
 
-Choose the target language, then search for either the English or the wording seen
-on the board. Search includes the bundled translation, the selected community text
-and alternatives. It ignores case and accents, and recognises displayed values in
-place of placeholders, so a sentence containing an employee count can find its
-translation template. Page/area and translation-state filters narrow the list.
+1. Choose the language and search for the wording you saw, in English or your language.
+   Search ignores case and accents and matches displayed numbers against placeholders.
+   `/translate/?lang=it&key=<key>` opens one phrase; `q` supplies a search.
+2. **View alternatives (N)** compares the other versions without voting. Each version has
+   **Vote for this**; **Your vote** marks the connection's choice.
+3. **Suggest a change** edits the current wording; **Translate** fills an untranslated
+   phrase. A suggestion includes its contributor's vote.
+4. Keep placeholders such as `{n}`, `{w:$}` and `{item}` exactly as they are. Put no article
+   or case ending before an inserted game name such as `{item}` or `{site}`, since the name
+   is inserted as it is. The form checks placeholders before accepting wording.
 
-`/translate/?lang=it&key=<key>` opens a specific phrase. `q` supplies a search query.
-The page can copy a link to a phrase. Search works on the downloaded catalogue;
-opening the contribution page never uploads a save or reads its company data.
+Players who would rather not edit can name the page and the right wording in the
+[Discord support channel](https://discord.gg/EdjRzkxQTu) or a GitHub issue.
 
-## Contributions and votes
+## Votes and selection
 
-- **Suggest a change** opens the current wording for editing; **Translate** does
-  the same for an untranslated phrase. **View alternatives (N)** separately opens
-  the other versions without editing or voting. The count appears once community
-  data is available. Each version has a **Vote for this** button with its vote count;
-  **Your vote** identifies the connection's choice after its details have loaded.
-- A suggestion includes its contributor's vote. The first contribution can replace
-  a bundled draft, which starts with zero community votes.
-- Suggestions have their own best-effort budget of ten a minute per IPv4 address or IPv6 /64
-  at each Cloudflare location (`TRANSLATION_SUGGEST_LIMITER`, namespace 1005), since each
-  one stores a candidate. Past it the API answers 429 with `Retry-After: 60`.
-  Votes share the general 120-a-minute budget.
-- One active choice is recorded per connection, target language, phrase and English
-  source version. Choosing another candidate moves that vote. Retrying the same
-  request or submitting identical wording does not create another vote.
-- The highest vote count selects the wording. A tie preserves the current choice.
-- Bundled wording remains an available choice. Moderation can hide an inappropriate
-  candidate or pin a choice; a pin takes precedence until removed.
-- Changing the English or its placeholder contract starts a new source version.
-  Votes and suggestions for the previous version cannot change the current page.
+- One active choice is recorded per connection, language, phrase and English source
+  version. Choosing another candidate moves the vote; a retry or identical wording adds
+  none.
+- The highest count selects the wording; a tie keeps the current choice. Bundled wording
+  stays a choice, and the first contribution can replace a bundled draft, which starts at
+  zero votes.
+- Moderation can hide a candidate or pin a choice; a pin wins until removed.
+- Changing the English or its placeholder contract starts a new source version; votes and
+  suggestions for an older version cannot change the current page.
+- Suggestions are limited to ten a minute per IPv4 address or IPv6 /64 per location
+  (`TRANSLATION_SUGGEST_LIMITER`, 429 with `Retry-After: 60`); votes share the general
+  120-a-minute budget.
 
-Connection identity uses the feature-voting system's HMAC approach with a separate
-translation scope. It is not a verified person: shared connections can share a
-vote and a changed connection can obtain another. This is intentional for the
-small community; there is no reviewer threshold or account registration.
+Connection identity is the feature votes' HMAC with a separate translation scope, not a
+verified person. A candidate stores no submitter identity; only active vote records hold
+scoped connection hashes. Daily cleanup removes votes for retired source versions after it
+reads the current catalogue, and keeps them if it cannot. Feature-poll cleanup never touches
+translation tables.
 
-Candidate text and timestamps remain available for history and moderation. A
-candidate has no stored submitter identity. Only active vote records hold scoped
-connection hashes. Daily cleanup removes vote records for retired source versions
-after successfully reading the current catalogue; it retains them if that catalogue
-cannot be read. Feature-poll cleanup never touches translation tables.
+## Catalogue and validation
 
-## Catalogue and publication
+English stays in its `tt()` and `msg()` call sites. Assembly extracts a catalogue per target
+language (`tools/translation_catalogue.py`) with the runtime's placeholder and plural rules,
+and stops when a contract would reject its own English or bundled wording. A plural form's
+contract requires the placeholders of its own English form. The API validates contributions
+against its own generated catalogue, never against metadata from the browser.
 
-English remains in its existing `tt()` and `msg()` call sites. Assembly extracts a
-catalogue for each supported target language, including Italian, and preserves the
-runtime's placeholder and plural rules. Catalogue output is generated and ignored
-by Git. A plural form's contract requires the placeholders of its own English form,
-and assembly stops when a contract, markup rule included, would reject its own
-English or bundled wording.
-A source version includes the phrase's English and validation contract;
-the whole-catalogue revision also changes with bundled wording and review metadata.
+Community wording is plain text, except on a phrase whose English has tags (`<b>`,
+`<span class="ok">`), which the board draws as HTML. Its contract lists those tags as
+`markup`, copied from the English, and the wording must carry exactly them: as many of each,
+properly nested, in any order, with no other `<`, attribute or entity. A bare `>` is text.
+The same rule runs at four boundaries: `keeps_markup()` in
+`tools/translation_catalogue.py`, `keepsMarkup()` in `server/translations.mjs`,
+`ttKeepsMarkup()` in `web/i18n.js` at rendering, and the contribution page. Invalid
+placeholders, stale submissions and other markup are rejected before a candidate can become
+an overlay.
 
-The API validates contributions against its own generated catalogue, not metadata
-supplied by the browser. Community wording is plain text, except on a phrase whose
-English has tags (`<b>`, `<span class="ok">` and the like), which the board draws as
-HTML. Its contract lists those tags as `markup`, copied character for character
-from the English, and its wording must carry exactly them: as many of each, properly
-nested, in any order, with no other `<`, attribute or entity. Such wording is no
-more able to add an element or attribute than the English is. A bare `>` ("a -> b")
-is text and allowed anywhere. The same rule runs in `tools/translation_catalogue.py`
-(`keeps_markup()`), the Worker (`keepsMarkup()` in `server/translations.mjs`), the
-hosted loader (`ttKeepsMarkup()` in `web/i18n.js`, again at the rendering boundary)
-and the contribution page, which keeps the tags in the editor and shows the English
-with them. The contribution page otherwise uses safe text rendering, and the
-dashboard keeps its normal escaping at HTML and attribute boundaries. Invalid
-placeholders, stale submissions and other markup are rejected before a candidate
-can become an overlay.
+## Publication and privacy
 
-The hosted language loader overlays selected community wording on the bundled
-translation only when it matches the source version shipped with that page.
-For any language other than English it asks `GET /api/translations/overlay?lang=<lang>`
-on every page load, a remembered language included, before the player does anything; the
-request carries only the language code. Only when the overlay has a row does it fetch
-`/translations/<lang>.manifest.json`. The privacy notice, section 5, says so.
-Each hosted page pins its catalogue revisions, so an older open page rejects a
-manifest replaced by a later deployment rather than trusting its cache-busting URL.
-Unavailable or mismatched community data leaves the bundled translation or English
-fallback in place. Community selections appear on a subsequent language load;
-contributing does not reload or interrupt an open save.
+For any language other than English the hosted loader asks
+`GET /api/translations/overlay?lang=<lang>` on every page load, carrying only the language
+code, and fetches `/translations/<lang>.manifest.json` only when the overlay has a row. The
+privacy notice, section 5, says so. The overlay applies only when it matches the source
+version shipped with the page, and each page pins its catalogue revisions, so an older open
+page rejects a newer deployment's manifest. Missing or mismatched community data leaves the
+bundled translation or English in place. Selections appear on a later language load;
+contributing never reloads an open save. The local CLI stays offline.
 
-The Worker caches each overlay by language, translation revision and build stamp.
-Every vote, suggestion, moderation action and vote cleanup moves the revision, and
-a deployment that replaces a catalogue moves the stamp, so neither change can be
-answered from an old entry. A browser reuses its copy for up to a minute and then
-revalidates with the `ETag` (`"<format>-<revision>-<stamp>"`). A new selection can
-therefore take a minute to reach a visitor who loaded the language just before it.
-The Worker's code is not part of the build stamp: a change that makes the overlay
-answer differently for the same revision and catalogue bumps `OVERLAY_FORMAT` in
-`server/translations.mjs`, which retires both the cached entries and browser tags.
+Every vote, suggestion, moderation action and cleanup moves the translation revision, and a
+deployment that replaces a catalogue moves the build stamp, so a cached overlay never
+outlives either; a browser may reuse its copy for a minute. A Worker change that makes the
+overlay answer differently for the same revision and catalogue bumps `OVERLAY_FORMAT` in
+`server/translations.mjs`.
 
-Each Worker isolate also keeps the parsed catalogue of its last two languages in
-memory. Every request still asks `ASSETS` for the catalogue, with `If-None-Match`
-set to the `ETag` of the copy it holds, and reuses that copy only on a 304 or a
-response with the same tag; a catalogue served without an `ETag` is parsed every
-time. The `{key: sourceVersion}` map that the summary, overlay and cleanup queries
-join with `json_each()` is built once per parsed catalogue, and the summary binds it
-in a single statement.
+## Bringing community wording into the files
 
-The local CLI remains offline. Exporting accepted community wording into `i18n/`
-makes it available in subsequent bundled builds. Import must validate the English
-source version before recording the language's English in `i18n/base.json`, and only
-accepted human contributions clear the language's draft marks there.
-
-Download `/api/translations/overlay?lang=it` as `overlay.json`, then use:
+Download `/api/translations/overlay?lang=it` as `overlay.json`, then:
 
 ```sh
 python tools/translation_catalogue.py export it overlay.json --out selected.json
 python tools/translation_catalogue.py import it selected.json
 ```
 
-Export keeps only validated selected wording. Import checks the current catalogue
-again and updates the Italian source files; normal assembly bundles those changes.
+Export keeps only validated selected wording. Import checks the current catalogue and the
+English source version again, records the English in `i18n/base.json`, and clears draft
+marks only for accepted human contributions.
 
-## Occasional moderation
+Editing the files directly, with Python 3 and a clone:
 
-The operator uses the existing Wrangler login, with no public admin endpoint:
+1. `python tools/i18n.py draft-sheet fr --review --no-terms > review.json` lists unreviewed
+   strings with the key, English, draft, where it appears and a length budget;
+   `python tools/i18n.py status fr` counts what is left.
+2. Fix wording in `i18n/fr.json`, with the placeholder rules above. Plural keys end in the
+   language's forms (`_one`, `_many`, `_other`; Russian also `_few`; Korean only `_other`).
+3. Mark what you checked: `python tools/i18n.py reviewed fr f.stock.low nav.today`.
+4. `python tools/i18n.py status fr --strict` fails on a broken placeholder. Then
+   `python build_web.py --assemble` and serve `web/` to see the change.
+
+## Moderation
+
+The operator tool uses the Wrangler login, defaults to local D1 and needs `--remote` for
+production. There is no public admin endpoint.
 
 ```sh
 node tools/translation_moderate.mjs list --lang it
@@ -133,21 +114,13 @@ node tools/translation_moderate.mjs restore-pin <candidate-id>
 node tools/translation_moderate.mjs unpin <candidate-id>
 ```
 
-These commands default to local D1. Append `--remote` to operate on production.
-Use a full candidate ID from `list`, which shows wording, votes and moderation
-state without contributor identifiers. `restore-pin` also restores hidden wording;
-`unpin` resumes selection by votes.
+`list` shows wording, votes and moderation state without contributor identifiers.
+`restore-pin` also restores hidden wording; `unpin` returns to selection by votes.
 
-## Validation and release
+## Checks
 
-Use synthetic catalogues and identities in API and browser tests. Run
-`npm run verify` for the complete build, Python, Node, optimized-page and Worker gate.
-The browser QA journey should include finding a displayed sentence, opening a
-shared phrase link, correcting it, changing a vote, reloading to check persistence,
-invalid placeholders, a failed submission and a narrow screen.
-
-The database migration must be applied before deploying the new Worker. Development
-and QA use local D1 and the nonproduction values in `.dev.vars.example`; never reuse
-production bindings or upload a real save to validate this feature.
-
-Released with [PR #283](https://github.com/PeterHartwieg/big-copilot/pull/283).
+Apply the migration before deploying the Worker that uses it. Tests use synthetic catalogues
+and identities and local D1 with the values in `.dev.vars.example`, never production
+bindings or a real save. After a change, run `python build_web.py --assemble`, then
+`python -m unittest tests.test_translation_catalogue tests.test_catalogue_scan`,
+`node --test tests/translation_ui.test.cjs` and `npm run test:community`.

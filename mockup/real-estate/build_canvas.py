@@ -2,8 +2,8 @@
 
 The new sixth area of the board, Real estate, with its two views (My buildings, Buy a building), the
 bulk rent write through the Big Copilot Link mod, the two findings, and the Payback column the finder's
-For sale list gains. Scope and settled decisions: research/real-estate-2026-10-12/PLAN.md (local, not in
-the repository); the game's rules: rules.md beside it. Design decisions and porting notes: NOTES.md here.
+For sale list gains. The scope and the game's rules were worked out in a local research folder that is not
+part of the repository; the shipped rules are in docs/dashboard-reference.md, "Real estate".
 
 Like mockup/supply-roles, the generator takes the board's REAL stylesheet out of template/board.html
 (web/map.css spliced in where the board splices it), so the sidebar, tables, findings, write buttons and

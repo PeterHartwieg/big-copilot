@@ -1,358 +1,295 @@
 # Contributing
 
-For setup, see the [README](../README.md). File paths below are relative to the repository root.
+Running the board is in the [README](../README.md). Which files a change touches, and which
+tests it needs, is in [AGENTS.md](../AGENTS.md). Paths below are relative to the repository
+root.
 
-## Files
+## Reporting a save that will not build
 
-The map of where each part of the code lives, and which tests a change to it needs, is
-`AGENTS.md`: "Where changes go", "Sources and generated files" and "Finishing a change".
-Beside it:
+The save format is reverse-engineered, so a game update can break it. Use **Report a
+bug** on bigcopilot.com: it can attach the save privately (see
+[Bug reports](community-features.md#bug-reports)). A public GitHub issue carries only the
+sentence the tool printed (it names the field, the save's game build and the build the board
+was checked on), whether you used the browser or the CLI, and the game build. Never attach a
+save to a public issue: it holds your whole company.
 
-| File | What it does |
-| --- | --- |
-| `check_saves.py` | Parses and extracts every save under the save root and prints a table, plus spot-checks of known numbers. Run `python check_saves.py [folder]`. |
-| `wrangler.jsonc` | Cloudflare assets and community Worker config. `npm run deploy` assembles `web/` and publishes it with the server ([Deployment baseline](#deployment-baseline)). |
-| `market_history.json` | Rolling demand snapshots and the cash/net-worth ledger, per character, from local runs. Safe to delete; it rebuilds, but the accumulated trend history is lost, so back it up rather than deleting it. |
-| `LICENSE` | MIT. |
+Before sending an extraction change, run `python check_saves.py [folder]` over your own
+saves. It parses and extracts every save it finds and prints a table with spot checks,
+which catches a parse that succeeds while producing plausible wrong figures.
+`market_history.json` (local runs only) holds rolling demand snapshots and the cash and
+net-worth ledger per character; back it up rather than deleting it, since the trend history
+does not rebuild.
 
-## Contributing, and reporting a save that will not build
+## Setup and tests
 
-The save format is reverse-engineered from the game's own files, so a game update can
-break it. If a save is refused or the board fails to build, open a GitHub issue with:
+Install Python 3 and Node.js 24, run `npm ci`, then `npx playwright install chromium` (on
+Linux add `--with-deps` when browser libraries are missing). `npm run verify` runs the CI
+gate locally (`tools/verify.mjs`): assembly, lint, Python, Node, the optimized hosted page,
+the Worker dry run and the freshness check. It needs no game, real saves or production
+credentials, and works in a dirty checkout. Each failure stops later stages.
 
-- The one sentence the tool printed. It names the field, the game build the save came
-  from and the build the board was checked on, which is most of the diagnosis.
-- Whether you were in the browser or running from source.
-- The game build number, if the message did not carry it.
+Python comes from `PYTHON`, then `python3`, `python` or the Windows `py` launcher. An
+invalid `PYTHON` fails without falling back. Give it an executable path without
+arguments; paths with spaces work. The resolved interpreter is passed to every child,
+including the Node suites; the Python tests in turn need `node` on PATH. A worktree can set `NODE_PATH` to the canonical checkout's
+`node_modules` instead of running `npm ci`; that also supplies Wrangler and esbuild.
+`PLAYWRIGHT_CHANNEL=msedge` or `chrome` uses an installed browser, and `BOARD_TARGET=web`
+checks the generated browser page.
 
-Please do not attach a save file to a public issue unless you are happy for it to be
-public. A save holds your whole company.
+Focused commands assemble first:
 
-Before sending a change, run `python check_saves.py` over your own save folder. It parses
-and extracts every save it finds and prints a table, which catches a parse that succeeds
-while producing plausible wrong figures.
+- `npm test -- tests/map.test.cjs` selects Node suites (filenames or quoted `*` patterns,
+  not raw `node --test` flags). `npm test -- --shard=1/6` reproduces one CI lane; lanes are
+  split by `tests/shard-weights.json`, which `node tools/shard_weights.mjs <run id>`
+  refreshes from a green CI run after adding or growing a slow suite.
+- `npm run test:python -- tests.test_premises` selects a Python module; arguments after `--`
+  go to unittest. `npm run test:python -- --shard=1/2` runs one lane.
+- `npm run test:optimized` assembles, optimizes the hosted page, checks its emitted assets
+  with `node tools/optimize_web.mjs --check`, runs `tests/release.test.cjs` against it and
+  restores the readable assembly on success. After a failure run `npm run verify:assemble`
+  before inspecting `web/`.
+- `npm run test:community` runs the community API and browser suites against local D1
+  through Miniflare; `npm run check:worker` checks the Worker bundle without publishing.
+- `npm run verify:assemble` only assembles; `npm run verify:check` checks the existing
+  assembly.
+- `python3 tools/profile_store_planner.py --iterations 30`, and again with
+  `--root <baseline checkout>` in a separate process, profiles `extract()` and
+  `_open_store_section()` on the synthetic `tests.es3_fixture.link_company()` save.
+  Profiled cumulative times include profiler overhead and are not wall times.
 
-The code-derived site under `web/` (`index.html`, `version.json`, the `web/py/` copies,
-`web/i18n/`, the static wiki pages, `sitemap.xml`, `robots.txt`) is not committed.
-`python build_web.py --assemble` writes it from the committed sources without the installed
-game; run it before the tests, since many of them read the built page. `python build_web.py
---check` confirms that `web/` matches the sources, and `tests/test_web_fresh.py` runs the same
-check. The game-derived files (`web/py/gametext.json`, `web/wiki-data.json`, `web/names/`)
-are committed; a change that reaches them, such as to the wiki generator or to how
-`ba_dashboard.py` builds the name tables, needs the full `python build_web.py` with the game,
-and the rebuilt files are committed with it.
+CI also requires assembly to leave no committed changes or untracked files; local
+verification does not. Keep layout changes in the shared template: let section controls wrap,
+let text cells grow and wrap while keeping amounts intact, put long per-machine detail behind a
+disclosure, and never reintroduce a fixed board width or size a metric column by an unbroken
+note. Layout tests sample phones, breakpoint boundaries and desktop
+widths with pseudo, Russian and Korean text. Keep regression cases for unreadable or
+overflowing content, but avoid exact pixel sizes and exhaustive width and language
+combinations.
 
-Install Python 3 and Node.js 24, then run `npm ci` and
-`npx playwright install chromium` (on Linux, use `--with-deps` if system browser
-libraries are missing). Run `npm run verify` for the complete CI gate: assembly,
-Python unittest discovery, all Node suites with concurrency 2, the optimized
-release smoke test, the Worker dry-run, and the assembled-file check. The runner
-restores readable assembly before the final freshness check. It needs no game, real saves or production credentials,
-and works in a dirty development checkout. Each failure stops later stages.
-
-Except for the standalone Worker check, Python is selected from `PYTHON`, then
-`python3`, `python` or the Windows `py`
-launcher. An explicit invalid `PYTHON` fails without falling back. Set `PYTHON` to
-an executable path, without command arguments; paths with spaces are supported.
-The resolved interpreter is passed to every child, including the Node suites.
-
-Focused commands also assemble first:
-
-- `npm test` runs all Node suites; `npm test -- tests/map.test.cjs` selects a suite
-  (multiple filenames and quoted `*` filename patterns are accepted). Focused
-  `npm test` accepts filenames/patterns, not raw Node test flags.
-  `npm test -- --shard=1/6` reproduces one CI lane. The lanes split the complete
-  suite list by the seconds in `tests/shard-weights.json` (`assignShards()` in
-  `tools/verify.mjs`: longest first, onto the lane that would finish soonest as
-  `node --test` really runs it, name order on two workers), so every file runs
-  once, and a new suite with no weight yet counts as the median. Sharding cannot
-  be combined with focused filenames; `npm test` and `npm run verify` still run
-  the full list.
-- `npm run test:python` runs Python discovery;
-  `npm run test:python -- tests.test_premises` selects a module. Arguments after
-  `--` are passed to unittest, including discovery options.
-  `npm run test:python -- --shard=1/2` runs one CI lane: the discovered modules,
-  split the same way (`tools/python_shard.py`).
-- `node tools/shard_weights.mjs <run id>` refreshes `tests/shard-weights.json`
-  from a green CI run: every lane prints a `shard-weight` line per suite. Refresh
-  after adding or growing a slow suite and review the predicted lane sums.
-- `npm run test:optimized` assembles, optimizes the hosted page, checks its actual
-  emitted assets with `node tools/optimize_web.mjs --check`, runs the release smoke
-  journey against that artifact, then restores readable assembly
-  on success. If optimization or a hosted test fails, later stages stop; run
-  `npm run verify:assemble` to restore readable output before inspecting it.
-- `npm run test:community` runs the community API and browser suites.
-- `npm run check:worker` checks the Worker bundle without publishing it.
-- `npm run verify:assemble` assembles only; `npm run verify:check` checks the
-  existing assembly without rebuilding it.
-
-CI uses GitHub-hosted Ubuntu runners: six Node lanes (concurrency 2 each), two
-Python lanes and a freshness job that checks assembly on its own runner. Node lane
-6 also runs the short optimized release smoke and Worker dry-run. At most nine
-runners are active per workflow, leaving room for two runs within 20 slots.
-The small aggregate jobs start after their dependencies release their runners.
-The stable `Node suites` and `Python suite` checks require every lane of their
-kind to succeed, and the freshness check never depends on the tests.
-A failed lane does not cancel its siblings. The translation layout sweep is split into
-board/shell, planner breakpoints, and planner languages so no one file serializes
-all of that coverage. Browser installation needs only Chromium's
-headless shell. The ordinary Node suite already tests optimized-page CSP/Pyodide
-loading and the optimizer's script boundaries; those run once. The separate
-optimized stage checks the deployed artifact with `release.test.cjs`, rather than
-repeating every functional journey.
-
-Layout coverage samples phones, actual breakpoint boundaries and desktop widths,
-with expanded pseudo text plus Russian and Korean wrapping. Catalogue and
-placeholder validation still cover every shipped language. Preserve regression
-cases for unreadable/overflowing content, but avoid exact pixel sizes, decorative
-inventory counts and exhaustive width/language combinations. Related assertions
-can share one scenario's page; independent tests retain isolated browser state.
-
-CI additionally requires assembly to leave no committed changes
-or untracked files. Local verification does not require
-a clean working tree. Worktrees can reuse installed dependencies by setting
-`NODE_PATH` to the canonical checkout’s `node_modules` instead of running `npm ci`
-again; this also supplies Wrangler for the dry-run and esbuild for the optimizer.
-
-The UI regressions run in a real browser. Set `PLAYWRIGHT_CHANNEL=msedge` or
-`chrome` to use an installed browser instead of downloaded Chromium.
-Set `BOARD_TARGET=web` to check the generated browser page after rebuilding it.
-The layout fixtures are synthetic; no game or save is needed. They cover desktop
-table sizing, crowded planner controls, keyboard access to downtime, and scrolling
-inside tables on narrow screens.
-
-Community checks use real local D1 via Miniflare and browser fixtures with synthetic
-identities. Run `npm run test:community`, and
-`npm run check:worker` to validate the deployment bundle without publishing it.
-See [Community features](community-features.md) for database/secret setup and the
-first production release steps. No live API credentials are needed for tests.
-
-Keep layout changes in the shared template, `template/board.html` and `template/board.js`: let section
-controls wrap, let text cells grow and wrap while keeping amounts intact, and put
-lengthy per-machine detail behind a disclosure. Do not reintroduce a fixed board
-width or use an unbroken note to size a metric column. Issue #7's screenshots show
-why both the shared layout and the displayed content need regression coverage.
+A branch from before the board script left `template/board.html` (1 Oct 2026) merges main
+with the retired splitter: `git show ecabe57c:tools/split_board_script.py`, then its
+`--resolve`.
 
 ## Linting
 
 `npm run lint` runs Ruff over the Python with the pyflakes rules only (`ruff.toml`), then
-ESLint over the JavaScript (`eslint.config.mjs`, `eslint:recommended` with unused names
-counted and parameters and caught errors left alone). `npm run verify` runs the same
-stage after assembly and before the suites, and CI runs it in the Lint job. ESLint comes
-with `npm ci`. Ruff does not: install the version CI pins with `pip install ruff==0.16.10`.
-The stage runs `ruff` from PATH or `python -m ruff`, and stops with that install command
-when it finds neither. The board's scripts share one global scope, so the ESLint config
-reads their top-level declarations the way `tests/global_names.test.cjs` does and gives
-each script the names the others declare. That test still catches a name declared in two
-files. Fix a finding in the code. When the linter is wrong about a file, override the rule
-for that file in the config, rather than with an inline disable comment, and open an issue
-that says why.
+ESLint over the JavaScript (`eslint.config.mjs`), then `tools/comment_check.mjs` and
+`tools/md_ban.mjs`. `npm run verify` runs the same stage, and CI runs it in the Lint job.
+ESLint comes with `npm ci`. Ruff does not: install the version CI pins with
+`pip install ruff==0.16.10`. The stage runs `ruff` from PATH or `python -m ruff`, and stops
+with that install command when it finds neither. The board's scripts share one global
+scope, so the ESLint config reads their top-level declarations the way
+`tests/global_names.test.cjs` does. Fix a finding in the code. When the linter is wrong
+about a file, override the rule for that file in the config, rather than with an inline
+disable comment, and open an issue that says why.
 
-The stage ends with `tools/md_ban.mjs`, which fails when the branch adds a markdown file
-that `origin/main` does not have. The `md-ban` workflow runs the same check on every pull
-request; a new markdown file passes only when Peter adds the `docs-approved` label.
+`tools/comment_check.mjs` fails on any code comment except tooling directives and the
+excuses `tools/comment_excuses.tsv` already lists. `tools/md_ban.mjs` fails when the branch
+adds a markdown file that `origin/main` does not have. The `md-ban` workflow runs the same
+check on every pull request; a new markdown file passes only when Peter adds the
+`docs-approved` label.
 
 ## Adding text to the page
 
-Every word Big Copilot writes itself goes through a key, so it can be translated: the
-call forms, keys, placeholders and the one-key-per-sentence rule are in
-[UI text](architecture.md#ui-text). After adding or changing such text, run
-`python build_web.py --assemble`, then `python -m unittest discover -s tests -p "test_i18n*.py"`
-and `node --test tests/i18n_*.test.cjs`. The German for a new key comes later, from a translation pass;
-until then the page shows the English.
+Every word Big Copilot writes itself goes through a key, so it can be translated: the call
+forms, keys, placeholders and the one-key-per-sentence rule are in
+[UI text](architecture.md#ui-text). The translations workflow is in
+[Community translations](community-translations.md). Until a language's translation of a
+new key arrives, the page shows the English.
 
 ## Changelog
 
-Add an entry to `web/changelog.json` only for a new feature or a new
-user-facing capability. A change that adds neither gets no entry and is not
-announced to players: refactors, tooling, tests, documentation, build changes
-and internal fixes all stay out of the changelog. An entry carries its PR
-number, merge date (`YYYY-MM-DD`), a short title and a plain-language summary
-of what changed for the player. `python build_web.py --assemble` (and so the next
-deploy) includes the entry in the footer changelog on both the landing screen and the
-dashboard.
-Entries appear newest first and link to their PR; reading them does not require
-GitHub access.
-A PR that ships more than one feature may carry one entry for each, with the same PR
-number and date.
+Add an entry to `web/changelog.json` only for a new feature or a new user-facing
+capability. Refactors, tooling, tests, documentation, build changes and internal fixes get
+no entry. An entry carries its PR number, merge date (`YYYY-MM-DD`), a short title and a
+plain-language summary of what changed for the player. A PR that ships more than one
+feature may carry one entry for each, with the same PR number and date.
+`python build_web.py --assemble` puts the entries, newest first, in the footer changelog of
+the landing screen and the board.
+
+## New feature badges
+
+A new user-facing feature gets a `New` badge on its navigation link or entry button until
+the player first opens it, or until 45 days after it shipped. Use the shared
+`featureDiscovery` helper in `template/board.html`, and keep a stable feature ID across
+releases so routine updates do not reannounce a visited feature.
+
+Register every ID in `NEW_SINCE` with the date of its `web/changelog.json` entry. The 45 days
+(`NEW_DAYS`) count to the newest changelog date the page ships with, not the visitor's
+clock. `tests/feature_badges.test.cjs` fails on an ID without a date and on a date no badge
+uses, so delete the row when you remove a badge. Tests pin the day with
+`featureDiscovery.asOf(date)`.
+
+For a top-level page, add `newFeature: "your-feature-id"` to its `PAGES` entry. For another
+entry button, add `<span class="feature-new" data-new-feature="your-feature-id" hidden>New</span>`
+and call `featureDiscovery.visit('your-feature-id')` after opening the feature; call
+`featureDiscovery.refresh()` after inserting badges dynamically. Reuse the same ID on every
+entry point. A Wiki topic's badge lists its slug in `WIKI_NEW` in `web/wiki.js` and dates
+`wiki-topic-<slug>` in `NEW_SINCE`. Visits are stored per browser under
+`ba_dash_feature_seen:<id>`.
 
 ## Deployment baseline
 
-`python build_web.py --assemble` also writes `web/version.json` with the same content
-fingerprint embedded in the page and the latest changelog entry. Deploy the whole
-`web/` directory together, which `npm run deploy` does. Rebuilding identical inputs keeps the same version;
-shell, Python, map and changelog changes update it.
-
-Open browser tabs check this small, uncached file once a minute while visible,
-and on return to the tab or reconnection. A different version shows a compact
-top banner with Reload and Dismiss. The latest changelog title expands to its
-summary only when it is new or changed relative to the loaded page. Dismissal
-lasts for that version in that tab (with an in-memory fallback if storage is
-blocked); a later version can notify again. Reload is always manual and uses
-the existing save restoration flow. Single-file imports may need selecting
-again. Existing tabs from before this feature need one manual reload first.
-
-Deploy with `npm run deploy` from an up-to-date main checkout (`tools/deploy.mjs`); it
-also accepts a branch that contains origin/main. It refuses a working tree with any
-modified, staged or untracked file, runs `git fetch origin`
-and stops unless `git merge-base --is-ancestor origin/main HEAD` passes, runs
+Deploy only when the task authorizes it, with `npm run deploy` (`tools/deploy.mjs`) from an
+up-to-date main checkout or a branch that contains `origin/main`. It refuses a working tree
+with any modified, staged or untracked file, fetches `origin` and stops unless
+`git merge-base --is-ancestor origin/main HEAD` passes, runs
 `python build_web.py --assemble` and stops if that changed a committed file, runs
-`python build_web.py --check`, minifies the generated page's inline JavaScript and CSS
-through `tools/optimize_web.mjs`, externalizes its largest classic board script and
-stylesheet as `web/assets/board-<sha256>.js` and `.css` with SRI, checks the emitted
-HTML and content assets with `checkOptimized`, and then runs
-`wrangler deploy --config wrangler.jsonc`.
-Whether wrangler succeeds or fails, it then runs `python build_web.py --assemble` again,
-so a deploy leaves the readable page in `web/` and `--check` clean, also after Ctrl-C stops wrangler.
-The transform uses the existing esbuild dependency, preserves shared global names
-and escapes inline script terminators; blocks with HTML comment openers keep their
-original escaping. Its source and esbuild’s lock entry in `package-lock.json` are
-build stamp inputs. Python assembly stays independent of Node: `--assemble` restores the
-readable output, which is what `--check` compares. Run `node tools/optimize_web.mjs`
-after assembly to preview the deployment artifact locally; assemble again before
-running tests or `--check`. `npm run test:optimized` manages this sequence and
-runs the emitted-asset check and the same optimized release smoke test as CI.
-`tests/csp.test.cjs` serves the optimized page with real Pyodide,
-map, guide and game-link loading, and `tests/optimize_web.test.cjs` guards script
-boundaries and shared globals.
-Arguments after `--` go to wrangler: `npm run deploy -- --dry-run` does everything but the
-upload. Never deploy with a bare `npx wrangler deploy`: the code-derived files under `web/`
-are not committed, so without the assemble step it publishes whatever an earlier
-assemble left there, or nothing. Check the previous release for changes that have
-not reached main yet, and preserve them too. A passing suite on an older feature
-branch does not establish that newer live features are preserved.
+`python build_web.py --check`, optimizes the page through `tools/optimize_web.mjs`
+(minified inline scripts and CSS, the board script and stylesheet externalized as
+`web/assets/board-<sha256>.js` and `.css` with SRI), checks the result with `checkOptimized`
+and runs `wrangler deploy --config wrangler.jsonc`. Whether wrangler succeeds, fails or is
+stopped with Ctrl-C, it assembles again, so `web/` is readable and `--check` clean
+afterwards. `npm run deploy -- --dry-run` does everything but the upload. Never run a bare
+`npx wrangler deploy`: the code-derived files under `web/` are not committed, so it would
+publish whatever an earlier assemble left there.
 
-Verify the generated page on the live domain after deployment, including the
-map's layer chips, rented homes and interactive ball, plus the feature being
-released. The map code is embedded in `index.html`, so checking the standalone
-`map.js` file alone is insufficient.
+Before deploying, check the live release for changes that have not reached main, and keep
+them. Run `node --test tests/release.test.cjs` after `python build_web.py --assemble`, then
+again with `RELEASE_URL=https://bigcopilot.com/` after the deploy. It checks map and guide
+loading, displayed prices and feature badges; a live run fails and names both counts when
+this checkout has changelog entries the live site lacks. Then check the feature being
+released, and the map's layer chips, rented homes and interactive ball, on the live domain.
+The map code is embedded in `index.html`, so checking `map.js` alone is not enough.
 
-Run `node --test tests/release.test.cjs` before deploying, after `python build_web.py --assemble`; set `RELEASE_URL` to
-`https://bigcopilot.com/` and run it again afterwards. It checks the generated
-page's map and guide loading, displayed prices, and persistent feature badges together.
-When this checkout has changelog entries the live site lacks, a `RELEASE_URL` run fails
-within about 30 seconds and names both counts.
+`web/version.json` carries the page's content fingerprint and the latest changelog entry.
+Open tabs check it once a minute while visible and offer Reload; deploy the whole `web/`
+directory together so the two agree.
 
 ## Supporters list
 
-`/supporters` (`web/supporters.html`) lists donors in order of everything each has
-given, with no amounts. Its data, `web/supporters.json`, holds only that order and the
-names donors agreed to show; everyone else is `null`, shown as Anonymous. The privacy
-notice (section 8) promises exactly this, so never put an amount or an email in it.
+`/supporters` (`web/supporters.html`) lists donors in order of everything each has given,
+with no amounts. Its data, `web/supporters.json`, holds only that order and the names donors
+agreed to show; everyone else is `null`, shown as Anonymous. The privacy notice (section 8)
+promises exactly this, so never put an amount or an email in it.
 
 The amounts live in a private ledger outside the repository,
 `~/Documents/Big Copilot/donations.csv`, one row per PayPal payment
-(`date,email,paypal_name,amount_eur,thanked,listed_as`). When a donation arrives
-(Gmail: `from:paypal (Spende OR "Zahlung erhalten")`):
+(`date,email,paypal_name,amount_eur,thanked,listed_as`). When a donation arrives (Gmail:
+`from:paypal (Spende OR "Zahlung erhalten")`):
 
 1. Add a row.
 2. A new donor gets the thank-you email (`~/Documents/Big Copilot/thank-you-email.html`)
    asking whether to stay Anonymous; fill in `thanked` with the date.
-3. When they answer, put the name they agreed to (first name and the initial of the
-   last name, or the nickname they chose) in `listed_as` on any of their rows, or
-   `anonymous` to take it back. No answer means Anonymous.
+3. When they answer, put the name they agreed to (first name and the initial of the last
+   name, or the nickname they chose) in `listed_as` on any of their rows, or `anonymous` to
+   take it back. No answer means Anonymous.
 4. `python tools/supporters.py` rewrites `web/supporters.json` and lists anyone not yet
    thanked. Commit only that file and deploy; it gets no changelog entry.
 
-## New feature badges
-
-New user-facing features get a small `New` badge on their navigation link or
-entry button until the player first opens them, or until 45 days after the
-feature shipped, whichever comes first. Reuse the shared `featureDiscovery`
-helper in `template/board.html`; keep a stable feature ID across releases so
-routine updates do not reannounce an already visited feature.
-
-Register every feature ID in `NEW_SINCE` in that helper, with the date of its
-`web/changelog.json` entry. The 45 days (`NEW_DAYS`) are counted to the newest
-changelog date the page ships with, not to the visitor's clock, so a badge
-retires with the first build after its window and a first-time visitor sees
-only the recent ones. An ID without a date keeps its badge;
-`tests/feature_badges.test.cjs` fails until it has one, and also fails on a date
-no badge uses any more, so delete the row when you remove a badge. Tests that
-need a badge on screen pin the day with `featureDiscovery.asOf(date)`.
-
-For a top-level page, add `newFeature: "your-feature-id"` to its `PAGES` entry;
-navigation renders the badge and records the visit automatically, including
-direct links and restored pages. For other entry buttons, add
-`<span class="feature-new" data-new-feature="your-feature-id" hidden>New</span>`
-and call `featureDiscovery.visit('your-feature-id')` after opening the feature.
-Call `featureDiscovery.refresh()` after inserting badges dynamically. Reuse the
-same ID on all entry points so their badges disappear together.
-
-Visits are stored per browser under `ba_dash_feature_seen:<id>`, independently
-of the loaded save. If storage is unavailable, dismissal lasts for the current
-page session. Map and Changelog are the first examples; new changelog entries
-do not reset the Changelog feature badge. A Wiki topic's badge is the same
-helper: list its slug in `WIKI_NEW` in `web/wiki.js` and date
-`wiki-topic-<slug>` in `NEW_SINCE`. Assemble with `python build_web.py --assemble` to see them.
-
 ## Map assets
 
-`python export_map.py --geometry PATH/geometry.json --recipe PATH/recipe.json`
-exports `web/maps/locations.json` and `map-background.svg` against the approved
-`web/maps/full-map.svg`. Use the corresponding canonical snapshot and recipe;
-never hand-trace or independently edit the overlay coordinates. `locations.json`
-also carries each panel's `worldBounds` and each building's entrance `world` X/Z;
-Street Food route planning uses these same transforms. The approved 12 September
-snapshot can be recovered from Peter's PC under
-`Coding_Projects/Big Ambitions/research/map-runs/20260912T195445397597Z/full-map/`;
-verify its geometry and recipe hashes against the published asset before exporting. The exporter reads
-the SVG's actual panel clip rectangles, checks matching aspect ratios and address
-coverage, and records source/background hashes. It moves poster district labels
-into screen-sized overlay text so they cannot obscure buildings when zoomed in.
-The original PNG/SVG remain unchanged. All snapshot paths are explicit inputs;
-no player save or installed-game access is required for this export.
+`python export_map.py --geometry PATH/geometry.json --recipe PATH/recipe.json` exports
+`web/maps/locations.json` and `map-background.svg` against the approved
+`web/maps/full-map.svg`. Use the matching canonical snapshot and recipe; never hand-trace or
+edit the overlay coordinates. The approved 12 September snapshot is on Peter's PC under
+`Coding_Projects/Big Ambitions/research/map-runs/20260912T195445397597Z/full-map/`; verify
+its geometry and recipe hashes against the published asset before exporting. The exporter
+reads the SVG's panel clip rectangles, checks aspect ratios and address coverage, records
+source and background hashes, and moves district labels into screen-sized overlay text.
+`locations.json` carries each panel's `worldBounds` and each building entrance's `world`
+X/Z, which Street Food route planning uses too. No save or installed game is needed.
 
-Street Food's selectable stopping places are `ba_street_food_stops.json`.
-They are a catalogue of places checked by the mod's native `StopPicker.Snap`,
-not arbitrary points inferred from the drawing and not a live vacancy map.
-To regenerate on the isolated PC test rig, load a disposable `FT` save and
-collect the test bridge's read-only `route` operation `catalogue` in batches
-(`start: 0`, `count: 8`, then each response's `next`, until `total`). Combine
-the `rows` with `total` and `complete: true` in a local JSON file, then run
+Street Food's stopping places are `ba_street_food_stops.json`: places checked by the mod's
+native `StopPicker.Snap`, not points inferred from the drawing and not a vacancy map. To
+regenerate on the PC test rig, load a disposable `FT` save and collect the test bridge's
+read-only `route` operation `catalogue` in batches (`start: 0`, `count: 8`, then each
+response's `next`, until `total`). Combine the `rows` with `total` and `complete: true` in a
+local JSON file and run
 `python tools/build_street_food_stops.py EXPORT.json --game-build BUILD --mod-source COMMIT`.
-The export contains public city positions only. It probes both vehicle kinds
-at every building entrance; it is not an exhaustive grid of every legal place.
-The current checked catalogue covers Manhattan; Industry City and the Hamptons
-returned no usable stops in this test-rig export, so they are not inferred from
-the map. Imported in-game routes in those regions still retain their stops.
-Regenerate after city or native placement-rule changes. Trucks use the game's
-wheel parking test and hatch direction; carts use the mod's pavement checks.
-Both are filtered against permanent obstacles using their actual prefab hulls.
-Planning offers these exact positions, while Game Link still reviews the route
-against the live game. Existing saved stops stay at their recorded coordinates.
+The export probes both vehicle kinds at every building entrance; Industry City and the
+Hamptons returned no usable stops, so none are inferred there. Regenerate after city or
+native placement-rule changes.
 
-Run `python build_web.py --assemble` after map UI or asset changes. Browser and local watch
-views load the same runtime assets lazily; standalone HTML embeds them so opening
-it through `file://` works. A standalone file is therefore larger than the browser
-shell. The watch server allowlists the three runtime asset routes.
-The decoded background and a 3600-pixel bitmap are shared by both viewers.
-Dragging and zooming use the bitmap with animation-frame updates; after movement
-settles, the original SVG returns for sharp detail. Filters only update overlays.
+The map draws a cached 3600-pixel bitmap while dragging and zooming and the vector SVG once
+movement settles. Standalone HTML embeds the map assets; the browser and watch server load
+them lazily.
 
 ### Floor plans
 
-The finder shows each building's layout: its size code plus its version ("C2"),
-which is how the game picks the interior. Both steps are owner-side and need the
-installed game and UnityPy
-(`py -m pip install --target <scratch folder outside the repo> UnityPy`, then put
+The finder shows each building's layout, its size code plus version ("C2"). Both steps need
+the installed game and UnityPy (`python -m pip install --target <scratch> UnityPy`, then put
 that folder on `PYTHONPATH`):
 
 1. `python make_buildings.py --versions` writes each building's version into
-   `ba_buildings.json` as `v`, from the game's buildings bundle. It stops if the
-   game and the table disagree on a building's type or size.
+   `ba_buildings.json` as `v`, and stops if the game and the table disagree on a building's
+   type or size.
 2. `python make_floor_plans.py` draws one plan for each layout the retail, office,
-   warehouse, cinema and theatre buildings use (27 at build 3682; an office C1,
-   C2 or D2 is the same shell as a shop's) into `web/maps/floor-plans.json`, under
-   80 KB. Cinema and theatre plans include their stepped floors. Only warehouse
-   floor gaps count as vehicle bays. The generator finds the bundles beside the
-   installed locale on Windows, macOS and Linux.
+   warehouse, cinema and theatre buildings use into `web/maps/floor-plans.json`, under
+   80 KB. Only warehouse floor gaps count as vehicle bays. Plans keep the game's prefab
+   orientation, not turned to the street.
 
-Rerun both after a game update that adds a building or a layout, then
-`python build_web.py`, which refuses a plan set that misses a layout the table
-uses. The plans are shown as the game stores them, not turned to the street.
+Rerun both after a game update that adds a building or layout, then `python build_web.py`,
+which refuses a plan set that misses a layout the table uses. A building whose layout has
+no plan shows no floor plan.
 
-Map regressions: `node --test tests/map.test.cjs` and
-`python -m unittest discover -s tests -p test_map_assets.py`. Use the browser channel
-setting above if Playwright's bundled Chromium is absent. The separate private
-map-pipeline tests need the map development environment and its geometry libraries.
+### Workshop artwork
+
+`web/mods/*.webp` are the Mods catalogue covers, kept on the site so opening the catalogue
+sends no request to Steam; standalone exports embed them. Each was fetched on 21 October
+2026 from the item's `preview_url` through Steam's public
+`ISteamRemoteStorage/GetPublishedFileDetails/v1/` API and converted with
+`cwebp -q 85 -resize 640 0 -metadata none <source> -o <file>`. The artwork belongs to each
+mod's creator; Steam hosting grants no licence. Titles and descriptions in
+`template/board.js` are shortened from the Workshop listings.
+
+| File | Mod | Creator |
+| --- | --- | --- |
+| `street-food.webp` | [HART. Street Food](https://steamcommunity.com/sharedfiles/filedetails/?id=3822355169) | Peter Hartwieg |
+| `seasons.webp` | [Alcware - Seasons](https://steamcommunity.com/sharedfiles/filedetails/?id=3803289067) | Alcsaar |
+| `retail-expansion.webp` | [Alcware - Retail Expansion](https://steamcommunity.com/sharedfiles/filedetails/?id=3801675050) | Alcsaar |
+| `economy-expansion.webp` | [Economy Expansion](https://steamcommunity.com/sharedfiles/filedetails/?id=3811945186) | Andre1408 |
+| `big-copilot-link.webp` | [Big Copilot Link](https://steamcommunity.com/sharedfiles/filedetails/?id=3806322395) | Peter Hartwieg |
+| `campaign-objectives.webp` | [Campaign Objectives](https://steamcommunity.com/sharedfiles/filedetails/?id=3807225297) | Peter Hartwieg |
+| `free-camera.webp` | [HART Free Camera](https://steamcommunity.com/sharedfiles/filedetails/?id=3806807684) | Peter Hartwieg |
+| `self-driving.webp` | [HART. Self Driving](https://steamcommunity.com/sharedfiles/filedetails/?id=3819853552) | Peter Hartwieg |
+| `rdstr.webp` | [HART. RDSTR](https://steamcommunity.com/sharedfiles/filedetails/?id=3821783833) | Peter Hartwieg |
+
+## Agent CLI
+
+Claude Code reads `CLAUDE.md`, which imports `AGENTS.md`; Codex reads `AGENTS.md`. Claude
+subagents load the project `CLAUDE.md` but not the parent's auto memory.
+
+Opus 5.5 workers run through the normal Claude login, as a subagent or with
+`claude -p <prompt> --model claude-opus-5-5 --permission-mode acceptEdits --no-chrome --output-format stream-json --verbose`.
+Name the full model ID. Add `--add-dir` for authorized directories outside the project and
+set `--tools` or `--allowedTools` for the task. If a model is unavailable, report it instead
+of substituting. In a stream-json log, `system/init` gives the session and requested model,
+`assistant.message.model` the model that answered, and `result` success, errors and
+permission denials. A launched process is not proof of success. Resume with the same session
+UUID and a new log path.
+
+GLM runs only on request, through `tools/Invoke-ZaiClaude.ps1` (default `glm-5.3-flash`):
+
+```powershell
+powershell -NoProfile -File tools/Invoke-ZaiClaude.ps1 -PromptFile <task.md> -LogPath <new-log.jsonl>
+```
+
+Other parameters: `-WorkingDirectory`, `-Model`, `-AddDirectory`, `-Resume` (session UUID),
+`-OutputFormat text|json|stream-json`, `-NoTools` for a connection check, `-Prompt` instead
+of `-PromptFile`, `-InstructionsFile`, `-NoInstructions` and `-SecretReference`. The log path
+must be new, and logs can hold project data, so keep them private. The installed copy at
+`$env:USERPROFILE/.config/agent-cli/Invoke-ZaiClaude.ps1` is refreshed by hand with
+`Copy-Item -LiteralPath tools/Invoke-ZaiClaude.ps1 -Destination "$env:USERPROFILE/.config/agent-cli/Invoke-ZaiClaude.ps1"`.
+
+- The key comes from `op read`, with the reference from `-SecretReference`, then
+  `ZAI_API_KEY_REF`, then `secretReference` in `$env:USERPROFILE/.config/agent-cli/zai.json`
+  (configured as `op://Dev-Automation/ZAI_API_KEY/credential`). Never print the key or put
+  it in settings, prompts, arguments, logs or files, and never switch to another credential
+  mechanism when access fails.
+- The endpoint is `https://api.z.ai/api/anthropic`. Provider variables change only for the
+  launcher's process. Every Claude model alias is pinned to the requested GLM model, with no
+  fallback provider. Saved settings sources, external MCP connectors and agent-spawning
+  tools are excluded, so the project `CLAUDE.md` does not load: the launcher passes the
+  working directory's `AGENTS.md` (or `-InstructionsFile`) by path with
+  `--append-system-prompt-file` and prints `Instructions: <path> (<n> lines)`. A missing
+  `AGENTS.md` is allowed; a missing `-InstructionsFile` stops the run. Report a tool denial
+  to the coordinator instead of working around it.
+- It runs under Windows PowerShell 5.1 and PowerShell 7. Before 7.3, native calls drop empty
+  arguments and strip embedded quotes, so the launcher passes `--setting-sources=` and
+  `--tools=` and reproduces 5.1's quoting rule for every other value. A value whose every
+  space follows an odd number of double quotes (a prompt of exactly `"hello world"`) cannot
+  be encoded on those hosts, and the launcher stops with an error instead of passing it.
+  PowerShell 7.3 and later pass arguments verbatim; that path has not been run.
+- `python -m unittest tests.test_agent_cli` runs the launcher's tests with fake `op` and
+  `claude` commands, under each installed shell, with no network or secrets.

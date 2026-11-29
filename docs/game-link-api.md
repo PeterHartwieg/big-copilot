@@ -419,8 +419,8 @@ state from the listener's threads.
   "source": "game",
   "build": 3680,
   "runningBuild": 3682,
-  "character": "58e6a328-…",
-  "company": "HART. YT",
+  "character": "example-character",
+  "company": "Example Co",
   "day": 34,
   "hour": 14,
   "minute": 12,
@@ -531,8 +531,7 @@ the weeks of sites no hire or move reaches, and undoes it in one step (`features
 campaigns each site runs, and mod 0.6.0 `rent`, which sets the rent price of buildings the
 player owns. The game members each write calls are in
 `mod/BigCopilotLink/README.md` ("The game members it uses"), and what the board proposes is in
-`docs/dashboard-reference.md`; the scopes they were built from are in `docs/archive/`. This
-section is only the wire.
+`docs/dashboard-reference.md`. This section is only the wire.
 
 **Every write** is `POST /write/<kind>` with a JSON body (`Content-Type: application/json`,
 at most 256 KiB, a `hire` body at most 2 MiB, else `413 {"error":"too_large"}`) and the header
@@ -678,7 +677,7 @@ Rules the mod keeps:
 
 ```json
 {"dryRun": true,
- "expect": {"character": "58e6a328-…", "company": "HART. YT"},
+ "expect": {"character": "example-character", "company": "Example Co"},
  "sites": [{"address": {"street": "ba:street_secondavenue", "number": 12},
             "skills": ["ba:skill_customerservice", "ba:skill_cleaning"],
             "presetId": null}]}
@@ -692,7 +691,7 @@ named "Default", else the first of `GameInstance.employeePresets`; a string name
 ```json
 {"ok": true, "kind": "uniforms", "dryRun": true,
  "presets": [{"id": "…", "name": "Default"}],
- "rows": [{"address": {}, "business": "Costy Co 2", "presetId": "…", "presetName": "Default",
+ "rows": [{"address": {}, "business": "Example Co 2", "presetId": "…", "presetName": "Default",
            "set": ["ba:skill_customerservice"],
            "skipped": [{"skill": "ba:skill_cleaning", "reason": "already_set"}],
            "error": null}]}
@@ -840,7 +839,15 @@ call may also write the weeks of sites nobody is hired into or moved to or from
 (`hire.undo`, under "Undoing a hire" below). Everything in "Every
 write" above holds, except that a mod before 0.4.0 has no undo for it and a candidate who has left the game's list
 is skipped rather than refused (below). The game paths it follows are under "What the mod
-does" below; the IL notes are `docs/archive/mod-write-back-scope.md` section 11.
+does" below, and the members it calls are in `mod/BigCopilotLink/README.md`.
+
+The candidate list is `GameInstance.CandidateEmployeeInstances`. `RecruitmentHelper.GenerateCandidate`
+starts a candidate's `hoursUntilExpiring` at 168, and `EmployeeHelper.RunHourly` takes one off every
+game hour and removes the candidate at 0; `EmployeeHelper.DiscardCandidate` removes one the same way.
+So the bytes' countdown is stale by the save's age: the candidate's presence in the list is the
+check (`gone`) and its wage the compare-and-set (`changed`). The call never opens a salary
+negotiation (the candidate is hired at their `hourlyWage`), does not read a candidate's `hired` or
+`declined` flags, and never lets anyone go; firing stays in MyEmployees.
 
 Why the one action extends this call rather than adding a `/write/staff`: the body, the
 checks, the answer and the apply order are this call's already; the change is one parse rule
@@ -941,10 +948,10 @@ confirm.
 
 ```json
 {"ok": true, "kind": "hire", "dryRun": true,
- "hired": [{"candidateId": "…", "name": "Ada Brandt", "business": "Costy Co 2", "wage": 26.5, "hoursLeft": 70}],
- "moved": [{"employeeId": "…", "name": "…", "from": "Costy Co 5", "to": "Costy Co 2", "shiftsCleared": 4}],
+ "hired": [{"candidateId": "…", "name": "Ada Brandt", "business": "Example Co 2", "wage": 26.5, "hoursLeft": 70}],
+ "moved": [{"employeeId": "…", "name": "…", "from": "Example Co 5", "to": "Example Co 2", "shiftsCleared": 4}],
  "skipped": [{"candidateId": "…", "name": "…", "reason": "gone", "hoursDropped": 44}],
- "sites": [{"address": {}, "business": "Costy Co 2", "before": {"shifts": 84, "print": "…"},
+ "sites": [{"address": {}, "business": "Example Co 2", "before": {"shifts": 84, "print": "…"},
             "after": {"shifts": 90, "print": "…"}, "removed": 84, "added": 90, "openedHours": false,
             "leftWithout": [], "warnings": [], "siteError": null}],
  "wageAdded": 48.5,
@@ -1042,10 +1049,10 @@ already undone). A dry run answers the verdict with `200`, `ok` false and the ro
 
 ```json
 {"ok": true, "kind": "hire", "dryRun": false, "undo": true, "stamp": "…",
- "hired": [{"candidateId": "…", "name": "Ada Brandt", "business": "Costy Co 2", "wage": 26.5, "hoursLeft": 69}],
- "moved": [{"employeeId": "…", "name": "…", "from": "Costy Co 2", "to": "Costy Co 5", "shiftsCleared": 3}],
+ "hired": [{"candidateId": "…", "name": "Ada Brandt", "business": "Example Co 2", "wage": 26.5, "hoursLeft": 69}],
+ "moved": [{"employeeId": "…", "name": "…", "from": "Example Co 2", "to": "Example Co 5", "shiftsCleared": 3}],
  "skipped": [],
- "sites": [{"address": {}, "business": "Costy Co 2", "before": {"shifts": 90, "print": "…"},
+ "sites": [{"address": {}, "business": "Example Co 2", "before": {"shifts": 90, "print": "…"},
             "after": {"shifts": 84, "print": "…"}, "removed": 90, "added": 84, "openedHours": false,
             "leftWithout": [], "warnings": [], "siteError": null}],
  "wageAdded": -26.5,
@@ -1065,13 +1072,12 @@ already undone). A dry run answers the verdict with `200`, `ok` false and the ro
 #### `POST /write/marketing`
 
 Mod 0.4.0 and later. Sets which marketing campaigns each site runs, and sets the site up so
-BizMan's Marketing page shows every switch for it. The board's plan is
-`docs/dashboard-reference.md` (Promotion); the IL notes are
-`docs/archive/marketing-write-scope.md`.
+BizMan's Marketing page shows every switch for it. The board's plan, and the game's campaign
+rules it follows, are in [Promotion](dashboard-reference.md#promotion).
 
 ```json
 {"dryRun": true,
- "expect": {"character": "58e6a328-…", "company": "HART. YT"},
+ "expect": {"character": "example-character", "company": "Example Co"},
  "sites": [{"address": {"street": "ba:street_secondavenue", "number": 12},
             "on": ["SmallInternet", "SmallBillboard"],
             "was": ["SmallBillboard", "LargeInternet"]}]}
@@ -1120,7 +1126,7 @@ reads "Big Copilot updated marketing at <business>".
 
 ```json
 {"ok": true, "kind": "marketing", "dryRun": true,
- "rows": [{"address": {}, "business": "Costy Co 2",
+ "rows": [{"address": {}, "business": "Example Co 2",
            "before": {"on": ["LargeInternet", "SmallBillboard"], "dailyCost": 1000.0,
                       "promotion": {"trafficIndex": 40, "marketing": 53, "total": 77}},
            "on": ["SmallInternet", "SmallBillboard"], "dailyCost": 600.0,
@@ -1196,11 +1202,11 @@ Mod 0.6.0 and later (`writes` lists `rent`, `features` lists `rent.undo`). Sets 
 a m² of buildings the player owns, exactly as BizMan's Real estate page does it
 (`RealEstateSettings.ApplyNewRent`): the new price waits in `pendingPricePerSqm` and the game
 copies it into `pricePerSqm` seven daily ticks later. The rules are in
-`research/real-estate-2026-10-12/rules.md` (sections 3 and 10; owner only).
+[Real estate](dashboard-reference.md#real-estate).
 
 ```json
 {"dryRun": true,
- "expect": {"character": "58e6a328-…", "company": "HART. YT"},
+ "expect": {"character": "example-character", "company": "Example Co"},
  "items": [{"address": {"street": "ba:street_twelfthstreet", "number": 24},
             "pricePerSqm": 3.73,
             "expect": {"pricePerSqm": 3.74, "pendingPricePerSqm": 0}}]}
@@ -1375,10 +1381,14 @@ restores whichever write came last.
 
 ### Anything else
 
-`404 {"error": "not_found", "endpoints": [...]}`, listing the paths above: 0.1.0 lists
-`/health`, `/save`, `/refresh`; 0.2.0 adds `/write/uniforms`, `/write/imports`,
-`/write/schedule`, `/write/undo`, `/pair/request`, `/pair/status`; 0.3.0 adds `/write/hire`;
-0.4.0 adds `/write/marketing`; 0.6.0 adds `/write/rent`.
+`404 {"error": "not_found", "endpoints": [...]}`. The current mod lists `/health`, `/save`,
+`/refresh`, `/pair/request`, `/pair/status`, `/write/uniforms`, `/write/imports`,
+`/write/schedule`, `/write/hire`, `/write/marketing`, `/write/rent`, `/write/wholesale`,
+`/write/streetFoodRoute` and `/write/undo` (`EndpointsJson` in `LinkHttpServer.cs`). It also
+serves `GET /facts` (above), which that list omits: the list is a discovery aid, not the set of
+accepted routes. Earlier mods listed fewer: 0.1.0 `/health`, `/save`, `/refresh`; 0.2.0 added
+`/write/uniforms`, `/write/imports`, `/write/schedule`, `/write/undo`, `/pair/request`,
+`/pair/status`; 0.3.0 `/write/hire`; 0.4.0 `/write/marketing`; 0.6.0 `/write/rent`.
 Methods other than the ones above answer `405`.
 
 ## Overload and pending work

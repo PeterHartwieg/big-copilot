@@ -198,6 +198,18 @@ class WebFresh(unittest.TestCase):
         embedded = re.search(r"window\.LEDGER_ASSETS = (.+?);</script>", html)
         self.assertEqual(json.loads(embedded.group(1)), manifest)
 
+    def test_no_private_build_token_survives_in_the_assembled_pages(self):
+        template = "".join(path.read_text(encoding="utf-8") for path in sorted((ROOT / "template").glob("board*")))
+        token = re.compile(r"__[A-Z_]+__")
+        private = set(token.findall((ROOT / "build_web.py").read_text(encoding="utf-8"))) - set(token.findall(template))
+        self.assertTrue(private, "no private tokens read out of build_web.py")
+        for page in ("web/index.html", "web/translate/index.html"):
+            html = (ROOT / page).read_text(encoding="utf-8")
+            if page == "web/translate/index.html":
+                self.assertIn("/*__TT_SITE__*/true", html)
+                html = html.replace("/*__TT_SITE__*/true", "")
+            self.assertEqual(sorted(t for t in private if t in html), [], page)
+
     def test_standalone_render_keeps_board_code_and_styles_embedded(self):
         standalone = build_web.render(None, live=True)
         self.assertNotIn("assets/", standalone)

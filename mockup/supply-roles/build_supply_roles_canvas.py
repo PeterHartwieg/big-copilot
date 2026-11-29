@@ -12,9 +12,8 @@ object heads (sb-obj) and the Goods flow cards (sbf-card) are the shipped classe
 mockup/revamp CSS predates the sidebar (PR #169). Every class added here carries the sr- prefix
 (unused on the board when this was written).
 
-Data shapes follow mockup/supply-roles/NOTES.md (checked against three real saves): 12 managers
-of which 5 run factory plans (two with a pier export stop), 0-16 destinations each, 8 agents
-with 14-18 products each. Round 2 (11 Oct 2026) applied the review; see NOTES.md.
+Data shapes: 12 managers of which 5 run factory plans (two with a pier export stop), 0-16
+destinations each, 8 agents with 14-18 products each. Round 2 (11 Oct 2026) applied the review.
 
 Never hand-edit project/: change this and rerun. `--preview` also writes plain HTML copies into
 _preview/ (both themes) for screenshots; do not commit _preview/.
@@ -217,7 +216,7 @@ def n(v: float) -> str:
 
 
 # --------------------------------------------------------------------------
-# the invented company. Shape from three real saves (NOTES.md, "Data facts"):
+# the invented company:
 # 7 warehouse plans and 5 factory plans, 0-16 destinations, 8 import contracts.
 # --------------------------------------------------------------------------
 COMPANY = "BRIGHTWELL"
@@ -323,7 +322,7 @@ def site_html(d: dict, mapb: bool = True) -> str:
 
 
 def qmark(k: int) -> str:
-    """A drawn default that is still an open question (NOTES.md, Open questions)."""
+    """A drawn default that is still an open question."""
     return f'<span class="sr-q" data-tip="Default, open question {k}">Q{k}</span>'
 
 
@@ -1109,7 +1108,7 @@ BOARDS = [
     ("Links.dc.html", "E · Links in and out", links_board, W, 2300),
 ]
 TIPS = {
-    "Main.dc.html": "Every Logistics Manager's delivery plan and every Purchasing Agent's import contract, one row each. Click a row to open it. Dashed blue Q-marks: a drawn default that is still an open question (NOTES.md).",
+    "Main.dc.html": "Every Logistics Manager's delivery plan and every Purchasing Agent's import contract, one row each. Click a row to open it. Dashed blue Q-marks: a drawn default that is still an open question.",
     "OpenManager.dc.html": "Rosa Duvall's plan opened: the vehicles at the source, the destinations in delivery order (8 of 16, Show all), stop 4 (a second-tier warehouse, 26 products) opened to every minimum stock amount. Click any stop.",
     "OpenAgent.dc.html": "Mara Okafor's contract opened: 18 products, their designated warehouse, the Smart Delivery target, last week and use. 10 shown, Show all.",
     "Problems.dc.html": "Every role-level flag at once (these alone count in the nav badge): stops over the vehicles' reach, no destinations, a stop with no products, not seated, a factory with no Logistics Manager while its depot needs it, a manager with no plan; a paused contract, a contract with no agent, products with no designated warehouse, an agent with no contract. Existing findings show as their own label and link to their view.",
