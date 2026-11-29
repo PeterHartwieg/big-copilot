@@ -204,7 +204,10 @@ class WebFresh(unittest.TestCase):
         private = set(token.findall((ROOT / "build_web.py").read_text(encoding="utf-8"))) - set(token.findall(template))
         self.assertTrue(private, "no private tokens read out of build_web.py")
         for page in ("web/index.html", "web/translate/index.html"):
-            html = re.sub(r"/\*__[A-Z_]+__\*/", "", (ROOT / page).read_text(encoding="utf-8"))
+            html = (ROOT / page).read_text(encoding="utf-8")
+            if page == "web/translate/index.html":
+                self.assertIn("/*__TT_SITE__*/true", html)
+                html = html.replace("/*__TT_SITE__*/true", "")
             self.assertEqual(sorted(t for t in private if t in html), [], page)
 
     def test_standalone_render_keeps_board_code_and_styles_embedded(self):

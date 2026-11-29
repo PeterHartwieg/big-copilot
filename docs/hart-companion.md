@@ -106,10 +106,11 @@ order. Standby is `full * 250 / 1000`; open floor use is
 - Water is `standby + max(open, litresPerOpenHour * hours)`.
 - A negative base use is returned unchanged.
 
-An office seat costs 15000 cents a month at level 1000. Clamp the level to 500..4000,
-integer multiply and divide by 1000, then round per day as
-`(cents + monthDays / 2) / monthDays`, with `monthDays` at least 1 and the result capped at
-536870911. There is no charge without an active Internet account or on its outage-start
+Office IT for a site's seats is worked out on the total, rounded once:
+`month = seats × 15000 × clamp(level, 500, 4000) / 1000` (integer division), then
+`day = min((month + monthDays / 2) / monthDays, 536870911)` with `monthDays` at least 1. Never
+round per seat and multiply: 1,000 seats at level 1000 in a 31-day month is 483,871 cents a day,
+not 484,000. There is no charge without an active Internet account or on its outage-start
 day. `running-costs-vectors.json` holds the reference cases.
 
 ## Limits

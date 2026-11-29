@@ -100,7 +100,9 @@ labelled `bug-report` in `PeterHartwieg/big-copilot` with the player's text and 
 fenced code blocks, then writes `issue.json` into the folder. If GitHub fails it deletes the
 folder and answers 503, and the form points to the Discord support channel. The report cron
 (`sweepReports()`) runs every minute and deletes folders older than an hour without
-`issue.json`; issue markers are never deleted. The bucket's 30-day lifecycle rule is the
+`issue.json`; issue markers are never deleted. The privacy notice promises that a report whose
+issue could not be opened loses its attachments at once, or within two days at the latest: the
+hour is when the sweep may start, the two days the deadline it must meet. The bucket's 30-day lifecycle rule is the
 final net. With nothing attached, a report writes nothing to R2.
 
 `REPORT_LIMITER` allows three reports a minute per IPv4 address or IPv6 /64 per location. A

@@ -31,7 +31,7 @@ credentials, and works in a dirty checkout. Each failure stops later stages.
 Python comes from `PYTHON`, then `python3`, `python` or the Windows `py` launcher. An
 invalid `PYTHON` fails without falling back. Give it an executable path without
 arguments; paths with spaces work. The resolved interpreter is passed to every child,
-including the Node suites. A worktree can set `NODE_PATH` to the canonical checkout's
+including the Node suites; the Python tests in turn need `node` on PATH. A worktree can set `NODE_PATH` to the canonical checkout's
 `node_modules` instead of running `npm ci`; that also supplies Wrangler and esbuild.
 `PLAYWRIGHT_CHANNEL=msedge` or `chrome` uses an installed browser, and `BOARD_TARGET=web`
 checks the generated browser page.

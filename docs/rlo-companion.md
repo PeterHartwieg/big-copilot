@@ -134,7 +134,10 @@ modules grant no permission to modify manager-owned state.
   Additional credit stays out of native loans, and principal is never an expense.
 - `outsideStatements`: rows of `{scope,address,category,basis,fromDay,toDay,cents}` with
   `basis` `paid`, `accrued` or `owed`, a `coverage` value and the known omitted
-  categories. Rows of different bases are never summed together. Current recorded profit
+  categories. Its categories are disjoint from the native statement categories, so a row never
+  repeats a cost recorded profit already includes. These rows are observations; a modelled
+  daily run rate for a new plan is a separate output, never an outside-statement row. Rows of
+  different bases are never summed together. Current recorded profit
   and its series stay unchanged. Results and payback show their statement coverage and
   the known outside costs separately; incomplete coverage prevents an unqualified total
   profit or payback claim.
