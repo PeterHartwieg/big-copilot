@@ -3,7 +3,7 @@
 Issue #89, reshaped into a mass-hire tool: Company > Staff replaces Payroll. It sums what
 every planned site needs per role, moves surplus people first, auto-picks the headhunters'
 candidates through Peter's filters, and hires, assigns and schedules them over the Big
-Copilot Link mod in one confirm. Decisions and open questions are NOTES.md beside this file.
+Copilot Link mod in one confirm.
 
 The board's stylesheet comes from mockup/revamp/build_canvas.py and the write dialog shell
 from mockup/write-dialogs/build_write_canvas.py, so the three never drift. Every class added

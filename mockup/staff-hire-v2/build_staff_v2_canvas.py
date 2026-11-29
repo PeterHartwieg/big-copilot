@@ -3,8 +3,7 @@
 Issue #89 / PR #121. Peter could not read the first built Staff page: too many pills, too much
 text, "?" hovers that said little, and the one action at the foot of the page. This canvas
 redraws the same capability with one path (what is open, who fills it, one button), plain
-wording, information set apart from actions, and a single filter control. Decisions, the
-wording table and open questions are NOTES.md beside this file.
+wording, information set apart from actions, and a single filter control.
 
 The board's stylesheet comes from mockup/revamp/build_canvas.py and the write dialog shell from
 mockup/write-dialogs/build_write_canvas.py, so they never drift. Every class added here carries

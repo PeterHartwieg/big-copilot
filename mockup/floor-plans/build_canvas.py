@@ -3,7 +3,7 @@
 The Map page's "Find a location" finder shows each building's floor plan in the empty map
 area left of its panel. The plans are the game's own layout prefabs, drawn top-down by
 research/floor-plans/render_plans.py (main checkout), copied to plans/ and turned into
-small vector paths by make_plans.py (plans.json). Decisions and open questions: NOTES.md.
+small vector paths by make_plans.py (plans.json).
 
 The board's stylesheet is borrowed from mockup/revamp/build_canvas.py and the finder's own
 from web/map.css, so the mockup is the shipped finder plus what is new; every class added

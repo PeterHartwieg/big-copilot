@@ -3,7 +3,6 @@ from __future__ import annotations
 import ast
 import json
 import os
-import re
 import subprocess
 import tempfile
 import unittest
@@ -21,75 +20,31 @@ def read(name: str) -> str:
         return fh.read()
 
 
-def between(text: str, start: str, end: str, what: str) -> str:
-    count = text.count(start)
-    if count != 1:
-        raise AssertionError(f"{what}: anchor {start!r} is there {count} times, expected once")
-    at = text.index(start)
-    stop = text.find(end, at + len(start))
-    if stop < 0:
-        raise AssertionError(f"{what}: end anchor {end!r} not found after {start!r}")
-    return text[at:stop]
-
-
-ARCH = read("docs/architecture.md")
 DASHBOARD = read("ba_dashboard.py")
 ALERTS = read("ba_alerts.py")
-PAGE = read("template/board.html")
-BOARD_PARTS = {name: read("template/" + name)
-               for name in sorted(os.listdir(os.path.join(ROOT, "template")))
-               if name.startswith("board") and name.endswith(".js")}
-BOARD = "\n".join(BOARD_PARTS.values())
-TOKEN = re.compile(r"__[A-Z_]+__")
 LOADER = os.path.join(HERE, "_board.cjs")
 
 
-def diff_message(what: str, doc: set, code: set, doc_side: str = "in the doc",
-                 code_side: str = "in the code") -> str:
+def diff_message(what: str, left: set, right: set, left_side: str, right_side: str) -> str:
     lines = [what]
-    if code - doc:
-        lines.append(f"  {code_side} but not {doc_side}: {', '.join(sorted(code - doc))}")
-    if doc - code:
-        lines.append(f"  {doc_side} but not {code_side}: {', '.join(sorted(doc - code))}")
+    if right - left:
+        lines.append(f"  {right_side} but not {left_side}: {', '.join(sorted(right - left))}")
+    if left - right:
+        lines.append(f"  {left_side} but not {right_side}: {', '.join(sorted(left - right))}")
     return "\n".join(lines)
 
 
-class PayloadTableTests(unittest.TestCase):
-    @staticmethod
-    def doc_keys() -> set:
-        table = between(ARCH, "## The payload contract", "\n## ", "payload contract section")
-        return set(re.findall(r"^\| `(\w+)` \|", table, re.M))
-
-    @staticmethod
-    def payload_keys() -> set:
+class PayloadKeyTests(unittest.TestCase):
+    def test_extract_returns_exactly_the_payload_keys(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = os.path.join(tmp, "registry.hsg")
             es3_fixture.write_link_save(path)
-            return set(ba_dashboard.extract(load_save(path), Names({}), None)) | ba_dashboard.OPTIONAL_KEYS
-
-    def test_the_payload_table_has_a_row_for_every_key_extract_returns(self):
-        doc, code = self.doc_keys(), self.payload_keys()
-        self.assertTrue(doc, "no rows read out of the payload table")
-        self.assertEqual(doc, code, diff_message(
-            "docs/architecture.md, The payload contract, does not match extract()'s keys:", doc, code))
-
-
-class BuildTokenTests(unittest.TestCase):
-    @staticmethod
-    def doc_tokens() -> set:
-        sentence = between(ARCH, "`build_web.py` has a second, private set of tokens",
-                           "Those are substituted", "private token list")
-        return set(TOKEN.findall(sentence))
-
-    @staticmethod
-    def code_tokens() -> set:
-        return set(TOKEN.findall(read("build_web.py"))) - set(TOKEN.findall(PAGE + BOARD))
-
-    def test_the_private_token_list_matches_build_web(self):
-        doc, code = self.doc_tokens(), self.code_tokens()
-        self.assertTrue(doc, "no tokens read out of the private token list")
-        self.assertEqual(doc, code, diff_message(
-            "docs/architecture.md's private build_web.py tokens do not match build_web.py:", doc, code))
+            returned = set(ba_dashboard.extract(load_save(path), Names({}), None)) | ba_dashboard.OPTIONAL_KEYS
+        declared = set(ba_dashboard.PAYLOAD_KEYS)
+        self.assertTrue(declared, "PAYLOAD_KEYS is empty")
+        self.assertEqual(declared, returned, diff_message(
+            "PAYLOAD_KEYS does not match extract()'s keys:", declared, returned,
+            "in PAYLOAD_KEYS", "returned by extract()"))
 
 
 def _produced_groups() -> set:
@@ -168,4 +123,4 @@ class FindingGroupTests(unittest.TestCase):
         self.assertTrue(board, "no ids read out of ALERT_GROUPS")
         self.assertEqual(board, python, diff_message(
             "ALERT_GROUPS does not match the finding groups Python emits:", board, python,
-            doc_side="on the board (ALERT_GROUPS)", code_side="emitted by Python (note()/_finding())"))
+            "on the board (ALERT_GROUPS)", "emitted by Python (note()/_finding())"))
