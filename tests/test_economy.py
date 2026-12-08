@@ -184,6 +184,17 @@ class EconomyInputs(unittest.TestCase):
                          ["manager-controls-scheduling", "late-opening-permit-missing"])
         self.assertEqual(save._mod_economy["reports"], before)
 
+    def test_late_permit_counts_while_rlo_says_it_is_valid(self):
+        for valid, expected in ((True, []), (False, ["late-opening-permit-missing"])):
+            save = capture({"features": [{"id": "managers", "enabled": False}], "closures": {"rows": []},
+                "requirements": {"lateOpeningHours": {"before": 5, "after": 22, "permitKind": 2}},
+                "company": {"partStates": {"licences": "ready"}, "sites": [{"address": ADDRESS,
+                    "licences": [{"kind": 2, "valid": valid, "untilDay": 0, "autoRenew": True}]}]}},
+                root={"Day": 40})
+            with self.subTest(valid=valid):
+                self.assertEqual(economy.staffing_issues(save, ADDR, [[(0, 24)]]), expected)
+                self.assertEqual(economy.staffing_issues(save, ADDR, [[(8, 21)]]), [])
+
     def test_old_managers_off_evidence_allows_only_snapshot_advice(self):
         save = capture({"features": [{"id": "managers", "enabled": False}], "closures": {"rows": []}})
         self.assertEqual(economy.staffing_issues(save, ADDR), [])

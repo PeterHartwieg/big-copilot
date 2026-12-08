@@ -218,7 +218,6 @@ def staffing_issues(save, addr, opening=None):
                    for slots in opening for start, end in slots):
                 site = index(save, "rlo", "company", "sites").get(addr)
                 valid = site is not None and any(p["kind"] == late["permitKind"] and p["valid"]
-                                                and p["untilDay"] >= save.root.get("Day", 0) + 6
                                                 for p in site["licences"])
                 if not valid:
                     reasons.append("late-opening-permit-missing")

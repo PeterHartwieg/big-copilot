@@ -105,6 +105,21 @@ def line_of(c, addr=FACTORY):
 
 
 class RosterTests(unittest.TestCase):
+    def test_mod_checks_read_the_factory_s_own_opening_hours(self):
+        people = People().add(7)
+        day = [{"day": d, "isOpen": True, "openingHourSlots": [{"startingHour": 8, "endingHour": 18}]}
+               for d in range(7)]
+        for regs, expected in (([], [[] for _ in range(7)]),
+                               ([{"StreetName": FACTORY[0], "StreetNumber": FACTORY[1], "scheduleDays": day}],
+                                [[[8, 18]] for _ in range(7)])):
+            save = Bare(people)
+            save.root["BuildingRegistrations"] = regs
+            business = [{"key": KEY, "name": "Brewery", "status": "support"}]
+            with self.subTest(registered=bool(regs)), unittest.mock.patch.object(
+                    ba_dashboard, "_mod_staffing_issues", return_value=[]) as gate:
+                _factory_staffing(save, None, business, hand_factory([("beer", 2, 24, 24, 24)]), people.staff)
+                self.assertEqual(gate.call_args.args[4], expected)
+
     def test_two_machines_round_the_clock_are_336_machine_hours_and_seven_workers(self):
         [row] = hand_rows([("beer", 2, 24, 24, 24)], People().add(7))["cap"]
         self.assertEqual(row["headcount"], {"needed": 336, "min": 7, "have": 7, "spare": 0,

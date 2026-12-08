@@ -11527,7 +11527,7 @@ def _factory_staffing(save: Save, names, businesses: list, factories: dict, staf
                                   "unavailable": "streetFood"})
             continue
         building = buildings.get(business["key"])
-        issues = _mod_staffing_issues(save, business, building or {}, staff, ALL_DAY_OPEN)
+        issues = _mod_staffing_issues(save, business, building or {}, staff, _open_hours(save, building or {}))
         if issues:
             for mode in SIZING_MODES:
                 out[mode].append(_mod_staffing_blocked(business, issues))
@@ -12794,7 +12794,7 @@ def _office_staffing(save: Save, names, businesses: list, grids: list, staff: li
     )
     out = []
     for business, building, grid in offices:
-        issues = _mod_staffing_issues(save, business, building, staff, grid["open"] if any(grid["open"]) else ALL_DAY_OPEN)
+        issues = _mod_staffing_issues(save, business, building, staff, _open_hours(save, building))
         if issues:
             out.append(_mod_staffing_blocked(business, issues))
             continue
