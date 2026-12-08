@@ -53,6 +53,12 @@ class OfficeOpenHoursTests(unittest.TestCase):
                 self.assertIn('openCover', row)
                 self.assertEqual(helper.call_count, 1)
 
+    def test_mod_checks_read_the_office_s_own_opening_hours(self):
+        for opens in ([[] for _ in range(7)], [[[9, 17]] for _ in range(7)]):
+            with self.subTest(opens=opens), patch.object(bd, '_mod_staffing_issues', return_value=[]) as gate:
+                office_rows(2, opens, [])
+                self.assertEqual(gate.call_args.args[4], opens)
+
     def test_mod_compatibility_blocks_suppress_the_alternative(self):
         for gate, result in (('_mod_staffing_issues', ['synthetic-mod-issue']),
                              ('_mod_office_fallback_issue', True)):
