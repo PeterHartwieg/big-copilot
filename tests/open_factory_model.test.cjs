@@ -497,6 +497,11 @@ test('without measured demand coverage and savings stay unknown, and a measured-
   assert.equal(totalsOf({...input, measuredOnly: true}).surplus, 0);
 });
 
+test('the machines to buy leave out a line with none', () => {
+  assert.deepEqual(totalsOf(table({beer: {m: 0}, cider: {m: 2}})).kit, [['Press', 2]]);
+  assert.deepEqual(totalsOf(table({beer: {m: 2}})).kit, [['Machine', 2], ['Mount', 2], ['Press', 1]]);
+});
+
 test('one unknown price withholds the totals it enters and nothing else', () => {
   const data = fixture(); data.facts.priceUnavailable = ['fruit'];
   const t = totalsOf(table(), create(frozen(data)));

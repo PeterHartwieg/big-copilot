@@ -124,7 +124,7 @@ const OpenFactoryModel = ((storeModel, economyModel, ownerModel) => {
         if(over > 0 && (!measuredOnly || l.want > 0)) surplus += over;
         if(l.want > 0) saves = saves === null || saved === null ? null : saves + saved;
         rawCost = rawCost === null || unit === null ? null : rawCost + l.made * unit;
-        l.kit.forEach(k => kit.set(k, (kit.get(k) || 0) + l.m));
+        if(l.m > 0) l.kit.forEach(k => kit.set(k, (kit.get(k) || 0) + l.m));
         const uses = l.ingredients.map(i => ({name: i.item, week: l.made * (i.per / l.rate)}));
         uses.forEach(({name, week}) => {
           raw += week;
