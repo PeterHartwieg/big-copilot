@@ -174,7 +174,7 @@ test('the CLI exits non-zero on a new markdown file and rejects unknown argument
 });
 
 test('the workflow is a single small job that re-runs on label changes', () => {
-  const workflow = fs.readFileSync(path.join(__dirname, '..', '.github', 'workflows', 'md-ban.yml'), 'utf8');
+  const workflow = fs.readFileSync(path.join(__dirname, '..', '.github', 'workflows', 'md-ban.yml'), 'utf8').replace(/\r\n/g, '\n');
   assert.match(workflow, /types: \[opened, synchronize, reopened, labeled, unlabeled\]/);
   assert.match(workflow, /^permissions:\n {2}contents: read\n\n/m);
   assert.match(workflow, /cancel-in-progress: true/);
