@@ -204,8 +204,7 @@ test('a line left short of the shops is a finding row, with no advice to add mac
   const page = await board(t);
   await page.locator('#planFor [data-of-for="new"]').click();
   await page.evaluate(b => { planCounts[b] = 0; drawPlan(); }, BEER);
-  await page.evaluate(b => { const tr = document.querySelector(`#planBody tr.line[data-slug="${b}"]`);
-    tr.dataset.rate = '1'; planCounts[b] = 1; tr.dataset.m = '1'; planDraw(); }, BEER);
+  await page.evaluate(b => { RECIPE_BY[b].out = 1; planCounts[b] = 1; drawPlan(); }, BEER);
   const row = page.locator('#ofWhat .ff-short');
   assert.equal(await row.count(), 1);
   const text = await row.innerText();
@@ -227,13 +226,55 @@ test('the lines table carries Saves / week, line by line and in its total row', 
   const page = await board(t);
   assert.equal(await page.locator('#planBody thead th.saves').count(), 1);
   const r = await page.evaluate(b => {
-    const tr = document.querySelector(`#planBody tr.line[data-slug="${b}"]`), host = tr.closest('table');
-    const want = (+(tr.dataset.pershop ?? host.dataset.pershop) || 0) * 7 * (+host.dataset.shops || 0), made = +tr.dataset.m * +tr.dataset.rate * 24 * 7;
+    const tr = document.querySelector(`#planBody tr.line[data-slug="${b}"]`), own = D.plan.own[planType];
+    const want = own.perDay[b] * 7 * (own.shops ?? own.sites), made = +tr.querySelector('.step b').textContent * RECIPE_BY[b].out * 24 * 7;
     return {cell: tr.querySelector('td.saves').textContent, want, expect: fmt(ofSaves({slug: b, made, want})), foot: $('vFootSaves').textContent};
   }, BEER);
   assert.ok(r.want > 0, 'the fixture measures the liquor store');
   assert.equal(r.cell, r.expect);
   assert.ok(r.foot.length > 0);
+});
+
+test('the figures come from the planner\'s own lines, so markup that disagrees changes nothing', async t => {
+  const page = await board(t);
+  const r = await page.evaluate(b => {
+    const read = () => ({lines: ofLines(), counts: ofCounts(), foot: $('vFootMade').textContent, strip: $('ofStrip').textContent});
+    const before = read(), tr = document.querySelector(`#planBody tr.line[data-slug="${b}"]`);
+    tr.dataset.m = '50'; tr.dataset.rate = '9999'; tr.dataset.pershop = '9999'; tr.querySelector('.step b').textContent = '50';
+    planDraw();
+    return {before, after: read(), shown: tr.querySelector('.step b').textContent};
+  }, BEER);
+  assert.deepEqual(r.after, r.before);
+  assert.equal(r.shown, String(r.before.counts[BEER]), 'the cell is written from the line');
+});
+
+test('the stepper stops at zero and at 99 machines', async t => {
+  const page = await board(t);
+  const r = await page.evaluate(b => {
+    const press = d => document.querySelector(`#planBody tr.line[data-slug="${b}"] .step a[data-d="${d}"]`).click();
+    for(let i = 0; i < 120; i++) press(1);
+    const top = [ofCounts()[b], planCounts[b]];
+    for(let i = 0; i < 120; i++) press(-1);
+    return {top, bottom: [ofCounts()[b], planCounts[b]]};
+  }, BEER);
+  assert.deepEqual(r, {top: [99, 99], bottom: [0, 0]});
+});
+
+test('planning one product draws the planner once and saves its count alone', async t => {
+  const page = await customBoard(t);
+  await page.evaluate(([liq, gift]) => { D.plan.catalogue[liq].products.push(gift); openPlan({type: liq, target: 'new'}); }, [LIQ, CUSTOM_PRODUCT]);
+  const r = await page.evaluate(b => {
+    const body = $('planBody'), html = Object.getOwnPropertyDescriptor(Element.prototype, 'innerHTML');
+    let draws = 0;
+    Object.defineProperty(body, 'innerHTML', {configurable: true, get(){ return html.get.call(this); }, set(v){ draws++; html.set.call(this, v); }});
+    document.querySelector(`[data-of-start="${b}"]`).click();
+    return {draws, plans: ofPlans.length, counts: ofPlan().counts, size: ofPlan().size, made: ofLines().filter(l => l.m > 0).map(l => l.slug)};
+  }, BEER);
+  assert.equal(r.draws, 1);
+  assert.equal(r.plans, 1);
+  assert.equal(r.size, 'custom');
+  assert.deepEqual(r.made, [BEER]);
+  assert.equal(r.counts[CUSTOM_PRODUCT], 0);
 });
 
 test('Running charts what left the factory each day against the plan line', async t => {
@@ -253,9 +294,8 @@ test('each product goes at its own measured rate a shop; one never sold at the t
   const page = await board(t);
   const r = await page.evaluate(([b, liq]) => {
     const rows = Object.fromEntries(ofLines().map(l => [l.slug, l]));
-    const host = document.querySelector('#planBody table[data-pershop]');
     return {beer: rows[b].want, soda: (rows['ba:itemname_sodacan'] || {}).want, measured: D.plan.own[liq].perDay[b],
-      avg: +host.dataset.pershop, shops: +host.dataset.shops};
+      avg: defaultRate(liq), shops: D.plan.own[liq].shops ?? D.plan.own[liq].sites};
   }, [BEER, LIQ]);
   assert.equal(r.beer, r.measured * 7 * r.shops);
   if(r.soda !== undefined) assert.equal(r.soda, r.avg * 7 * r.shops, 'Soda is sold nowhere yet: the average');
@@ -545,7 +585,7 @@ async function addCustom(page, slug){
   await page.locator('#planBody [data-pc-toggle]').click();
   await page.locator(`#pcPop [data-pc-pick="${slug}"]`).click();
 }
-const customRows = page => page.$$eval('#planBody tr.line', rs => Object.fromEntries(rs.map(r => [r.dataset.slug, +r.dataset.m])));
+const customRows = page => page.$$eval('#planBody tr.line', rs => Object.fromEntries(rs.map(r => [r.dataset.slug, +r.querySelector('.step b').textContent])));
 
 test('custom setups combine recipes across shop types, sharing ingredient and investment totals', async t => {
   const page = await customBoard(t);

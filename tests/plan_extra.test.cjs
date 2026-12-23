@@ -52,6 +52,7 @@ async function board(saved, viewport = {width: 1280, height: 1000}){
 const ingRows = page => page.$$eval('#ingBody tr', rows => rows.map(tr => ({
   name: tr.dataset.name, by: tr.cells[1].textContent.trim(), week: tr.querySelector('.wk').textContent})));
 const line = (page, slug) => page.locator(`#planBody tr.line[data-slug="${slug}"]`);
+const perShop = (page, slug) => page.evaluate(slug => ofTable.rows.find(r => r.slug === slug).perShop, slug);
 const added = slugs => JSON.stringify({[FLORIST]: Object.fromEntries(slugs.map(s => [ITEM + s, null]))});
 
 test('the catalogue offers what a Florist can additionally sell, heaviest first', () => {
@@ -86,7 +87,7 @@ test('adding a product gives it a line, a typed rate reworks Supplies, and its r
 
     const fresh = (await ingRows(page)).filter(r => !before.includes(r.name));
     assert.ok(fresh.length >= 1, 'the umbrella brings raw material of its own');
-    const umbrellaName = await umbrella.getAttribute('data-name');
+    const umbrellaName = await page.evaluate(slug => ofLines().find(l => l.slug === slug).name, ITEM + 'umbrella');
     fresh.forEach(r => assert.equal(r.by, umbrellaName));
 
     await field.fill('40');
@@ -109,7 +110,7 @@ test('a product every shop sells runs on its measured rate, with no field', asyn
     const drink = line(page, ITEM + 'energydrink');
     assert.equal(await drink.count(), 1);
     assert.equal(await drink.locator('[data-pc-rate]').count(), 0);
-    assert.equal(await drink.getAttribute('data-pershop'), '20');
+    assert.equal(await perShop(page, ITEM + 'energydrink'), 20);
     assert.match(await drink.locator('.covers .sub').textContent(), /shops take 560/);
   } finally { await page.close(); }
 });
@@ -152,7 +153,7 @@ test('a typed rate reads a decimal comma or point, thousands separators, and nev
     for(const [text, rate] of cases){
       await field.fill(text);
       assert.equal(await field.inputValue(), text, 'the text stays as typed');
-      assert.equal(+(await line(page, ITEM + 'umbrella').getAttribute('data-pershop')), rate, text);
+      assert.equal(await perShop(page, ITEM + 'umbrella'), rate, text);
     }
     await field.fill('12,5');
     assert.match(await line(page, ITEM + 'umbrella').locator('.covers .sub').textContent(), /shops take 350/);

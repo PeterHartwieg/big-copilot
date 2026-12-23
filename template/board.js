@@ -11401,29 +11401,14 @@ const priceSpan = () => {
 };
 const machinesOn = slug => Math.max(0, planCounts[slug] ?? planSeed[slug] ?? 1);
 
-function drawPlan(){
-  const missing = ["openFactory", "openStore"].filter(n => !odNeed(n));
-  if(missing.length){
-    $("planNote").textContent = "";
-    ["planPicker", "planBody", "ingBody", "planFor", "ofCtl", "ofStrip", "ofStart", "ofWhat"].forEach(id => { if($(id)) $(id).innerHTML = ""; });
-    if($("ofWhere")) $("ofWhere").hidden = true;
-    if($("ofBody")) $("ofBody").innerHTML = missing.map(n => odWaitHtml(n)).join("");
-    return;
-  }
-  indexPlan();
-  pcPopClose(false);
-  ofLoad();
-  const act = document.activeElement;
-  const typing = act && act.matches && act.matches("[data-pc-rate]")
-    ? {slug: act.dataset.pcRate, from: act.selectionStart, to: act.selectionEnd, text: act.value} : null;
-  const types = [...planTypes(), ...(Object.keys(RECIPE_BY).length ? [OF_CUSTOM] : [])];
-  if(!types.length){
-    $("planNote").textContent = tt("gr.plan.noCatalogue", "No product catalogue in this save.");
-    $("planPicker").innerHTML = ""; $("planBody").innerHTML = ""; $("ingBody").innerHTML = "";
-    ["planFor", "ofCtl", "ofStrip", "ofStart", "ofWhat", "ofBody"].forEach(id => { const el = $(id); if(el) el.innerHTML = ""; });
-    if($("ofWhere")) $("ofWhere").hidden = true;
-    return;
-  }
+function planBlank(note, body){
+  ofSetTable(null);
+  $("planNote").textContent = note;
+  ["planPicker", "planBody", "ingBody", "planFor", "ofCtl", "ofStrip", "ofStart", "ofWhat"].forEach(id => { if($(id)) $(id).innerHTML = ""; });
+  if($("ofWhere")) $("ofWhere").hidden = true;
+  if($("ofBody")) $("ofBody").innerHTML = body;
+}
+function planSettle(types){
   if(!types.includes(planType) && ofTarget() !== "new") planType = ofBestType(planTarget);
   if(!types.includes(planType))
     planType = types.includes("ba:businesstype_supermarket")
@@ -11432,18 +11417,13 @@ function drawPlan(){
   const kept = ofPlan();
   if(kept && (kept.type !== planType || (kept.site || "new") !== planTarget)){ ofCur = null; ofStep = "what"; ofSave(); }
   else if(kept) planCounts = {...kept.counts, ...planCounts};
-  const cat = {...D.plan.catalogue, [OF_CUSTOM]: ofCustomEntry()}, own = ofCustom() ? ofCustomDemand() : (D.plan.own || {})[planType];
-  const added = planAdded(planType);
-  const weightOf = Object.fromEntries((cat[planType].extra || []).map(([s, w]) => [s, w]));
-  planSeed = ofSeed(planType, added);
-  const shops = own ? (own.shops ?? own.sites) || 0 : 0;
-  const perShop = defaultRate(planType) || 0;
-  const pick = k => {
-    planType = k; planCounts = k === OF_CUSTOM && ofIsOwned() ? ofNow(planTarget) : {};
-    ofSizeMode = k === OF_CUSTOM ? "custom" : "auto";
-    drawPlan();
-  };
-
+}
+function planSetType(type){
+  planType = type;
+  planCounts = type === OF_CUSTOM && ofIsOwned() ? ofNow(planTarget) : {};
+  ofSizeMode = type === OF_CUSTOM ? "custom" : "auto";
+}
+function planPickerDraw(types, cat){
   const owned = types.filter(k => (D.plan.own || {})[k]);
   const others = types.filter(k => k !== OF_CUSTOM && !owned.includes(k));
   $("planPicker").innerHTML = `<span class="os-lab">${tt("gr.of.range", "Range")}</span>` + (owned.length ? `<span class="seg" id="planTypes"></span>` : "") + (others.length
@@ -11452,147 +11432,181 @@ function drawPlan(){
         others.map(k => `<option value="${attr(k)}" ${k === planType ? "selected" : ""}>${cat[k].type} · ${cat[k].products.length}</option>`).join("")}
       </select></span>` : "") + (types.includes(OF_CUSTOM) ? `<nav class="ff-kind"><button type="button" id="ofCustomPick" class="${ofCustom() ? "on" : ""}" aria-pressed="${ofCustom()}">${ofTypeName(OF_CUSTOM)}</button></nav>` : "")
     + (ofCustom() ? "" : xlGuideLink(planType, tt("gr.guide2", "Wiki page")));
-  const customPick = $("ofCustomPick");
-  if(customPick) customPick.onclick = () => { if(!ofCustom()) pick(OF_CUSTOM); };
-  if(owned.length) seg($("planTypes"), owned.map(k => [k, cat[k].type]), () => planType, k => { planType = k; planCounts = {}; ofSizeMode = "auto"; }, drawPlan);
-  const sel = $("planPick");
-  if(sel) sel.onchange = e => pick(e.target.value);
-
-  const ws = D.plan.workstations || {}, sources = D.plan.sources || {}, prices = D.plan.prices || {};
-  const view = factoryView(), alias = view.aliases || {};
-  const norm = slug => alias[slug] || slug;
-  const range = new Set([...cat[planType].products, ...added]);
-  const baseline = {}, at = ofTarget() === "new" ? -1 : (D.businesses || []).findIndex(b => b.key === planTarget);
-  view.sites.filter(s => s.s === at).forEach(s => s.lines.forEach(l => {
+  const customPick = $("ofCustomPick"), sel = $("planPick");
+  if(customPick) customPick.onclick = () => { if(!ofCustom()){ planSetType(OF_CUSTOM); drawPlan(); } };
+  if(owned.length) seg($("planTypes"), owned.map(k => [k, cat[k].type]), () => planType, planSetType, drawPlan);
+  if(sel) sel.onchange = e => { planSetType(e.target.value); drawPlan(); };
+}
+function planExtraRate(slug, {own, shops, perShop, weightOf}){
+  if(ofCustom()) return {rate: own.perDay[slug] || 0, typed: false};
+  const measured = ((own || {}).perDay || {})[slug];
+  const sellers = Math.min(shops, (((own || {}).sellers || {})[slug]) ?? shops);
+  if(measured && sellers >= shops) return {rate: Math.max(1, Math.round(measured)), typed: false};
+  if(!shops) return {rate: 0, typed: false};
+  const spread = measured ? Math.max(1, Math.round(measured * sellers / shops)) : null;
+  const typed = (planExtraAll()[planType] || {})[slug];
+  return {rate: typed ?? spread ?? planExtraDefault(perShop, weightOf[slug]), typed: true, sellers: measured ? sellers : 0};
+}
+function planOwnRate(slug, {own, shops}){
+  const v = ((own || {}).perDay || {})[slug];
+  if(!(v > 0)) return null;
+  const n = Math.min(shops, (((own || {}).stocked || {})[slug]) ?? shops);
+  return shops ? v * n / shops : v;
+}
+function planRow(slug, added, ctx){
+  const recipe = RECIPE_BY[slug] || null, extra = added ? planExtraRate(slug, ctx) : null;
+  const station = recipe ? (D.plan.workstations || {})[recipe.workstation] || {} : {};
+  return {slug, recipe, extra, name: recipe ? recipe.item : itemName(slug), m: recipe ? machinesOn(slug) : 0,
+    stationName: station.name || (recipe && recipe.workstation), kit: [...(station.assembly || []), ...(station.machines || [])],
+    perShop: (extra ? extra.rate : planOwnRate(slug, ctx)) ?? null};
+}
+function planBaseline(range){
+  const out = {}, at = ofTarget() === "new" ? -1 : (D.businesses || []).findIndex(b => b.key === planTarget);
+  factoryView().sites.filter(s => s.s === at).forEach(s => s.lines.forEach(l => {
     const r = RECIPE_BY[l.slug];
     if(!r || !range.has(l.slug)) return;
-    r.ingredients.forEach(i => { baseline[i.item] = (baseline[i.item] || 0) + (l.machines || 0) * i.per * HOURS * 7; });
+    r.ingredients.forEach(i => { out[i.item] = (out[i.item] || 0) + (l.machines || 0) * i.per * HOURS * 7; });
   }));
-  const meta = {};
-  const wantWeek = perShop * 7 * shops;
-  let bought = 0;
-  const extraRate = slug => {
-    if(ofCustom()) return {rate: own.perDay[slug] || 0, typed: false};
-    const measured = ((own || {}).perDay || {})[slug];
-    const sellers = Math.min(shops, (((own || {}).sellers || {})[slug]) ?? shops);
-    if(measured && sellers >= shops) return {rate: Math.max(1, Math.round(measured)), typed: false};
-    if(!shops) return {rate: 0, typed: false};
-    const spread = measured ? Math.max(1, Math.round(measured * sellers / shops)) : null;
-    const typed = (planExtraAll()[planType] || {})[slug];
-    return {rate: typed ?? spread ?? planExtraDefault(perShop, weightOf[slug]), typed: true, sellers: measured ? sellers : 0};
-  };
-  const removeBtn = slug => `<button type="button" class="pc-x" data-pc-x="${attr(slug)}" aria-label="${
-    attr(tt("gr.line.removeAria", "Remove {name} from the range", {name: itemName(slug)}))}" data-tip="${
-    attr(tt("gr.line.remove", "Remove from the range"))}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"></path></svg></button>`;
-  const none = [...cat[planType].products, ...added].every(slug => !RECIPE_BY[slug]);
-  const ownRate = slug => { const v = ((own || {}).perDay || {})[slug]; if(!(v > 0)) return null;
-    const n = Math.min(shops, (((own || {}).stocked || {})[slug]) ?? shops); return shops ? v * n / shops : v; };
-  const lines = [...cat[planType].products, ...added].map(slug => {
-    const r = RECIPE_BY[slug];
-    const extra = added.includes(slug) ? extraRate(slug) : null;
-    const measured = extra ? null : ownRate(slug);
-    if(!r){
-      bought++;
-      const want = extra ? extra.rate * 7 * shops : measured ? measured * 7 * shops : wantWeek;
-      return `<tr${extra ? ` class="pc-added" data-pershop="${extra.rate}"` : measured ? ` data-pershop="${measured}"` : ""}><td class="l">${spEsc(itemName(slug))}${extra ? removeBtn(slug) : ""}${
-          want ? `<span class="sub">${tt("gr.line.shopsWant", "shops want {n:,}/week", {n: Math.round(want)})}</span>` : ""}</td>
-        <td class="l" colspan="${none ? 4 : 5}"><span class="quiet">${tt("gr.line.noRecipeNote", "the game documents no way to make this one; the shops buy it from an importer")}</span></td></tr>`;
-    }
-    const station = ws[r.workstation] || {};
-    const kit = [...(station.assembly || []), ...(station.machines || [])];
-    const ing = r.ingredients.map(i => `${i.item}:${i.per / r.out}`).join(",");
-    r.ingredients.forEach(i => {
-      const src = sources[norm(i.slug)] || sources[i.slug];
-      const unit = prices[i.slug] !== undefined ? prices[i.slug] : prices[norm(i.slug)];
-      const base = Math.round(baseline[i.item] || 0);
-      const paused = src ? src.paused || 0 : 0;
-      const contracts = src ? (src.contracts || []).length : 0;
-      const perDepot = (src, would) => grSemis((src.depots || []).map(d => {
-        if(!d.smart) return tt("gr.src.weekly", "{n:,} a week to {depot}", {n: d.weekly, depot: d.warehouse});
-        const p = {n: d.level, depot: d.warehouse, name: d.name};
-        const named = d.name && d.name !== d.importer;
-        return grFacts([would
-          ? (named ? tt("gr.src.wouldNamed", "Smart Delivery would keep {n:,} in stock at {depot} ({name})", p)
-            : tt("gr.src.would", "Smart Delivery would keep {n:,} in stock at {depot}", p))
-          : (named ? tt("gr.src.keepsNamed", "Smart Delivery keeps {n:,} in stock at {depot} ({name})", p)
-            : tt("gr.src.keeps", "Smart Delivery keeps {n:,} in stock at {depot}", p)),
-          !d.plainBefore ? "" : d.plainBefore > d.level
-            ? tt("gr.src.beforePasses", "but the {b:,} a week delivered before it already passes the {n:,} level", {b: d.plainBefore, n: d.level})
-            : d.plainBefore === d.level
-            ? tt("gr.src.beforeReaches", "but the {b:,} a week delivered before it already reaches the {n:,} level", {b: d.plainBefore, n: d.level})
-            : tt("gr.src.beforeCounts", "counting the {b:,} a week delivered before it", {b: d.plainBefore}),
-          d.plainAfter ? tt("gr.src.after", "plus {n:,} a week on top", {n: d.plainAfter}) : ""]);
-      }));
-      const on = !src ? tt("gr.src.none", "Not on any import contract yet")
-        : src.active && src.smart ? tt("gr.src.smartFrom", "{depots}, from {from}", {depots: perDepot(src, false), from: src.from})
-        : src.active ? tt("gr.src.active", "{n:,} a week on order now from {from} to {depot}", {n: src.ordered, from: src.from, depot: src.warehouse})
-        : paused && src.smart ? tt("gr.src.pausedSmart", "Paused: {depots}, from {from}; nothing active", {depots: perDepot(src, true), from: src.from})
-        : paused ? tt("gr.src.paused", "{n:,} a week sits on paused contracts from {from} to {depot}; nothing active", {n: paused, from: src.from, depot: src.warehouse})
-        : tt("gr.src.zero", {one: "{n} contract with {from} to {depot}, ordered at zero", other: "{n} contracts with {from} to {depot}, ordered at zero"},
-          {n: contracts, from: src.from, depot: src.warehouse});
-      meta[i.item] = {
-        tip: grSemis([on,
-          base ? tt("gr.src.eat", "your factories already eat {n:,} of it a week", {n: base}) : "",
-          unit !== undefined ? tt("gr.src.price", "{w:$} each {span}", {w: unit, span: priceSpan()}) : ""]),
-        ordered: src ? src.ordered : null, active: src ? src.active : false,
-        smart: !!(src && src.smart), paused, contracts, from: src ? src.from : null, baseline: base,
-        unit: unit === undefined ? null : unit,
-      };
-    });
-    const rateTip = extra && extra.sellers
-      ? tt("gr.line.rateSomeTip", "{n} of your {total} {type} shops sell this, so it starts at what they sell spread over all {total}. The rate is yours to change",
-        {n: extra.sellers, total: shops, type: cat[planType].type})
-      : tt("gr.line.rateYoursTip", "Your {type} shops do not sell this yet, so this rate is yours, not measured. It starts at {per:,} a shop, what one sells of a main product, times the game's {w}% weight",
-        {type: cat[planType].type, per: perShop, w: Math.round((weightOf[slug] || 0) * 100)});
-    const rateField = extra && extra.typed ? `<span class="pc-rate"><label><input type="text" inputmode="decimal" autocomplete="off" value="${extra.rate}" data-pc-rate="${attr(slug)}" aria-label="${
-        attr(tt("gr.line.rateAria", "{name} a shop sells a day, your estimate", {name: r.item}))}">${tt("gr.line.rateUnit", "/shop/day")}</label>·<em tabindex="0" data-tip="${
-        attr(rateTip)}">${tt("gr.line.rateYours", "your estimate")}</em></span>` : "";
-    return `<tr class="line${extra ? " pc-added" : ""}" data-m="${machinesOn(slug)}" data-min="0" data-max="99" data-rate="${r.out}" data-ing="${attr(ing)}" data-kit="${attr(JSON.stringify(kit))}" data-slug="${attr(slug)}" data-name="${attr(r.item)}"${extra ? ` data-pershop="${extra.rate}"` : measured ? ` data-pershop="${measured}"` : ""}>
-      <td class="l">${spEsc(r.item)}${extra ? removeBtn(slug) : ""}<span class="sub" data-tip="${attr(tt("gr.line.kitTip", "One {station} is {kit}; one makes {n:,} a day",
-        {station: station.name || r.workstation, kit: kit.length ? kit.join(" + ") : tt("gr.line.oneMachine", "one machine"), n: r.out * HOURS}))}">${
-        tt("gr.line.rated", "{n:,}/h rated · {station}", {n: r.out, station: station.name || r.workstation})}</span></td>
-      <td class="l"><span class="step"><a href="#" data-d="-1" aria-label="${attr(tt("gr.line.fewer", "one machine fewer"))}">−</a><b>${machinesOn(slug)}</b><a href="#" data-d="1" aria-label="${attr(tt("gr.line.more", "one machine more"))}">+</a><span class="machines"></span></span></td>
+  return out;
+}
+const planDepotsSaid = (src, would) => grSemis((src.depots || []).map(d => {
+  if(!d.smart) return tt("gr.src.weekly", "{n:,} a week to {depot}", {n: d.weekly, depot: d.warehouse});
+  const p = {n: d.level, depot: d.warehouse, name: d.name};
+  const named = d.name && d.name !== d.importer;
+  return grFacts([would
+    ? (named ? tt("gr.src.wouldNamed", "Smart Delivery would keep {n:,} in stock at {depot} ({name})", p)
+      : tt("gr.src.would", "Smart Delivery would keep {n:,} in stock at {depot}", p))
+    : (named ? tt("gr.src.keepsNamed", "Smart Delivery keeps {n:,} in stock at {depot} ({name})", p)
+      : tt("gr.src.keeps", "Smart Delivery keeps {n:,} in stock at {depot}", p)),
+    !d.plainBefore ? "" : d.plainBefore > d.level
+      ? tt("gr.src.beforePasses", "but the {b:,} a week delivered before it already passes the {n:,} level", {b: d.plainBefore, n: d.level})
+      : d.plainBefore === d.level
+      ? tt("gr.src.beforeReaches", "but the {b:,} a week delivered before it already reaches the {n:,} level", {b: d.plainBefore, n: d.level})
+      : tt("gr.src.beforeCounts", "counting the {b:,} a week delivered before it", {b: d.plainBefore}),
+    d.plainAfter ? tt("gr.src.after", "plus {n:,} a week on top", {n: d.plainAfter}) : ""]);
+}));
+function planSourceSaid(src){
+  const paused = src ? src.paused || 0 : 0;
+  return !src ? tt("gr.src.none", "Not on any import contract yet")
+    : src.active && src.smart ? tt("gr.src.smartFrom", "{depots}, from {from}", {depots: planDepotsSaid(src, false), from: src.from})
+    : src.active ? tt("gr.src.active", "{n:,} a week on order now from {from} to {depot}", {n: src.ordered, from: src.from, depot: src.warehouse})
+    : paused && src.smart ? tt("gr.src.pausedSmart", "Paused: {depots}, from {from}; nothing active", {depots: planDepotsSaid(src, true), from: src.from})
+    : paused ? tt("gr.src.paused", "{n:,} a week sits on paused contracts from {from} to {depot}; nothing active", {n: paused, from: src.from, depot: src.warehouse})
+    : tt("gr.src.zero", {one: "{n} contract with {from} to {depot}, ordered at zero", other: "{n} contracts with {from} to {depot}, ordered at zero"},
+      {n: (src.contracts || []).length, from: src.from, depot: src.warehouse});
+}
+function planIngredientMeta(rows, baseline){
+  const sources = D.plan.sources || {}, prices = D.plan.prices || {}, alias = factoryView().aliases || {}, meta = {};
+  rows.filter(row => row.recipe).forEach(row => row.recipe.ingredients.forEach(i => {
+    const known = alias[i.slug] || i.slug, src = sources[known] || sources[i.slug];
+    const unit = prices[i.slug] ?? prices[known] ?? null, base = Math.round(baseline[i.item] || 0);
+    meta[i.item] = {
+      tip: grSemis([planSourceSaid(src),
+        base ? tt("gr.src.eat", "your factories already eat {n:,} of it a week", {n: base}) : "",
+        unit !== null ? tt("gr.src.price", "{w:$} each {span}", {w: unit, span: priceSpan()}) : ""]),
+      ordered: src ? src.ordered : null, active: src ? src.active : false,
+      smart: !!(src && src.smart), paused: src ? src.paused || 0 : 0, from: src ? src.from : null, baseline: base, unit,
+    };
+  }));
+  return meta;
+}
+const planRemoveBtn = slug => `<button type="button" class="pc-x" data-pc-x="${attr(slug)}" aria-label="${
+  attr(tt("gr.line.removeAria", "Remove {name} from the range", {name: itemName(slug)}))}" data-tip="${
+  attr(tt("gr.line.remove", "Remove from the range"))}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"></path></svg></button>`;
+function planRateField(row, {typeName, shops, perShop, weightOf}){
+  const {slug, extra} = row;
+  if(!extra || !extra.typed) return "";
+  const rateTip = extra.sellers
+    ? tt("gr.line.rateSomeTip", "{n} of your {total} {type} shops sell this, so it starts at what they sell spread over all {total}. The rate is yours to change",
+      {n: extra.sellers, total: shops, type: typeName})
+    : tt("gr.line.rateYoursTip", "Your {type} shops do not sell this yet, so this rate is yours, not measured. It starts at {per:,} a shop, what one sells of a main product, times the game's {w}% weight",
+      {type: typeName, per: perShop, w: Math.round((weightOf[slug] || 0) * 100)});
+  return `<span class="pc-rate"><label><input type="text" inputmode="decimal" autocomplete="off" value="${extra.rate}" data-pc-rate="${attr(slug)}" aria-label="${
+      attr(tt("gr.line.rateAria", "{name} a shop sells a day, your estimate", {name: row.name}))}">${tt("gr.line.rateUnit", "/shop/day")}</label>·<em tabindex="0" data-tip="${
+      attr(rateTip)}">${tt("gr.line.rateYours", "your estimate")}</em></span>`;
+}
+function planBoughtHtml(row, {shops, perShop, none}){
+  const want = (row.perShop ?? perShop) * 7 * shops;
+  return `<tr${row.extra ? ` class="pc-added"` : ""}><td class="l">${spEsc(row.name)}${row.extra ? planRemoveBtn(row.slug) : ""}${
+      want ? `<span class="sub">${tt("gr.line.shopsWant", "shops want {n:,}/week", {n: Math.round(want)})}</span>` : ""}</td>
+    <td class="l" colspan="${none ? 4 : 5}"><span class="quiet">${tt("gr.line.noRecipeNote", "the game documents no way to make this one; the shops buy it from an importer")}</span></td></tr>`;
+}
+function planLineHtml(row, ctx){
+  const {slug, recipe: r, stationName: station, kit} = row, rateField = planRateField(row, ctx);
+  return `<tr class="line${row.extra ? " pc-added" : ""}" data-slug="${attr(slug)}">
+      <td class="l">${spEsc(row.name)}${row.extra ? planRemoveBtn(slug) : ""}<span class="sub" data-tip="${attr(tt("gr.line.kitTip", "One {station} is {kit}; one makes {n:,} a day",
+        {station, kit: kit.length ? kit.join(" + ") : tt("gr.line.oneMachine", "one machine"), n: r.out * HOURS}))}">${
+        tt("gr.line.rated", "{n:,}/h rated · {station}", {n: r.out, station})}</span></td>
+      <td class="l"><span class="step"><a href="#" data-d="-1" aria-label="${attr(tt("gr.line.fewer", "one machine fewer"))}">−</a><b>${row.m}</b><a href="#" data-d="1" aria-label="${attr(tt("gr.line.more", "one machine more"))}">+</a><span class="machines"></span></span></td>
       <td class="made"></td><td class="covers">${rateField ? `<span class="pc-cov"></span>${rateField}` : ""}</td><td class="l"><details class="pc-ingredients"><summary>${tt("gr.line.inputs", {one: "{n} ingredient", other: "{n} ingredients"}, {n: r.ingredients.length})}</summary><span class="ing"></span></details></td><td class="saves"></td></tr>`;
-  });
-  const offered = (cat[planType].extra || []).length;
-  if(offered > added.length) lines.push(`<tr class="pc-addrow"><td class="l" colspan="6"><button type="button" class="pc-add" data-pc-toggle aria-haspopup="dialog" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg>${
-    tt("gr.plan.add", "Add product")}<small>${tt("gr.plan.addMore", "{n} more", {n: offered - added.length})}</small></button></td></tr>`);
-
-  const svcs = (cat[planType].services || []).map(itemName);
-  const planSaid = [bought ? tt("gr.plan.bought", {one: "{n} product of {total} bought in", other: "{n} products of {total} bought in"},
-      {n: bought, total: cat[planType].products.length + added.length}) : "",
-    svcs.length ? tt("gr.plan.services", "also sells {list} as services, which no line makes or stocks", {list: grList(svcs)}) : ""]
-    .filter(Boolean).join(" · ");
-  $("planNote").textContent = "";
-  if(planSaid) $("planPicker").dataset.tip = planSaid; else delete $("planPicker").dataset.tip;
-
-  const ing = $("secIngredients");
-  ofIngNone = none;
-  if(ing) ing.hidden = none || !String(ing.dataset.sub || "").split(" ").includes(sub.growth) || ofStep !== "what";
-  $("planBody").innerHTML = none ? `
-    <div class="scrollx"><table data-pershop="${perShop}" data-shops="${shops}" data-peak="${D.plan.peak || 1}" data-products="${cat[planType].products.length + added.length}" data-ingmeta="${attr(JSON.stringify(meta))}">
+}
+const planAddHtml = left => `<tr class="pc-addrow"><td class="l" colspan="6"><button type="button" class="pc-add" data-pc-toggle aria-haspopup="dialog" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg>${
+    tt("gr.plan.add", "Add product")}<small>${tt("gr.plan.addMore", "{n} more", {n: left})}</small></button></td></tr>`;
+const planTableHtml = (none, body) => none ? `
+    <div class="scrollx"><table>
       <thead><tr><th>${tt("gr.col.product", "Product")}</th><th class="l" colspan="4"></th></tr></thead>
-      <tbody>${lines.join("")}</tbody>
+      <tbody>${body}</tbody>
     </table></div>` : `
-    <div class="scrollx"><table data-pershop="${perShop}" data-shops="${shops}" data-peak="${D.plan.peak || 1}" data-products="${cat[planType].products.length + added.length}" data-ingmeta="${attr(JSON.stringify(meta))}">
+    <div class="scrollx"><table>
       <thead><tr><th>${tt("gr.col.product", "Product")}</th><th class="l">${tt("gr.col.machines", "Machines")}</th><th>${tt("gr.col.made", "Made / week")}</th><th>${
         tt("gr.col.supplies", "Supplies")}</th><th class="l">${tt("gr.col.raw", "Raw material / week")}</th><th class="saves" data-tip="${
         attr(tt("gr.col.saves.tip", "What a line saves against imports: the imports it replaces, less the raw material its machines eat, both at import prices"))}">${tt("gr.col.saves", "Saves / week")}</th></tr></thead>
-      <tbody>${lines.join("")}</tbody>
+      <tbody>${body}</tbody>
       <tfoot class="pl-foot"><tr><td class="l" id="vFootWs"></td><td></td><td id="vFootMade"></td><td></td><td id="vFootRaw"><span id="vRaw"></span> <small>${tt("gr.stat.import", "units to import")}</small><div id="vFootRawCost"></div></td><td class="saves" id="vFootSaves"></td></tr></tfoot>
     </table></div>
     <p class="quiet" id="vKit" style="margin:12px 0 0"></p>`;
-  const forHost = $("planFor");
+function planRangeSaid(entry, rows){
+  const svcs = (entry.services || []).map(itemName), bought = rows.filter(row => !row.recipe).length;
+  return [bought ? tt("gr.plan.bought", {one: "{n} product of {total} bought in", other: "{n} products of {total} bought in"}, {n: bought, total: rows.length}) : "",
+    svcs.length ? tt("gr.plan.services", "also sells {list} as services, which no line makes or stocks", {list: grList(svcs)}) : ""]
+    .filter(Boolean).join(" · ");
+}
+function planTyping(){
+  const el = document.activeElement;
+  if(!el || !el.matches || !el.matches("[data-pc-rate]")) return () => {};
+  const {selectionStart: from, selectionEnd: to, value} = el, slug = el.dataset.pcRate;
+  return () => {
+    const again = $$("#planBody [data-pc-rate]").find(x => x.dataset.pcRate === slug);
+    if(!again) return;
+    again.value = value;
+    again.focus({preventScroll: true});
+    try{ again.setSelectionRange(from ?? value.length, to ?? value.length); }catch(e){}
+  };
+}
+
+function drawPlan(){
+  const missing = ["openFactory", "openStore"].filter(n => !odNeed(n));
+  if(missing.length){ planBlank("", missing.map(n => odWaitHtml(n)).join("")); return; }
+  indexPlan();
+  pcPopClose(false);
+  ofLoad();
+  const resume = planTyping();
+  const types = [...planTypes(), ...(Object.keys(RECIPE_BY).length ? [OF_CUSTOM] : [])];
+  if(!types.length){ planBlank(tt("gr.plan.noCatalogue", "No product catalogue in this save."), ""); return; }
+  planSettle(types);
+  const cat = {...D.plan.catalogue, [OF_CUSTOM]: ofCustomEntry()}, entry = cat[planType], own = ofCustom() ? ofCustomDemand() : (D.plan.own || {})[planType];
+  const added = planAdded(planType), shops = own ? (own.shops ?? own.sites) || 0 : 0, perShop = defaultRate(planType) || 0;
+  planSeed = ofSeed(planType, added);
+  planPickerDraw(types, cat);
+
+  const ctx = {own, shops, perShop, typeName: entry.type, weightOf: Object.fromEntries(entry.extra || [])};
+  const rows = [...entry.products.map(slug => planRow(slug, added.includes(slug), ctx)), ...added.map(slug => planRow(slug, true, ctx))];
+  const none = ctx.none = rows.every(row => !row.recipe), left = (entry.extra || []).length - added.length;
+  ofSetTable({rows, shops, perShop, peak: D.plan.peak || 1, meta: planIngredientMeta(rows, planBaseline(new Set(rows.map(row => row.slug))))});
+  $("planBody").innerHTML = planTableHtml(none, rows.map(row => row.recipe ? planLineHtml(row, ctx) : planBoughtHtml(row, ctx)).join("") + (left > 0 ? planAddHtml(left) : ""));
+
+  const said = planRangeSaid(entry, rows);
+  $("planNote").textContent = "";
+  if(said) $("planPicker").dataset.tip = said; else delete $("planPicker").dataset.tip;
+  const ing = $("secIngredients"), forHost = $("planFor");
+  ofIngNone = none;
+  if(ing) ing.hidden = none || !String(ing.dataset.sub || "").split(" ").includes(sub.growth) || ofStep !== "what";
   if(forHost) forHost.innerHTML = ofForHtml();
-  planDraw();
+  planPaint();
+  ofSyncPlan();
   ofDraw();
   wireTips();
-  const again = typing && $$("#planBody [data-pc-rate]").find(el => el.dataset.pcRate === typing.slug);
-  if(again){
-    again.value = typing.text;
-    again.focus({preventScroll: true});
-    try{ again.setSelectionRange(typing.from ?? again.value.length, typing.to ?? again.value.length); }catch(e){}
-  }
+  resume();
 }
 
 const OF_KEY = "ba_open_factory_v1";
@@ -11695,17 +11709,18 @@ function ofEnsure(){
 }
 const ofCounts = () => Object.fromEntries(ofLines().map(l => [l.slug, l.m]));
 
-function ofLines(){
-  const rows = $$("#planBody tr.line[data-slug]");
-  const host = rows.length ? rows[0].closest("table") : null;
-  const shops = host ? +host.dataset.shops || 0 : 0, peak = host ? +host.dataset.peak || 1 : 1, per = host ? +host.dataset.pershop || 0 : 0;
-  return rows.map(tr => {
-    const slug = tr.dataset.slug, r = RECIPE_BY[slug] || {};
-    const m = +tr.dataset.m || 0, rate = +tr.dataset.rate || 0;
-    const each = tr.dataset.pershop !== undefined ? +tr.dataset.pershop || 0 : per;
-    return {slug, name: r.item || itemName(slug), m, rate, made: m * rate * HOURS * 7, want: each * 7 * shops,
-      peakDay: each * peak * shops, avgDay: each * shops, station: r.workstation, ingredients: r.ingredients || []};
-  });
+const OF_MACHINES_MAX = 99;
+let ofTable = null;
+const ofLines = () => ofTable ? ofTable.lines : [];
+function ofSetTable(table){
+  ofTable = table && {...table, lines: OpenFactoryModel.lines({...table, hours: HOURS})};
+}
+function ofSetRow(slug, change){
+  if(ofTable) ofSetTable({...ofTable, rows: ofTable.rows.map(row => row.slug === slug ? {...row, ...change} : row)});
+}
+function ofSetMachines(slug, m){
+  planCounts[slug] = Math.max(0, Math.min(OF_MACHINES_MAX, m));
+  ofSetRow(slug, {m: planCounts[slug]});
 }
 const ofMachines = () => ofLines().reduce((n, l) => n + l.m, 0);
 const ofSized = (l, mode) => l.rate && (mode === "peak" ? l.peakDay : l.avgDay) > 0
@@ -11723,7 +11738,6 @@ const ofProd = slug => ofCore().product(slug);
 const ofDiscount = () => ofCore().discount();
 const ofImportPrice = slug => ofCore().importPrice(slug);
 const ofExportPrice = slug => ofCore().exportPrice(slug);
-const ofRawUnit = slug => ofCore().rawUnit(slug);
 const ofHourly = skill => ofCore().hourly(skill);
 const ofSaves = line => ofCore().saves(line);
 const ofRawWeek = counts => ofCore().rawWeek(counts);
@@ -12401,8 +12415,8 @@ function ofDraw(){
   ofDeltas();
   wireTips();
 }
-function ofAfterLines(){
-  if(!$("ofCtl") || !hasData() || !Object.keys(RECIPE_BY).length) return;
+function ofSyncPlan(){
+  if(!$("ofCtl") || !hasData() || !Object.keys(RECIPE_BY).length) return false;
   const plan = ofPlan();
   if(plan && plan.type === planType){
     const before = JSON.stringify(plan), counts = ofCounts();
@@ -12410,7 +12424,11 @@ function ofAfterLines(){
     ofSyncInvestment(plan);
     if(JSON.stringify(plan) !== before) ofSave();
   }
-  if(ofStep !== "what") return;
+  return true;
+}
+function ofAfterLines(){
+  if(!ofSyncPlan() || ofStep !== "what") return;
+  const plan = ofPlan();
   $("ofStrip").innerHTML = ofStripHtml(plan);
   $("ofStart").innerHTML = ofStartHtml(plan);
   $("ofWhat").innerHTML = ofWhatHtml(plan);
@@ -12424,13 +12442,13 @@ function ofStepped(){
 }
 function ofDeltas(){
   if(!ofIsOwned()) return;
-  const now = ofNow(planTarget);
-  $$("#planBody tr.line[data-slug]").forEach(tr => {
-    const cell = tr.children[1];
+  const now = ofNow(planTarget), rows = planLineRows();
+  ofLines().forEach(l => {
+    const cell = rows.get(l.slug)?.children[1];
     if(!cell) return;
     let el = q(".ff-delta", cell);
     if(!el){ el = document.createElement("span"); el.className = "ff-delta"; cell.appendChild(el); }
-    const d = (+tr.dataset.m || 0) - (now[tr.dataset.slug] || 0);
+    const d = l.m - (now[l.slug] || 0);
     el.classList.toggle("same", !d);
     el.textContent = d ? (d > 0 ? `+${d}` : String(d)) : tt("gr.of.delta.same", "as now");
   });
@@ -12444,9 +12462,8 @@ function ofSizeTo(mode){
   drawPlan();
 }
 function ofStartWith(slug, k){
-  ofLines().forEach(l => { planCounts[l.slug] = l.slug === slug ? k : 0; });
+  ofLines().forEach(l => ofSetMachines(l.slug, l.slug === slug ? k : 0));
   ofSizeMode = "custom";
-  drawPlan();
   const plan = ofEnsure();
   plan.counts = ofCounts();
   ofSave();
@@ -18013,149 +18030,115 @@ function showGrowthRow(slug){
   to.focus({preventScroll: true});
 }
 
-function planDraw(){
-  const lines = $$("tr.line[data-m][data-rate]");
-  if(!lines.length){
+const planNum = n => num(Math.round(n));
+const planLineRows = () => new Map($$("#planBody tr.line[data-slug]").map(tr => [tr.dataset.slug, tr]));
+function planCoversHtml(l){
+  const said = ofCustom() ? (l.want ? "" : tt("gr.of.custom.unmeasured", "No measured sales")) : l.covers === null ? "—"
+    : l.covers === 1 ? tt("gr.line.coversOne", "{n:.1f} shop", {n: l.covers}) : tt("gr.line.covers", "{n:.1f} shops", {n: l.covers});
+  return said + (l.want ? `<span class="sub">${tt("gr.line.take", "shops take {n:,}", {n: Math.round(l.want)})} · ${l.surplus >= 0
+    ? chipHtml("ok", `+${planNum(l.surplus)}`, tt("gr.line.surplusTip", "Surplus a week, for export"))
+    : chipHtml("bad", planNum(l.surplus), tt("gr.line.shortTip", "Short a week; this line needs more machines"))}</span>` : "");
+}
+function planPaintSquares(box, m){
+  const SQUARES = 12, shown = Math.min(m, SQUARES);
+  const more = q("em", box); if(more) more.remove();
+  Array.from(box.children).forEach((i, k) => { if(k >= shown) i.remove(); else i.classList.remove("new"); });
+  while(box.children.length < shown){ const i = document.createElement("i"); i.className = "on new"; box.appendChild(i); }
+  if(m > SQUARES){ const e = document.createElement("em"); e.textContent = `+${m - SQUARES}`; box.appendChild(e); }
+}
+function planPaintLine(tr, l){
+  q(".step b", tr).textContent = l.m;
+  q(".made", tr).textContent = planNum(l.made);
+  (q(".covers .pc-cov", tr) || q(".covers", tr)).innerHTML = planCoversHtml(l);
+  q(".ing", tr).innerHTML = grList(l.uses.map(u => `<b>${planNum(u.week)}</b> ${spEsc(u.name)}`));
+  q(".saves", tr).innerHTML = l.saves === null ? `<span class="quiet">—</span>` : fmt(l.saves);
+  planPaintSquares(q(".machines", tr), l.m);
+}
+function planPaintFoot(t){
+  const put = (id, v) => { const n = $(id); if(n) n.textContent = v; };
+  put("vRaw", planNum(t.raw));
+  put("vFootWs", tt("gr.foot.ws", {one: "{n} workstation", other: "{n} workstations"}, {n: t.machines}));
+  put("vFootMade", planNum(t.made)); put("vFootRawCost", t.rawCost === null ? mcEstimateMoney(null) : t.rawCost ? fmt(t.rawCost) : "");
+  put("vFootSaves", t.saves === null ? mcEstimateMoney(null) : t.lines.some(l => l.saves !== null) ? fmt(t.saves) : "");
+  const madeTile = $("vFootMade");
+  if(madeTile) madeTile.dataset.tip = ofCustom() && t.take
+    ? tt("gr.of.custom.measured", "Your shops take {take:,} units a week; {surplus:,} is surplus from products with measured sales. Products without measured sales are excluded from the surplus estimate.", {take: Math.round(t.take), surplus: Math.round(t.surplus)})
+    : t.take ? tt("gr.made.tip", "The shops take {take:,} units a week across the range; {surplus:,} is surplus for export",
+      {take: Math.round(t.take), surplus: Math.round(t.surplus)})
+    : ofCustom() ? tt("gr.of.custom.noDemand", "No measured shop sales for these products; export surplus cannot be estimated.")
+    : ofTable.shops ? tt("gr.made.unknown", {one: "Demand is unknown: the {n} shop sells services or goods this planner cannot measure, so shop coverage and export surplus cannot be estimated",
+      other: "Demand is unknown: the {n} shops sell services or goods this planner cannot measure, so shop coverage and export surplus cannot be estimated"}, {n: ofTable.shops})
+    : tt("gr.made.none", "Nothing measured yet: all {n:,} units a week are surplus for export until the shops exist", {n: Math.round(t.made)});
+  put("vKit", !t.machines ? tt("gr.kit.none", "No machines set, so nothing is being made.")
+    : t.kit.length ? tt("gr.kit.buy", "Machines to buy: {list} · {n} in all",
+      {list: grList(t.kit.map(([k, n]) => `${k} ×${n}`)), n: t.kit.reduce((a, b) => a + b[1], 0)})
+    : tt("gr.kit.bought", "Nothing in this range is manufactured; it is all bought in."));
+}
+function planIngredientRow(r, meta){
+  const i = meta || {}, ordered = i.ordered ?? null, unit = i.unit ?? null, order = planOrder(r.week, i.baseline || 0, ordered);
+  return {...r, i, ordered, target: order.target, gap: ordered === null ? order.target || null : order.gap,
+    value: unit === null ? null : r.week * unit};
+}
+function planIngredientHtml(r, before){
+  const {i, ordered, gap, value} = r;
+  return `<tr data-name="${attr(r.name)}" class="${before && before !== planNum(r.week) ? "bump" : ""}">` +
+  `<td class="l"${i.tip ? ` data-tip="${attr(i.tip)}"` : ""}>${spEsc(r.name)}${i.from && !i.active ? ` ${chipHtml("warn", tt("gr.ing.paused", "paused"),
+    tt("gr.ing.pausedTip", "Every contract for it is paused; none of it counts as ordered"))}` : ""}</td>` +
+  `<td class="l"><span class="usedby" data-tip="${attr(tt("gr.ing.usedBy", "Used by {list}", {list: grList(r.by)}))}">${
+    r.by.length > 2 ? tt("gr.list.plus", "{list} +{n}", {list: grCutList(r.by.slice(0, 2).map(spEsc)), n: r.by.length - 2}) : grList(r.by.map(spEsc))}</span></td>` +
+  `<td>${planNum(r.week / 7)}</td><td class="wk">${planNum(r.week)}</td><td class="ord"><span class="set">${planNum(r.target)}</span></td>` +
+  `<td class="ord">${ordered === null ? `<span class="quiet">${tt("gr.ing.notOrdered", "not ordered")}</span>` : num(ordered)
+    }${ordered !== null && i.smart && i.active ? ` <span class="sub plan-smart" data-tip="${attr(tt("gr.ing.smartTip", "Smart Delivery keeps a stock level at each depot; this is the most those levels supply in a week, which the target is compared with. Hover the ingredient for each depot's level"))}">${
+      tt("gr.ing.smart.short", "Smart")}</span>` : ""
+    }${i.paused ? ` ${chipHtml("warn", tt("gr.ing.pausedN", "paused {n:,}", {n: Math.round(i.paused)}),
+      tt("gr.ing.pausedNTip", "Also sits on paused contracts; never counted as ordered"))}` : ""}</td>` +
+  `<td class="chg">${gap === null ? "—"
+    : ordered === null ? chipHtml("warn", `+${planNum(gap)}`, tt("gr.ing.newTip", "No contract yet, so this is the whole order to place"))
+    : Math.abs(gap) < 1 ? ""
+    : gap > 0 ? chipHtml("warn", `+${num(Math.ceil(gap))}`)
+    : chipHtml("dim", num(Math.floor(gap)))}</td>` +
+  `<td class="cash">${value === null ? `<span class="quiet">${tt("gr.ing.noPrice", "no price")}</span>` : fmt(value)}</td></tr>`;
+}
+function planPaintIngredients(t){
+  const body = $("ingBody");
+  if(!body) return;
+  const prev = {};
+  Array.from(body.children).forEach(tr => { const w = q(".wk", tr); if(w) prev[tr.dataset.name] = w.textContent; });
+  const rows = t.ingredients.map(r => planIngredientRow(r, ofTable.meta[r.name]));
+  const priced = rows.filter(r => r.value !== null), cash = priced.reduce((n, r) => n + r.value, 0);
+  body.innerHTML = rows.map(r => planIngredientHtml(r, prev[r.name])).join("");
+  const table = $("ingTable"), foot = $("ingFoot"), note = $("ingNote"), newSite = !ofIsOwned();
+  if(table){
+    table.classList.toggle("nocash", !priced.length);
+    table.classList.toggle("nochange", !rows.some(r => r.gap !== null && Math.abs(r.gap) >= 1));
+    table.classList.toggle("ingnew", newSite);
+    const cashHead = q("th.cash", table);
+    if(cashHead) cashHead.dataset.tip = tt("gr.ing.cash.tip", "What you paid {span}; an ingredient this company does not buy yet shows no price", {span: priceSpan()});
+  }
+  $$("#secIngredients .sechead .why").forEach(w => { w.hidden = w.classList.contains("ing-whynew") !== newSite; });
+  if(foot) foot.innerHTML = rows.length ? `<tr><td class="l">${tt("gr.ing.total", "Total")}</td><td></td><td>${planNum(t.raw / 7)}</td><td>${planNum(t.raw)}</td><td class="ord">${planNum(rows.reduce((n, r) => n + r.target, 0))}</td><td class="ord"></td><td class="chg"></td><td class="cash">${cash ? fmt(cash) : ""}</td></tr>` : "";
+  if(note) note.textContent = !rows.length ? tt("gr.ing.none", "Nothing to import; this range is bought as finished goods.") : "";
+}
+function planPaint(){
+  if(!ofLines().length){
     if(ofCustom() && $("ingBody")) $("ingBody").innerHTML = "";
-    ofAfterLines();
     return;
   }
-  const host = lines[0].closest("table");
-  const perShopWeek = host ? (+host.dataset.pershop || 0) * 7 : 0, shopsOwned = host ? (+host.dataset.shops || 0) : 0;
-  const peakDay = host ? (+host.dataset.pershop || 0) * (+host.dataset.peak || 1) : 0;
-  const wantWeek = perShopWeek * shopsOwned;
-  const fmtN = n => num(Math.round(n));
-  let machines = 0, made = 0, raw = 0, exportWeek = 0, takeWeek = 0, saves = 0, savesAny = false, savesUnknown = false, raws = 0;
-  const ing = {}, kitCount = {};
-  lines.forEach(tr => {
-    const m = +tr.dataset.m, rate = +tr.dataset.rate, wk = m * rate * HOURS * 7;
-    machines += m; made += wk;
-    const ownRate = tr.dataset.pershop !== undefined;
-    const lineWant = ownRate ? (+tr.dataset.pershop || 0) * 7 * shopsOwned : wantWeek;
-    const linePeak = ownRate ? (+tr.dataset.pershop || 0) * (host ? +host.dataset.peak || 1 : 1) : peakDay;
-    takeWeek += lineWant;
-    const surplus = wk - lineWant;
-    if(surplus > 0 && (!ofCustom() || lineWant > 0)) exportWeek += surplus;
-    const set = (sel, v) => { const n = q(sel, tr); if(n) n.textContent = v; };
-    set(".step b", m); set(".made", fmtN(wk));
-    const covers = linePeak ? wk / 7 / linePeak : null;
-    const coversEl = q(".covers .pc-cov", tr) || q(".covers", tr);
-    if(coversEl) coversEl.innerHTML = (ofCustom() ? (lineWant ? "" : tt("gr.of.custom.unmeasured", "No measured sales")) : covers === null ? "—"
-        : covers === 1 ? tt("gr.line.coversOne", "{n:.1f} shop", {n: covers}) : tt("gr.line.covers", "{n:.1f} shops", {n: covers}))
-      + (lineWant ? `<span class="sub">${tt("gr.line.take", "shops take {n:,}", {n: Math.round(lineWant)})} · ${surplus >= 0
-          ? chipHtml("ok", `+${fmtN(surplus)}`, tt("gr.line.surplusTip", "Surplus a week, for export"))
-          : chipHtml("bad", fmtN(surplus), tt("gr.line.shortTip", "Short a week; this line needs more machines"))}</span>` : "");
-    let kit = []; try{ kit = JSON.parse(tr.dataset.kit || "[]"); }catch(e){}
-    kit.forEach(k => kitCount[k] = (kitCount[k] || 0) + m);
-    const cell = q("td.l", tr);
-    const product = (tr.dataset.name || (cell && cell.firstChild && cell.firstChild.textContent) || "").trim();
-    const parts = (tr.dataset.ing || "").split(",").filter(Boolean).map(x => {
-      const i = x.lastIndexOf(":"); return [x.slice(0, i).trim(), +x.slice(i + 1)];
-    });
-    const ingEl = q(".ing", tr);
-    if(ingEl) ingEl.innerHTML = grList(parts.map(([name, f]) => `<b>${fmtN(wk * f)}</b> ${spEsc(name)}`));
-    const savesEl = q(".saves", tr);
-    if(savesEl){
-      const v = lineWant > 0 && tr.dataset.slug ? ofSaves({slug: tr.dataset.slug, made: wk, want: lineWant}) : null;
-      if(v !== null){ saves += v; savesAny = true; }
-      if(lineWant>0 && v===null) savesUnknown=true;
-      const unit=tr.dataset.slug ? ofRawUnit(tr.dataset.slug) : 0;
-      raws = raws===null || unit===null ? null : raws+wk*unit;
-      savesEl.innerHTML = v === null ? `<span class="quiet">—</span>` : fmt(v);
-    }
-    parts.forEach(([name, f]) => {
-      raw += wk * f;
-      const r = ing[name] || (ing[name] = {week: 0, by: []});
-      r.week += wk * f; if(product && !r.by.includes(product)) r.by.push(product);
-    });
-    const box = q(".machines", tr);
-    if(box){
-      const SQUARES = 12, shown = Math.min(m, SQUARES);
-      const more = q("em", box); if(more) more.remove();
-      Array.from(box.children).forEach((i, k) => { if(k >= shown) i.remove(); else i.classList.remove("new"); });
-      while(box.children.length < shown){ const i = document.createElement("i"); i.className = "on new"; box.appendChild(i); }
-      if(m > SQUARES){ const e = document.createElement("em"); e.textContent = `+${m - SQUARES}`; box.appendChild(e); }
-    }
-  });
-  const put = (id, v) => { const n = $(id); if(n) n.textContent = v; };
-  const products = host ? (+host.dataset.products || lines.length) : lines.length;
-  const boughtRows = host ? $$("tbody tr:not(.line):not(.pc-addrow)", host) : [];
-  const boughtOwn = boughtRows.filter(tr => tr.dataset.pershop !== undefined);
-  takeWeek += Math.max(0, products - lines.length - boughtOwn.length) * wantWeek
-    + boughtOwn.reduce((a, tr) => a + (+tr.dataset.pershop || 0) * 7 * shopsOwned, 0);
-  put("vRaw", fmtN(raw));
-  put("vFootWs", tt("gr.foot.ws", {one: "{n} workstation", other: "{n} workstations"}, {n: machines}));
-  put("vFootMade", fmtN(made)); put("vFootRawCost", raws===null ? mcEstimateMoney(null) : raws ? fmt(raws) : "");
-  put("vFootSaves", savesUnknown ? mcEstimateMoney(null) : savesAny ? fmt(saves) : "");
-  const madeTile = $("vFootMade");
-  if(madeTile) madeTile.dataset.tip = ofCustom() && takeWeek
-    ? tt("gr.of.custom.measured", "Your shops take {take:,} units a week; {surplus:,} is surplus from products with measured sales. Products without measured sales are excluded from the surplus estimate.", {take: Math.round(takeWeek), surplus: Math.round(exportWeek)})
-    : takeWeek ? tt("gr.made.tip", "The shops take {take:,} units a week across the range; {surplus:,} is surplus for export",
-      {take: Math.round(takeWeek), surplus: Math.round(exportWeek)})
-    : ofCustom() ? tt("gr.of.custom.noDemand", "No measured shop sales for these products; export surplus cannot be estimated.")
-    : shopsOwned ? tt("gr.made.unknown", {one: "Demand is unknown: the {n} shop sells services or goods this planner cannot measure, so shop coverage and export surplus cannot be estimated",
-      other: "Demand is unknown: the {n} shops sell services or goods this planner cannot measure, so shop coverage and export surplus cannot be estimated"}, {n: shopsOwned})
-    : tt("gr.made.none", "Nothing measured yet: all {n:,} units a week are surplus for export until the shops exist", {n: Math.round(made)});
-  const kitList = Object.entries(kitCount).sort((a, b) => b[1] - a[1]);
-  put("vKit", !machines ? tt("gr.kit.none", "No machines set, so nothing is being made.")
-    : kitList.length ? tt("gr.kit.buy", "Machines to buy: {list} · {n} in all",
-      {list: grList(kitList.map(([k, n]) => `${k} ×${n}`)), n: kitList.reduce((a, b) => a + b[1], 0)})
-    : tt("gr.kit.bought", "Nothing in this range is manufactured; it is all bought in."));
-  const body = $("ingBody");
-  if(body){
-    let meta = {}; try{ meta = host && host.dataset.ingmeta ? JSON.parse(host.dataset.ingmeta) : {}; }catch(e){}
-    const prev = {};
-    Array.from(body.children).forEach(tr => { const w = q(".wk", tr); if(w) prev[tr.dataset.name] = w.textContent; });
-    let cash = 0, priced = 0, total = 0, targetSum = 0, changes = 0;
-    body.innerHTML = Object.entries(ing).sort((a, b) => b[1].week - a[1].week).map(([name, r]) => {
-      const i = meta[name] || {}, ordered = i.ordered ?? null, unit = i.unit ?? null;
-      const o = planOrder(r.week, i.baseline || 0, ordered);
-      targetSum += o.target;
-      const gap = ordered === null ? (o.target > 0 ? o.target : null) : o.gap;
-      if(gap !== null && Math.abs(gap) >= 1) changes++;
-      const value = unit === null ? null : r.week * unit;
-      total++; if(unit !== null){ priced++; cash += value; }
-      return `<tr data-name="${attr(name)}" class="${prev[name] && prev[name] !== fmtN(r.week) ? "bump" : ""}">` +
-      `<td class="l"${i.tip ? ` data-tip="${attr(i.tip)}"` : ""}>${spEsc(name)}${i.from && !i.active ? ` ${chipHtml("warn", tt("gr.ing.paused", "paused"),
-        tt("gr.ing.pausedTip", "Every contract for it is paused; none of it counts as ordered"))}` : ""}</td>` +
-      `<td class="l"><span class="usedby" data-tip="${attr(tt("gr.ing.usedBy", "Used by {list}", {list: grList(r.by)}))}">${
-        r.by.length > 2 ? tt("gr.list.plus", "{list} +{n}", {list: grCutList(r.by.slice(0, 2).map(spEsc)), n: r.by.length - 2}) : grList(r.by.map(spEsc))}</span></td>` +
-      `<td>${fmtN(r.week / 7)}</td><td class="wk">${fmtN(r.week)}</td><td class="ord"><span class="set">${fmtN(o.target)}</span></td>` +
-      `<td class="ord">${ordered === null ? `<span class="quiet">${tt("gr.ing.notOrdered", "not ordered")}</span>` : num(ordered)
-        }${ordered !== null && i.smart && i.active ? ` <span class="sub plan-smart" data-tip="${attr(tt("gr.ing.smartTip", "Smart Delivery keeps a stock level at each depot; this is the most those levels supply in a week, which the target is compared with. Hover the ingredient for each depot's level"))}">${
-          tt("gr.ing.smart.short", "Smart")}</span>` : ""
-        }${i.paused ? ` ${chipHtml("warn", tt("gr.ing.pausedN", "paused {n:,}", {n: Math.round(i.paused)}),
-          tt("gr.ing.pausedNTip", "Also sits on paused contracts; never counted as ordered"))}` : ""}</td>` +
-      `<td class="chg">${gap === null ? "—"
-        : ordered === null ? chipHtml("warn", `+${fmtN(gap)}`, tt("gr.ing.newTip", "No contract yet, so this is the whole order to place"))
-        : Math.abs(gap) < 1 ? ""
-        : gap > 0 ? chipHtml("warn", `+${num(Math.ceil(gap))}`)
-        : chipHtml("dim", num(Math.floor(gap)))}</td>` +
-      `<td class="cash">${value === null ? `<span class="quiet">${tt("gr.ing.noPrice", "no price")}</span>` : fmt(value)}</td></tr>`;
-    }).join("");
-    const table = $("ingTable");
-    if(table) table.classList.toggle("nocash", !priced);
-    if(table) table.classList.toggle("nochange", !changes);
-    const newSite = !ofIsOwned();
-    if(table) table.classList.toggle("ingnew", newSite);
-    $$("#secIngredients .sechead .why").forEach(w => { w.hidden = w.classList.contains("ing-whynew") !== newSite; });
-    const foot = $("ingFoot");
-    if(foot) foot.innerHTML = total ? `<tr><td class="l">${tt("gr.ing.total", "Total")}</td><td></td><td>${fmtN(raw / 7)}</td><td>${fmtN(raw)}</td><td class="ord">${fmtN(targetSum)}</td><td class="ord"></td><td class="chg"></td><td class="cash">${cash ? fmt(cash) : ""}</td></tr>` : "";
-    const cashHead = table && q("th.cash", table);
-    if(cashHead) cashHead.dataset.tip = tt("gr.ing.cash.tip", "What you paid {span}; an ingredient this company does not buy yet shows no price", {span: priceSpan()});
-    const note = $("ingNote");
-    if(note) note.textContent = !total ? tt("gr.ing.none", "Nothing to import; this range is bought as finished goods.") : "";
-  }
+  const totals = ofCore().totals({...ofTable, measuredOnly: ofCustom()}), rows = planLineRows();
+  totals.lines.forEach(l => planPaintLine(rows.get(l.slug), l));
+  planPaintFoot(totals);
+  planPaintIngredients(totals);
+}
+function planDraw(){
+  planPaint();
   ofAfterLines();
 }
 const bindPlan = once(() => {
   on("click", "tr.line .step a[data-d]", (a, e) => {
     e.preventDefault();
-    const tr = a.closest("tr.line");
-    const max = +tr.dataset.max || 99;
-    const min = tr.dataset.min !== undefined ? +tr.dataset.min : 1;
-    tr.dataset.m = Math.max(min, Math.min(max, +tr.dataset.m + +a.dataset.d));
-    if(tr.dataset.slug) planCounts[tr.dataset.slug] = +tr.dataset.m;
+    const {slug} = a.closest("tr.line").dataset, line = ofLines().find(l => l.slug === slug);
+    if(!line) return;
+    ofSetMachines(slug, line.m + +a.dataset.d);
     ofStepped();
     planDraw();
   });
@@ -18205,8 +18188,7 @@ const bindPlan = once(() => {
     const all = planExtraAll();
     (all[planType] || (all[planType] = {}))[el.dataset.pcRate] = v;
     planExtraKeep();
-    const tr = el.closest("tr.line");
-    if(tr) tr.dataset.pershop = v;
+    ofSetRow(el.dataset.pcRate, {perShop: v});
     planDraw();
   });
 });
