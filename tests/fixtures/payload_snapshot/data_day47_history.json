@@ -21612,6 +21612,7 @@
     "now": 18.69,
     "sites": [
      {
+      "below": true,
       "gain": 1374.86,
       "key": "ba:street_broadwaystreet#19",
       "paid": 85.71,
@@ -21634,6 +21635,7 @@
     "now": 7.56,
     "sites": [
      {
+      "below": true,
       "gain": 501.43,
       "key": "ba:street_eighthstreet#5",
       "paid": 321.43,
@@ -21656,6 +21658,7 @@
     "now": 4.2,
     "sites": [
      {
+      "below": true,
       "gain": 0.0,
       "key": "ba:street_eighthstreet#5",
       "paid": 0,

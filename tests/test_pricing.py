@@ -87,6 +87,16 @@ class PricingTests(unittest.TestCase):
         self.assertEqual([s["state"] for s in row["sites"]], ["under", "held"])
         self.assertLess(row["now"], 12.0)
         self.assertEqual(row["best"], 14.39)
+        self.assertEqual([s["below"] for s in row["sites"]], [True, True])
+
+    def test_a_cheaper_shop_without_sales_is_still_one_to_raise(self):
+        with patch.object(ba_dashboard, "_price_listings", return_value=(
+                {(BEER, MIDTOWN): [("a#1", 5.0, 0), ("b#2", 6.0, 500)]}, {}, set())):
+            core = self.core()
+        row = self.row(core["pricing"], BEER)
+        self.assertEqual([(s["below"], s["gain"] > 0) for s in row["sites"]], [(True, False), (True, True)])
+        found = next(a for a in core["alerts"] if a["group"] == "price")
+        self.assertEqual(found["ev"]["top"][0]["price"], 5.0)
 
     def test_a_supplier_event_withholds_the_product(self):
         self.assertIsNone(self.row(self.pricing(), UMBRELLA))
@@ -138,7 +148,7 @@ class PricingTests(unittest.TestCase):
         self.assertEqual([t["slug"] for t in found[0]["ev"]["top"]], [GIFT, BEER])
 
     def test_no_finding_for_managed_or_tiny_gains(self):
-        site = {"key": "a#1", "price": 1.0, "gain": 0.4}
+        site = {"key": "a#1", "price": 1.0, "gain": 0.4, "below": True}
         row = {"slug": BEER, "hood": LOWER, "best": 1.1, "gain": 0.4, "managed": False, "sites": [site]}
         self.assertEqual(_price_notes({"rows": [row], "gain": 0.4}), [])
         self.assertEqual(_price_notes({"rows": [{**row, "gain": 50, "managed": True}], "gain": 0}), [])

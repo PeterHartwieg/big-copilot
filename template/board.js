@@ -14576,9 +14576,9 @@ function bzRaiseHtml(){
   if(!rows.length) return pricing.rows.length
     ? `<p class="quiet bz-raise">${tt("co.raise.none", "No price of yours leaves a dollar a day below what every customer accepts.")}</p>` : "";
   const shown = bzRaiseAll ? rows : rows.slice(0, BZ_RAISE_TOP);
-  const shops = r => r.sites.filter(x => x.gain > 0).map(x => D.businesses.find(b => b.key === x.key)).filter(Boolean);
+  const shops = r => r.sites.filter(x => x.below).map(x => D.businesses.find(b => b.key === x.key)).filter(Boolean);
   const from = r => {
-    const prices = r.sites.filter(x => x.gain > 0).map(x => x.price), lo = Math.min(...prices), hi = Math.max(...prices);
+    const prices = r.sites.filter(x => x.below).map(x => x.price), lo = Math.min(...prices), hi = Math.max(...prices);
     return lo === hi ? bzMoney2(lo) : tt("co.raise.range", "{lo} to {hi}", {lo: bzMoney2(lo), hi: bzMoney2(hi)});
   };
   return `<div class="bz-raise"><h3 class="bz-h">${tt("co.raise.title", "Prices you can raise")}</h3>

@@ -195,6 +195,16 @@ test('Products & prices: the prices worth raising lead, and each shop shows what
   const rows = await page.$$eval('#secPrices .bz-raise-t tbody tr', trs => trs.map(tr => [...tr.cells].map(c => c.textContent.trim())));
   assert.deepEqual(rows.map(r => [r[0], r[3], r[4], r[5]]), [
     ['Gift (Cheap)', '$12.00', '$28.04', '+$1,375'], ['Beer', '$6.00', '$7.56', '+$501']]);
+  const quietShop = await page.evaluate(spirits => {
+    const row = D.pricing.rows.find(r => r.item === 'Gift (Cheap)');
+    row.sites.push({key: spirits, price: 9, paid: 0, state: 'under', below: true, gain: 0});
+    drawPriceShops(); wireAll();
+    const cells = [...document.querySelector('#secPrices .bz-raise-t tbody tr').cells].map(c => c.textContent.trim());
+    row.sites.pop(); drawPriceShops(); wireAll();
+    return cells;
+  }, k.spirits);
+  assert.equal(quietShop[2], en('co.raise.shops', {n: 2}));
+  assert.equal(quietShop[3], en('co.raise.range', {lo: '$9.00', hi: '$12.00'}));
   await page.locator(`#viewCtl [data-price-pick="${k.spirits}"]`).click();
   const line = async item => page.$$eval('#secPrices .bz-prices tbody tr', (trs, item) => {
     const tr = trs.find(tr => tr.cells[0].textContent.trim() === item);

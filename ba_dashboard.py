@@ -13760,8 +13760,10 @@ def _pricing(save: Save, names: Names, businesses: list, staff: list, day: int,
         for key, price, paid in sorted(listed):
             state = ("over" if price > best + PRICE_NOISE else "held" if price > now + PRICE_NOISE
                      else "under" if price < best - PRICE_NOISE else "ok")
-            gain = (best - price) * paid if state in ("under", "held") else 0.0
-            sites.append({"key": key, "price": price, "paid": round(paid, 2), "state": state, "gain": round(gain, 2)})
+            below = price < best - PRICE_NOISE
+            gain = (best - price) * paid if below else 0.0
+            sites.append({"key": key, "price": price, "paid": round(paid, 2), "state": state, "below": below,
+                          "gain": round(gain, 2)})
         gain = sum(site["gain"] for site in sites)
         total += 0 if managed else gain
         out["rows"].append({

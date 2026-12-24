@@ -468,7 +468,7 @@ def _price_notes(pricing: dict) -> list:
         worth=pricing["gain"],
         ev={"n": len(rows),
             "top": [{"slug": row["slug"], "hood": row["hood"], "best": row["best"], "gain": row["gain"],
-                     "price": min(site["price"] for site in row["sites"] if site["gain"] > 0)}
+                     "price": min(site["price"] for site in row["sites"] if site["below"])}
                     for row in sorted(rows, key=lambda row: (-row["gain"], row["slug"], row["hood"]))[:3]]},
     )
     return found

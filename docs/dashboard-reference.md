@@ -726,7 +726,7 @@ The rule is the game's own, read from `BigAmbitions.dll` (SHA-256
 - **Reference**: the lower of the default price and the lowest price asked in the neighbourhood.
   The game counts your own shops in that lowest price. The board leaves them out, because the
   figure assumes you raise every shop of yours there, and marks a price above today's ceiling as
-  "some refuse it".
+  "some refuse it". The list names every shop priced below the ceiling, one with no sales included.
 - **Extra profit**: (ceiling − your price) × units paid for a day over the last seven days. The
   number of units a customer orders does not read the price; only a refused price loses the sale.
   Units given away free are left out.
