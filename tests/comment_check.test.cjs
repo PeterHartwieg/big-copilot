@@ -176,8 +176,8 @@ test('the inventory parses with CRLF line endings, as a Windows checkout writes 
   const { parseInventory } = await scanner;
   const fs = require('node:fs');
   const text = fs.readFileSync(path.join(__dirname, '..', 'tools', 'comment_excuses.tsv'), 'utf8');
-  const lf = parseInventory(text);
-  const crlf = parseInventory(text.replace(/\n/g, '\r\n'));
+  const lf = parseInventory(text.replace(/\r\n/g, '\n'));
+  const crlf = parseInventory(text.replace(/\r?\n/g, '\r\n'));
   assert.deepEqual(crlf.errors, []);
   assert.deepEqual(crlf.rows, lf.rows);
 });

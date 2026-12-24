@@ -171,9 +171,8 @@ for(const smart of [true, false]){
         D = {meta: {character: 'plan-fixture', save: 'Fixture', day: 10}, businesses: [],
           supply: {shops: [], idle: [], imports: [], factories: {sites: [], depots: {}, depotOther: {}}}, plan};
         planType = 'ba:businesstype_gym'; drawPlan();
-        const meta = JSON.parse(document.querySelector('[data-ingmeta]').dataset.ingmeta);
         const row = [...document.querySelectorAll('#ingBody tr')].find(tr => tr.dataset.name === 'Water');
-        return {tip: meta.Water.tip, cell: row ? row.cells[5].textContent.replace(/\s+/g, ' ').trim() : null};
+        return {tip: ofTable.meta.Water.tip, cell: row ? row.cells[5].textContent.replace(/\s+/g, ' ').trim() : null};
       }, plan);
       if(smart){
         assert.match(water.tip, enRe("gr.src.smartFrom", {depots: en("gr.src.keeps", {n: 3000, depot: "1 Depot"})}, {anchor: "start"}));

@@ -3,6 +3,15 @@ const OpenFactoryModel = ((storeModel, economyModel, ownerModel) => {
   const OF_RAW_DAYS = 7, OF_OUT_DAYS = 2, OF_DEPOT_SHELVES = 8;
   const storesFor = storeModel.create({}).stores;
 
+  function lines({rows = [], shops = 0, peak = 1, perShop = 0, hours = 24}){
+    return rows.filter(row => row.recipe).map(({slug, name, m, recipe, kit = [], perShop: own}) => {
+      const each = own ?? perShop, rate = recipe.out || 0;
+      return {slug, name, m, rate, made: m * rate * hours * 7, want: each * 7 * shops,
+        peakDay: each * peak * shops, avgDay: each * shops, shopPeak: each * peak,
+        station: recipe.workstation, ingredients: recipe.ingredients || [], kit};
+    });
+  }
+
   function create({facts = {}, recipes = {}, aliases = {}, sources = {}, hours = 24, occupancy = null} = {}){
     const game = facts.game || {};
     const companion = facts.modEconomy, modded = !!(companion?.rlo || companion?.hart);
@@ -106,6 +115,31 @@ const OpenFactoryModel = ((storeModel, economyModel, ownerModel) => {
         ? ownerModel.wage(base,company.data.newHireWageFactorThousandths) : base;
     };
     const ofSaves = l => known([ofImportPrice(l.slug),ofRawUnit(l.slug)]) ? Math.min(l.made, l.want) * ofImportPrice(l.slug) - l.made * ofRawUnit(l.slug) : null;
+    function ofTotals({lines: planned, rows = [], shops = 0, perShop = 0, measuredOnly = false}){
+      const kit = new Map(), ingredients = new Map();
+      let machines = 0, made = 0, raw = 0, take = 0, surplus = 0, saves = 0, rawCost = 0;
+      const out = planned.map(l => {
+        const over = l.made - l.want, saved = l.want > 0 ? ofSaves(l) : null, unit = ofRawUnit(l.slug);
+        machines += l.m; made += l.made; take += l.want;
+        if(over > 0 && (!measuredOnly || l.want > 0)) surplus += over;
+        if(l.want > 0) saves = saves === null || saved === null ? null : saves + saved;
+        rawCost = rawCost === null || unit === null ? null : rawCost + l.made * unit;
+        if(l.m > 0) l.kit.forEach(k => kit.set(k, (kit.get(k) || 0) + l.m));
+        const uses = l.ingredients.map(i => ({name: i.item, week: l.made * (i.per / l.rate)}));
+        uses.forEach(({name, week}) => {
+          raw += week;
+          const row = ingredients.get(name) || {name, week: 0, by: []};
+          row.week += week;
+          if(!row.by.includes(l.name)) row.by.push(l.name);
+          ingredients.set(name, row);
+        });
+        return {...l, surplus: over, saves: saved, uses, covers: l.shopPeak ? l.made / 7 / l.shopPeak : null};
+      });
+      rows.filter(row => !row.recipe).forEach(row => { take += (row.perShop ?? perShop) * 7 * shops; });
+      return {lines: out, machines, made, raw, take, surplus, saves, rawCost,
+        kit: [...kit].sort((a, b) => b[1] - a[1]),
+        ingredients: [...ingredients.values()].sort((a, b) => b.week - a.week)};
+    }
     function ofRawWeek(counts){
       const out = {};
       Object.entries(counts).forEach(([slug, m]) => { const r = recipes[slug];
@@ -251,10 +285,10 @@ const OpenFactoryModel = ((storeModel, economyModel, ownerModel) => {
       importPrice: ofImportPrice, exportPrice: ofExportPrice, rawUnit: ofRawUnit,
       hourly: ofHourly, saves: ofSaves, rawWeek: ofRawWeek, rawCost: ofRawCost,
       kit: ofKit, boxes: ofBoxes, selectDepot, investment: ofInvestment,
-      hq: ofHq, running: ofRunning, uncontracted: ofIngredientsUncontracted,
+      hq: ofHq, running: ofRunning, totals: ofTotals, uncontracted: ofIngredientsUncontracted,
     };
   }
-  return {create};
+  return {create, lines};
 })(typeof module !== "undefined" && module.exports ? require("./open-store-model.js") : OpenStoreModel,
    typeof module !== "undefined" && module.exports ? require("./mod-economy-model.js") : (typeof ModEconomyModel !== "undefined" ? ModEconomyModel : null),
    typeof module !== "undefined" && module.exports ? require("./mod-demand-model.js") : (typeof ModDemandModel !== "undefined" ? ModDemandModel : null));

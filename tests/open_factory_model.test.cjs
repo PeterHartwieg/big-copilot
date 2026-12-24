@@ -1,7 +1,7 @@
 'use strict';
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
-const {create} = require('../template/open-factory-model.js');
+const {create, lines} = require('../template/open-factory-model.js');
 
 function frozen(value){
   if(value && typeof value === 'object'){
@@ -448,4 +448,66 @@ test('factory wholesale costs retain catalogue values inside the City quiet band
     Object.assign(data,{costFactorThousandths:factor,adjustmentQuiet:quiet});
     assert.equal(create(f).rawCost(counts),null,`malformed ${factor}/${quiet}`);
   }
+});
+
+const named = {water: 'Water', grain: 'Grain', fruit: 'Fruit'};
+function table({beer = {}, cider = {}, ...over} = {}){
+  const recipes = fixture().recipes;
+  const row = (slug, name, kit, extra) => ({slug, name, kit, m: 1, perShop: null,
+    recipe: {...recipes[slug], ingredients: recipes[slug].ingredients.map(i => ({...i, item: named[i.slug]}))}, ...extra});
+  return {rows: [row('beer', 'Beer', ['Machine', 'Mount'], beer), row('cider', 'Cider', ['Press'], cider)], shops: 2, peak: 1.5, perShop: 100, ...over};
+}
+const totalsOf = (input, model = create(frozen(fixture()))) => model.totals(frozen({...input, lines: lines(input)}));
+
+test('a line takes its own measured rate over the type average, and a bought-in row is no line', () => {
+  const input = table({beer: {m: 2, perShop: 30}});
+  input.rows.push({slug: 'soda', name: 'Soda', recipe: null, m: 0, kit: [], perShop: null});
+  const [beer, cider, ...rest] = lines(frozen(input));
+  assert.equal(rest.length, 0);
+  assert.equal(beer.made, 2 * 10 * 24 * 7);
+  assert.equal(beer.want, 30 * 7 * 2);
+  assert.equal(beer.peakDay, 30 * 1.5 * 2);
+  assert.equal(beer.avgDay, 60);
+  assert.equal(cider.want, 100 * 7 * 2);
+  assert.equal(lines(frozen(table({beer: {perShop: 0}})))[0].want, 0, 'a typed zero is a rate, not a missing one');
+  assert.deepEqual(lines({}), []);
+});
+
+test('totals add up made, taken, surplus and shared raw material across the range', () => {
+  const input = table({beer: {m: 2, perShop: 30}});
+  input.rows.push({slug: 'soda', name: 'Soda', recipe: null, m: 0, kit: [], perShop: null}, {slug: 'gum', name: 'Gum', recipe: null, m: 0, kit: [], perShop: 5});
+  const t = totalsOf(input);
+  assert.equal(t.machines, 3);
+  assert.equal(t.made, 3360 + 840);
+  assert.equal(t.take, 420 + 1400 + 1400 + 70, 'bought-in rows are taken too, each at its own rate');
+  assert.equal(t.surplus, 3360 - 420, 'a line short of the shops takes nothing off another line\'s surplus');
+  close(t.raw, 672 + 1008 + 168 + 672);
+  assert.deepEqual(t.ingredients.map(r => [r.name, Math.round(r.week), r.by]), [['Grain', 1008, ['Beer']], ['Water', 840, ['Beer', 'Cider']], ['Fruit', 672, ['Cider']]]);
+  assert.equal(t.lines[0].covers, 3360 / 7 / 45);
+  assert.equal(t.lines[1].surplus, 840 - 1400);
+  close(t.rawCost, create(fixture()).rawCost({beer: 2, cider: 1}));
+  close(t.saves, t.lines[0].saves + t.lines[1].saves);
+});
+
+test('without measured demand coverage and savings stay unknown, and a measured-only plan claims no surplus', () => {
+  const input = table({shops: 0, perShop: 0});
+  const t = totalsOf(input);
+  assert.deepEqual(t.lines.map(l => [l.covers, l.saves]), [[null, null], [null, null]]);
+  assert.equal(t.surplus, t.made);
+  assert.equal(totalsOf({...input, measuredOnly: true}).surplus, 0);
+});
+
+test('the machines to buy leave out a line with none', () => {
+  assert.deepEqual(totalsOf(table({beer: {m: 0}, cider: {m: 2}})).kit, [['Press', 2]]);
+  assert.deepEqual(totalsOf(table({beer: {m: 2}})).kit, [['Machine', 2], ['Mount', 2], ['Press', 1]]);
+});
+
+test('one unknown price withholds the totals it enters and nothing else', () => {
+  const data = fixture(); data.facts.priceUnavailable = ['fruit'];
+  const t = totalsOf(table(), create(frozen(data)));
+  assert.ok(Number.isFinite(t.lines[0].saves));
+  assert.equal(t.lines[1].saves, null);
+  assert.equal(t.saves, null);
+  assert.equal(t.rawCost, null);
+  assert.ok(t.raw > 0);
 });
