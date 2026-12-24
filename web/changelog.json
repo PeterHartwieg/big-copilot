@@ -1,5 +1,11 @@
 [
   {
+    "pr": 578,
+    "date": "2026-12-24",
+    "title": "See the highest price every customer accepts",
+    "summary": "Products & prices now shows, for each product and neighbourhood, the highest price every customer there accepts, and the extra profit a day you would make at it. The largest gains are listed first, and Overview raises a finding when they add up. Neighbourhoods where your Pricing Manager sets the prices are left out of the total."
+  },
+  {
     "pr": 568,
     "date": "2026-11-07",
     "title": "See which current employees have unmet demands",

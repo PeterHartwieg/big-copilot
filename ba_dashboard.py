@@ -102,6 +102,14 @@ class ModRules:
     def price_unavailable(self, identifiers) -> list:
         return ba_economy.price_unavailable(self.save, identifiers)
 
+    @property
+    def price_response_unknown(self) -> str | None:
+        if any("economyUnknown" in reasons for reasons in self.capabilities.values()):
+            return "economyUnknown"
+        if self.module("rlo", "footfall")["status"] != "disabled":
+            return "footfall"
+        return None
+
     def deduction(self, label):
         return ba_economy.deduction(self.save, label)
 
@@ -2480,7 +2488,7 @@ def _rival_intel(save: Save) -> dict:
 
 PAYLOAD_KEYS = (
     "meta", "mods", "kpi", "daily", "businesses", "ownedBuildings", "homes", "products", "staff",
-    "loans", "supply", "rhythm", "market", "premises", "chains", "payback", "openStore",
+    "loans", "supply", "rhythm", "market", "pricing", "premises", "chains", "payback", "openStore",
     "openFactory", "trends", "hypeExposure", "hours", "hourFindings", "staffing",
     "factoryStaffing", "officeStaffing", "candidates", "hiring", "plan", "names",
     "skillNames", "marketingAgencies", "cashFlow", "ledgerDays", "alerts", "minor",
@@ -2999,10 +3007,12 @@ def build_core(save: Save, names: Names, history_path: str | None = None,
     loans = _loans(save, names)
     build.private["product_businesses"] = [{"lines": [dict(line) for line in b["lines"]]}
                                             for b in businesses]
+    pricing = _pricing(save, names, businesses, staff, day, build.mod_rules)
     for b in businesses:
         for line in b["lines"]:
             line.pop("_sold", None)
             line.pop("_takings", None)
+            line.pop("_paid", None)
     history = History(history_path)
     character = root.get("characterId") or "default"
     rhythm = _chain_rhythm(save, buildings, daily, day)
@@ -3084,7 +3094,7 @@ def build_core(save: Save, names: Names, history_path: str | None = None,
                             "baseCustomerPromotionMultiplier", HOUSE_RULE_NORMAL["baseCustomerPromotionMultiplier"]))
     alerts, alerts_demand = _alerts(
         businesses, supply, chains, trends, hype, hour_findings, grids, day, gate, ("cap", "dem"),
-        agencies=agencies, estate=estate,
+        agencies=agencies, estate=estate, pricing=pricing,
     )
 
     core = _wire_msgs({
@@ -3136,6 +3146,7 @@ def build_core(save: Save, names: Names, history_path: str | None = None,
         "supply": supply,
         "rhythm": rhythm,
         "market": market,
+        "pricing": pricing,
         "chains": chains,
         "payback": payback,
         "trends": trends,
@@ -3724,6 +3735,7 @@ def _business(save, names, b, addr, latest, history, staff_by_addr, day, agencie
                 **({"retired": True} if offered and item not in offered else {}),
                 "_sold": units_sold[item] / span,
                 "_takings": revenue_by_item[item] / span,
+                "_paid": (units_sold[item] - free_sold[item]) / span,
             }
         )
     lines.sort(key=lambda x: (x["cover"] is None, x["cover"] if x["cover"] else 0))
@@ -13634,12 +13646,15 @@ def _market_event_active(event, day):
     return not event.get("stopped") and start <= day < start + (event.get("durationInDays") or 0)
 
 
-def _wiki_market_prices(save, day):
-    blocked = {
-        e.get("itemName"): "Supply-event pricing unavailable"
-        for e in save.items(save.root.get("marketEvents"))
+def _supply_event_items(save, day) -> set:
+    return {
+        e["itemName"] for e in save.items(save.root.get("marketEvents"))
         if e and e.get("itemName") and e.get("type") in (3, 4) and _market_event_active(e, day)
     }
+
+
+def _wiki_market_prices(save, day):
+    blocked = dict.fromkeys(_in_order(_supply_event_items(save, day)), "Supply-event pricing unavailable")
     prices = {}
     buildings = load_buildings(save)
     for b in save.items(save.root.get("BuildingRegistrations")):
@@ -13660,6 +13675,103 @@ def _wiki_market_prices(save, day):
             key = (item, hood)
             prices[key] = min(prices.get(key, price), price)
     return prices, blocked
+
+
+def _price_level(hood: dict) -> float:
+    shares = (hood.get("w") or 0, hood.get("m") or 0, hood.get("u") or 0)
+    return sum(w * s for w, s in zip(PRICE_ACCEPTANCE, shares)) / (sum(shares) or 1)
+
+
+def _price_ceiling(reference: float, level: float, monopoly: bool) -> float:
+    price = min(reference * (level + (MONOPOLY_PRICE_BONUS if monopoly else 0)), PRICE_LIMIT)
+    return math.floor(price * (1 - PRICE_SINGLE_PRECISION) * 100) / 100
+
+
+def _pricing_managers(save: Save, staff: list) -> dict:
+    people = {p["id"]: p for p in staff}
+    out = {}
+    for plan in save.items(save.root.get("pricingManagerPlans")):
+        person = people.get(plan.get("assignedEmployeeId"))
+        hood = plan.get("supervisedNeighborhood")
+        if person and hood and hood not in out:
+            out[hood] = {"name": person["name"],
+                         "manual": _in_order({i for i in save.items(plan.get("manuallyPricedItems")) if isinstance(i, str)})}
+    return out
+
+
+def _price_listings(save: Save, businesses: list, products: dict) -> tuple:
+    table = load_buildings(save)
+    open_shops = {b["key"]: {line["slug"]: line for line in b["lines"] if not line.get("retired")}
+                  for b in businesses if b["status"] in ("retail", "office") and not b.get("closed")}
+    own, others, unplaced = collections.defaultdict(list), {}, set()
+    for reg in save.items(save.root.get("BuildingRegistrations")):
+        if not reg or reg.get("temporarilyClosed") or not reg.get("BusinessName"):
+            continue
+        hood = hood_key(table.get(_address_of(reg)))
+        shop = open_shops.get(site_key(_address_of(reg, strict=True)), {}) if reg.get("RentedByPlayer") else {}
+        seen = set()
+        for listing in save.items(reg.get("retailPrices")):
+            item = listing.get("itemName") if listing else None
+            price = _configured_price(listing.get("price")) if item in products else None
+            if not price or item in seen:
+                continue
+            seen.add(item)
+            if not hood:
+                unplaced.add(item)
+            elif item in shop:
+                own[(item, hood)].append((site_key(_address_of(reg, strict=True)), price, shop[item].get("_paid") or 0))
+            else:
+                others[(item, hood)] = min(others.get((item, hood), price), price)
+    return own, others, unplaced
+
+
+def _pricing(save: Save, names: Names, businesses: list, staff: list, day: int,
+             mod_rules: ModRules | None = None) -> dict:
+    mod_rules = mod_rules or ModRules(save)
+    out = {"rows": [], "gain": 0, "managers": _pricing_managers(save, staff)}
+    unknown = mod_rules.price_response_unknown
+    if unknown:
+        return {**out, "unavailable": unknown}
+    rules, _prices = mod_rules.tables(load_store_rules(), {})
+    products = {item: row for item, row in (rules.get("products") or {}).items() if (row.get("p") or 0) > 0}
+    hoods = rules.get("hoods") or {}
+    own, others, unplaced = _price_listings(save, businesses, products)
+    monopolies = {
+        (entry.get("itemName"), value.get("neighborhood"))
+        for entry in save.items(save.root.get("productMarketEntries"))
+        for value in save.items(entry.get("demandValues")) if value.get("hasPlayerMonopoly")
+    }
+    blocked = _supply_event_items(save, day) | unplaced | set(
+        mod_rules.price_unavailable({item for item, _hood in own}))
+    total = 0.0
+    for item, hood in sorted(own):
+        if item in blocked or hood not in hoods:
+            continue
+        product, listed = products[item], own[(item, hood)]
+        usual, asked = product["p"], others.get((item, hood))
+        monopoly = (item, hood) in monopolies and hood in (product.get("l") or [hood])
+        level = _price_level(hoods[hood])
+        reference = min(usual, asked) if asked else usual
+        best = _price_ceiling(reference, level, monopoly)
+        now = _price_ceiling(min(reference, *(price for _key, price, _paid in listed)), level, monopoly)
+        manager = out["managers"].get(hood)
+        managed = bool(manager and product.get("d") and item not in manager["manual"])
+        sites = []
+        for key, price, paid in sorted(listed):
+            state = ("over" if price > best + PRICE_NOISE else "held" if price > now + PRICE_NOISE
+                     else "under" if price < best - PRICE_NOISE else "ok")
+            gain = (best - price) * paid if state in ("under", "held") else 0.0
+            sites.append({"key": key, "price": price, "paid": round(paid, 2), "state": state, "gain": round(gain, 2)})
+        gain = sum(site["gain"] for site in sites)
+        total += 0 if managed else gain
+        out["rows"].append({
+            "slug": item, "item": names.label(item), "hood": hood, "best": best, "now": now,
+            "usual": round(usual, 2), "asked": asked, "level": round(level * 100, 1), "monopoly": monopoly,
+            "managed": managed, "gain": round(gain, 2), "sites": sites,
+        })
+    out["rows"].sort(key=lambda row: (-row["gain"], row["slug"], row["hood"]))
+    out["gain"] = money(total)
+    return out
 
 
 def _market(
@@ -14892,6 +15004,10 @@ TUTORIAL_LOAN_OBJECTIVE = "tutorial_quest_establish_first_business_objective_1"
 BOAT_PRICES = {0: 3_200_000, 1: 2_500_000, 2: 90_000_000}
 PLAN_SATISFACTION = 95
 PRICE_ACCEPTANCE = (1.2, 1.4, 1.7)
+MONOPOLY_PRICE_BONUS = 0.3
+PRICE_LIMIT = 10000
+PRICE_SINGLE_PRECISION = 1e-6
+PRICE_NOISE = 0.015
 OWN_PROFIT_DAYS = 14
 RAMP = (0.55, 0.92, 0.94, 0.97, 0.99)
 RAMP_DAYS = len(RAMP)
@@ -15785,10 +15901,8 @@ def _open_store(save: Save, names: Names, regs_list: list, businesses: list, pre
                 decor.setdefault(layout, {})[str(target)] = {**route, **({"like": near} if near != layout else {})}
     hoods = {}
     for hood, h in sorted((rules.get("hoods") or {}).items()):
-        shares = (h.get("w") or 0, h.get("m") or 0, h.get("u") or 0)
-        total = sum(shares) or 1
         hoods[hood] = {
-            "idx": round(sum(w * s for w, s in zip(PRICE_ACCEPTANCE, shares)) / total, 4),
+            "idx": round(_price_level(h), 4),
             "strength": h.get("ms") or 0,
             "demands": h.get("cw") or 0,
             "interior": h.get("mi") or 0,

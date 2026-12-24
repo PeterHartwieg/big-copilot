@@ -16,6 +16,7 @@ ALERT_UNITS = {
     "dead": msg("f.unit.tied", "/day tied up"),
     "target": msg("f.unit.excess", "/day excess"),
     "rentprice": msg("f.unit.rent", "/day rent"),
+    "price": msg("f.unit.profit", "/day profit"),
 }
 
 
@@ -121,6 +122,7 @@ def _alerts(
     mode: str | tuple = "cap",
     agencies: list = (),
     estate: dict | None = None,
+    pricing: dict | None = None,
 ) -> dict | list:
     found = _estate_notes(estate)
     trading, silent = _not_trading_notes(businesses, supply, day)
@@ -129,6 +131,7 @@ def _alerts(
     found += _job_demand_notes(businesses)
     found += _company_demand_notes(businesses)
     found += _promotion_notes(businesses, silent, agencies)
+    found += _price_notes(pricing or {})
     found += _hype_notes(hype, grids)
     found += _trend_notes(businesses, trends, hype, day)
 
@@ -450,6 +453,24 @@ def _promotion_notes(businesses: list, silent: set, agencies) -> list:
                 agencies=agencies_of(capped), sites=_msg_list([b["name"] for b in capped])),
             subject="visit-more", always=True, key=capped[0]["key"] if one else None,
         )
+    return found
+
+
+def _price_notes(pricing: dict) -> list:
+    found, note = _notes()
+    rows = [row for row in pricing.get("rows", ()) if row["gain"] >= 1 and not row["managed"]]
+    if not rows:
+        return found
+    note(
+        "info", msg("f.site.prices", "Prices"), "price",
+        msg("f.price", {"one": "{n} price below what every customer accepts · +{w:$}/day",
+                        "other": "{n} prices below what every customer accepts · +{w:$}/day"}, n=len(rows), w=pricing["gain"]),
+        worth=pricing["gain"],
+        ev={"n": len(rows),
+            "top": [{"slug": row["slug"], "hood": row["hood"], "best": row["best"], "gain": row["gain"],
+                     "price": min(site["price"] for site in row["sites"] if site["gain"] > 0)}
+                    for row in sorted(rows, key=lambda row: (-row["gain"], row["slug"], row["hood"]))[:3]]},
+    )
     return found
 
 

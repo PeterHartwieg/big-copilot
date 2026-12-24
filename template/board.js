@@ -2492,6 +2492,10 @@ const FINDING_KINDS = [
    route: {route: "businesses/standards", act: "promotion"},
    evidence: {block: "pull"},
    syn: ["pull"]},
+  {id:"price", get label(){ return tt("nav.kind.price.label", "Prices too low"); }, get note(){ return tt("nav.kind.price.note", "Products and fees priced below what every customer in the neighbourhood accepts. Raising them to that price loses no sale."); }, on:true,
+   link: {sec:"secPrices"},
+   route: {route: "businesses/prices", act: "prices"},
+   syn: ["price", "prices", "underpriced", "too cheap", "raise prices"]},
   {id:"uniform", get label(){ return tt("nav.kind.uniform.label", "Uniforms / locker"); }, get note(){ return tt("nav.kind.uniform.note", "Missing uniform locker or staff uniforms"); }, on:true,
    link: {sec:"secDetail", site:true},
    route: {route: "businesses/standards", act: "uniforms"},
@@ -2944,6 +2948,7 @@ function ovActLabel(act){
     case "factoryHours": return tt("today.act.factoryHours", "Plan factory hours");
     case "satisfaction": return tt("today.act.satisfaction", "Review satisfaction");
     case "promotion": return tt("today.act.promotion", "Review promotion");
+    case "prices": return tt("today.act.prices", "Review prices");
     case "uniforms": return tt("today.act.uniforms", "Review uniforms");
     case "amenities": return tt("today.act.amenities", "Review amenities");
     case "demand": return tt("today.act.demand", "Resolve staff demand");
@@ -3162,6 +3167,7 @@ function ovPicture(a, b){
 }
 function ovDetails(a, b, fr){
   if(a.group === "rentprice") return reFindDetails(a);
+  if(a.group === "price") return bzPriceFindDetails(a);
   const links = [];
   if(routeArea(fr.route) === "supply" && fr.route !== "supply/production")
     links.push(`<a href="#supply/flow" data-ov-route="supply/flow"${b ? ` data-ov-follow="${attr(b.key)}"` : ""}>${icon("go")}${spEsc(tt("today.det.flow", "Follow the supply route"))}</a>`);
@@ -14531,7 +14537,73 @@ function drawPriceShops(){
     : `<div class="bz-chips" data-view-ctl="businesses/prices" role="group" aria-label="${attr(tt("co.prices.at", "Prices at"))}">${
     sites.map(x => `<button type="button" class="bz-chip" data-price-pick="${attr(x.key)}" aria-pressed="${x.key === bzPriceLit}">${hoodHtml(x)}<span>${spEsc(shortName(x))}</span></button>`).join("")}</div>`;
   ctlRelease(host);
-  host.innerHTML = chips + bzPriceTable(b);
+  const raise = bzRaiseHtml();
+  host.innerHTML = chips + raise + (raise ? `<h3 class="bz-h">${tt("co.raise.shop", "Prices at {name}", {name: spEsc(b.name)})}</h3>` : "") + bzPriceTable(b);
+  const more = q("[data-price-more]", host);
+  if(more) more.onclick = () => { bzRaiseAll = !bzRaiseAll; drawPriceShops(); wireAll(); q("[data-price-more]")?.focus({preventScroll: true}); };
+}
+const BZ_RAISE_TOP = 8;
+let bzRaiseAll = false;
+const bzMoney2 = n => Number.isFinite(n) && n >= 0 ? `$${num(n, {minimumFractionDigits: 2, maximumFractionDigits: 2})}` : null;
+const bzPricing = () => D.pricing || {rows: [], managers: {}};
+const bzPriceAt = (key, slug) => {
+  for(const row of bzPricing().rows){
+    const site = row.slug === slug && row.sites.find(x => x.key === key);
+    if(site) return {row, site};
+  }
+  return null;
+};
+const bzExtra = n => n >= 1 ? `+${fmt(n)}` : "—";
+function bzPriceFindDetails(a){
+  const ev = a.ev || {}, top = ev.top || [], rest = (ev.n || top.length) - top.length;
+  if(!top.length) return "";
+  return `<div><span class="lab">${tt("co.raise.largest", "Largest")}</span>${top.map(o => `<p class="ov-plan"><span class="sb-chg"><s>${bzMoney2(o.price)}</s><span class="to">${reSvg("right")}</span><b>${bzMoney2(o.best)}</b></span> <span>${
+    tt("co.raise.find.row", "{item} in {hood} · +{w:$}/day", {item: spEsc(gameName(o.slug)), hood: spEsc(hoodName(o.hood)), w: o.gain})}</span></p>`).join("")}${
+    rest > 0 ? `<p class="ov-plan quiet">${tt("co.raise.find.more", {one: "and {n} more", other: "and {n} more"}, {n: rest})}</p>` : ""}</div>`;
+}
+function bzCeilingTip(row){
+  const hood = hoodName(row.hood), pct = num(row.level, {maximumFractionDigits: 1});
+  const base = row.asked !== null && row.asked < row.usual
+    ? tt("co.raise.tip.asked", "Every customer in {hood} accepts {pct}% of {w}, the lowest price another business asks there.", {hood, pct, w: bzMoney2(row.asked)})
+    : tt("co.raise.tip.usual", "Every customer in {hood} accepts {pct}% of {w}, the product's usual price.", {hood, pct, w: bzMoney2(row.usual)});
+  return row.monopoly ? `${base} ${tt("co.raise.tip.monopoly", "No rival sells it there, which adds 30 percentage points.")}` : base;
+}
+function bzRaiseHtml(){
+  const pricing = bzPricing();
+  if(pricing.unavailable)
+    return `<p class="quiet bz-raise">${tt("co.raise.mods", "A mod in this save changes how customers react to prices, so the highest price they accept is not worked out.")}</p>`;
+  const rows = pricing.rows.filter(r => !r.managed && r.gain >= 1);
+  if(!rows.length) return pricing.rows.length
+    ? `<p class="quiet bz-raise">${tt("co.raise.none", "No price of yours leaves a dollar a day below what every customer accepts.")}</p>` : "";
+  const shown = bzRaiseAll ? rows : rows.slice(0, BZ_RAISE_TOP);
+  const shops = r => r.sites.filter(x => x.gain > 0).map(x => D.businesses.find(b => b.key === x.key)).filter(Boolean);
+  const from = r => {
+    const prices = r.sites.filter(x => x.gain > 0).map(x => x.price), lo = Math.min(...prices), hi = Math.max(...prices);
+    return lo === hi ? bzMoney2(lo) : tt("co.raise.range", "{lo} to {hi}", {lo: bzMoney2(lo), hi: bzMoney2(hi)});
+  };
+  return `<div class="bz-raise"><h3 class="bz-h">${tt("co.raise.title", "Prices you can raise")}</h3>
+    <p class="bz-raise-read">${tt("co.raise.read", "Customers buy the same amount up to this price, so <b>+{w:$} a day</b> is extra profit. Set it in every shop of yours in the neighbourhood: your own lowest price there also lowers what customers accept.", {w: pricing.gain})}</p>
+    <div class="scrollx"><table class="bz-t bz-raise-t"><thead><tr><th class="l">${tt("co.prod.col.product", "Product")}</th><th class="l">${tt("co.raise.col.hood", "Neighbourhood")}</th><th class="l">${
+      tt("co.raise.col.shops", "Your shops")}</th><th>${tt("co.raise.col.now", "Now")}</th><th>${tt("co.raise.col.to", "Raise to")}</th><th>${tt("co.raise.col.extra", "Extra profit / day")}</th></tr></thead><tbody>${
+    shown.map(r => { const at = shops(r); return `<tr data-raise="${attr(r.slug)}"><td class="l"><b>${spEsc(gameName(r.slug) || r.item)}</b></td><td class="l">${spEsc(hoodName(r.hood))}</td><td class="l">${
+      at.length === 1 ? siteLink(at[0], shortName(at[0])) : `<span data-tip="${attr(at.map(shortName).join(", "))}" tabindex="0">${tt("co.raise.shops", {one: "{n} shop", other: "{n} shops"}, {n: at.length})}</span>`}</td><td>${
+      from(r)}</td><td data-tip="${attr(bzCeilingTip(r))}" tabindex="0"><b class="pos">${bzMoney2(r.best)}</b></td><td>${bzExtra(r.gain)}</td></tr>`; }).join("")}</tbody></table></div>${
+    rows.length > BZ_RAISE_TOP ? `<button type="button" class="nx-btn sm ghost" data-price-more aria-expanded="${bzRaiseAll}">${
+      bzRaiseAll ? tt("co.raise.less", "Show the largest {n}", {n: BZ_RAISE_TOP}) : tt("co.raise.all", "Show all {n}", {n: rows.length})}</button>` : ""}</div>`;
+}
+function bzPriceState(at, slug, hood){
+  const manager = (bzPricing().managers || {})[hood];
+  if(at && at.row.managed && manager)
+    return `<span class="bz-cmp" data-tip="${attr(tt("co.raise.managed.tip", "{name}, your Pricing Manager for {hood}, sets this price and updates it in the game.", {name: manager.name, hood: hoodName(hood)}))}" tabindex="0">${tt("co.raise.managed", "Pricing Manager")}</span>`;
+  if(at && (at.site.state === "over" || at.site.state === "held")){
+    const tip = at.site.state === "over"
+      ? tt("co.raise.over.tip", "Some customers refuse this price, which also lowers the shop's satisfaction. Everyone accepts {w}.", {w: bzMoney2(at.row.best)})
+      : tt("co.raise.held.tip", "Some customers refuse this price because another shop of yours in {hood} asks less. Raise that one and everyone accepts up to {w}.", {hood: hoodName(hood), w: bzMoney2(at.row.best)});
+    return `<span class="bz-cmp warn" data-tip="${attr(tip)}" tabindex="0">${tt("co.raise.over", "some refuse it")}</span>`;
+  }
+  if(manager && manager.manual.includes(slug))
+    return `<span class="bz-cmp" data-tip="${attr(tt("co.raise.manual.tip", "You typed this price over {name}'s suggestion. Change it in the Pricing Manager's plan at your headquarters: the shop's own price field is locked.", {name: manager.name}))}" tabindex="0">${tt("co.raise.manual", "your own figure")}</span>`;
+  return "";
 }
 function bzPriceTable(b){
   const office = b.status === "office";
@@ -14539,17 +14611,20 @@ function bzPriceTable(b){
   const lines = (b.lines || []).filter(l => spShelfListed(b, l) && l.slug !== PAPER_BAG)
     .sort((a, z) => (z.revenue || 0) - (a.revenue || 0));
   const hood = b.neighbourhood ? hoodName(b.neighbourhood) : "";
-  const money2 = n => Number.isFinite(n) && n >= 0 ? `$${num(n, {minimumFractionDigits: 2, maximumFractionDigits: 2})}` : null;
+  const money2 = bzMoney2;
   const row = l => {
     const set = "configuredPrice" in l ? l.configuredPrice : l.price;
     const mine = money2(set) && set > 0 ? money2(set) : null;
     const cell = ((market.get(l.slug) || {}).cells || []).find(c => c && c.hood === b.neighbourhood);
     const low = cell ? money2(cell.marketPrice) : null;
     const sold = Number.isFinite(l.soldPrice) ? l.soldPrice : null;
-    const cmp = !mine ? `<span class="bz-cmp warn">${tt("co.prices.cmp.none", "no price")}</span>` : "";
+    const at = bzPriceAt(b.key, l.slug);
+    const cmp = !mine ? `<span class="bz-cmp warn">${tt("co.prices.cmp.none", "no price")}</span>` : bzPriceState(at, l.slug, b.neighbourhood);
+    const gain = at && !at.row.managed ? at.site.gain : 0;
     return `<tr><td class="l"><b>${spEsc(l.item)}</b></td><td>${mine || `<span class="bz-q">${tt("wiki.prices.notSet", "Not set")}</span>`}</td>
       <td>${low !== null ? low : `<span class="bz-q">${spEsc(wikiUnavailableWord())}</span>${cell && cell.marketPriceNote ? `<span class="sub">${spEsc(cell.marketPriceNote)}</span>` : ""}`}</td>
-      <td>${sold !== null ? money2(sold) : "—"}</td><td>${num(l.soldPerDay || 0)}</td><td class="l">${cmp}</td></tr>`;
+      <td>${sold !== null ? money2(sold) : "—"}</td><td>${num(l.soldPerDay || 0)}</td>
+      <td${at ? ` data-tip="${attr(bzCeilingTip(at.row))}" tabindex="0"` : ""}>${at ? bzMoney2(at.row.best) : `<span class="bz-q">${spEsc(wikiUnavailableWord())}</span>`}</td><td${gain >= 1 ? ' class="pos"' : ""}>${bzExtra(gain)}</td><td class="l">${cmp}</td></tr>`;
   };
   const guide = typeof wikiTypeHref === "function" && b.typeSlug && wikiTypeHref(b.typeSlug, "prices")
     ? `<a class="link" href="${attr(wikiTypeHref(b.typeSlug, "prices"))}" data-price-guide="${attr(b.typeSlug)}">${tt("co.prices.guide.link2", "Wiki › {type} › Prices in your save", {type: spEsc(b.type || "")})}</a>` : "";
@@ -14564,7 +14639,9 @@ function bzPriceTable(b){
       office ? th(tt("co.prices.col.billed", "Average billed price"), tt("co.prices.tip.billed", "The fee's takings over the hours billed, the last seven days."))
         : th(tt("co.prices.col.sold", "Average sold price"), tt("co.prices.tip.sold", "The line's takings over its units sold, the last seven days."))}${
       office ? th(tt("sp.fees.col.hours", "Hours billed / day"), tt("co.prices.tip.hours", "Hours billed a day, the last seven days."))
-        : th(tt("co.prices.col.sells", "Sells / day"), tt("co.prices.tip.sells", "Units sold a day, the last seven days."))}<th></th></tr></thead><tbody>${lines.map(row).join("")}</tbody></table></div>`
+        : th(tt("co.prices.col.sells", "Sells / day"), tt("co.prices.tip.sells", "Units sold a day, the last seven days."))}${
+      th(tt("co.raise.col.best", "Everyone accepts"), tt("co.raise.col.best.tip", "The highest price every customer in the neighbourhood accepts. Above it some refuse to buy; below it nobody buys more."))}${
+      th(tt("co.raise.col.extra", "Extra profit / day"), tt("co.raise.col.extra.tip", "What you would earn on top at that price, at the last seven days' sales."))}<th></th></tr></thead><tbody>${lines.map(row).join("")}</tbody></table></div>`
       : `<p class="quiet">${office ? tt("sp.fees.none", "Nothing billed here yet.") : tt("sp.shelf.none", "Nothing stocked here.")}</p>`);
 }
 const wikiUnavailableWord = () => tt("wiki.prices.unavailable", "Unavailable");
@@ -16584,7 +16661,7 @@ const SS_VIEWS = ssViews([
    syn: ["weekly rhythm", "weekday", "busiest day", "peak day", "rhythm"],
    go(){ if(weekdaySeries().length) chartWindow = "wd"; reveal("secDaily"); }},
   {id: "products", route: "businesses/prices", get t(){ return tt("nav.search.products.title", "Products & prices"); },
-   get p(){ return tt("nav.search.products.line", "Businesses › Products & prices"); }, ic: "shelves", syn: ["sales", "units", "total sales", "best sellers", "what sells", "products", "shop prices"],
+   get p(){ return tt("nav.search.products.line", "Businesses › Products & prices"); }, ic: "shelves", syn: ["sales", "units", "total sales", "best sellers", "what sells", "products", "shop prices", "raise prices", "underpriced", "highest price"],
    live: () => odReady("products") ? ({p: tt("nav.search.products.sold", "Businesses › Products & prices · {n} sold", {n: (D.products || []).length})}) : {}},
   {id: "payroll", route: "staffing/payroll", get t(){ return tt("nav.search.payroll.title", "Payroll"); },
    get p(){ return tt("nav.search.payroll.line", "Staffing › Payroll"); }, syn: ["wages", "salary", "salaries", "employees", "headcount", "staff"],

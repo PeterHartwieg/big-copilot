@@ -292,6 +292,7 @@ const NO_EVIDENCE = {
   vacant: 'no site panel',
   rentprice: 'no site panel',
   taxeve: 'no site panel',
+  price: 'no site panel',
 };
 const NOT_MONEY = ['staff', 'satisfaction', 'promotion', 'uniform', 'bathroom', 'toiletprivacy',
   'sink', 'music', 'interior', 'jobdemand', 'companydemand', 'unplanned', 'unsourced', 'outruns', 'paused',

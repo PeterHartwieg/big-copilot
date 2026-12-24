@@ -213,6 +213,7 @@ class Sections(unittest.TestCase):
         expected.append("rivalry")
         expected.append("realEstateCounts")
         expected.append("sitesGone")
+        expected.append("pricing")
         self.assertEqual(set(self.build().core), set(expected))
 
     def test_later_planning_first_equals_each_stage_in_order(self):

@@ -69,7 +69,8 @@ Kinds include hype exposure (`hype`, off by default; its baseline is the shop's 
 before the wave, else the same type where no wave runs, else none), week on week per site
 (a 15% move, sites open two weeks or more), supply shortfalls and `unsourced` shelves, shops
 and offices at their ceiling (`atcap`), overstaffed hours (`idlestaff`, off by default),
-unmet staff demands, campaign mix, rent price (`rentprice`) and before tax day (`taxeve`,
+unmet staff demands, campaign mix, prices too low (`price`, one company-wide line), rent price
+(`rentprice`) and before tax day (`taxeve`,
 never counted away). A *details ›* link lands on the evidence. `FINDING_KINDS` in the board
 script is the list.
 
@@ -711,6 +712,32 @@ item do not block. An unmapped eligible seller withholds the item. When no selle
 uses a fallback from asset prices, price indices and monopoly, which the board shows as
 unavailable. MarketInsider caches, so the running game can show an older figure. No live game UI
 comparison has been made. Player prices are never written into the public catalogue.
+
+## Prices you can raise
+
+Products & prices shows, per product and neighbourhood, the highest price every customer accepts
+and what pricing below it costs a day (`_pricing()`, payload key `pricing`, finding kind `price`).
+The rule is the game's own, read from `BigAmbitions.dll` (SHA-256
+`9427561b81aaab2ada09c22a3c98dd9a4017a65225b389513885bf336852e911`):
+
+- **Ceiling**: reference × the neighbourhood's price level, rounded down to the cent and capped at
+  $10,000. The level is `PRICE_ACCEPTANCE` weighted by the neighbourhood's customer classes, plus
+  0.3 while the save marks a player monopoly.
+- **Reference**: the lower of the default price and the lowest price asked in the neighbourhood.
+  The game counts your own shops in that lowest price. The board leaves them out, because the
+  figure assumes you raise every shop of yours there, and marks a price above today's ceiling as
+  "some refuse it".
+- **Extra profit**: (ceiling − your price) × units paid for a day over the last seven days. The
+  number of units a customer orders does not read the price; only a refused price loses the sale.
+  Units given away free are left out.
+
+A neighbourhood under a Pricing Manager is excluded from the total and the finding, except the
+products typed over by hand in the manager's plan. There is no figure for a product in an active
+type 3 or 4 supplier event, for one with an unmapped seller, or where a mod changes how customers
+react to prices (RLO footfall, an unknown economy mod). Some city shops follow your lowest price,
+so the ceiling there can be higher the day after a raise. Compared with the prices the game's own
+Pricing Managers had set in saves from build 3540 on, the formula matched to the cent in 926 of
+969 listings and within one cent in 36 more.
 
 ## Planner compatibility
 

@@ -248,6 +248,7 @@ A patch can change these without anything failing:
   | `DRIVER_DAY_HOURS` | `EmployeeHelper.PayDailyWages` → `PayWage`, the flat hours a driver is paid a day |
   | `CAPPED_INITIAL_BUILD` | `CustomerEntriesCalculatorRetail.BuildNumberToStartCappingInitialCustomers` |
   | `PRICE_ACCEPTANCE` | `CitizenHelper.Init`, the price each customer class accepts |
+  | `MONOPOLY_PRICE_BONUS`, `PRICE_LIMIT` | `ItemHelper.CalculateMaxAcceptablePriceByNeighborhood`, the player-monopoly bonus; the highest price BizMan takes |
   | `DAYS_PER_YEAR` | `GameVariables.daysPerYear` on the presets; used only when a save holds none |
 
   `MARKETING_STRENGTH`, `PLAN_WAGES`, `PLAN_OFFICE_WAGES` and `PALLET_SHELF_BOXES` are pinned

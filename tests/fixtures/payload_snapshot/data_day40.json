@@ -518,6 +518,52 @@
    "text": "2 buildings priced off their best rent · +$7,322/day",
    "unit": "/day rent",
    "worth": 7321.82
+  },
+  {
+   "ev": {
+    "n": 2,
+    "top": [
+     {
+      "best": 28.04,
+      "gain": 1374.86,
+      "hood": "ba:neighborhood_lowermanhattan",
+      "price": 12.0,
+      "slug": "ba:itemname_cheapgift"
+     },
+     {
+      "best": 7.56,
+      "gain": 472.46,
+      "hood": "ba:neighborhood_midtown",
+      "price": 6.0,
+      "slug": "ba:itemname_beer"
+     }
+    ]
+   },
+   "group": "price",
+   "i18n": {
+    "site": [
+     "f.site.prices",
+     {}
+    ],
+    "text": [
+     "f.price",
+     {
+      "n": 2,
+      "w": 1847.32
+     }
+    ],
+    "unit": [
+     "f.unit.profit",
+     {}
+    ]
+   },
+   "id": "261b0022de",
+   "level": "info",
+   "site": "Prices",
+   "siteKey": null,
+   "text": "2 prices below what every customer accepts · +$1,847/day",
+   "unit": "/day profit",
+   "worth": 1847.32
   }
  ],
  "alertsDemand": {
@@ -896,6 +942,52 @@
     "text": "2 buildings priced off their best rent · +$7,322/day",
     "unit": "/day rent",
     "worth": 7321.82
+   },
+   {
+    "ev": {
+     "n": 2,
+     "top": [
+      {
+       "best": 28.04,
+       "gain": 1374.86,
+       "hood": "ba:neighborhood_lowermanhattan",
+       "price": 12.0,
+       "slug": "ba:itemname_cheapgift"
+      },
+      {
+       "best": 7.56,
+       "gain": 472.46,
+       "hood": "ba:neighborhood_midtown",
+       "price": 6.0,
+       "slug": "ba:itemname_beer"
+      }
+     ]
+    },
+    "group": "price",
+    "i18n": {
+     "site": [
+      "f.site.prices",
+      {}
+     ],
+     "text": [
+      "f.price",
+      {
+       "n": 2,
+       "w": 1847.32
+      }
+     ],
+     "unit": [
+      "f.unit.profit",
+      {}
+     ]
+    },
+    "id": "261b0022de",
+    "level": "info",
+    "site": "Prices",
+    "siteKey": null,
+    "text": "2 prices below what every customer accepts · +$1,847/day",
+    "unit": "/day profit",
+    "worth": 1847.32
    }
   ],
   "minor": {
@@ -21213,6 +21305,78 @@
    "1": "Corner Holdings"
   },
   "rivals": 1
+ },
+ "pricing": {
+  "gain": 1847.32,
+  "managers": {},
+  "rows": [
+   {
+    "asked": null,
+    "best": 28.04,
+    "gain": 1374.86,
+    "hood": "ba:neighborhood_lowermanhattan",
+    "item": "Gift (Cheap)",
+    "level": 125.8,
+    "managed": false,
+    "monopoly": true,
+    "now": 18.69,
+    "sites": [
+     {
+      "gain": 1374.86,
+      "key": "ba:street_broadwaystreet#19",
+      "paid": 85.71,
+      "price": 12.0,
+      "state": "under"
+     }
+    ],
+    "slug": "ba:itemname_cheapgift",
+    "usual": 18
+   },
+   {
+    "asked": 4.5,
+    "best": 7.56,
+    "gain": 472.46,
+    "hood": "ba:neighborhood_midtown",
+    "item": "Beer",
+    "level": 168.2,
+    "managed": false,
+    "monopoly": false,
+    "now": 7.56,
+    "sites": [
+     {
+      "gain": 472.46,
+      "key": "ba:street_eighthstreet#5",
+      "paid": 302.86,
+      "price": 6.0,
+      "state": "under"
+     }
+    ],
+    "slug": "ba:itemname_beer",
+    "usual": 12
+   },
+   {
+    "asked": null,
+    "best": 5.04,
+    "gain": 0.0,
+    "hood": "ba:neighborhood_midtown",
+    "item": "Soda Can",
+    "level": 168.2,
+    "managed": false,
+    "monopoly": false,
+    "now": 4.2,
+    "sites": [
+     {
+      "gain": 0.0,
+      "key": "ba:street_eighthstreet#5",
+      "paid": 0,
+      "price": 2.5,
+      "state": "under"
+     }
+    ],
+    "slug": "ba:itemname_sodacan",
+    "usual": 3
+   }
+  ]
  },
  "products": [
   {

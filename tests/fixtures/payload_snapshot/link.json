@@ -9905,6 +9905,11 @@
   "rivalNames": {},
   "rivals": 0
  },
+ "pricing": {
+  "gain": 0.0,
+  "managers": {},
+  "rows": []
+ },
  "products": [],
  "realEstate": {
   "buy": [],

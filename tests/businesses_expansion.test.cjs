@@ -187,6 +187,60 @@ test('large price selectors keep the selected site and its history without a wal
   assert.equal(await picker.evaluate(el => el === document.activeElement), true);
 });
 
+test('Products & prices: the prices worth raising lead, and each shop shows what everyone accepts', async t => {
+  const page = await board(t, {hash: '#businesses/prices'});
+  const k = await keys(page);
+  const pricing = await page.evaluate(() => D.pricing);
+  assert.match(await page.locator('#secPrices .bz-raise-read').textContent(), /\+\$1,876/);
+  const rows = await page.$$eval('#secPrices .bz-raise-t tbody tr', trs => trs.map(tr => [...tr.cells].map(c => c.textContent.trim())));
+  assert.deepEqual(rows.map(r => [r[0], r[3], r[4], r[5]]), [
+    ['Gift (Cheap)', '$12.00', '$28.04', '+$1,375'], ['Beer', '$6.00', '$7.56', '+$501']]);
+  await page.locator(`#viewCtl [data-price-pick="${k.spirits}"]`).click();
+  const line = async item => page.$$eval('#secPrices .bz-prices tbody tr', (trs, item) => {
+    const tr = trs.find(tr => tr.cells[0].textContent.trim() === item);
+    return {cells: [...tr.cells].map(c => c.textContent.trim()), tip: tr.cells[5].dataset.tip};
+  }, item);
+  const beer = await line('Beer');
+  assert.deepEqual(beer.cells.slice(5), ['$7.56', '+$501', '']);
+  assert.match(beer.tip, enRe('co.raise.tip.asked', {hood: 'Midtown', pct: '168.2', w: '$4.50'}));
+  const states = await page.evaluate(key => {
+    const row = D.pricing.rows.find(r => r.item === 'Beer'), read = () => {
+      drawPriceShops(); wireAll();
+      return [...document.querySelectorAll('#secPrices .bz-prices tbody tr')].find(tr => tr.cells[0].textContent.trim() === 'Beer').cells[7].textContent.trim();
+    };
+    const out = {};
+    Object.assign(row.sites[0], {state: 'over', gain: 0}); out.over = read();
+    row.managed = true; D.pricing.managers = {[row.hood]: {name: 'Ada', manual: []}}; out.managed = read();
+    row.managed = false; row.sites[0].state = 'under'; D.pricing.managers[row.hood].manual = [row.slug]; out.manual = read();
+    return out;
+  }, k.spirits);
+  assert.deepEqual(states, {over: en('co.raise.over'), managed: en('co.raise.managed'), manual: en('co.raise.manual')});
+  const quiet = await page.evaluate(() => {
+    const text = () => { drawPriceShops(); wireAll(); return (document.querySelector('#secPrices .bz-raise') || {}).textContent || ''; };
+    const out = {};
+    D.pricing.rows.forEach(r => { r.gain = 0; }); out.none = text();
+    D.pricing = {rows: [], gain: 0, managers: {}, unavailable: 'footfall'}; out.mods = text();
+    delete D.pricing; out.old = text();
+    return out;
+  });
+  assert.deepEqual(quiet, {none: en('co.raise.none'), mods: en('co.raise.mods'), old: ''});
+  await page.evaluate(p => { D.pricing = p; const r = p.rows[0]; p.rows = Array.from({length: 11}, (_, i) => ({...r, gain: 100 - i})); drawPriceShops(); wireAll(); }, pricing);
+  assert.equal(await page.locator('#secPrices .bz-raise-t tbody tr').count(), 8);
+  await page.locator('[data-price-more]').click();
+  assert.equal(await page.locator('#secPrices .bz-raise-t tbody tr').count(), 11);
+  assert.equal(await page.locator('[data-price-more]').getAttribute('aria-expanded'), 'true');
+});
+
+test('Overview names the prices to raise and leads to them', async t => {
+  const page = await board(t);
+  const row = page.locator('#alerts .find[data-kind="price"]');
+  assert.equal(await row.count(), 1);
+  assert.match(await row.innerText(), /\$1,876/);
+  await page.evaluate(() => openRoute('businesses/prices'));
+  const html = await page.evaluate(() => ovDetails(D.alerts.find(a => a.group === 'price')));
+  assert.match(html, /\$12\.00[\s\S]*\$28\.04[\s\S]*Lower Manhattan[\s\S]*Midtown/);
+});
+
 test('Products & prices: a shop picked shows its prices beside the market\'s lowest, and the pick survives Back, Forward and a reload', async t => {
   const page = await board(t, {hash: '#businesses/prices'});
   const k = await keys(page);

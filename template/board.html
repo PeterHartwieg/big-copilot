@@ -3128,8 +3128,13 @@ button.nx-card{appearance:none}
 #pageCompany .bz-cmp{display:inline-block;padding:3px 7px;border-radius:4px;background:var(--raised);font:500 11px/1.2 "IBM Plex Mono",monospace;color:var(--ink-2);white-space:nowrap}
 #pageCompany .bz-cmp.warn{color:var(--warn);background:color-mix(in srgb,var(--warn) 12%,transparent)}
 #pageCompany .bz-foot{margin:10px 0 0;font-size:12.5px;color:var(--ink-3);max-width:900px}
-#pageCompany .bz-prices td,#pageCompany .bz-prices th{font-variant-numeric:tabular-nums}
-#pageCompany .bz-prices td:not(.l){font-family:"IBM Plex Mono",monospace;font-size:12.5px}
+#pageCompany .bz-prices td,#pageCompany .bz-prices th,#pageCompany .bz-raise-t td,#pageCompany .bz-raise-t th{font-variant-numeric:tabular-nums}
+#pageCompany .bz-prices td:not(.l),#pageCompany .bz-raise-t td:not(.l){font-family:"IBM Plex Mono",monospace;font-size:12.5px}
+#pageCompany .bz-raise{margin:0 0 30px}
+#pageCompany .bz-raise .bz-h{margin-top:0}
+#pageCompany .bz-raise-read{margin:0 0 10px;max-width:760px;font-size:13.5px;line-height:1.5;color:var(--ink-2)}
+#pageCompany .bz-raise-read b{color:var(--ink)}
+#pageCompany .bz-raise .nx-btn{margin-top:10px}
 #pageCompany .bz-warn svg{width:15px;height:15px;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
 @media (max-width:760px){
   .nx-row{grid-template-columns:minmax(0,1fr);gap:6px}
