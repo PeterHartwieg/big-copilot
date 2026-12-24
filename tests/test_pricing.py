@@ -91,8 +91,17 @@ class PricingTests(unittest.TestCase):
     def test_a_supplier_event_withholds_the_product(self):
         self.assertIsNone(self.row(self.pricing(), UMBRELLA))
 
-    def test_free_units_are_not_counted(self):
+    def test_a_product_that_did_not_sell_gains_nothing(self):
         self.assertEqual(self.row(self.pricing(), SODA)["gain"], 0)
+
+    def test_free_units_are_not_counted(self):
+        before = self.row(self.pricing(), BEER)["sites"][0]["paid"]
+        for entry in self.shop_of(BEER)["orderHistory"]:
+            for sale in list(entry["itemSales"]):
+                entry["itemSales"].append({
+                    **sale, "totalPrice": 0.0,
+                    "itemSoldBreakdownEntries": [{"amount": sale["amountSold"], "price": 0}]})
+        self.assertEqual(self.row(self.pricing(), BEER)["sites"][0]["paid"], before)
 
     def test_a_mod_that_reads_prices_withholds_everything(self):
         for reason in ("footfall", "economyUnknown"):
