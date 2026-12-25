@@ -285,3 +285,42 @@ test('putting a cancelled weekly order back is a new weekly write, not a restart
   assert.deepEqual(plain(context.poGate(imp, link)), {write: false, reason: 'gone'});
   assert.match(context.poGateSay(context.poGate(imp, null), imp), /entered again in BizMan/);
 });
+
+test('an unknown price, fee or quote stays unknown instead of becoming $0', () => {
+  setBoard();
+  const known = context.poFromWholesale(weekly);
+  assert.match(context.poAnswerDiff(known, known.lines, known.lines, {rows: [{error: 'shop_closed', cost: null}]}),
+    /The order on the board costs \$230/);
+  const noFee = context.poFromWholesale({...weekly, fee: null});
+  const noPrice = context.poFromWholesale({...weekly, items: [{slug: 'soda', item: 'Soda', amount: 40, price: null}]});
+  for (const order of [noFee, noPrice]){
+    const back = context.poFromSnap(context.poSnapshot(order));
+    for (const o of [order, back])
+      assert.doesNotMatch(context.poAnswerDiff(o, o.lines, o.lines, {rows: [{error: 'shop_closed', cost: null}]}), /\$/);
+  }
+  assert.equal(context.poSnapshot(noFee).fee, null);
+  assert.equal(context.poSnapshot(noPrice).lines[0].price, null);
+
+  const imp = context.poFromAgent({...agent, products: [agent.products[0]]});
+  const product = {itemName: 'sugar', warehouse: {street: 'hub', number: 1}, amount: 6000, unitPrice: 5.5};
+  const review = row => context.poAnswerDiff(imp, imp.lines, imp.lines, {rows: [row]});
+  assert.doesNotMatch(review({nextDeliveryTotal: null, products: [product]}), /\$/);
+  assert.doesNotMatch(review({error: 'not_found', nextDeliveryTotal: null, products: [{...product, unitPrice: null}]}), /\$/);
+  const quoted = review({nextDeliveryTotal: 33000, products: [{...product, unitPrice: null}]});
+  assert.match(quoted, /The game quotes \$33,000/);
+  assert.doesNotMatch(quoted, /Cost goes from/);
+});
+
+test('an import compares costs only when the quote covers the whole order', () => {
+  setBoard();
+  const product = {itemName: 'sugar', warehouse: {street: 'hub', number: 1}, amount: 6000, unitPrice: 5.5};
+  const review = (smart, nextDeliveryTotal) => {
+    const imp = context.poFromAgent({...agent, smart, products: [agent.products[0]]});
+    return context.poAnswerDiff(imp, imp.lines, imp.lines, {rows: [{nextDeliveryTotal, products: [{...product, smart}]}]});
+  };
+  assert.match(review(false, 33000), /Cost goes from \$27,500 to \$33,000/);
+  for (const partial of [review(true, 6600), review(true, 33000), review(false, 6600)]){
+    assert.doesNotMatch(partial, /Cost goes from/);
+    assert.match(partial, /The game quotes/);
+  }
+});

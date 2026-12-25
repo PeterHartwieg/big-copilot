@@ -2172,9 +2172,9 @@ function poFromWholesale(c){
   return {kind: "wholesale", id: c.id, shop: c.shop, s: c.s, supplier: c.supplier,
     supplierName: c.supplierName || "", enabled: !!c.enabled, mode: c.mode || "weekly",
     next: Number.isFinite(c.next) ? c.next : null,
-    fee: Number.isFinite(Number(c.fee)) ? Number(c.fee) : null,
+    fee: poFinite(c.fee),
     lines: (c.items || []).map(i => ({slug: i.slug, item: i.item || i.slug, amount: i.amount || 0,
-      price: Number.isFinite(Number(i.price)) ? Number(i.price) : null, expect: i.amount || 0}))};
+      price: poFinite(i.price), expect: i.amount || 0}))};
 }
 function poFromAgent(a){
   const mode = a.smart ? "smart" : a.repeating ? "weekly" : "once";
@@ -2253,23 +2253,25 @@ function poFinite(v){
 }
 function poCost(contract, lines){
   if (!lines.length || lines.some(l => poFinite(l.price) === null)) return null;
-  const goods = lines.reduce((n, l) => n + l.amount * l.price, 0);
   const fee = poFinite(contract && contract.fee);
-  return goods + (fee === null ? 0 : fee);
+  return fee === null ? null : lines.reduce((n, l) => n + l.amount * l.price, fee);
 }
-function poImportCosts(before, row){
-  const products = (row && row.products) || [];
-  if (!products.length) return null;
-  let beforeCost = 0, afterCost = 0;
+function poImportCosts(contract, before, row){
+  const after = poFinite(row && row.nextDeliveryTotal);
+  const quoteOnly = {before: null, after};
+  const products = ((row && row.products) || []).filter(Boolean);
+  if (after === null || contract.mode === "smart" || !products.length || products.some(p => p.smart)) return quoteOnly;
+  let beforeCost = 0, fullOrder = 0;
   for (const line of before){
-    const p = products.find(x => x && x.itemName === line.slug
+    const p = products.find(x => x.itemName === line.slug
       && (!line.warehouse || gwKeyOf(x.warehouse) === line.warehouse));
-    if (!p || !Number.isFinite(Number(p.unitPrice))) return null;
-    beforeCost += Number(line.amount) * Number(p.unitPrice);
-    afterCost += Number(p.amount) * Number(p.unitPrice);
+    const price = poFinite(p && p.unitPrice), amount = poFinite(p && p.amount);
+    if (price === null || amount === null) return quoteOnly;
+    beforeCost += line.amount * price;
+    fullOrder += amount * price;
   }
-  const total = Number(row.nextDeliveryTotal);
-  return {before: beforeCost, after: Number.isFinite(total) ? total : afterCost};
+  const quoteCoversOrder = Math.abs(after - fullOrder) <= Math.max(1, fullOrder * 1e-5);
+  return quoteCoversOrder ? {before: beforeCost, after} : quoteOnly;
 }
 function poLineWhere(line){
   if (!line || !line.warehouse) return "";
@@ -2327,15 +2329,10 @@ function poAnswerDiff(contract, before, asked, answer){
   const rows = (answer && answer.rows) || [];
   const row = rows.find(r => r && !r.error) || rows[0] || {};
   const after = poAfterLines(contract, asked, row);
-  let costBefore = poCost(contract, before), costAfter = null;
-  if (contract.kind === "import"){
-    const priced = poImportCosts(before, row);
-    if (priced){ costBefore = priced.before; costAfter = priced.after; }
-  }
-  if (costAfter === null) costAfter = poFinite(row.cost);
-  if (costAfter === null) costAfter = poFinite(row.nextDeliveryTotal);
-  if (contract.kind === "wholesale" && costAfter !== null) costBefore = null;
-  return poDiffHtml(poDiff(before, after, {costBefore, costAfter,
+  const quote = poFinite(row.cost);
+  const cost = contract.kind === "import" ? poImportCosts(contract, before, row)
+    : {before: quote === null ? poCost(contract, before) : null, after: quote};
+  return poDiffHtml(poDiff(before, after, {costBefore: cost.before, costAfter: cost.after,
     dayBefore: contract.next, dayAfter: poFinite(row.nextDeliveryDay)}));
 }
 function poWholesaleBody(contract, lines){
@@ -2352,10 +2349,10 @@ function poSnapshot(contract, lines){
   return {v: 1, who: poWho(), kind: contract.kind, id: contract.id, shop: contract.shop || null,
     supplier: contract.supplier || null, supplierName: contract.supplierName || "", mode: contract.mode,
     next: Number.isFinite(contract.next) ? contract.next : null, enabled: !!contract.enabled,
-    fee: Number.isFinite(Number(contract.fee)) ? Number(contract.fee) : null,
+    fee: poFinite(contract.fee),
     lines: use.map(l => ({slug: l.slug, item: l.item || l.slug, amount: l.amount,
-      warehouse: l.warehouse || null, where: l.where || "", price: Number.isFinite(Number(l.price)) ? Number(l.price) : null,
-      expect: Number.isFinite(Number(l.expect)) ? Number(l.expect) : l.amount}))};
+      warehouse: l.warehouse || null, where: l.where || "", price: poFinite(l.price),
+      expect: poFinite(l.expect) ?? l.amount}))};
 }
 function poCopyText(snap){
   const who = snap.supplierName || "";
