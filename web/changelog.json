@@ -1,5 +1,11 @@
 [
   {
+    "pr": 551,
+    "date": "2026-12-25",
+    "title": "Edit a purchase order without rebuilding it",
+    "summary": "Supply › Deliveries and Plans & contracts now have an Edit button on each wholesale and import contract. The form opens with the current amounts. With Big Copilot Link you can change them on an active weekly wholesale order or repeating import, compare old and new, then apply or undo. Without Link you can still read and copy the order. One-off, urgent and stopped orders can be read and copied but not changed, and removing a product or cancelling an order stays in BizMan."
+  },
+  {
     "pr": 568,
     "date": "2026-11-07",
     "title": "See which current employees have unmet demands",

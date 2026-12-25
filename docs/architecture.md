@@ -55,6 +55,14 @@ arguments and never reads a later stage. Iteration keeps the order the code had,
 that orders anything in the payload goes through `_in_order()`.
 `tests/test_supply_stages.py` checks that stages composed by hand give `_supply()`'s rows.
 
+The deferred `wholesale` section is separate (`_wholesale_shopping()`). Beside its rows and
+suppliers it carries `contracts` from `_wholesale_contract_list()`: every delivery contract with
+a positive line, in the save's order, as `{id, shop, s, supplier, supplierName, mode, enabled,
+next, fee, items}`. `mode` is weekly, once or urgent, and each item is `{slug, item, amount,
+price}` with the catalogue wholesale price. `poContractsHtml()` lists them on Deliveries and on
+Plans & contracts for Edit, copy and restore. Edits reuse the weekly wholesale and imports
+writes; stopped, one-off and urgent orders stay read-only. `tests/order_edit.test.cjs` covers this.
+
 ## UI text
 
 Every word Big Copilot writes itself goes through a key; the English stays at the call site:
