@@ -13,7 +13,7 @@ namespace BigCopilotLink
     [ModEntryOnCityLoad]
     public class LinkMod : IModBigAmbitions
     {
-        public const string Version = "0.8.3";
+        public const string Version = "0.9.0";
 
         /// <summary>
         /// docs/game-link-api.md. Bump when a client must refuse a mod that does

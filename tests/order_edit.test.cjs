@@ -32,7 +32,8 @@ const agent = {
     {slug: 'flour', item: 'Flour', s: 1, key: 'factory#2', where: 'Factory', amount: 100},
   ],
 };
-const link = {writes: ['wholesale', 'imports'], stamp: 'stamp-1'};
+const link = {writes: ['wholesale', 'imports'], features: ['wholesale.undo'], stamp: 'stamp-1'};
+const newer = {...link, features: ['wholesale.undo', 'wholesale.edit']};
 
 function setBoard(){
   context.__roles = {managers: [], agents: [agent]};
@@ -87,31 +88,29 @@ test('each import line names the warehouse it goes to, in the form and the revie
 
 test('an open form is checked against the contract as it is now before each write', () => {
   setBoard();
-  run(`SOURCE.link = () => (${JSON.stringify(link)})`);
   try {
     const order = context.poFromWholesale(weekly);
-    assert.equal(context.poStale(order), '');
+    assert.equal(context.poStale(order, link), '');
     weekly.enabled = false;
-    assert.match(context.poStale(order), /will not start it again/);
+    assert.match(context.poStale(order, link), /will not start it again/);
     weekly.enabled = true;
     weekly.items[0].amount = 41;
-    assert.match(context.poStale(order), /open Edit again/);
+    assert.match(context.poStale(order, link), /open Edit again/);
     weekly.items[0].amount = 40;
     context.__wholesale.contracts = [];
-    assert.match(context.poStale(order), /no longer in the save/);
+    assert.match(context.poStale(order, link), /no longer in the save/);
     const again = context.poFromSnap(context.poSnapshot(order));
-    assert.equal(context.poStale(again), '');
+    assert.equal(context.poStale(again, link), '');
     context.__wholesale.contracts = [weekly];
-    assert.match(context.poStale(again), /in the save again/);
+    assert.match(context.poStale(again, link), /in the save again/);
 
     const imp = context.poFromAgent(agent);
-    assert.equal(context.poStale(imp), '');
+    assert.equal(context.poStale(imp, link), '');
     context.__roles.agents = [{...agent, urgent: true}];
-    assert.match(context.poStale(imp), /urgent import/);
+    assert.match(context.poStale(imp, link), /urgent import/);
     context.__roles.agents = [{...agent, active: false}];
-    assert.match(context.poStale(imp), /will not start it again/);
+    assert.match(context.poStale(imp, link), /will not start it again/);
   } finally {
-    run("delete SOURCE.link");
     context.__roles.agents = [agent];
   }
 });
@@ -148,16 +147,55 @@ test('a missing or older Link, a stopped contract and a one-off stay read-only',
 test('clearing every line points at BizMan, and a wholesale line cannot drop to zero yet', () => {
   const order = context.poFromWholesale(weekly);
   const none = order.lines.map(l => ({...l, amount: 0}));
-  assert.match(context.poBlock(order, none), /Cancel the contract in BizMan/);
-  assert.match(context.poBlock(order, []), /does not delete an order/);
-  assert.match(context.poBlock(order, [{...order.lines[0], amount: 0}, order.lines[1]]), /at least 1/);
-  assert.match(context.poBlock(order, [{...order.lines[0], amount: 1.5}, order.lines[1]]), /whole number/);
-  assert.equal(context.poBlock(order, order.lines), '');
+  assert.match(context.poBlock(order, none, link), /Cancel the contract in BizMan/);
+  assert.match(context.poBlock(order, [], link), /does not delete an order/);
+  assert.match(context.poBlock(order, [{...order.lines[0], amount: 0}, order.lines[1]], link), /at least 1/);
+  assert.match(context.poBlock(order, [{...order.lines[0], amount: 1.5}, order.lines[1]], link), /whole number/);
+  assert.equal(context.poBlock(order, order.lines, link), '');
 
   const imp = context.poFromAgent(agent);
-  assert.equal(context.poBlock(imp, [{...imp.lines[0], amount: 0}, imp.lines[1]]), '');
-  assert.match(context.poBlock(imp, imp.lines.map(l => ({...l, amount: 0}))), /BizMan/);
-  assert.match(context.poBlock(imp, [{...imp.lines[0], warehouse: null}, imp.lines[1]]), /no warehouse/);
+  assert.equal(context.poBlock(imp, [{...imp.lines[0], amount: 0}, imp.lines[1]], link), '');
+  assert.match(context.poBlock(imp, imp.lines.map(l => ({...l, amount: 0})), link), /BizMan/);
+  assert.match(context.poBlock(imp, [{...imp.lines[0], warehouse: null}, imp.lines[1]], link), /no warehouse/);
+});
+
+test('a Link with wholesale.edit opens one-off orders and line removal, and nothing urgent or stopped', () => {
+  const order = context.poFromWholesale(weekly);
+  const once = context.poFromWholesale({...weekly, mode: 'once'});
+  const open = c => plain(context.poGate(c, newer));
+  for (const c of [order, once, context.poFromAgent(agent), context.poFromAgent({...agent, repeating: false})])
+    assert.deepEqual(open(c), {write: true, reason: ''});
+  for (const c of [context.poFromWholesale({...weekly, mode: 'urgent'}), context.poFromAgent({...agent, urgent: true})]){
+    assert.deepEqual(open(c), {write: false, reason: 'rush'});
+    assert.match(context.poGateSay(context.poGate(c, newer), c), /cannot be changed from here/);
+  }
+  assert.equal(open(context.poFromWholesale({...weekly, mode: 'once', enabled: false})).reason, 'stopped');
+  assert.equal(open(context.poFromAgent({...agent, repeating: false, active: false})).reason, 'stopped');
+  assert.equal(context.poGate(order, {...newer, writes: ['imports']}).reason, 'old');
+
+  const drop = [{...order.lines[0], amount: 0}, order.lines[1]];
+  assert.equal(context.poBlock(order, drop, newer), '');
+  assert.match(context.poBlock(order, drop, link), /at least 1/);
+  assert.match(context.poBlock(order, drop.map(l => ({...l, amount: 0})), newer), /Cancel the contract in BizMan/);
+  const body = context.poWholesaleBody(once, drop, newer);
+  assert.equal(body.mode, 'edit');
+  assert.deepEqual(plain(body.items), [{item: 'soda', amount: 0}, {item: 'gift', amount: 10}]);
+  assert.equal(context.poWholesaleBody(order, order.lines, link).mode, 'weekly');
+
+  const again = context.poFromSnap(context.poSnapshot(order));
+  assert.equal(context.poWholesaleBody(again, again.lines, newer).mode, 'weekly');
+  assert.match(context.poBlock(again, drop, newer), /at least 1/);
+});
+
+test('the review says which line goes, also when the game refuses', () => {
+  setBoard();
+  const order = context.poFromWholesale(weekly);
+  const drop = [{...order.lines[0], amount: 0}, order.lines[1]];
+  for (const row of [{cost: 150, items: [{item: 'gift', amount: 10}]}, {error: 'supplier_closed'}]){
+    const html = context.poAnswerDiff(order, order.lines, drop, {rows: [row]});
+    assert.match(html, /Soda<\/td><td>40<\/td><td>Removed</);
+    assert.match(html, /Gift<\/td><td>10<\/td><td>10</);
+  }
 });
 
 test('the diff names each line old to new, the cost, and a moved delivery day', () => {
@@ -199,7 +237,7 @@ test('the diff names each line old to new, the cost, and a moved delivery day', 
 
 test('an edit reuses the weekly wholesale body and leaves a stopped import unstarted', () => {
   const order = context.poFromWholesale(weekly);
-  const body = context.poWholesaleBody(order, order.lines);
+  const body = context.poWholesaleBody(order, order.lines, link);
   assert.equal(body.mode, 'weekly');
   assert.equal(Object.hasOwn(body, 'edit'), false);
   assert.deepEqual(plain(body.address), {street: 'shop', number: 3});
@@ -280,7 +318,7 @@ test('putting a cancelled weekly order back is a new weekly write, not a restart
   const again = context.poFromSnap(context.poSnapshot(context.poFromWholesale(weekly)));
   assert.equal(again.reenter, true);
   assert.deepEqual(plain(context.poGate(again, link)), {write: true, reason: ''});
-  assert.equal(context.poWholesaleBody(again, again.lines).mode, 'weekly');
+  assert.equal(context.poWholesaleBody(again, again.lines, link).mode, 'weekly');
   const imp = context.poFromSnap(context.poSnapshot(context.poFromAgent(agent)));
   assert.deepEqual(plain(context.poGate(imp, link)), {write: false, reason: 'gone'});
   assert.match(context.poGateSay(context.poGate(imp, null), imp), /entered again in BizMan/);

@@ -193,6 +193,72 @@ class WholesaleWrite(unittest.TestCase):
         with self.assertRaises(BadRequest):
             self.quote(self.body(items=[{"item": SODA, "amount": 0}, {"item": GIFT, "amount": 20}]))
 
+    def edit(self, *items, **extra):
+        return self.body("edit", items=[{"item": name, "amount": amount} for name, amount in items], **extra)
+
+    def two_lines(self, mode="weekly"):
+        self.shop["cachedAvailableProducts"] = [SODA, GIFT]
+        self.link.wholesale_terms[KEY]["products"][GIFT] = {"price": 4, "cap": 1000}
+        self.apply(mode)
+        contract = self.link.wholesale_contracts[0]
+        contract["items"][0].update(ordered=60, last=200)
+        contract["items"].append({"item": GIFT, "amount": 30, "ordered": 5, "last": 12})
+        return contract
+
+    def test_edit_removes_a_line_in_place_and_undo_restores_it(self):
+        for mode in ("weekly", "once"):
+            with self.subTest(mode=mode):
+                self.link.wholesale_contracts = []
+                before = copy.deepcopy(self.two_lines(mode))
+                body = self.edit((SODA, 700), (GIFT, 0))
+                quoted = self.quote(body)
+                self.assertTrue(quoted["ok"], quoted)
+                self.assertEqual(self.link.wholesale_contracts, [before])
+                row = quoted["rows"][0]
+                self.assertEqual((row["items"], row["cost"], row["repeating"]),
+                                 ([{"item": SODA, "amount": 700}], 1500, mode == "weekly"))
+                self.assertEqual(self.link.write("wholesale", dict(body, quote=quoted["quote"]))[0], 200)
+                [after] = self.link.wholesale_contracts
+                self.assertEqual((after["enabled"], after["repeating"], after["urgent"]), (True, mode == "weekly", False))
+                self.assertEqual([(i["item"], i["amount"], i["ordered"], i["last"]) for i in after["items"]],
+                                 [(SODA, 700, 60, 200), (GIFT, 0, 5, 12)])
+                self.assertEqual(self.link.write("undo", {"kind": "wholesale"})[0], 200)
+                self.assertEqual(self.link.wholesale_contracts, [before])
+
+    def test_edit_refuses_what_belongs_in_bizman(self):
+        self.refuse("no_contract", self.edit((SODA, 5)))
+        contract = self.two_lines()
+        before = copy.deepcopy(contract)
+        self.refuse("no_amounts", self.edit((SODA, 0), (GIFT, 0)))
+        self.refuse("other_products", self.edit((SODA, 5)))
+        self.link.screen_open.add(("any", 1))
+        self.refuse("screen_open", self.edit((SODA, 5), (GIFT, 0)))
+        self.link.screen_open.clear()
+        for change, refusal in (({"enabled": False}, "stopped"), ({"urgent": True}, "urgent")):
+            contract.update(change)
+            self.refuse(refusal, self.edit((SODA, 5), (GIFT, 0)))
+            contract.update(enabled=True, urgent=False)
+        self.assertEqual(self.link.wholesale_contracts, [before])
+
+    def test_edit_checks_only_the_lines_it_changes(self):
+        self.two_lines()
+        products = self.link.wholesale_terms[KEY]["products"]
+        products[SODA]["backorder"] = True
+        products[GIFT]["backorder"] = True
+        self.assertTrue(self.quote(self.edit((SODA, 810), (GIFT, 0)))["ok"])
+        self.refuse("backorder", self.edit((SODA, 811), (GIFT, 0)))
+        products[SODA]["backorder"] = False
+        self.refuse("over_cap", self.edit((SODA, 941), (GIFT, 0)))
+        self.assertTrue(self.quote(self.edit((SODA, 940), (GIFT, 0)))["ok"])
+        unchanged = self.quote(self.edit((SODA, 810), (GIFT, 30), ("unknown", 0)))
+        self.assertEqual((unchanged["ok"], unchanged["rows"][0]["set"]), (True, False))
+
+    def test_a_link_without_the_feature_rejects_edit(self):
+        self.two_lines()
+        self.link.features = ["wholesale.undo"]
+        with self.assertRaises(BadRequest):
+            self.quote(self.edit((SODA, 5), (GIFT, 0)))
+
     def test_parser_rejects_bad_or_empty_quantities_and_missing_identity(self):
         for changes in ({'items': []}, {'items': [{'item': SODA, 'amount': True}]},
                         {'items': [{'item': SODA, 'amount': 1.5}]}, {'mode': 'rush'}, {'expect': {}},

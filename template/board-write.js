@@ -811,6 +811,10 @@ GW_REFUSE.rent = {
 };
 GW_REFUSE.wholesale = {
   locked: GW_REFUSE.imports.locked,
+  no_amounts: GW_REFUSE.imports.no_amounts,
+  no_contract: {get rule(){ return tt("sb.wholesale.refuse.no_contract.rule", "This contract is no longer in the game"); }, get fix(){ return tt("sb.wholesale.refuse.no_contract.fix", "Refresh the board."); }},
+  stopped: {get rule(){ return tt("sb.wholesale.refuse.stopped.rule", "This contract is stopped, and Big Copilot does not start it again"); }, get fix(){ return tt("sb.wholesale.refuse.stopped.fix", "Start it in BizMan, then refresh the board."); }},
+  urgent: {get rule(){ return tt("sb.wholesale.refuse.urgent.rule", "This is an urgent order now"); }, get fix(){ return tt("sb.wholesale.refuse.urgent.fix", "Change it in BizMan."); }},
   not_supported: {get rule(){ return tt("sb.wholesale.refuse.not_supported.rule", "This business cannot receive wholesale deliveries"); }, get fix(){ return tt("sb.wholesale.refuse.not_supported.fix", "Choose a shop that accepts wholesale deliveries."); }},
   supplier_missing: {get rule(){ return tt("sb.wholesale.refuse.supplier_missing.rule", "This wholesaler is no longer available"); }, get fix(){ return tt("sb.wholesale.refuse.supplier_missing.fix", "Refresh the board."); }},
   no_contact: {get rule(){ return tt("sb.wholesale.refuse.no_contact.rule", "This wholesaler is not in your contacts"); }, get fix(){ return tt("sb.wholesale.refuse.no_contact.fix", "Visit it once in the game, then try again."); }},
@@ -2192,6 +2196,9 @@ function poImportRows(){
 function poFind(kind, id){
   return (kind === "import" ? poImportRows() : poWholesaleRows()).find(c => c.id === id) || null;
 }
+function poCanEdit(link){
+  return !!link && (link.features || []).includes("wholesale.edit");
+}
 function poGate(contract, link){
   const kind = contract.kind === "import" ? "imports" : "wholesale";
   const linked = !!(link && (link.writes || []).includes(kind));
@@ -2203,6 +2210,8 @@ function poGate(contract, link){
   if (!link) return {write: false, reason: "missing"};
   if (!linked) return {write: false, reason: "old"};
   if (!contract.enabled) return {write: false, reason: "stopped"};
+  if (poCanEdit(link))
+    return contract.urgent || contract.mode === "urgent" ? {write: false, reason: "rush"} : {write: true, reason: ""};
   if (contract.kind === "wholesale" && contract.mode !== "weekly") return {write: false, reason: "phase2"};
   if (contract.kind === "import" && contract.urgent) return {write: false, reason: "urgent"};
   if (contract.kind === "import" && (!contract.repeating || contract.mode === "once")) return {write: false, reason: "phase2"};
@@ -2213,16 +2222,20 @@ function poGateSay(gate, contract){
     return gwUpdateMod(contract.kind === "import" ? "imports" : "wholesale");
   if (gate.reason === "stopped") return `${tt("sb.po.stopped", "This contract is stopped.")} ${tt("sb.po.stoppedStay", "Big Copilot will not start it again.")}`;
   if (gate.reason === "urgent") return `${tt("sb.po.urgent", "Editing an urgent import needs a later Link update.")} ${tt("sb.po.oneOffCopy", "Copy the order if you need the list.")}`;
+  if (gate.reason === "rush") return `${tt("sb.po.rush", "An urgent order cannot be changed from here.")} ${tt("sb.po.oneOffCopy", "Copy the order if you need the list.")}`;
   if (gate.reason === "phase2") return `${tt("sb.po.oneOff", "Editing a one-off order needs a later Link update.")} ${tt("sb.po.oneOffCopy", "Copy the order if you need the list.")}`;
   if (gate.reason === "gone") return `${tt("sb.po.gone", "This contract is no longer in the save.")} ${tt("sb.po.goneList", "The list below is what was copied, so it can be entered again in BizMan.")}`;
   return "";
 }
-function poBlock(contract, lines){
+function poRemoves(contract, link){
+  return contract.kind === "wholesale" && !contract.reenter && poCanEdit(link);
+}
+function poBlock(contract, lines, link = gwLink()){
   if (!lines.length || lines.every(l => !(Number(l.amount) > 0)))
     return `${tt("sb.po.empty", "This would remove every line.")} ${tt("sb.po.emptyCancel", "Cancel the contract in BizMan.")} ${tt("sb.po.emptyNo", "Big Copilot does not delete an order.")}`;
   if (lines.some(l => !Number.isInteger(l.amount) || l.amount < 0))
     return tt("sb.po.whole", "Each amount has to be a whole number of 0 or more.");
-  if (contract.kind === "wholesale" && lines.some(l => l.amount < 1))
+  if (contract.kind === "wholesale" && !poRemoves(contract, link) && lines.some(l => l.amount < 1))
     return `${tt("sb.po.keepLine", "Removing a line needs a later Link update.")} ${tt("sb.po.keepLineHow", "Set each amount to at least 1, or cancel the contract in BizMan.")}`;
   if (contract.kind === "import" && lines.some(l => !l.warehouse))
     return tt("sb.po.noWarehouse", "A product has no warehouse, so this edit cannot be written.");
@@ -2233,12 +2246,12 @@ function poShape(contract){
     contract.shop || "", contract.supplier || "",
     (contract.lines || []).map(l => [l.slug, l.warehouse || "", l.amount])]);
 }
-function poStale(contract){
+function poStale(contract, link = gwLink()){
   const live = poFind(contract.kind, contract.id);
   if (contract.reenter)
     return live ? tt("sb.po.back", "This contract is in the save again. Open Edit on it to change it.") : "";
   if (!live) return `${tt("sb.po.gone", "This contract is no longer in the save.")} ${tt("sb.po.goneNoWrite", "Nothing was sent.")}`;
-  const gate = poGate(live, gwLink());
+  const gate = poGate(live, link);
   if (!gate.write) return poGateSay(gate, live);
   return poShape(live) === poShape(contract) ? ""
     : tt("sb.po.moved", "This contract changed in the game since the form opened. Close it and open Edit again.");
@@ -2305,7 +2318,7 @@ function poDiff(before, after, meta = {}){
 }
 function poDiffHtml(diff){
   const body = diff.rows.map(r => `<tr><td class="l">${spEsc(r.item)}${r.where ? ` <span class="sub">${spEsc(r.where)}</span>` : ""}</td><td>${r.old === null ? "—" : num(r.old)}</td><td>${
-    r.neu === null ? "—" : num(r.neu)}</td></tr>`).join("");
+    r.neu === null ? tt("sb.po.removed", "Removed") : num(r.neu)}</td></tr>`).join("");
   let cost = "";
   if (diff.costBefore !== null && diff.costAfter !== null)
     cost = `<p>${tt("sb.po.cost", "Cost goes from {before:$} to {after:$}.", {before: diff.costBefore, after: diff.costAfter})}</p>`;
@@ -2323,7 +2336,7 @@ function poAfterLines(contract, asked, row){
       amount: p.amount, warehouse: gwKeyOf(p.warehouse)}));
   if (contract.kind === "wholesale" && row && (row.items || []).length)
     return row.items.map(i => ({slug: i.item, item: itemName(i.item), amount: i.amount}));
-  return asked;
+  return contract.kind === "wholesale" ? asked.filter(l => l.amount > 0) : asked;
 }
 function poAnswerDiff(contract, before, asked, answer){
   const rows = (answer && answer.rows) || [];
@@ -2335,9 +2348,9 @@ function poAnswerDiff(contract, before, asked, answer){
   return poDiffHtml(poDiff(before, after, {costBefore: cost.before, costAfter: cost.after,
     dayBefore: contract.next, dayAfter: poFinite(row.nextDeliveryDay)}));
 }
-function poWholesaleBody(contract, lines){
-  return {address: gwAddress(contract.shop), supplier: gwAddress(contract.supplier), mode: "weekly",
-    snapshot: (gwLink() || {}).stamp, items: lines.map(l => ({item: l.slug, amount: l.amount}))};
+function poWholesaleBody(contract, lines, link = gwLink()){
+  return {address: gwAddress(contract.shop), supplier: gwAddress(contract.supplier),
+    mode: poRemoves(contract, link) ? "edit" : "weekly", snapshot: (link || {}).stamp, items: lines.map(l => ({item: l.slug, amount: l.amount}))};
 }
 function poImportBody(contract, lines){
   return {contracts: [{id: contract.id, activate: false, products: lines.map(l => ({
@@ -2522,7 +2535,8 @@ function poForm(contract, lines){
     poWhere(contract));
   const paint = () => {
     gwPaint(dlg, {phase: "ready", wire: gate.write ? "ok" : "wait",
-      say: `<b>${gate.write ? tt("sb.po.say", "Change the amounts, then review.") : poGateSay(gate, contract)}</b>`,
+      say: `<b>${gate.write ? tt("sb.po.say", "Change the amounts, then review.") : poGateSay(gate, contract)}</b>${
+        gate.write && poRemoves(contract, gwLink()) ? ` ${tt("sb.po.sayRemove", "An amount of 0 removes that product.")}` : ""}`,
       meta: gwNow(), body: poFormBody(contract, current, gate),
       buttons: [[tt("nav.dlg.cancel", "Cancel"), () => dlg.close(), {kind: "ghost", close: true}], "|",
         [tt("sb.po.copy", "Copy order"), () => { poCopy(contract, poReadForm(dlg, current), dlg); }, {kind: "ghost", key: "copy"}],
@@ -2584,8 +2598,8 @@ function poWholesaleReview(contract, lines){
     where: () => gwWhere((D.businesses || []).find(b => b.key === shop)),
     body: () => poWholesaleBody(contract, lines),
     applyBody: (answer, body) => ({...body, quote: answer.quote}),
-    nothing: () => poStale(contract) || (poUnchanged(before, lines) ? tt("sb.po.same", "Nothing to change: every amount is already this.") : ""),
-    idle: answer => answer.rows?.every(r => !r.set) ? tt("sb.wholesale.alreadySet", "This weekly order is already set.") : "",
+    nothing: () => poStale(contract) || poBlock(contract, lines) || (poUnchanged(before, lines) ? tt("sb.po.same", "Nothing to change: every amount is already this.") : ""),
+    idle: answer => answer.rows?.every(r => !r.set) ? tt("sb.po.same", "Nothing to change: every amount is already this.") : "",
     verdict: answer => answer.ok ? tt("sb.wholesale.checked", "The wholesaler can take this order.") : tt("sp.gw.refuses", "The game refuses this"),
     object: r => gwSiteName(r),
     draw: answer => answer.undo ? "" : poAnswerDiff(contract, before, lines, answer),
