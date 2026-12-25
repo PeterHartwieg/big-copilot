@@ -158,33 +158,35 @@ button.btn,button.btn2,button.ibtn{font-family:inherit;line-height:inherit}
   body.has-board .news-copy > span{flex:1 0 100%;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}}
 
 /* landing (generator) ------------------------------------------------------ */
-.landing{min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:28px;padding:80px 0;perspective:1000px}
-.landing .wordmark{font-size:44px}
-.landing > p{margin:0;color:var(--ink-2);font-size:15px;max-width:460px;text-align:center;text-wrap:pretty}
+.landing{min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:22px;padding:56px 20px 36px;perspective:1000px}
+.landing .wordmark{font-size:42px;letter-spacing:-.05em}
+.landing > p{margin:0;color:var(--ink-2);font-size:15px;line-height:1.55;max-width:440px;text-align:center;text-wrap:pretty}
 .drop{
-  width:560px;height:280px;border-radius:16px;border:1.5px dashed var(--rule);display:flex;flex-direction:column;
-  align-items:center;justify-content:center;gap:16px;transition:border-color .2s,background .2s,transform .12s ease-out;position:relative;
+  width:540px;height:236px;border-radius:18px;border:1.5px dashed var(--rule);background:var(--surface);box-shadow:var(--shadow);display:flex;flex-direction:column;
+  align-items:center;justify-content:center;gap:14px;transition:border-color .2s,background .2s,box-shadow .2s,transform .12s ease-out;position:relative;
   transform:rotateX(var(--rx,0)) rotateY(var(--ry,0));transform-style:preserve-3d;
 }
-.drop:hover,.drop.lg-over{border-color:var(--accent);background:var(--surface)}
+.drop:hover,.drop.lg-over{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 5%,var(--surface));box-shadow:0 0 0 4px var(--accent-soft),var(--shadow-md)}
 .drop .folder{width:64px;height:52px;position:relative;transform:translateZ(30px)}
-.drop .folder i{position:absolute;inset:0;border-radius:6px;background:var(--raised);border:1.5px solid var(--rule)}
+.drop .folder i{position:absolute;inset:0;border-radius:7px;background:var(--raised);border:1.5px solid var(--rule)}
 .drop .folder i.tab{width:26px;height:10px;top:-8px;left:0;border-bottom:none;border-radius:6px 6px 0 0}
 .drop .folder i.flap{top:10px;transform-origin:50% 100%;transition:transform .35s cubic-bezier(.34,1.56,.64,1);background:var(--surface)}
 .drop:hover .folder i.flap,.drop.lg-over .folder i.flap{transform:perspective(200px) rotateX(-38deg)}
 .drop .folder .file{position:absolute;left:18px;right:18px;top:4px;height:30px;border-radius:3px;background:var(--accent);opacity:0;transform:translateY(8px);transition:all .3s .05s}
 .drop:hover .folder .file,.drop.lg-over .folder .file{opacity:1;transform:translateY(-10px)}
-.drop b{font-size:15px;font-weight:600;transform:translateZ(16px)}
+.drop b{font-size:15.5px;font-weight:600;transform:translateZ(16px)}
 .drop span{font-size:12.5px;color:var(--ink-3);transform:translateZ(10px)}
 .drop:focus-visible{outline:2px solid var(--accent);outline-offset:4px}
 .btn{
-  display:inline-flex;align-items:center;gap:8px;padding:10px 18px;border-radius:8px;background:var(--ink);color:var(--ground);
-  font-weight:600;font-size:13.5px;text-decoration:none;transition:transform .15s,opacity .15s;
+  display:inline-flex;align-items:center;gap:8px;padding:10px 18px;border-radius:10px;background:var(--accent);color:var(--on-accent);
+  font-weight:600;font-size:13.5px;text-decoration:none;box-shadow:var(--shadow);transition:transform .15s,filter .15s,border-color .15s,background .15s;
 }
-.btn:hover{transform:translateY(-1px);opacity:.92;color:var(--ground)}
+.btn:hover{transform:translateY(-1px);filter:brightness(1.07);color:var(--on-accent)}
 .btn svg{width:16px;height:16px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
-button.btn{border:0;cursor:pointer}
-.landing .row{display:flex;align-items:center;gap:18px}
+button.btn{border:1px solid var(--accent);cursor:pointer}
+#folderBtn.btn{background:var(--surface);color:var(--ink);border:1px solid var(--rule)}
+#folderBtn.btn:hover{border-color:var(--accent);background:var(--raised);filter:none;color:var(--ink)}
+.landing .row{display:flex;align-items:center;flex-wrap:wrap;justify-content:center;gap:12px 14px}
 .landing{position:relative;overflow:clip}
 .landing .orb{width:360px;height:360px;z-index:0}
 .landing .orb i{box-shadow:0 40px 90px #43c07a44,inset -24px -34px 60px #00000066,inset 10px 14px 30px #ffffff22}
@@ -275,16 +277,15 @@ button.btn{border:0;cursor:pointer}
 .lg-gametext p{margin:8px 0 0;line-height:1.7}
 .lg-gametext p.quiet{margin-top:4px}
 .lg-gametext .path-label{margin-top:12px}
-.save-location{width:560px;max-width:calc(100vw - 48px);min-width:0}
-.save-location label{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin:0 0 8px;font-size:12px;color:var(--ink-3)}
-.save-location select{max-width:100%;font:inherit;color:var(--ink);background:var(--surface);border:1px solid var(--rule);border-radius:4px;padding:4px 6px}
+.save-location{width:540px;max-width:calc(100vw - 48px);min-width:0;padding:14px 16px;border-radius:12px;background:var(--surface);border:1px solid var(--rule-soft);box-shadow:var(--shadow)}
+.save-location label{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin:0 0 8px;font-size:12px;color:var(--ink-2)}
+.save-location select{max-width:100%;font:inherit;color:var(--ink);background:var(--raised);border:1px solid var(--rule);border-radius:6px;padding:4px 8px}
 .save-location p{margin:8px 0 0;font-size:12px;line-height:1.6;color:var(--ink-3)}
-/* The rest of the save help, folded under the box (review item: nothing else opens it on the landing). */
-.save-location .lg-morehelp{display:inline-block;margin-top:6px;font-size:12px}
+.save-location .lg-morehelp{display:inline-block;margin-top:4px;font-size:12px}
 .menu-panel .save-location .lg-morehelp{display:none}
-.menu-panel .save-location{width:100%;max-width:100%}
+.menu-panel .save-location{width:100%;max-width:100%;padding:0;border:0;background:none;box-shadow:none}
 @media (max-width:1100px){.landing .orb{display:none}}
-@media (max-width:640px){.drop,.landing .strip,.landing details.help{width:calc(100vw - 48px)}}
+@media (max-width:640px){.drop,.landing .strip,.landing details.help,.save-location{width:calc(100vw - 48px)}}
 
 /* shared pieces the More menu still uses --------------------------------- */
 .lg-btn{display:inline-flex;align-items:center;justify-content:center;gap:10px;min-height:36px;padding:8px 14px;
