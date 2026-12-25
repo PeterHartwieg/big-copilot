@@ -72,7 +72,7 @@ test('Portfolio leaves out a cost no business has, and brings it back when one d
 test('a silenced finding leaves the verdict, the counts and the sidebar badge, also after a reload; undo brings it back', async t => {
   const page = await board(t);
   const head = () => page.evaluate(() => ({title: document.getElementById('ovTitle').textContent,
-    lead: document.querySelector('.ov-say p').textContent, chip: document.querySelectorAll('#alertHead .sev.crit').length,
+    lead: document.querySelector('.ov-say p').textContent, chip: parseInt(document.querySelector('#alertHead .sev.crit').textContent, 10),
     badge: document.querySelector('#nav [data-nav-crit]').textContent}));
   const ids = await page.$$eval('#alerts .find.crit', els => els.map(e => e.dataset.id));
   const before = await head();

@@ -3349,7 +3349,7 @@ function ovPaintHead(){
   const tune = $("alertKindsToggle");
   const verdict = ovVerdict(counts, live);
   $("alertHead").innerHTML = `<div class="ov-head"><div class="ov-say"><h2 id="ovTitle">${spEsc(verdict.title)}</h2>${verdict.lead ? `<p>${spEsc(verdict.lead)}</p>` : ""}</div><div class="ov-sevs">${
-    ["crit", "watch", "opp"].filter(k => counts[k] || sevOff.has(k)).map(k =>
+    ["crit", "watch", "opp"].filter(k => sevOff.has(k) || ovListed.some(a => (SEV_KIND[a.level] || "opp") === k)).map(k =>
       `<button type="button" class="sev ${k}" data-kind="${k}" aria-pressed="${!sevOff.has(k)}" data-tip="${attr(sevTip(k, counts[k]))}"><i></i>${counts[k]}<span>${sevWord(k, counts[k])}</span></button>`
     ).join("")}${why(tt("today.alerts.why", "A site that is not trading always makes the list. Everything else needs to be worth {gate:$}/day; smaller findings are counted below, and so are the kinds switched off.",
       {gate: alertMinor().gate || 0}))}<span id="alertTuneSlot"></span></div></div>`;
