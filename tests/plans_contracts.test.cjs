@@ -103,7 +103,7 @@ test('rows keep the game order, split by where a plan picks up; each says what h
   const page = await board(fixture());
   try {
     const order = await page.$$eval('#secRoles tr[data-sr-row], #secRoles tr.sr-part', trs => trs.map(t => t.dataset.srRow || `part:${t.innerText.trim()}`));
-    assert.deepEqual(order, [`part:${'FROM WAREHOUSES · DAILY 02:00'}`, 'm:P1', 'm:P3', 'part:FROM FACTORIES · DAILY 08:00', 'm:P2', 'part:NO PLAN', 'i:E3',
+    assert.deepEqual(order, ['part:From warehouses · daily 02:00', 'm:P1', 'm:P3', 'part:From factories · daily 08:00', 'm:P2', 'part:No plan', 'i:E3',
       'a:C1', 'a:C2', 'a:C3', 'i:E5']);
     const rosa = await rowText(page, 'm:P1');
     assert.match(rosa, /Rosa Duvall skill 85%/);

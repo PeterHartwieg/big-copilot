@@ -16,7 +16,7 @@ body:has(.community-dialog[open]){overflow:hidden}
 .community-card:last-child{border-bottom:0}
 .community-card-top{display:flex;align-items:baseline;justify-content:space-between;gap:12px}
 .community-card-top h3{margin:0;font-size:15px;font-weight:600;letter-spacing:-.02em;min-width:0;overflow-wrap:anywhere}
-.community-votes{flex:none;font:500 11px/1.4 "IBM Plex Mono",monospace;color:var(--ink-2)}
+.community-votes{flex:none;font:500 11px/1.4 var(--num);color:var(--ink-2)}
 .community-card p{margin:6px 0 12px;color:var(--ink-2);font-size:13px;line-height:1.7;overflow-wrap:anywhere}
 .community-card .btn2:disabled{opacity:.45;cursor:default;transform:none}
 .community-privacy{margin:14px 0 0;padding-top:14px;border-top:1px solid var(--rule-soft);color:var(--ink-3);font-size:11.5px;line-height:1.6}

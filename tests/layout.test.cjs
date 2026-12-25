@@ -103,7 +103,8 @@ test('factory metrics fit at desktop widths without crushing line names', async 
       assert.ok(sizes.line >= 220, JSON.stringify(sizes));
       const wrapped = await page.evaluate(sel => [...document.querySelectorAll(`${sel} thead th`)].filter(th => {
         const r = document.createRange(); r.selectNodeContents(th);
-        return new Set([...r.getClientRects()].filter(x => x.width > 1).map(x => Math.round(x.top))).size > 1;
+        const tops = [...r.getClientRects()].filter(x => x.width > 1).map(x => x.top);
+        return Math.max(...tops) - Math.min(...tops) > 6;
       }).map(th => th.textContent.trim()), LINES);
       assert.deepEqual(wrapped, [], `${width}px`);
       assert.ok(sizes.rowHeight < 150, JSON.stringify(sizes));

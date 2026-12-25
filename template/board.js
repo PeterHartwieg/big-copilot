@@ -78,19 +78,6 @@ const graded = (v, fill) => `<i><b style="--w:${Math.min(100, Math.max(v, 1.5))}
 const meter = v => graded(v, v >= 85 ? "" : v >= 60 ? "warn" : "neg");
 const gauge = v => graded(v, "ink-3");
 
-function sparkHtml(values, labels){
-  if(values.length < 2) return "";
-  const lo = Math.min(...values), hi = Math.max(...values), span = (hi - lo) || 1;
-  const pts = values.map((v, i) => [i / (values.length - 1) * 100, 30 - (v - lo) / span * 26]);
-  const poly = pts.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(" ");
-  return `<div class="spark" data-vals="${attr(labels.join("|"))}">
-    <svg viewBox="0 0 100 34" preserveAspectRatio="none" aria-hidden="true">
-      <polygon class="area" points="0,34 ${poly} 100,34"></polygon>
-      <polyline points="${poly}" vector-effect="non-scaling-stroke"></polyline>
-      <circle class="pt" r="3" cx="100" cy="${pts[pts.length - 1][1].toFixed(1)}" vector-effect="non-scaling-stroke"></circle>
-    </svg><span class="scrub"></span></div>`;
-}
-
 const PATHS = {
   alert: '<path d="M12 4l9 16H3z"></path><path d="M12 10v4.5M12 17.5v.01"></path>',
   back: '<path d="M15 6l-6 6 6 6"></path>',
@@ -1065,8 +1052,8 @@ const VIEWS = {
       [tt("co.col.goods", "Goods"), b=>fmt(-b.cogs), "", b=>b.cogs],
       [tt("co.col.wages", "Wages"), b=>fmt(-b.wages), "", b=>b.wages],
       [tt("co.col.rent", "Rent"), b=>fmt(-b.rent), "", b=>b.rent],
-      [tt("co.col.marketing", "Marketing"), b=>fmt(-b.marketing), "", b=>b.marketing],
-      [tt("co.col.theft", "Theft"), b=>b.theft?fmt(-b.theft):"—", "", b=>b.theft],
+      [tt("co.col.marketing", "Marketing"), b=>fmt(-b.marketing), "", b=>b.marketing, "", true],
+      [tt("co.col.theft", "Theft"), b=>b.theft?fmt(-b.theft):"—", "", b=>b.theft, "", true],
       [tt("co.col.profit", "Profit"), b=>`<span class="${sign(b.profit)}">${fmt(b.profit)}</span>`, "", b=>b.profit],
       [tt("co.col.margin", "Margin"), b=>b.margin===null?"—":tt("co.pnl.margin.v", "{x:.1f}%", {x: b.margin}), "", b=>b.margin??-999],
       [tt("co.col.payback", "Payback"), b=>paybackCell(paybackSite(b.key)), "", b=>paybackRank(paybackSite(b.key))],
@@ -1202,7 +1189,7 @@ function drawWeekday(series, tools){
     hiPts: pts(hi.index - 100), lo: `<b>${coDay(lo.day)}</b>`, loPts: pts(lo.index - 100)});
   const span = Math.round(((D.rhythm && D.rhythm.recent && D.rhythm.recent.days) || 28) / 7);
   ctlRelease($("dailyHead"));
-  $("dailyHead").innerHTML = sechead(tt("co.daily.title2", "Company results"), {sr: true, ctl: "businesses/results",
+  $("dailyHead").innerHTML = sechead(tt("co.daily.title2", "Company results"), {
     why: tt("co.wd.why", {one: "Each weekday against a normal day, from the company's last {n} week of daily results. Point at a weekday for its figure.",
       other: "Each weekday against a normal day, from the company's last {n} weeks of daily results. Point at a weekday for its figure."}, {n: span}),
     aside: `<span class="seg" id="chartTools"></span>`,
@@ -2379,7 +2366,6 @@ function drawKpis(){
   const owed = k.debt > 0
     ? ` · ${tt("today.kpi.owed", {one: "{debt:$} owed on {n} loan", other: "{debt:$} owed on {n} loans"},
         {n: D.loans.length, debt: k.debt})}` : "";
-  const hist = key => D.daily.map(key);
   const heavyDebt = k.debt > 0 && k.debt > Math.max(0, k.profitSum7 || 0);
   const vs7 = k.profitAvg7 ? (k.profitYesterday - k.profitAvg7) / Math.abs(k.profitAvg7) : 0;
   const plus = n => n >= 0 ? "+" : "";
@@ -2406,21 +2392,19 @@ function drawKpis(){
        : chipHtml("dim", tt("today.kpi.profit.none", "no history"),
            tt("today.kpi.profit.none.tip", "No finished day in this save yet; there is no profit comparison to show")),
      sub: D.daily.length ? tt("today.kpi.profit.vs", "vs 7-day") : tt("today.kpi.profit.noDay", "no finished day"),
-     spark: hist(d => d.profit),
      neg: k.profitYesterday < 0,
      go: "secDaily", goTip: tt("today.kpi.profit.go", "Open Businesses › Results, the daily result")},
     {id: "revenue", l: tt("today.kpi.revenue", "Revenue yesterday"), v: fmt(k.revenue),
      chip: chipHtml("dim", num(k.customers), tt("today.kpi.revenue.tip",
        {one: "{n:,} customer served yesterday", other: "{n:,} customers served yesterday"}, {n: k.customers})),
-     sub: tt("today.kpi.revenue.sub", "customers"), spark: hist(d => d.revenue)},
+     sub: tt("today.kpi.revenue.sub", "customers")},
     {id: "cash", l: tt("today.kpi.cash", "Cash on hand"), v: fmt(k.cash), chip: cashTile.chip,
      sub: heavyDebt ? `${cashTile.sub} · ${tt("today.kpi.cash.debt", "{debt:$c} owed on loans", {debt: k.debt})}` : cashTile.sub},
     k.netWorth === null
       ? {id: "fixed", l: tt("today.kpi.fixed", "Fixed cost / day"), v: fixedKnown ? fmt(fixed) : "—",
          chip: chipHtml("dim", tt("today.kpi.fixed.chip", "rent {w:$c}", {w: k.rentBill}),
            fixedKnown ? eeResultsOn() ? tt("today.kpi.fixed.ee.tip", "{rent:$} rent, {payroll:$} payroll, {ee:$} Economy Expansion recurring bills on the last recorded day", {rent:k.rentBill,payroll:D.staff.dailyCost,ee:k.economyExpansionBill || 0}) : tt("today.kpi.fixed.tip", "{rent:$} rent, {payroll:$} payroll", {rent: k.rentBill, payroll: D.staff.dailyCost}) : tt("co.mod.wageUnknown", "Current hourly wages could not be verified.")),
-         sub: fixedKnown ? eeResultsOn() ? tt("today.kpi.fixed.ee.sub", "payroll {w:$c} · Economy Expansion {ee:$c}", {w:D.staff.dailyCost,ee:k.economyExpansionBill || 0}) : tt("today.kpi.fixed.sub", "payroll {w:$c}", {w: D.staff.dailyCost}) : tt("co.mod.wageUnknown", "Current hourly wages could not be verified."),
-         spark: hist(d => (d.rent || 0) + (d.wages || 0) + (eeResultsOn() ? d.economyExpansionBill || 0 : 0))}
+         sub: fixedKnown ? eeResultsOn() ? tt("today.kpi.fixed.ee.sub", "payroll {w:$c} · Economy Expansion {ee:$c}", {w:D.staff.dailyCost,ee:k.economyExpansionBill || 0}) : tt("today.kpi.fixed.sub", "payroll {w:$c}", {w: D.staff.dailyCost}) : tt("co.mod.wageUnknown", "Current hourly wages could not be verified.")}
       : {id: "worth", l: tt("today.kpi.worth", "Net worth"), v: fmt(k.netWorth),
          chip: k.netWorthAsOf
            ? chipHtml("dim", tt("today.kpi.worth.day", "day {day}", {day: k.netWorthAsOf}),
@@ -2444,7 +2428,6 @@ function drawKpis(){
       <span class="lab">${t.l}${t.go ? `<span class="td-go-ic" data-tip="${attr(t.goTip)}">${icon("go")}</span>` : ""}</span>
       <span class="v" style="--n:${String(t.v).replace(/<[^>]*>/g, "").length}">${t.v}</span>
       <div class="row">${t.chip}<span class="sub">${t.sub}</span></div>
-      ${t.spark ? sparkHtml(t.spark, t.spark.map(money)) : ""}
     </${tag(t)}>`).join("");
   $$("#kpis [data-go]").forEach(a => a.onclick = e => {
     if(e.button > 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
@@ -2662,28 +2645,28 @@ const SS_KIND_SYN = findingKindsWith("syn");
 const ALERT_SITE_PICK = findingKindsWith("sitePick");
 const VIEW_META = [
   {route: "overview", host: ["today"], also: ["alertSection", "secMoves"], needs: ["staffing"], label: () => tt("nav.area.overview", "Overview")},
-  {route: "businesses/results", host: ["company", "results"], section: "secDaily", also: ["secPortfolio", "secDetail"], label: () => tt("nav.view.results", "Results")},
-  {route: "businesses/prices", host: ["company", "products"], section: "secProducts", also: ["secPrices"], needs: ["products"], label: () => tt("nav.view.prices", "Products & prices")},
-  {route: "businesses/standards", host: ["company", "standards"], section: "secStandards", label: () => tt("nav.view.standards", "Standards")},
-  {route: "businesses/milestones", host: ["company", "milestones"], section: "secGoals", needs: ["goals"], label: () => tt("nav.view.milestones", "Milestones")},
-  {route: "supply/changes", host: ["supply", "changes"], section: "secChanges", label: () => tt("nav.view.changes", "Changes")},
-  {route: "supply/roles", host: ["supply", "roles"], section: "secRoles", label: () => tt("nav.view.roles", "Plans & contracts")},
-  {route: "supply/imports", host: ["supply", "imports"], section: "secImports", label: () => tt("nav.view.imports", "Imports")},
-  {route: "supply/deliveries", host: ["supply", "deliveries"], section: "secDeliveries", needs: ["wholesale"], label: () => tt("nav.view.deliveries", "Deliveries")},
-  {route: "supply/production", host: ["supply", "production"], section: "secProduction", needs: ["factoryStaffing"], label: () => tt("nav.view.production", "Production")},
-  {route: "supply/flow", host: ["supply", "flow"], section: "secFlow", label: () => tt("nav.view.flow", "Goods flow")},
-  {route: "staffing/schedules", host: ["staffing", "schedules"], section: "secSchedules", needs: ["hiring"], label: () => tt("nav.view.schedules", "Schedules")},
-  {route: "staffing/needs", host: ["staffing", "needs"], section: "secStaff", also: ["secNeeds"], needs: ["hiring"], label: () => tt("nav.view.needs", "Staff needs")},
-  {route: "staffing/payroll", host: ["staffing", "payroll"], section: "secPayroll", label: () => tt("nav.view.payroll", "Payroll")},
-  {route: "expansion/demand", host: ["growth", "market"], section: "secMarket", label: () => tt("nav.view.demand", "Demand")},
-  {route: "expansion/finder", host: ["map"], needs: ["premises"], defaultHost: false, label: () => tt("nav.view.finder", "Find a location")},
-  {route: "expansion/open", host: ["growth", "open"], section: "secOpen", needs: ["openStore"], label: () => tt("nav.view.open", "Open a store")},
-  {route: "expansion/factory", host: ["growth", "plan"], section: "secPlan", also: ["secIngredients", "secPlanFlow"], needs: ["openFactory", "openStore"], label: () => tt("nav.view.factory", "Plan a factory")},
-  {route: "expansion/rivals", host: ["growth", "rivals"], section: "secRivals", needs: ["rivalIntel"], label: () => tt("nav.view.rivals", "Rivals")},
-  {route: "estate/buildings", host: ["estate", "buildings"], section: "secEstate", needs: ["realEstate"], label: () => tt("nav.view.estate.buildings", "My buildings")},
-  {route: "estate/buy", host: ["estate", "buy"], section: "secBuy", needs: ["realEstate"], label: () => tt("nav.view.estate.buy", "Buy a building")},
-  {route: "mods/browse", host: ["mods", "browse"], section: "secMods", label: () => tt("nav.view.mods.browse", "Browse mods")},
-  {route: "mods/street-food", host: ["mods", "streetfood"], section: "secStreetFood", needs: ["streetFood"], label: () => tt("nav.view.mods.streetFood", "Street Food")},
+  {route: "businesses/results", host: ["company", "results"], section: "secDaily", also: ["secPortfolio", "secDetail"], label: () => tt("nav.view.results", "Results"), lead: () => tt("nav.lead.results", "What each business earned yesterday, and where the money went.")},
+  {route: "businesses/prices", host: ["company", "products"], section: "secProducts", also: ["secPrices"], needs: ["products"], label: () => tt("nav.view.prices", "Products & prices"), lead: () => tt("nav.lead.prices", "Your prices beside the market's, and what each product sells.")},
+  {route: "businesses/standards", host: ["company", "standards"], section: "secStandards", label: () => tt("nav.view.standards", "Standards"), lead: () => tt("nav.lead.standards", "What customers miss at each business.")},
+  {route: "businesses/milestones", host: ["company", "milestones"], section: "secGoals", needs: ["goals"], label: () => tt("nav.view.milestones", "Milestones"), lead: () => tt("nav.lead.milestones", "Career goals, lifetime totals and your place among rivals.")},
+  {route: "supply/changes", host: ["supply", "changes"], section: "secChanges", label: () => tt("nav.view.changes", "Changes"), lead: () => changesLead()},
+  {route: "supply/roles", host: ["supply", "roles"], section: "secRoles", label: () => tt("nav.view.roles", "Plans & contracts"), lead: () => tt("nav.lead.roles", "Who runs each route and contract, and which ones need someone.")},
+  {route: "supply/imports", host: ["supply", "imports"], section: "secImports", label: () => tt("nav.view.imports", "Imports"), lead: () => tt("nav.lead.imports", "Weekly orders beside what you use.")},
+  {route: "supply/deliveries", host: ["supply", "deliveries"], section: "secDeliveries", needs: ["wholesale"], label: () => tt("nav.view.deliveries", "Deliveries"), lead: () => tt("nav.lead.deliveries", "Daily top-ups beside what each shop sells.")},
+  {route: "supply/production", host: ["supply", "production"], section: "secProduction", needs: ["factoryStaffing"], label: () => tt("nav.view.production", "Production"), lead: () => tt("nav.lead.production", "What each line makes, what it needs and who runs it.")},
+  {route: "supply/flow", host: ["supply", "flow"], section: "secFlow", label: () => tt("nav.view.flow", "Goods flow"), lead: () => tt("nav.lead.flow", "Where your goods come from and where they go.")},
+  {route: "staffing/schedules", host: ["staffing", "schedules"], section: "secSchedules", needs: ["hiring"], label: () => tt("nav.view.schedules", "Schedules"), lead: () => tt("nav.lead.schedules", "Who works when, and which hours still need someone.")},
+  {route: "staffing/needs", host: ["staffing", "needs"], section: "secStaff", also: ["secNeeds"], needs: ["hiring"], label: () => tt("nav.view.needs", "Staff needs"), lead: () => tt("nav.lead.needs", "Whom to hire, and which staff demands to settle.")},
+  {route: "staffing/payroll", host: ["staffing", "payroll"], section: "secPayroll", label: () => tt("nav.view.payroll", "Payroll"), lead: () => tt("nav.lead.payroll", "What your staff cost a day.")},
+  {route: "expansion/demand", host: ["growth", "market"], section: "secMarket", label: () => tt("nav.view.demand", "Demand"), lead: () => tt("nav.lead.demand", "What each neighbourhood wants, and who already sells it.")},
+  {route: "expansion/finder", host: ["map"], needs: ["premises"], defaultHost: false, label: () => tt("nav.view.finder", "Find a location"), lead: () => tt("nav.lead.finder", "Set what the business needs and compare the buildings that fit.")},
+  {route: "expansion/open", host: ["growth", "open"], section: "secOpen", needs: ["openStore"], label: () => tt("nav.view.open", "Open a store"), lead: () => tt("nav.lead.open", "Pick a type and a place, then see the cost and when it breaks even.")},
+  {route: "expansion/factory", host: ["growth", "plan"], section: "secPlan", also: ["secIngredients", "secPlanFlow"], needs: ["openFactory", "openStore"], label: () => tt("nav.view.factory", "Plan a factory"), lead: () => tt("nav.lead.factory", "Pick products, then see the machines, ingredients and cost.")},
+  {route: "expansion/rivals", host: ["growth", "rivals"], section: "secRivals", needs: ["rivalIntel"], label: () => tt("nav.view.rivals", "Rivals"), lead: () => tt("nav.lead.rivals", "What each rival earns, sells and opens.")},
+  {route: "estate/buildings", host: ["estate", "buildings"], section: "secEstate", needs: ["realEstate"], label: () => tt("nav.view.estate.buildings", "My buildings"), lead: () => tt("nav.lead.estate.buildings", "Your rent income, and where a new price pays.")},
+  {route: "estate/buy", host: ["estate", "buy"], section: "secBuy", needs: ["realEstate"], label: () => tt("nav.view.estate.buy", "Buy a building"), lead: () => tt("nav.lead.estate.buy", "What is for sale, and how fast it pays back.")},
+  {route: "mods/browse", host: ["mods", "browse"], section: "secMods", label: () => tt("nav.view.mods.browse", "Browse mods"), lead: () => tt("nav.lead.mods.browse", "Which mods Big Copilot reads, and which this save uses.")},
+  {route: "mods/street-food", host: ["mods", "streetfood"], section: "secStreetFood", needs: ["streetFood"], label: () => tt("nav.view.mods.streetFood", "Street Food"), lead: () => tt("nav.lead.mods.streetFood", "Stops, routes and crews for your food vehicles.")},
   {route: "map", host: ["map"], label: () => tt("nav.ref.map", "City map")},
   {route: "wiki", host: ["wiki"], needs: ["products"], label: () => tt("nav.ref.wiki2", "Wiki")},
 ];
@@ -2974,6 +2957,47 @@ let ovFresh = new Set();
 const OV_FIRST = 5;
 const ovCompany = () => hasData() && D.meta ? `${D.meta.character || ""}|${D.meta.save || ""}` : "";
 function ovForget(){ ovOrder = null; ovFresh = new Set(); }
+const ovPlace = a => a.siteKey || a.site || "";
+function changesLead(){
+  const n = routeCount("supply/changes");
+  return n ? tt("nav.lead.changes", {one: "{n} amount to change in the game. Tick it once it is set.",
+      other: "{n} amounts to change in the game. Tick each one once it is set."}, {n})
+    : tt("nav.lead.changes.none", "No amounts to change right now.");
+}
+function ovByPlace(list){
+  const places = new Map();
+  list.forEach(a => {
+    const key = ovPlace(a) || a.id;
+    if(!places.has(key)) places.set(key, []);
+    places.get(key).push(a);
+  });
+  return [...places.values()].flat();
+}
+function ovNamePlaces(){
+  const box = $("alerts");
+  if(!box) return;
+  const folded = !box.classList.contains("ov-all") && !box.classList.contains("ov-sev");
+  let last = null, band = null;
+  $$("#alerts > .find, #alerts > .ov-band").forEach(el => {
+    if(el.classList.contains("ov-band")){ last = null; band = el; el.classList.add("ov-void"); return; }
+    if(el.classList.contains("hide") || el.classList.contains("gone") || (folded && el.classList.contains("ov-later"))) return;
+    if(band) band.classList.remove("ov-void");
+    el.classList.toggle("ov-same", !!el.dataset.place && el.dataset.place === last);
+    last = el.dataset.place;
+  });
+}
+function ovVerdict(counts, list){
+  if(!counts.crit) return {title: tt("today.verdict.none", "Nothing urgent"),
+    lead: list.length ? tt("today.verdict.wait", "You can get back to the game. The rest can wait.") : tt("today.verdict.clear", "You can get back to the game.")};
+  const names = [...new Map(list.filter(a => SEV_KIND[a.level] === "crit").map(a => {
+    const b = alertSite(a);
+    return [ovPlace(a), b ? shortName(b) : String(a.site || "")];
+  })).values()].filter(Boolean);
+  const shown = todayList(names.slice(0, 3)), more = names.length - 3;
+  return {title: tt("today.verdict.crit", {one: "{n} thing needs you now", other: "{n} things need you now"}, {n: counts.crit}),
+    lead: !names.length ? "" : more > 0 ? tt("today.verdict.places", "Go to {places} and {n} more", {places: shown, n: more})
+      : tt("today.verdict.place", "Go to {places}", {places: shown})};
+}
 function ovArrange(list){
   const known = ovOrder && ovOrder.company === ovCompany() ? ovOrder : null;
   const bands = {crit: [], watch: [], opp: []};
@@ -2985,6 +3009,7 @@ function ovArrange(list){
     bands[k].sort((x, y) => place(x) - place(y));
     if(known.D !== D) bands[k].forEach(a => { if(!known.ids.has(a.id)) fresh.add(a.id); });
   });
+  if(!known) Object.keys(bands).forEach(k => { bands[k] = ovByPlace(bands[k]); });
   const rows = [...bands.crit, ...bands.watch, ...bands.opp];
   const ids = known ? new Map(known.ids) : new Map();
   rows.forEach((a, i) => { if(!ids.has(a.id)) ids.set(a.id, known ? 1e5 + i : i); });
@@ -3074,12 +3099,34 @@ function ovArrive(snap){
   };
   requestAnimationFrame(() => requestAnimationFrame(land));
 }
+function ovQueue(a){
+  const ids = ovRows().filter(f => f.closest("#alerts") && !f.classList.contains("gone") && !f.classList.contains("hide")).map(f => f.dataset.id);
+  return ids.slice(ids.indexOf(a.id) + 1);
+}
+function ovArrival(a, snap, queue, depth){
+  return {what: ovWhere(a), pos: ovPos(a), back: "overview", backLabel: tt("nav.from.overview", "Needs attention"),
+    finding: a.id, depth, ov: snap, queue};
+}
 function ovFollow(a){
+  const queue = ovRows().some(f => f.dataset.id === a.id && f.closest("#alerts")) ? ovQueue(a) : [];
   const snap = ovRemember(a.id);
-  arrivalNext = {what: ovWhere(a), pos: ovPos(a), back: "overview", backLabel: tt("nav.from.overview", "Needs attention"),
-    finding: a.id, depth: 1, ov: snap};
+  arrivalNext = ovArrival(a, snap, queue, 1);
   goToAlert(a);
   arrivalNext = null;
+}
+function ovStep(a){
+  const was = routeArrival;
+  const {top, ...snap} = was.ov || {};
+  const arrival = ovArrival(a, {...snap, focus: a.id}, was.queue.slice(was.queue.indexOf(a.id) + 1), (was.depth || 1) + 1);
+  arrivalNext = arrival;
+  goToAlert(a);
+  arrivalNext = null;
+  if(!routeArrival || routeArrival.finding !== a.id){
+    routeArrival = arrival;
+    try{ history.pushState(routeHistoryState(false, arrival), "", location.hash); }catch(e){}
+    paintArrival();
+  }
+  if($("arrive")) $("arrive").focus({preventScroll: true});
 }
 function ovTool(id, label, o = {}){
   const snap = page === "today" ? ovRemember("tools") : null;
@@ -3209,7 +3256,7 @@ function findingRow(a, o = {}){
   const det = `ov-x${n}`;
   const g = ALERT_GROUPS.find(x => x.id === a.group);
   const kindTip = `${kindLabel(a.group)}${g && g.note ? `. ${g.note}` : ""}`;
-  return `<div class="find ${band} ov-f${o.rich ? "" : " ov-one"}${o.later ? " ov-later" : ""}${o.isNew ? " ov-new" : ""}" data-id="${attr(a.id)}" data-kind="${attr(a.group)}">
+  return `<div class="find ${band} ov-f${o.rich ? "" : " ov-one"}${o.later ? " ov-later" : ""}${o.isNew ? " ov-new" : ""}" data-id="${attr(a.id)}" data-kind="${attr(a.group)}" data-place="${attr(ovPlace(a))}">
     <span class="mark" data-tip="${attr(tt("today.find.silence", "Silence this finding"))}"></span>
     <div class="ov-t"><span class="ov-l1"><span class="site">${site}</span>
     <span hidden id="ss-fn${n}">${spEsc(b ? shortName(b) : a.site)}:</span>
@@ -3220,7 +3267,7 @@ function findingRow(a, o = {}){
     <span class="gw-acts gw-find">${writes}</span>` : ""}
     <div class="ov-vz">${pic || (amt ? `<span class="amt">${amt}</span>` : "")}</div>
     ${details ? `<button type="button" class="nx-btn sm ghost ov-det" aria-expanded="${open}" aria-controls="${det}"><span>${open ? tt("today.det.hide", "Hide") : tt("today.det.show", "Details")}</span>${nxIcon("chevd")}</button>` : `<span class="ov-det-none"></span>`}
-    <span class="ov-ac"><a class="nx-btn${o.rich ? " pri" : ""} ov-act" href="#${fr.route}" data-tip="${attr(tt("today.det.opens2", "Opens {path}", {path: routePath(fr.route)}))}">${spEsc(fr.label)}${icon("go")}</a></span>
+    <span class="ov-ac"><a class="nx-btn${o.first ? " pri" : ""} ov-act" href="#${fr.route}" data-tip="${attr(tt("today.det.opens2", "Opens {path}", {path: routePath(fr.route)}))}">${spEsc(fr.label)}${icon("go")}</a></span>
     <span class="go">${icon("go")}</span>${more ? `
     <span class="more">${spEsc(more)}</span>` : ""}
     ${details ? `<div class="ov-x" id="${det}" role="region" aria-labelledby="ss-fw${n}"${open ? "" : " hidden"}>${details}</div>` : ""}</div>`;
@@ -3303,11 +3350,12 @@ function drawAlerts(){
   const {bands, rows, fresh} = ovArrange(list);
 
   const tune = $("alertKindsToggle");
-  $("alertHead").innerHTML = `<div class="ov-head"><h2 id="ovTitle">${tt("today.alerts.title", "Needs attention")}</h2>${
-    why(tt("today.alerts.why", "A site that is not trading always makes the list. Everything else needs to be worth {gate:$}/day; smaller findings are counted below, and so are the kinds switched off.",
-      {gate}))}${["crit", "watch", "opp"].map(k =>
+  const verdict = ovVerdict(counts, rows);
+  $("alertHead").innerHTML = `<div class="ov-head"><div class="ov-say"><h2 id="ovTitle">${spEsc(verdict.title)}</h2>${verdict.lead ? `<p>${spEsc(verdict.lead)}</p>` : ""}</div><div class="ov-sevs">${
+    ["crit", "watch", "opp"].filter(k => counts[k] || sevOff.has(k)).map(k =>
       `<button type="button" class="sev ${k}" data-kind="${k}" aria-pressed="${!sevOff.has(k)}" data-tip="${attr(sevTip(k, counts[k]))}"><i></i>${counts[k]}<span>${sevWord(k, counts[k])}</span></button>`
-    ).join("")}<div class="aside"><span id="alertTuneSlot"></span></div></div>`;
+    ).join("")}${why(tt("today.alerts.why", "A site that is not trading always makes the list. Everything else needs to be worth {gate:$}/day; smaller findings are counted below, and so are the kinds switched off.",
+      {gate}))}<span id="alertTuneSlot"></span></div></div>`;
   $("alertTuneSlot").replaceWith(tune);
 
   ovAllPicks = () => {
@@ -3323,7 +3371,7 @@ function drawAlerts(){
     bands[band].forEach(a => {
       const later = band !== "crit" && k++ >= OV_FIRST;
       if(later) folded[band]++;
-      html += findingRow(a, {rich: band === "crit" || a.group === "taxeve", later, isNew: fresh.has(a.id)});
+      html += findingRow(a, {rich: band === "crit" || a.group === "taxeve", later, isNew: fresh.has(a.id), first: a === rows[0]});
     });
   });
   $("alerts").innerHTML = list.length ? html + `<p class="quiet ov-filtered" id="ovFiltered" hidden>${tt("today.alerts.filtered", "Every finding is hidden by the severity filters above.")}</p>`
@@ -3411,14 +3459,14 @@ function drawChart(){
   if(!n){
     chartRows = [];
     ctlRelease($("dailyHead"));
-    $("dailyHead").innerHTML = sechead(tt("co.daily.title2", "Company results"), {sr: true});
+    $("dailyHead").innerHTML = sechead(tt("co.daily.title2", "Company results"), {});
     $("dailyBox").innerHTML = `<p class="quiet" style="margin:0">${
       tt("co.daily.empty", "No finished day in this save yet; the chart starts tomorrow")}</p>`;
     return;
   }
   const first = rows[0], last = rows[n - 1];
   ctlRelease($("dailyHead"));
-  $("dailyHead").innerHTML = sechead(tt("co.daily.title2", "Company results"), {sr: true, ctl: "businesses/results",
+  $("dailyHead").innerHTML = sechead(tt("co.daily.title2", "Company results"), {
     why: tt("co.daily.why", "Daily profit follows the purchase calendar, so the 7-day line is the trend. Day {first} to {last}. Click a legend chip to add or drop a line.",
       {first: first.day, last: last.day}),
     aside: `<span class="seg" id="chartTools"></span>`,
@@ -3438,7 +3486,7 @@ function drawChart(){
   for(let k = Math.ceil(lo / step - 1e-9); k * step <= hi + 1e-9; k++){
     const v = k * step || 0, yy = Y(v).toFixed(1);
     out.push(`<line x1="${L}" x2="${W - R}" y1="${yy}" y2="${yy}" stroke="var(--rule-soft)"></line>`
-      + `<text x="${L - 10}" y="${(+yy + 4).toFixed(1)}" text-anchor="end" font-size="10" font-family="IBM Plex Mono" fill="var(--ink-3)">${money(v)}</text>`);
+      + `<text x="${L - 10}" y="${(+yy + 4).toFixed(1)}" text-anchor="end" font-size="10" font-family="Archivo" fill="var(--ink-3)">${money(v)}</text>`);
   }
   const bw = Math.min(12, (W - L - R) / n * .6), y0 = Y(0);
   const line = (key, colour, width, dash) => {
@@ -3457,7 +3505,7 @@ function drawChart(){
   });
   const stride = Math.max(1, Math.ceil(n / 10));
   rows.forEach((r, i) => { if(i % stride === 0 || i === n - 1)
-    out.push(`<text x="${X(i).toFixed(1)}" y="${H - 8}" text-anchor="middle" font-size="10" font-family="IBM Plex Mono" fill="var(--ink-3)">${r.day}</text>`); });
+    out.push(`<text x="${X(i).toFixed(1)}" y="${H - 8}" text-anchor="middle" font-size="10" font-family="Archivo" fill="var(--ink-3)">${r.day}</text>`); });
   const k = n - 1;
   out.push(`<g class="xh"><line x1="${X(k).toFixed(1)}" x2="${X(k).toFixed(1)}" y1="${T}" y2="${H - B}" stroke="var(--ink-3)" stroke-dasharray="3 4"></line>
     <circle cx="${X(k).toFixed(1)}" cy="${Y(last.profit7).toFixed(1)}" r="4" fill="var(--accent)" stroke="var(--ground)" stroke-width="2"></circle></g>`);
@@ -3596,8 +3644,8 @@ function paybackIntoView(){
   if(wrap && wrap.scrollWidth > wrap.clientWidth) wrap.scrollLeft = wrap.scrollWidth;
 }
 
-function chainRow(c, v){
-  const cells = v.chain(c);
+function chainRow(c, v, kept = () => true){
+  const cells = v.chain(c).filter(kept);
   const note = c.external
     ? tt("co.chain.external", "{w:$c} of it sold outside the company by its factory", {w: c.external})
     : c.suppliedBy.length ? tt("co.chain.supplied", "supplied from {sites}", {sites: c.suppliedBy.map(spEsc).join(", ")}) : "";
@@ -3671,15 +3719,17 @@ function drawPortfolio(){
   const sorter = (sortKey !== null && cols[sortKey] && cols[sortKey][3])
     ? (a,z) => (cols[sortKey][3](a) - cols[sortKey][3](z)) * sortDir : null;
 
+  const spare = new Set(cols.flatMap(([, , , key, , optional], i) => optional && !D.businesses.some(b => key(b)) ? [i] : []));
+  const kept = (_, i) => !spare.has(i);
   const body = [];
   const chains = (D.chains || []).slice();
   if(sorter) chains.sort((a, z) => (v.chainKey(a, sortKey) - v.chainKey(z, sortKey)) * sortDir);
   chains.forEach(c => {
-    body.push(chainRow(c, v));
+    body.push(chainRow(c, v, kept));
     let kids = c.sites.map(k => byKey[k]).filter(Boolean);
     if(sorter) kids = kids.slice().sort(sorter);
     kids.forEach(b => body.push(`<tr class="kid${siteOpen && b.key === siteKey ? " on" : ""}" data-parent="${
-      attr(enOf(c, "name"))}" data-key="${attr(b.key)}" title="${attr(tt("co.port.kid.title", "Open this site's detail"))}">${cols.map(([,f,cls]) =>
+      attr(enOf(c, "name"))}" data-key="${attr(b.key)}" title="${attr(tt("co.port.kid.title", "Open this site's detail"))}">${cols.filter(kept).map(([,f,cls]) =>
       `<td class="${cls||""}">${f(b)}</td>`).join("")}</tr>`));
   });
 
@@ -3690,11 +3740,11 @@ function drawPortfolio(){
   }
   t.innerHTML = `<thead><tr>${cols.map(([h,,cls,key],i) => key
       ? sortTh(h, {cls: cls || "", attrs: ` data-i="${i}"`, dir: i === sortKey ? (sortDir < 0 ? "desc" : "asc") : null})
-      : `<th class="${cls||""}">${h}</th>`).join("")}</tr></thead>
+      : `<th class="${cls||""}">${h}</th>`).filter(kept).join("")}</tr></thead>
     <tbody>${body.join("")}</tbody>
-    ${v.total ? `<tfoot><tr>${v.total(D.businesses).map((c,i) =>
+    ${v.total ? `<tfoot><tr>${v.total(D.businesses).filter(kept).map((c,i) =>
       `<td class="${i?"":"l"}">${i===0?tt("co.port.total", {one: "{n} site", other: "{n} sites"}, {n: D.businesses.length}):c}</td>`).join("")}</tr>${
-      view === "pnl" ? outsideRows(cols.length) : ""}</tfoot>` : ""}`;
+      view === "pnl" ? outsideRows(cols.length - spare.size) : ""}</tfoot>` : ""}`;
   wireSortHeads(t, i => { if(sortKey===i) sortDir = -sortDir; else { sortKey=i; sortDir=-1; } }, drawPortfolio);
   t.querySelectorAll("tr.kid").forEach(tr => tr.onclick = e => { if(!inSiteLink(e)) openSite(tr.dataset.key); });
   wirePortfolio(); wireTips();
@@ -3801,9 +3851,9 @@ function miniChart(series, key, colour, o = {}){
       stroke-linejoin="round" vector-effect="non-scaling-stroke"${o.dash ? ` stroke-dasharray="5 5"` : ""}/>
     <circle cx="${x(last).toFixed(1)}" cy="${y(series[last][key]).toFixed(1)}" r="3.2"
       fill="var(--surface)" stroke="${colour}" stroke-width="2"/>
-    <text x="${P.l}" y="${H-4}" fill="var(--ink-3)" font-family="IBM Plex Mono, monospace"
+    <text x="${P.l}" y="${H-4}" fill="var(--ink-3)" font-family="Archivo, sans-serif"
       font-size="10">${tt("sp.chart.day", "day {d}", {d: series[0].day})}</text>
-    <text x="${W-P.r}" y="${H-4}" text-anchor="end" fill="var(--ink-3)" font-family="IBM Plex Mono, monospace"
+    <text x="${W-P.r}" y="${H-4}" text-anchor="end" fill="var(--ink-3)" font-family="Archivo, sans-serif"
       font-size="10">${tt("sp.chart.day", "day {d}", {d: series[last].day})}</text>
   </svg>`;
 }
@@ -6917,7 +6967,7 @@ const sbScope = {changes: "all", roles: "all", imports: "all", deliveries: "all"
 let sbSel = null, sbSelOff = false;
 let sbArrive = null;
 let sbTableView = "deliveries";
-let sbLeft = null;
+let sbLeft = null, sbLeftFor = null, sbCountTimer = 0;
 const sbOpenObj = new Map(), sbOpenGroup = new Map();
 function sbTabOf(s){
   const b = D.businesses[s];
@@ -7071,15 +7121,27 @@ function sbTickAt(item, b, where){
   return tt("sb.tick.atShop", "{item} at the shop", {item});
 }
 
+function sbCountLeft(d){
+  sbLeft = {imports: 0, deliveries: 0, production: 0};
+  Object.keys(sbLeft).forEach(v => { sbLeft[v] = d.byView[v].filter(r => !pgDone(d, r)).length; });
+  sbLeftFor = D;
+}
+function sbCountLater(){
+  if(sbCountTimer || !D.supply || sbLeftFor === D) return;
+  sbCountTimer = setTimeout(() => {
+    sbCountTimer = 0;
+    if(!hasData() || !D.supply || sbLeftFor === D) return;
+    sbCountLeft(sbData());
+    paintAreaCounts();
+  }, 0);
+}
 function drawSupplyStrip(){
   if(!hasData() || !D.supply) return;
   sbUpdateStrip();
 }
 function sbUpdateStrip(){
   const d = sbData(), rows = d.rows;
-  const open = r => !pgDone(d, r);
-  sbLeft = {imports: 0, deliveries: 0, production: 0};
-  Object.keys(sbLeft).forEach(v => { sbLeft[v] = d.byView[v].filter(open).length; });
+  sbCountLeft(d);
   if(page === "supply") paintLocal();
   const unnamed = d.f.sites.reduce((n, s) => n + (s.unnamed || []).length, 0);
   const urgent = rows.filter(r => !r.tight && !r.lower);
@@ -15287,11 +15349,13 @@ const NX_ICON = {
   chevr: PATHS.chevRight,
   panel: '<rect x="3.5" y="4.5" width="17" height="15" rx="2"></rect><path d="M9 4.5v15"></path>',
 };
+const AREA_COUNTS = {supply: ["supply/changes"], staffing: ["staffing/needs"], estate: ["estate/buildings", "estate/buy"]};
+const areaCount = id => AREA_COUNTS[id].reduce((sum, view) => sum + routeCount(view), 0);
 const nxIcon = name => NX_ICON[name] ? `<svg class="nx-i" viewBox="0 0 24 24" aria-hidden="true">${NX_ICON[name]}</svg>` : icon(name);
 function navHtml(){
   return AREAS.map(a => `<a href="#${a.id}" data-id="${a.id}">${icon(a.icon)}<span>${a.label}</span>${
     a.id === "overview" ? `<span class="nx-n" data-nav-crit hidden></span>` : ""}${
-    a.views ? `<svg class="nx-i sd-cv" viewBox="0 0 24 24" aria-hidden="true">${NX_ICON.chevr}</svg>` : ""}</a>`).join("");
+    AREA_COUNTS[a.id] ? `<small class="sd-n" data-area-count="${a.id}" hidden></small>` : ""}</a>`).join("");
 }
 function refsHtml(){
   return REFS.map(r => `<a href="#${r.id}" data-id="${r.id}">${icon(r.icon)}<span>${r.label}</span>${
@@ -15342,7 +15406,7 @@ function sdLayout(){
   document.body.classList.toggle("sd-rail", rail);
   if(!phone) sdDrawer(false);
   sdFootPaint();
-  if(navPainted) paintNav(); else sdPlaceViews();
+  if(navPainted) paintNav();
   if($("mast") && $("mast").dispatchEvent) $("mast").dispatchEvent(new Event("nxfit"));
 }
 let sdNarrowFull = false;
@@ -15388,15 +15452,6 @@ function sdFit(){
 window.addEventListener("scroll", sdFit, {passive: true});
 window.addEventListener("resize", sdFit);
 if(window.ResizeObserver && document.body) new ResizeObserver(() => sdFit()).observe(document.body);
-function sdPlaceViews(){
-  const views = $("localNav"), row = $("localRow"), areas = $("nav");
-  if(!views || !row || !areas || typeof areas.querySelectorAll !== "function" || typeof views.after !== "function") return;
-  const side = !sdRail() && !sdPhone() && !views.hidden;
-  const a = side ? areas.querySelector(`a[data-id="${routeArea(ROUTES[route] ? route : "overview")}"]`) : null;
-  if(a){ if(a.nextElementSibling !== views) a.after(views); }
-  else if(views.parentNode !== row) row.prepend(views);
-  areas.querySelectorAll("a[data-id]").forEach(x => x.classList.toggle("sd-open", !!a && x === a));
-}
 function nxTopLine(){
   if(typeof getComputedStyle !== "function" || !document.documentElement) return 0;
   const v = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--release-height"));
@@ -15410,20 +15465,41 @@ function paintShell(){
     a.classList.toggle("on", on);
     if(on) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
   });
-  const h1 = $("pageTitle");
-  if(h1) h1.textContent = routePath(r);
   paintLocal();
   paintArrival();
   sdDrawer(false);
 }
 var VIEW_NEW = {"supply/roles": "plans-contracts", "expansion/open": "open-store", "expansion/factory": "factory-flow",
   "estate/buildings": "real-estate-buildings", "estate/buy": "real-estate-buy"};
+function paintHead(){
+  const head = $("pageHead"), h1 = $("pageTitle"), lead = $("pageLead");
+  if(!head || !h1) return;
+  const r = ROUTES[route] ? route : "overview";
+  const path = routePath(r), name = routeViewLabel(r), v = viewMetaForRoute(r);
+  h1.innerHTML = path !== name && path.endsWith(name)
+    ? `<span>${spEsc(path.slice(0, -name.length))}</span>${spEsc(name)}` : spEsc(path);
+  const words = v && v.lead && hasData() ? v.lead() : "";
+  if(lead){ lead.textContent = words; lead.hidden = !words; }
+  head.classList.toggle("nx-sr", r === "overview" || r === "wiki" || siteOpen && page === "company");
+}
+function paintAreaCounts(){
+  if(hasData()) sbCountLater();
+  document.querySelectorAll("#nav [data-area-count]").forEach(el => {
+    const n = hasData() ? areaCount(el.dataset.areaCount) : 0;
+    el.textContent = n ? String(n) : "";
+    el.hidden = !n;
+    if(n) el.setAttribute("aria-label", tt("nav.local.count", {one: "{n} to do", other: "{n} to do"}, {n}));
+    else el.removeAttribute("aria-label");
+  });
+}
 function paintLocal(){
+  paintHead();
+  paintAreaCounts();
   const host = $("localNav");
   if(!host) return;
   const r = ROUTES[route] ? route : "overview";
   const a = AREAS.find(x => x.id === routeArea(r));
-  if(!a || !a.views || !hasData()){ host.hidden = true; host.innerHTML = ""; sdPlaceViews(); ctlHoist(); return; }
+  if(!a || !a.views || !hasData()){ host.hidden = true; host.innerHTML = ""; ctlHoist(); return; }
   host.hidden = false;
   host.setAttribute("aria-label", tt("nav.local.label", "{area} views", {area: a.label}));
   host.innerHTML = a.views.map(v => {
@@ -15435,8 +15511,9 @@ function paintLocal(){
       fresh ? `<span class="feature-new" data-new-feature="${fresh}" hidden>${tt("nav.new", "New")}</span>` : ""}</a>`;
   }).join("");
   featureDiscovery.refresh();
-  sdPlaceViews();
   ctlHoist();
+  const on = host.querySelector("a.on");
+  if(on && host.scrollWidth > host.clientWidth) host.scrollLeft = on.offsetLeft - (host.clientWidth - on.offsetWidth) / 2;
 }
 var viewTips = {};
 function viewTip(id, html){
@@ -15472,7 +15549,7 @@ function ctlHoist(){
   }
   slot.hidden = !slot.children.length;
   const row = $("localRow"), nav = $("localNav");
-  if(row) row.hidden = slot.hidden && !(nav && !nav.hidden && nav.parentNode === row);
+  if(row) row.hidden = slot.hidden && !(nav && !nav.hidden);
 }
 if(typeof MutationObserver !== "undefined"){
   const ctlWatch = new MutationObserver(() => ctlHoist());
@@ -15496,9 +15573,16 @@ function paintArrival(){
   if(!a || !hasData()){ el.hidden = true; el.innerHTML = ""; if(document.body && document.body.classList) document.body.classList.remove("nx-arrived"); return; }
   el.hidden = false;
   if(document.body && document.body.classList) document.body.classList.add("nx-arrived");
+  const next = arrivalNextFinding(a);
   const said = [a.what ? `<b>${spEsc(a.what)}</b>` : "", a.pos ? spEsc(a.pos) : ""].filter(Boolean).join(" · ");
   el.innerHTML = `<button type="button" class="nx-back" data-nx="back">${nxIcon("back")}<span>${spEsc(a.backLabel || tt("nav.from.overview", "Needs attention"))}</span></button>`
-    + (said ? `<span>${said}</span>` : "");
+    + (said ? `<span class="nx-said">${said}</span>` : "")
+    + (next ? `<button type="button" class="nx-next" data-nx="next"><span>${tt("nav.next.finding", "Next: {what}", {what: spEsc(splitFinding(next).what)})}</span>${icon("go")}</button>` : "");
+}
+function arrivalNextFinding(a){
+  if(!a || !Array.isArray(a.queue)) return null;
+  const open = new Map(alertLines().filter(x => !kindOff(x) && !silencedIds.has(x.id)).map(x => [x.id, x]));
+  return a.queue.map(id => open.get(id)).find(Boolean) || null;
 }
 function arrivalReturn(){
   const a = routeArrival;
@@ -15510,7 +15594,12 @@ function arrivalReturn(){
   openRoute(a.back || "overview", {restore: a.ov || null});
 }
 if($("arrive")) $("arrive").addEventListener("click", e => {
-  if(e.target.closest && e.target.closest("[data-nx=back]")) arrivalReturn();
+  if(!e.target.closest) return;
+  if(e.target.closest("[data-nx=back]")) arrivalReturn();
+  else if(e.target.closest("[data-nx=next]")){
+    const next = arrivalNextFinding(routeArrival);
+    if(next) ovStep(next);
+  }
 });
 let navPainted = false;
 function paintNav(){
@@ -15528,7 +15617,6 @@ function paintNav(){
   paintLocal();
 }
 function navRelabel(){
-  if($("localRow") && $("localNav") && $("nav").contains($("localNav"))) $("localRow").prepend($("localNav"));
   $("nav").innerHTML = navHtml();
   if($("navRefs")) $("navRefs").innerHTML = refsHtml();
   sdFootPaint();
@@ -16516,6 +16604,16 @@ const ssAfter = () => setTimeout(() => {
 document.addEventListener("click", ssAfter);
 document.addEventListener("change", ssAfter);
 window.addEventListener("popstate", ssAfter);
+function arrivalPop(){
+  if(!hasData()) return;
+  const here = siteOpen ? siteHref(siteKey) : "#" + route;
+  if(location.hash !== here) return;
+  const was = routeStateArrival();
+  if((was || {}).finding === (routeArrival || {}).finding) return;
+  routeArrival = was;
+  paintArrival();
+}
+window.addEventListener("popstate", arrivalPop);
 window.addEventListener("hashchange", ssAfter);
 
 function ssEntry(o){
@@ -17302,15 +17400,6 @@ const wireTiles = once(() => {
     const t = closest(e, ".kpi"); if(!t) return;
     const r = t.getBoundingClientRect();
     t.style.setProperty("--mx", (e.clientX - r.left) + "px"); t.style.setProperty("--my", (e.clientY - r.top) + "px");
-    const sp = q(".spark", t); if(!sp) return;
-    const pl = q("polyline", sp), pt = q(".pt", sp), lab = q(".scrub", sp);
-    if(!pl || !pt || !lab) return;
-    const pts = pl.getAttribute("points").trim().split(/\s+/).map(p => p.split(",").map(Number));
-    const vals = (sp.dataset.vals || "").split("|");
-    const sr = sp.getBoundingClientRect(), x = (e.clientX - sr.left) / sr.width * 100;
-    let k = 0; for(let i = 1; i < pts.length; i++) if(Math.abs(pts[i][0] - x) < Math.abs(pts[k][0] - x)) k = i;
-    pt.setAttribute("cx", pts[k][0]); pt.setAttribute("cy", pts[k][1]);
-    lab.style.left = pts[k][0] + "%"; lab.textContent = vals[k] || "";
   });
 });
 
@@ -17733,6 +17822,7 @@ function applySev(){
   const box = $("alerts");
   if(box) box.classList.toggle("ov-sev", sevOff.size > 0);
   if($("ovMore") && $("ovMore").innerHTML) $("ovMore").hidden = sevOff.size > 0;
+  ovNamePlaces();
 }
 const bindSev = once(() => on("click", ".sev[data-kind]", s => {
   sevOff.has(s.dataset.kind) ? sevOff.delete(s.dataset.kind) : sevOff.add(s.dataset.kind);
@@ -17763,6 +17853,7 @@ const bindFinds = once(() => {
     const f = m.closest(".find"); findGone(f, true);
     if(f.dataset.id){ silencedIds.add(f.dataset.id); saveSilenced(); }
     silencedLine();
+    ovNamePlaces();
     gwRelabelAll();
     if(ovMovePicks()){ const undo = document.querySelector("#silenced a"); if(undo) undo.focus(); }
   }, true);
@@ -17772,6 +17863,7 @@ const bindFinds = once(() => {
     silencedIds.clear(); saveSilenced();
     $$(".find.gone").forEach(f => findGone(f, false));
     silencedLine();
+    ovNamePlaces();
     ovMovePicks();
     const shown = f => f && !f.closest(".hide") && f.getClientRects().length > 0;
     const row = [...document.querySelectorAll("#alerts .find, #alertMinor .find")].find(f => f.dataset.id === last && shown(f))
@@ -17787,6 +17879,7 @@ function wireFinds(){
   bindFinds();
   $$(".find[data-id]").forEach(f => findGone(f, silencedIds.has(f.dataset.id)));
   silencedLine();
+  ovNamePlaces();
 }
 
 const seriesState = {};

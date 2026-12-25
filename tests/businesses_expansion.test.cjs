@@ -61,8 +61,8 @@ test('Results carries Company finances: cash beside profit, the loans and what t
   assert.match(history, new RegExp(enRe('co.fin.hist').source + ' ' + enRe('co.fin.hist.v', {d: 4}).source + ' ' + enRe('co.fin.hist.daily', {n: 43}).source, 'i'));
   assert.match(history, enRe('co.fin.hist.cash2', {d: 40}));
   assert.doesNotMatch(history, /watched from/);
-  assert.match(await page.locator('#viewCtl [data-view-ctl="businesses/results"] h2').textContent(), enRe('co.daily.title2'));
-  assert.equal(await page.locator('#viewCtl #chartTools').count(), 1);
+  assert.match(await page.locator('#secDaily h2').first().textContent(), enRe('co.daily.title2'));
+  assert.equal(await page.locator('#secDaily #chartTools').count(), 1, 'the range sits beside the chart it changes');
   assert.doesNotMatch(history, /market_history\.json|kept in this browser/);
   assert.equal(await page.locator('#secFinance a[data-ov-route="staffing/payroll"]').count(), 0);
 });

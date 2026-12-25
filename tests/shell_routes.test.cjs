@@ -619,26 +619,24 @@ const shell = page => page.evaluate(() => {
   const views = document.getElementById('localNav'), row = document.getElementById('localRow');
   const r = el => { const b = el.getBoundingClientRect(); return [Math.round(b.left), Math.round(b.top), Math.round(b.right), Math.round(b.bottom)]; };
   return {rail: document.body.classList.contains('sd-rail'), side: r(document.getElementById('mast')),
-    inSide: document.getElementById('mast').contains(views), under: views.previousElementSibling?.dataset?.id || null,
+    inSide: document.getElementById('mast').contains(views),
     rowShown: !row.hidden && row.getClientRects().length > 0, rowViews: row.contains(views),
     rowCtl: !document.getElementById('viewCtl').hidden, stored: localStorage.getItem('ba_dash_sidebar')};
 });
 
-test("the full sidebar holds the open area's views; the page starts with the view's controls alone, or its content", async t => {
+test("the area's views are tabs under the page title, above the view's controls", async t => {
   const page = await board(t, {hash: '#supply/imports', width: 1440});
   const bar = page.locator('#viewCtl .sbv-bar[data-view-ctl="supply/imports"]');
   await bar.waitFor();
   let s = await shell(page);
   assert.equal(s.rail, false);
   assert.ok(s.side[2] - s.side[0] >= 250 && s.side[2] - s.side[0] <= 260, `a 256 px sidebar: ${s.side}`);
-  assert.equal(s.inSide, true);
-  assert.equal(s.under, 'supply');
+  assert.equal(s.inSide, false);
+  assert.equal(await page.locator('#pageLead').innerText(), en('nav.lead.imports'));
   assert.deepEqual(await page.locator('#localNav a[data-route]').evaluateAll(as => as.map(a => a.dataset.route)),
     ['supply/changes', 'supply/roles', 'supply/imports', 'supply/deliveries', 'supply/production', 'supply/flow']);
-  assert.equal(await page.locator('#nav > a[data-id="businesses"] .sd-cv').isVisible(), true);
-  assert.equal(await page.locator('#nav > a[data-id="supply"] .sd-cv').isVisible(), false);
   assert.equal(s.rowShown, true);
-  assert.equal(s.rowViews, false);
+  assert.equal(s.rowViews, true);
   assert.equal(await bar.locator('select[data-sb-scope], [data-sb-mode]').count() >= 3, true);
   assert.equal(await page.locator('#secImports .sb-verdict, #secImports .sbv-bar').count(), 0);
   assert.match(await page.locator('#localNav a[data-route="supply/imports"]').getAttribute('data-tip'), enRe("sb.wh.room"));
@@ -652,11 +650,10 @@ test("the full sidebar holds the open area's views; the page starts with the vie
   assert.equal(await page.evaluate(() => sbMode.deliveries), 'all');
   assert.equal(await page.locator('#viewCtl [data-view-ctl]').count(), 1, 'the redrawn row replaces the old one');
   await page.locator('#nav > a[data-id="businesses"]').click();
-  await page.locator('#viewCtl #chartTools').waitFor();
-  s = await shell(page);
-  assert.equal(s.under, 'businesses');
+  await page.locator('#localNav a[data-route="businesses/results"]').waitFor();
   await page.evaluate(() => openRoute('businesses/milestones'));
-  assert.equal((await shell(page)).rowShown, false);
+  s = await shell(page);
+  assert.deepEqual([s.rowShown, s.rowCtl], [true, false], 'a view with no controls still shows its tabs');
   await page.locator('#nav > a[data-id="overview"]').click();
   s = await shell(page);
   assert.equal(s.rowShown, false);
@@ -665,7 +662,7 @@ test("the full sidebar holds the open area's views; the page starts with the vie
   assert.ok(kpis.y < 120, `the Overview starts with its figures: ${kpis.y}`);
 });
 
-test('the fold button makes the sidebar a rail and back, remembered on this device; the rail puts the views beside the controls', async t => {
+test('the fold button makes the sidebar a rail and back, remembered on this device; the tabs stay where they are', async t => {
   const page = await board(t, {hash: '#supply/imports', width: 1440});
   await page.locator('#viewCtl .sbv-bar').waitFor();
   const fold = page.locator('#sdToggle');
@@ -681,7 +678,7 @@ test('the fold button makes the sidebar a rail and back, remembered on this devi
   assert.equal(s.inSide, false);
   assert.equal(s.rowViews, true);
   const boxes = await page.evaluate(() => ['localNav', 'viewCtl'].map(id => { const r = document.getElementById(id).getBoundingClientRect(); return [r.left, r.top, r.bottom]; }));
-  assert.ok(boxes[0][0] < boxes[1][0] && boxes[1][1] < boxes[0][2] && boxes[0][1] < boxes[1][2], `one row: ${JSON.stringify(boxes)}`);
+  assert.ok(boxes[1][1] >= boxes[0][2], `the controls sit under the tabs: ${JSON.stringify(boxes)}`);
   assert.equal(await page.locator('#nav > a[data-id="staffing"]').getAttribute('data-tip'), en("nav.area.staffing"));
   assert.ok(await page.locator('#nav > a[data-id="staffing"] > span').evaluate(el => el.getBoundingClientRect().width <= 1));
   assert.equal(await page.locator('#ssFieldBtn').isVisible(), true);
@@ -694,7 +691,7 @@ test('the fold button makes the sidebar a rail and back, remembered on this devi
   s = await shell(page);
   assert.equal(s.rail, false);
   assert.equal(s.stored, 'full');
-  assert.equal(s.under, 'supply');
+  assert.equal(s.rowViews, true);
   assert.equal(await page.locator('#nav > a[data-id="staffing"]').getAttribute('data-tip'), null);
 });
 

@@ -91,7 +91,7 @@ test('once the planned store stands at the address the plan keeps what it said a
   await page.locator('#osCtl [data-os-step="opening"]').click();
   await page.locator('#osBody .os-links [data-os-step="open"]').click();
   await page.waitForFunction(() => osStep === 'open');
-  assert.deepEqual((await strip(page)).map(c => c.split(' ')[0]), [en('gr.os.strip.open'), en('gr.os.strip.whereLab')].map(s => s.toUpperCase().split(' ')[0]));
+  assert.deepEqual((await strip(page)).map(c => c.split(' ')[0]), [en('gr.os.strip.open'), en('gr.os.strip.whereLab')].map(s => s.split(' ')[0]));
   const kept = await page.evaluate(() => { const p = JSON.parse(localStorage.getItem(osStore())).plans[0]; return {snap: osSnapClean(p.snap), opened: p.opened}; });
   assert.deepEqual(kept, {snap: JSON.parse(snap), opened: OPENED});
 });

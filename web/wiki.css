@@ -2,7 +2,7 @@
 .wiki .wk-wrap{min-width:0}
 .wiki h1{margin:0;font-size:34px;letter-spacing:-.025em;font-weight:600;line-height:1.15}
 
-.wiki .wk-state{margin:60px 0;font:400 13px/1.7 "IBM Plex Mono",monospace;color:var(--ink-3)}
+.wiki .wk-state{margin:60px 0;font:400 13px/1.7 var(--num);color:var(--ink-3)}
 .wiki .wk-state.err{max-width:60ch;color:var(--ink-2);font-family:inherit;font-size:14px}
 .wiki .wk-state.err b{color:var(--ink)}
 .wiki .wk-state p{margin:0 0 12px}
@@ -16,7 +16,7 @@
 .wiki .wk-srch input{flex:1;min-width:0;border:0;background:none;color:var(--ink);font:inherit;font-size:14px;outline:none}
 .wiki .wk-srch input::placeholder{color:var(--ink-3)}
 .wiki .wk-srch input::-webkit-search-cancel-button{filter:grayscale(1) opacity(.6)}
-.wiki .wk-cnt{font:500 11px/1 "IBM Plex Mono",monospace;color:var(--ink-3);flex:none}
+.wiki .wk-cnt{font:500 11px/1 var(--num);color:var(--ink-3);flex:none}
 
 .wiki .wk-shelf{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px;margin-top:22px}
 .wiki .wk-cat{position:relative;padding:18px 18px 16px;border-radius:12px;background:var(--surface);
@@ -30,7 +30,7 @@
 .wiki .wk-cat:hover .wk-ic{transform:translateZ(24px)}
 .wiki .wk-cat b{font-size:15px;font-weight:600;transition:transform .2s}
 .wiki .wk-cat:hover b{transform:translateZ(16px)}
-.wiki .wk-cat .wk-n{position:absolute;top:16px;right:16px;font:500 11px/1 "IBM Plex Mono",monospace;letter-spacing:.06em;
+.wiki .wk-cat .wk-n{position:absolute;top:16px;right:16px;font:500 11px/1 var(--num);letter-spacing:.06em;
   color:var(--ink-3);transition:color .2s}
 .wiki .wk-cat:hover .wk-n{color:var(--accent)}
 .wiki .wk-cat.off{opacity:.18;pointer-events:none}
@@ -45,12 +45,12 @@
 .wiki .wk-hit:hover .wk-mark{transform:scale(1.6)}
 .wiki .wk-what{font-weight:600;font-size:14px;min-width:0;overflow-wrap:anywhere}
 .wiki .wk-what em{font-style:normal;color:var(--accent)}
-.wiki .wk-cat2{font:500 11px/1 "IBM Plex Mono",monospace;letter-spacing:.06em;text-transform:uppercase;
+.wiki .wk-cat2{font:500 11.5px/1 var(--num);
   color:var(--ink-3);white-space:nowrap}
 .wiki .wk-go{color:var(--ink-3);display:grid;place-items:center;transition:transform .2s,color .15s}
 .wiki .wk-go svg{width:16px;height:16px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 .wiki .wk-hit:hover .wk-go{color:var(--accent);transform:translateX(3px)}
-.wiki .wk-none{padding:18px 0;font:400 12px/1.6 "IBM Plex Mono",monospace;color:var(--ink-3)}
+.wiki .wk-none{padding:18px 0;font:400 12px/1.6 var(--num);color:var(--ink-3)}
 .wiki .wk-more{margin:12px 0 0}
 .wiki .wk-more .link{background:none;border:0;border-bottom:1px solid var(--rule);padding:0;cursor:pointer;font:inherit;font-size:12.5px}
 .wiki .wk-foot{margin-top:18px}
@@ -65,7 +65,7 @@
 @media (prefers-color-scheme:light){:root:not([data-theme="dark"]) .wiki .chip.save{background:#00000008}}
 
 .wiki .wk-crumb{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:8px;
-  font:500 11px/1 "IBM Plex Mono",monospace;letter-spacing:.1em;text-transform:uppercase;color:var(--ink-3)}
+  font:500 11.5px/1 var(--num);color:var(--ink-3)}
 .wiki .wk-crumb a{color:var(--ink-3);text-decoration:none;border-bottom:1px solid transparent}
 .wiki .wk-crumb a:hover{color:var(--ink);border-color:var(--rule)}
 .wiki .wk-crumb svg{width:10px;height:10px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
@@ -83,8 +83,7 @@
 .wiki .wk-read{margin-top:26px;max-width:70ch;font-size:14.5px;line-height:1.75;color:var(--ink-2)}
 .wiki .wk-read p{margin:0 0 14px}
 .wiki .wk-read b{color:var(--ink);font-weight:600}
-.wiki .wk-lab{margin:26px 0 10px;font:500 10px/1 "IBM Plex Mono",monospace;letter-spacing:.14em;
-  text-transform:uppercase;color:var(--ink-3)}
+.wiki .wk-lab{margin:26px 0 10px;font:500 11.5px/1 var(--num);color:var(--ink-3)}
 .wiki .wk-list{margin:0 0 16px;padding:0;list-style:none;display:flex;flex-direction:column;gap:8px}
 .wiki .wk-list li{position:relative;padding-left:18px}
 .wiki .wk-list li::before{content:"";position:absolute;left:2px;top:.72em;width:5px;height:5px;border-radius:50%;background:var(--ink-3)}
@@ -94,8 +93,8 @@
 .wiki .wk-addr .map-shortcut{vertical-align:middle}
 
 .wiki .wk-src{margin-top:32px;border-top:1px solid var(--rule-soft);max-width:70ch}
-.wiki .wk-src > summary{list-style:none;cursor:pointer;padding:14px 0;font:500 12px/1 "IBM Plex Mono",monospace;
-  letter-spacing:.08em;text-transform:uppercase;color:var(--ink-3);display:flex;align-items:center;gap:8px}
+.wiki .wk-src > summary{list-style:none;cursor:pointer;padding:14px 0;font:500 12px/1 var(--num);
+  color:var(--ink-3);display:flex;align-items:center;gap:8px}
 .wiki .wk-src > summary::-webkit-details-marker{display:none}
 .wiki .wk-src > summary::after{content:"+";font-family:inherit;color:var(--ink-3)}
 .wiki .wk-src[open] > summary{color:var(--ink)}
@@ -105,7 +104,7 @@
 .wiki .wk-srcbody p{margin:0 0 10px;max-width:66ch}
 .wiki .wk-files{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:8px}
 .wiki .wk-files li{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:12px;color:var(--ink-3)}
-.wiki code{font:400 11.5px "IBM Plex Mono",monospace;color:var(--ink-2);overflow-wrap:anywhere}
+.wiki code{font:400 11.5px var(--num);color:var(--ink-2);overflow-wrap:anywhere}
 
 .wiki .wk-groups{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px}
 .wiki .wk-group{border:1px solid var(--rule-soft);border-radius:12px;background:var(--surface);padding:16px 18px 18px;
@@ -116,7 +115,7 @@
 .wiki .wk-tick{width:14px;height:14px;margin-top:3px;border:1.5px solid var(--ink-3);border-radius:3px;position:relative;
   padding:0;background:none;cursor:pointer;
   transition:border-color .15s,transform .25s cubic-bezier(.34,1.56,.64,1)}
-.wiki .wk-sub{margin:6px 0 0;font:500 9.5px/1 "IBM Plex Mono",monospace;letter-spacing:.12em;text-transform:uppercase;
+.wiki .wk-sub{margin:6px 0 0;font:500 11.5px/1 var(--num);
   color:var(--ink-3)}
 .wiki .wk-item.said strong{font-weight:500;color:var(--ink-2)}
 .wiki .wk-group .wk-more{margin:2px 0 0}
@@ -130,11 +129,11 @@
 .wiki .wk-item.done .wk-tick::after{opacity:1;transform:scale(1)}
 .wiki .wk-item.done strong{color:var(--ink-3);text-decoration:line-through;text-decoration-color:var(--rule)}
 .wiki .wk-item strong{font-weight:600;color:var(--ink);display:block}
-.wiki .wk-m{display:block;color:var(--ink-3);font:400 11.5px/1.5 "IBM Plex Mono",monospace;margin-top:2px}
+.wiki .wk-m{display:block;color:var(--ink-3);font:400 11.5px/1.5 var(--num);margin-top:2px}
 .wiki .wk-m b{font-weight:500;color:var(--ink-2)}
 .wiki .wk-catch{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--warn);margin-left:7px;vertical-align:2px}
 .wiki .wk-ph{margin-top:auto;padding-top:4px;display:flex;align-items:center;gap:8px;
-  font:400 11px "IBM Plex Mono",monospace;color:var(--ink-3)}
+  font:400 11px var(--num);color:var(--ink-3)}
 .wiki .wk-track{height:3px;width:44px;border-radius:3px;background:var(--rule);overflow:hidden}
 .wiki .wk-track i{display:block;height:100%;background:var(--accent);transform:scaleX(var(--done,0));transform-origin:left;
   transition:transform .45s cubic-bezier(.2,.8,.2,1)}
@@ -148,7 +147,7 @@
 .wiki .wk-card h3{margin:0;font-size:15.5px;font-weight:600;letter-spacing:-.01em;flex:1;min-width:0}
 .wiki .wk-card dl{margin:0;padding:6px 18px 16px;display:grid;grid-template-columns:auto minmax(0,1fr);gap:10px 14px;
   font-size:13px;border-top:1px solid var(--rule-soft)}
-.wiki .wk-card dt{color:var(--ink-3);font:500 10px/1.8 "IBM Plex Mono",monospace;letter-spacing:.12em;text-transform:uppercase;
+.wiki .wk-card dt{color:var(--ink-3);font:500 11.5px/1.8 var(--num);
   white-space:nowrap;padding-top:6px}
 .wiki .wk-card dd{margin:0;min-width:0;display:flex;flex-wrap:wrap;gap:5px;padding-top:4px}
 .wiki .wk-pill{display:inline-flex;align-items:center;align-content:center;flex-wrap:wrap;gap:2px 6px;
@@ -156,7 +155,7 @@
   font-size:12px;color:var(--ink-2);background:var(--raised);
   transition:border-color .15s,color .15s,transform .2s cubic-bezier(.34,1.56,.64,1)}
 .wiki .wk-pill:hover{border-color:var(--ink-3);color:var(--ink);transform:translateY(-1px)}
-.wiki .wk-pill b{font:500 11px "IBM Plex Mono",monospace;color:var(--ink-3);overflow-wrap:anywhere}
+.wiki .wk-pill b{font:500 11px var(--num);color:var(--ink-3);overflow-wrap:anywhere}
 .wiki .wk-pill.on{border-color:var(--accent);color:var(--accent);background:var(--accent-soft)}
 .wiki .wk-pill.on b{color:var(--accent);opacity:.8}
 .wiki .wk-pill.no{border-style:dashed;color:var(--neg);background:#ff625714}
@@ -167,7 +166,7 @@
 .wiki .wk-need::before{content:"";position:absolute;left:0;top:.62em;width:4px;height:4px;border-radius:50%;background:var(--ink-3)}
 
 .wiki .wk-picker{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:12px}
-.wiki .wk-pickerlab{font:500 10px/1 "IBM Plex Mono",monospace;letter-spacing:.14em;text-transform:uppercase;
+.wiki .wk-pickerlab{font:500 11.5px/1 var(--num);
   color:var(--ink-3);margin-right:2px}
 .wiki .wk-tab{font:inherit;font-size:12.5px;color:var(--ink-2);background:var(--surface);border:1px solid var(--rule);
   border-radius:999px;padding:5px 12px;cursor:pointer;transition:border-color .15s,color .15s,background .15s}
@@ -177,12 +176,12 @@
 .wiki .wk-graph{position:relative;border:1px solid var(--rule-soft);border-radius:12px;background:var(--surface);
   padding:18px 20px 16px;overflow:hidden}
 .wiki .wk-lanes{position:relative;z-index:1;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px 110px}
-.wiki .wk-lane h3{margin:0 0 10px;font:500 10px/1 "IBM Plex Mono",monospace;letter-spacing:.14em;text-transform:uppercase;color:var(--ink-3)}
+.wiki .wk-lane h3{margin:0 0 10px;font:500 11.5px/1 var(--num);color:var(--ink-3)}
 .wiki .wk-stack{display:flex;flex-direction:column;gap:10px}
 .wiki .wk-node{width:100%;text-align:left;font:inherit;font-size:13px;color:var(--ink);background:var(--raised);
   border:1px solid var(--rule);border-radius:9px;padding:10px 12px;cursor:pointer;position:relative;
   transition:opacity .18s,border-color .18s,background .18s,transform .2s cubic-bezier(.34,1.56,.64,1)}
-.wiki .wk-node small{display:block;color:var(--ink-3);font:400 11px "IBM Plex Mono",monospace;margin-top:2px}
+.wiki .wk-node small{display:block;color:var(--ink-3);font:400 11px var(--num);margin-top:2px}
 .wiki .wk-node:hover{border-color:var(--ink-3);transform:translateX(2px)}
 .wiki .wk-node:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .wiki .wk-node.on{border-color:var(--accent);background:var(--accent-soft)}
@@ -198,8 +197,8 @@
 @keyframes wkmarch{to{stroke-dashoffset:-16}}
 .wiki .wk-graphfoot{display:flex;align-items:center;gap:14px;margin-top:16px;padding-top:12px;
   border-top:1px solid var(--rule-soft);min-height:40px;flex-wrap:wrap}
-.wiki .wk-say{font:500 12px "IBM Plex Mono",monospace;color:var(--ink)}
-.wiki .wk-key{display:flex;gap:14px;align-items:center;font:400 11px "IBM Plex Mono",monospace;color:var(--ink-3);margin-left:auto}
+.wiki .wk-say{font:500 12px var(--num);color:var(--ink)}
+.wiki .wk-key{display:flex;gap:14px;align-items:center;font:400 11px var(--num);color:var(--ink-3);margin-left:auto}
 .wiki .wk-park{width:52px;flex:none}
 .wiki .wk-key i{display:inline-block;width:22px;height:0;border-top:1.5px solid var(--ink-3);vertical-align:middle;margin-right:6px}
 .wiki .wk-key i.d{border-top-style:dashed;margin-left:8px}
@@ -225,10 +224,10 @@
 .wiki .wk-box{border:1px solid var(--rule);border-radius:9px;background:var(--raised);padding:10px 13px;min-width:0}
 .wiki .wk-box.mid{border-color:var(--accent);background:var(--accent-soft);text-align:center}
 .wiki .wk-box.mid b{display:block;font-size:14px;font-weight:600}
-.wiki .wk-box.mid small{display:block;font:400 11px "IBM Plex Mono",monospace;color:var(--ink-2);margin-top:3px}
+.wiki .wk-box.mid small{display:block;font:400 11px var(--num);color:var(--ink-2);margin-top:3px}
 .wiki .wk-ing{display:flex;justify-content:space-between;gap:12px;font-size:13px;padding:3px 0;align-items:baseline}
-.wiki .wk-ing .wk-r{font:500 12px "IBM Plex Mono",monospace;color:var(--ink-2);white-space:nowrap}
-.wiki .wk-from{display:block;font:400 11px "IBM Plex Mono",monospace;color:var(--ink-3)}
+.wiki .wk-ing .wk-r{font:500 12px var(--num);color:var(--ink-2);white-space:nowrap}
+.wiki .wk-from{display:block;font:400 11px var(--num);color:var(--ink-3)}
 .wiki .wk-arrow{position:relative;height:2px;background:var(--rule);border-radius:2px}
 .wiki .wk-arrow::after{content:"";position:absolute;right:-1px;top:-4px;width:8px;height:8px;
   border-top:1.5px solid var(--ink-3);border-right:1.5px solid var(--ink-3);transform:rotate(45deg)}
@@ -238,7 +237,7 @@
 .wiki .wk-flow:hover .wk-arrow i:nth-child(3){animation-delay:.74s}
 @keyframes wktravel{0%{left:0;opacity:0}15%{opacity:1}85%{opacity:1}100%{left:calc(100% - 6px);opacity:0}}
 .wiki .wk-out{display:flex;flex-direction:column;gap:4px;min-width:0}
-.wiki .wk-out b{font:500 22px/1 "IBM Plex Mono",monospace;letter-spacing:-.02em;color:var(--accent)}
+.wiki .wk-out b{font:500 22px/1 var(--num);letter-spacing:-.02em;color:var(--accent)}
 .wiki .wk-out b small{font-size:12px}
 .wiki .wk-out span{font-size:13px}
 .wiki .wk-out .chip{align-self:flex-start;margin-top:2px}
@@ -247,8 +246,8 @@
 .wiki .wk-place{display:grid;grid-template-columns:30px minmax(0,1fr) auto;gap:0 12px;align-items:center;padding:10px 0;
   border-bottom:1px solid var(--rule-soft);min-width:0}
 .wiki .wk-nm{font-size:13.5px;font-weight:500;min-width:0}
-.wiki .wk-nm small{display:block;font:400 11px "IBM Plex Mono",monospace;color:var(--ink-3);margin-top:1px}
-.wiki .wk-role{font:500 10.5px/1 "IBM Plex Mono",monospace;letter-spacing:.08em;text-transform:uppercase;color:var(--ink-3);
+.wiki .wk-nm small{display:block;font:400 11px var(--num);color:var(--ink-3);margin-top:1px}
+.wiki .wk-role{font:500 11.5px/1 var(--num);color:var(--ink-3);
   white-space:nowrap}
 .wiki .wk-flag{width:7px;height:7px;border-radius:50%;background:var(--warn);display:inline-block;margin-left:6px;vertical-align:middle}
 
@@ -258,7 +257,7 @@
 .wiki .wk-savebox.empty p{margin:0;max-width:64ch}
 .wiki .wk-slot{border:1px solid var(--rule-soft);border-radius:9px;padding:12px 14px;background:var(--surface);
   display:flex;flex-direction:column;gap:6px;min-width:0}
-.wiki .wk-slot .wk-v{font:500 20px/1.2 "IBM Plex Mono",monospace;color:var(--ink);overflow-wrap:anywhere}
+.wiki .wk-slot .wk-v{font:500 20px/1.2 var(--num);color:var(--ink);overflow-wrap:anywhere}
 .wiki .wk-slot .wk-v.none{color:var(--ink-3)}
 .wiki .wk-prices{border-bottom:1px solid var(--rule);padding:12px 0}
 .wiki .wk-prices summary{cursor:pointer;font-weight:500;padding:4px 0}
@@ -279,10 +278,9 @@
 .wiki .wk-tbl{width:100%;border-collapse:collapse;font-size:14px}
 .wiki .wk-tbl th,.wiki .wk-tbl td{text-align:left;vertical-align:top;padding:9px 10px;
   border-bottom:1px solid var(--rule-soft);overflow-wrap:anywhere}
-.wiki .wk-tbl thead th{font:500 10.5px/1 "IBM Plex Mono",monospace;letter-spacing:.14em;
-  text-transform:uppercase;color:var(--ink-3)}
+.wiki .wk-tbl thead th{font:500 11.5px/1 var(--num);color:var(--ink-3)}
 .wiki .wk-tbl tbody th{font-weight:500;color:var(--ink)}
-.wiki .wk-tbl tbody td{font-family:"IBM Plex Mono",monospace;color:var(--ink-2)}
+.wiki .wk-tbl tbody td{font-family:var(--num);color:var(--ink-2)}
 .wiki .wk-topicsrc{margin-top:26px;max-width:62ch}
 @media(max-width:600px){
   .wiki .wk-tbl td::before{content:attr(data-label);display:block;font-size:11px;color:var(--ink-3);margin-bottom:4px}

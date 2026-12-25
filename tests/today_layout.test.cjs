@@ -60,13 +60,12 @@ async function today(width, {debt = 0, profitSum7 = 70000} = {}) {
   return page;
 }
 
-test('the profit tile opens Company > Results and keeps its spark', async () => {
+test('the profit tile opens Company > Results', async () => {
   const page = await today(1440);
   try {
     const tile = page.locator('#kpis a.kpi');
     assert.equal(await tile.count(), 1);
     assert.match(await tile.innerText(), enRe('today.kpi.profit', {}, {flags: 'i'}));
-    assert.equal(await tile.locator('.spark').count(), 1);
     assert.equal(await tile.getAttribute('href'), '#secDaily');
     await page.evaluate(() => { reveal = id => { window.went = id; }; });
     await tile.click();
@@ -315,7 +314,7 @@ test('at 390 px the Growth grid narrows its names, never its cells or the page',
     await page.setViewportSize({width: 1440, height: 900});
     const desk = await draw();
     assert.equal(desk.label, 200);
-    assert.equal(desk.heads[0], desk.short.toUpperCase());
+    assert.equal(desk.heads[0], desk.short);
     assert.notEqual(desk.short, 'GD');
   } finally { await page.close(); }
 });

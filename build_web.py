@@ -158,11 +158,11 @@ button.btn,button.btn2,button.ibtn{font-family:inherit;line-height:inherit}
   body.has-board .news-copy > span{flex:1 0 100%;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}}
 
 /* landing (generator) ------------------------------------------------------ */
-.landing{min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:28px;padding:80px 0;perspective:1000px}
+.landing{min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:22px;padding:56px 0;perspective:1000px}
 .landing .wordmark{font-size:44px}
 .landing > p{margin:0;color:var(--ink-2);font-size:15px;max-width:460px;text-align:center;text-wrap:pretty}
 .drop{
-  width:560px;height:280px;border-radius:16px;border:1.5px dashed var(--rule);display:flex;flex-direction:column;
+  width:560px;height:200px;border-radius:16px;border:1.5px dashed var(--rule);display:flex;flex-direction:column;
   align-items:center;justify-content:center;gap:16px;transition:border-color .2s,background .2s,transform .12s ease-out;position:relative;
   transform:rotateX(var(--rx,0)) rotateY(var(--ry,0));transform-style:preserve-3d;
 }
@@ -184,7 +184,9 @@ button.btn,button.btn2,button.ibtn{font-family:inherit;line-height:inherit}
 .btn:hover{transform:translateY(-1px);opacity:.92;color:var(--ground)}
 .btn svg{width:16px;height:16px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 button.btn{border:0;cursor:pointer}
-.landing .row{display:flex;align-items:center;gap:18px}
+.landing .row{display:flex;align-items:center;gap:14px}
+.landing #entryRow > #folderBtn{background:var(--accent);color:var(--on-accent)}
+.landing #entryRow > #linkBtn{background:transparent;color:var(--ink);box-shadow:inset 0 0 0 1px var(--rule)}
 .landing{position:relative;overflow:clip}
 .landing .orb{width:360px;height:360px;z-index:0}
 .landing .orb i{box-shadow:0 40px 90px #43c07a44,inset -24px -34px 60px #00000066,inset 10px 14px 30px #ffffff22}
@@ -196,7 +198,7 @@ button.btn{border:0;cursor:pointer}
 .strip .st .led{width:8px;height:8px;border-radius:50%;background:var(--accent)}
 .strip .st .led.busy{background:var(--info);animation:blink 1s steps(1) infinite}
 .strip .st .led.err{background:var(--neg)}
-.strip .file{font:400 12px/1 "IBM Plex Mono",monospace;color:var(--ink-3)}
+.strip .file{font:400 12px/1 var(--num);color:var(--ink-3)}
 .strip .right{margin-left:auto;display:flex;gap:8px;align-items:center}
 .strip .prog{position:relative;width:160px;height:3px;border-radius:2px;background:var(--rule);overflow:hidden}
 .strip .prog i{position:absolute;top:0;bottom:0;width:40%;background:var(--info);border-radius:2px;animation:slide 1.2s ease-in-out infinite}
@@ -205,7 +207,6 @@ button.btn{border:0;cursor:pointer}
 
 /* the shell's own additions to the strip and the landing --------------------- */
 .strip .st .led.lg-dim{background:var(--ink-3)}
-.strip .file{text-transform:uppercase}
 .strip .file:empty,.strip #srcStatus:empty{display:none}
 .strip .btn2:disabled,.sd .nx-src .btn2:disabled{opacity:.4;pointer-events:none}
 .strip .st{min-width:0;flex-wrap:wrap}
@@ -256,14 +257,14 @@ button.btn{border:0;cursor:pointer}
   max-height:300px;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:var(--rule) transparent;
   padding:5px;border:1px solid var(--rule);border-radius:8px;background:var(--surface);box-shadow:var(--shadow);text-align:left}
 .save-group{margin-top:5px;padding-top:5px;border-top:1px solid var(--rule-soft)}
-.save-group-label{padding:7px 9px 5px;font:500 10px/1.5 "IBM Plex Mono",monospace;letter-spacing:.08em;text-transform:uppercase;color:var(--ink-2);overflow-wrap:anywhere}
+.save-group-label{padding:7px 9px 5px;font:500 10px/1.5 var(--num);color:var(--ink-2);overflow-wrap:anywhere}
 .save-option{position:relative;padding:9px 30px 9px 9px;border-radius:5px;cursor:pointer;white-space:normal;overflow-wrap:anywhere}
 .save-option:hover,.save-option:focus{background:var(--raised);outline:none}
 .save-option:focus-visible{box-shadow:inset 0 0 0 1px var(--accent)}
 .save-option[aria-selected="true"]{background:var(--accent-soft)}
 .save-option[aria-selected="true"]::after{content:"\2713";position:absolute;right:10px;top:10px;color:var(--accent);font-weight:600}
 .save-option-title{display:block;font-size:12.5px;font-weight:500;line-height:1.5;color:var(--ink)}
-.save-option-meta{display:block;margin-top:2px;font:400 10px/1.5 "IBM Plex Mono",monospace;color:var(--ink-2)}
+.save-option-meta{display:block;margin-top:2px;font:400 10px/1.5 var(--num);color:var(--ink-2)}
 .menu-panel .save-picker{width:100%;margin-bottom:8px}
 .menu-panel .save-options{position:relative;top:auto;right:auto;width:100%;max-width:none;margin-top:6px;box-shadow:none}
 .strip .right .menu-panel,.sd .nx-src .menu-panel{white-space:normal}
@@ -284,7 +285,10 @@ button.btn{border:0;cursor:pointer}
 .menu-panel .save-location .lg-morehelp{display:none}
 .menu-panel .save-location{width:100%;max-width:100%}
 @media (max-width:1100px){.landing .orb{display:none}}
-@media (max-width:640px){.drop,.landing .strip,.landing details.help{width:calc(100vw - 48px)}}
+@media (max-width:640px){.drop,.landing .strip,.landing details.help{width:calc(100vw - 48px)}
+  .landing > p{padding:0 24px}.drop{height:184px}
+  .landing .row{flex-direction:column;align-items:stretch;gap:10px;width:calc(100vw - 48px)}
+  .landing .row .btn{justify-content:center;min-height:44px}.landing .row .lg-pick{align-self:center}}
 
 /* shared pieces the More menu still uses --------------------------------- */
 .lg-btn{display:inline-flex;align-items:center;justify-content:center;gap:10px;min-height:36px;padding:8px 14px;
@@ -314,9 +318,9 @@ details.help[open] summary::after{content:"\2013"}
 .help-content{padding:0 0 20px;font-size:12px;color:var(--ink-2)}
 .help-content>p{max-width:850px;line-height:1.8;margin:0}
 .help-content>p.lg-quiet{margin-top:12px;font-size:11px}
-.path-label{font-family:"IBM Plex Mono",ui-monospace,monospace;font-size:9px;text-transform:uppercase;letter-spacing:.07em;margin:14px 0 6px}
+.path-label{font-size:12px;margin:14px 0 6px}
 .path-row{display:flex;align-items:center;gap:14px;background:var(--raised);padding:9px 12px;border:1px solid var(--rule-soft)}
-.path-row code{font-family:"IBM Plex Mono",ui-monospace,monospace;font-size:11px;flex:1;overflow-wrap:anywhere;user-select:all;color:var(--ink)}
+.path-row code{font-family:var(--num);font-size:11px;flex:1;overflow-wrap:anywhere;user-select:all;color:var(--ink)}
 .path-row button{font:inherit;font-size:11px;border:1px solid var(--rule);border-radius:3px;padding:4px 10px;background:var(--surface);
   color:var(--ink);cursor:pointer;flex:none}
 
@@ -339,7 +343,7 @@ details.help[open] summary::after{content:"\2013"}
   max-height:min(650px,80vh);overflow:auto;text-align:left}
 .menu.open .menu-panel{display:block}
 .menu.open>.ibtn{color:var(--ink);border-color:var(--ink-3)}
-.menu-heading{font-family:"IBM Plex Mono",ui-monospace,monospace;font-size:10px;text-transform:uppercase;letter-spacing:.1em;color:var(--ink-2);padding:6px 10px}
+.menu-heading{font-size:12px;color:var(--ink-2);padding:6px 10px}
 .menu-panel .lg-btn{display:flex;width:100%;justify-content:flex-start;border:0;background:none;padding:10px;border-radius:3px;font-size:13px;font-weight:500;min-height:0}
 .menu-panel .lg-btn:hover{background:var(--raised)}
 /* A longer language wraps a menu line rather than running past the panel. */
@@ -653,7 +657,7 @@ def inline_style(path: str, css: str | None = None) -> str:
     return "<style>" + chr(10) + css.strip() + chr(10) + "</style>"
 
 
-PRELOAD_FONTS = ("archivo-v25-latin.woff2", "ibm-plex-mono-v20-400-latin.woff2")
+PRELOAD_FONTS = ("archivo-v25-latin.woff2",)
 
 
 def font_faces(root: str = HERE) -> str:

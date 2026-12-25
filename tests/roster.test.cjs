@@ -1319,6 +1319,7 @@ test('a bar too narrow for both keeps its hours and loses the name', async () =>
     await page.setViewportSize({width: 400, height: 900});
     await page.evaluate(() => openRoute('staffing/schedules', {pick: D.businesses[0].key}));
     const bar = page.locator('#sp-roster .sp-day.sp-on button.sp-shift').first();
+    await bar.evaluate(el => { el.querySelector('.sp-lbl').textContent = 'Bartholomew Montgomery'; });
     const box = await bar.evaluate(el => ({
       wide: el.clientWidth,
       hours: el.querySelector('small').getBoundingClientRect().width,

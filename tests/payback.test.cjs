@@ -78,7 +78,7 @@ test('the install mode changes the cells and is kept per character', async t => 
 
 test('sorting by Payback orders the chains by the day they pay back', async t => {
   const page = await board(t, await context(t));
-  const at = await page.$$eval('#portfolio thead th', ths => ths.length - 1);
+  const at = await page.$$eval('#portfolio thead th', ths => ths.at(-1).dataset.i);
   const ranks = () => page.$$eval('#portfolio tr.chain', rows => rows.map(r =>
     paybackRank(paybackChain(D.chains.find(c => enOf(c, 'name') === r.dataset.chain)))));
   await page.click(`#portfolio thead th[data-i="${at}"]`);
@@ -98,19 +98,20 @@ test('the portfolio sorts from buttons in its headers, says the order in aria-so
   assert.ok(before.slice(1).every(s => s === 'none'), JSON.stringify(before));
   assert.equal(await page.locator('#portfolio thead th[data-i] > button.supply-sort').count(), before.length - 1);
   const at = before.length - 1;
-  await page.click(`#portfolio thead th[data-i="${at}"] button`);
+  const col = await page.$eval('#portfolio thead th:last-child', th => th.dataset.i);
+  await page.click(`#portfolio thead th[data-i="${col}"] button`);
   assert.equal((await sorts())[at], 'descending');
   assert.equal((await sorts()).filter(s => s !== 'none' && s !== null).length, 1);
-  await page.focus(`#portfolio thead th[data-i="${at}"] button`);
+  await page.focus(`#portfolio thead th[data-i="${col}"] button`);
   await page.keyboard.press('Enter');
   assert.equal((await sorts())[at], 'ascending');
-  assert.ok(await page.evaluate(i => document.activeElement.matches(`#portfolio thead th[data-i="${i}"] button`), at));
+  assert.ok(await page.evaluate(i => document.activeElement.matches(`#portfolio thead th[data-i="${i}"] button`), col));
   await page.keyboard.press('Shift+Tab');
   await page.keyboard.press(' ');
   const now = await sorts();
   assert.equal(now[at - 1], 'descending');
   assert.equal(now[at], 'none');
-  assert.ok(await page.evaluate(i => document.activeElement.matches(`#portfolio thead th[data-i="${i}"] button`), at - 1));
+  assert.ok(await page.evaluate(i => document.activeElement.matches(`#portfolio thead th[data-i="${i}"] button`), Number(col) - 1));
 });
 
 test('a depot\'s own truck is in its chain\'s investment and says so', async t => {

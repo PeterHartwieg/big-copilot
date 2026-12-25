@@ -70,7 +70,7 @@ test('By weekday is offered only when a company series clears the weekly-cycle t
     assert.equal((await some.page.locator('#dailyBox .fv-basis').innerText()).replace(/\s+/g, ' ').trim(),
       en('co.wd.revenue.what') + ' · ' + en('co.wd.scope.sites') + ' · ' + en('co.wd.weeks', {n: 4}));
     assert.equal(await readout(some.page), en('co.wd.peaks', {hi: en('day.5'), hiPts: '+16', lo: en('day.0'), loPts: '−18'}));
-    assert.match(await some.page.locator('[data-view-ctl="businesses/results"] .why').getAttribute('data-tip'), enRe('co.wd.why', {n: 4}));
+    assert.match(await some.page.locator('#secDaily .why').getAttribute('data-tip'), enRe('co.wd.why', {n: 4}));
     assert.equal(await some.page.locator('#dailyBox .fv-readout > *').count(), 1);
     assert.equal(await some.page.locator('#dailyBox .wd.now').getAttribute('data-read'),
       en('co.wd.read', {day: en('day.3'), pct: '<b>95%</b>', n: 4}));

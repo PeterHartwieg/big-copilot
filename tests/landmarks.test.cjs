@@ -34,11 +34,13 @@ test('one h1, inside main, names the place on screen and follows the route', asy
   const page = await board(t, '#overview');
   assert.deepEqual(await h1s(page), [en('nav.area.overview')]);
   assert.equal(await page.locator('main h1#pageTitle').count(), 1);
-  const box = await page.locator('#pageTitle').boundingBox();
+  const box = await page.locator('#pageHead').boundingBox();
   assert.ok(box.width <= 1 && box.height <= 1, JSON.stringify(box));
   await page.evaluate(() => { location.hash = '#supply/imports'; });
   await page.waitForFunction(was => document.getElementById('pageTitle').textContent !== was, en('nav.area.overview'));
   assert.deepEqual(await h1s(page), [en('nav.path', {area: en('nav.area.supply'), view: await page.evaluate(() => routeViewLabel('supply/imports'))})]);
+  assert.ok((await page.locator('#pageTitle').boundingBox()).width > 100, 'every other view shows its name');
+  assert.equal(await page.locator('#pageLead').innerText(), en('nav.lead.imports'));
 });
 
 test('the web landing is the main landmark until the board shows, its wordmark the h1', () => {
