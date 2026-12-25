@@ -16,7 +16,7 @@ The wire contract is
 [docs/game-link-api.md](https://github.com/PeterHartwieg/big-copilot/blob/main/docs/game-link-api.md).
 The mod builds only inside the official
 [Big Ambitions modding SDK](https://github.com/hovgaardgames/bigambitions)'s Unity project, not
-in the Big Copilot repository. Version 0.8.3 speaks wire schema 5; the dashboard still accepts
+in the Big Copilot repository. Version 0.9.0 speaks wire schema 5; the dashboard still accepts
 older Link schemas and portable snapshots.
 
 ## What it shares, and with whom
@@ -56,7 +56,7 @@ Every write is a `POST` in the contract's "Writes" section:
 | `/write/hire` | Hires headhunter candidates into businesses, moves employees between businesses and writes the weeks of the businesses involved (and of others, `hire.reschedule`), in one call, as MyEmployees' "Assign business and hire" and "Assign business" do. A candidate who has left the game's list is skipped and their hours left empty. Undoable on the same game day (`hire.undo`). |
 | `/write/marketing` | Switches each business's campaigns to the set the board sends, disabling the rest (never removing one), and adds a switch for every type each usable agency sells. An existing switch flips at any time; a new one needs an agency already in your phone's contacts and open now. Never adds a contact or a chat message. |
 | `/write/rent` | Sets the rent price a m² of buildings you own as BizMan's Real estate page does: the new price waits seven days, held to the slider's 80% to 120% of market rent. Hamptons villas are refused. |
-| `/write/wholesale` | Creates or updates a weekly wholesale delivery, or a one-off order on a new or inactive contract, through an open wholesaler in your contacts, within live storage and limits. Normal Monday 08:00 delivery; never rushes an order or moves money itself. |
+| `/write/wholesale` | Creates or updates a weekly wholesale delivery, or a one-off order on a new or inactive contract, or edits a running one in place (`wholesale.edit`: change, add or remove products; never the last one, an urgent or a stopped order), through an open wholesaler in your contacts, within live storage and limits. Normal Monday 08:00 delivery; never rushes an order or moves money itself. |
 | `/write/streetFoodRoute` | With the Street Food mod's `RouteV1` provider: replaces one vehicle's stops for one weekday after a reviewed quote. Other days and crew hours are kept; no undo. |
 | `/write/undo` | Puts back the last write of a kind in this city session, where the game still holds what that write left. A hire, rent or wholesale undo only works on the game day it was made. |
 
@@ -130,7 +130,7 @@ the reports are described in
 3. **Link the folder in** as `Assets/Mods/BigCopilotLink/`:
    `ln -s <repo>/mod/BigCopilotLink <sdk>/Assets/Mods/BigCopilotLink` (Windows:
    `mklink /J <sdk>\Assets\Mods\BigCopilotLink <repo>\mod\BigCopilotLink`).
-4. **The manifest is committed.** `ModManifest.asset` (ModId `BigCopilotLink`, version 0.8.3) and
+4. **The manifest is committed.** `ModManifest.asset` (ModId `BigCopilotLink`, version 0.9.0) and
    every `.meta` file are in the repository because their GUIDs must stay stable; do not create
    or replace them. The release script checks that the manifest version equals `Version` in
    `Scripts/LinkMod.cs`. The `.gitignore` keeps the built `.dll` out.
@@ -177,7 +177,7 @@ Launch the game, enable **Big Copilot Link**, load a save, then:
 curl http://127.0.0.1:8322/health
 ```
 
-0.8.3 answers `{"ok":true,"schemaVersion":5,"modVersion":"0.8.3","source":"game",…,"build":3682,"runningBuild":3682,"writes":["uniforms","imports","schedule","hire","marketing","rent","wholesale"],"features":["hire.reschedule","hire.undo","rent.undo","wholesale.undo","building-facts.v1"],"paired":false}`.
+0.9.0 answers `{"ok":true,"schemaVersion":5,"modVersion":"0.9.0","source":"game",…,"build":3682,"runningBuild":3682,"writes":["uniforms","imports","schedule","hire","marketing","rent","wholesale"],"features":["hire.reschedule","hire.undo","rent.undo","wholesale.undo","wholesale.edit","building-facts.v1"],"paired":false}`.
 With the Street Food route provider loaded, `writes` also lists `streetFoodRoute` and `features`
 `streetFood.routes`. The player log (`%USERPROFILE%\AppData\LocalLow\Hovgaard Games\Big Ambitions\Player.log`;
 on a Mac `~/Library/Logs/Hovgaard Games/Big Ambitions/Player.log`) shows
@@ -268,7 +268,10 @@ board rebuilt. SDK compilation and the synthetic checks above do not replace the
     A one-off on an active weekly pair is refused. Closed or unvisited wholesalers, missing storage,
     limits, backorder, shortage and an open Deliveries screen refuse without a partial change. Check
     Sunday 19:00, Sunday 20:00 and Monday 08:00 against the game's own Start order; a stale quote
-    refuses, and replaying an apply adds no second contract.
+    refuses, and replaying an apply adds no second contract. An edit that sets a product to 0
+    leaves the same contract without it, a running one-off stays one-off, last and this week's
+    ordered amounts are kept, and undo restores it on the same day, also after viewing it in BizMan.
+    An urgent, stopped or emptied order refuses.
 11. **Street Food routes.** Review leaves the fleet unchanged; apply changes only the chosen weekday,
     keeping other days and crew; an empty route clears that day. A wrong company, quote or revision,
     a crew edit after review, invalid hours, no legal placement or too little travel time refuse.

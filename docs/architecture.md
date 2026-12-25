@@ -60,8 +60,10 @@ suppliers it carries `contracts` from `_wholesale_contract_list()`: every delive
 a positive line, in the save's order, as `{id, shop, s, supplier, supplierName, mode, enabled,
 next, fee, items}`. `mode` is weekly, once or urgent, and each item is `{slug, item, amount,
 price}` with the catalogue wholesale price. `poContractsHtml()` lists them on Deliveries and on
-Plans & contracts for Edit, copy and restore. Edits reuse the weekly wholesale and imports
-writes; stopped, one-off and urgent orders stay read-only. `tests/order_edit.test.cjs` covers this.
+Plans & contracts for Edit, copy and restore. Edits use the wholesale and imports
+writes. `poGate()` decides what is offered: with the Link feature `wholesale.edit`, running
+weekly and one-off orders can change and a wholesale line can go to 0 (`mode: "edit"`); without
+it, only weekly amounts through `mode: "weekly"`. Stopped and urgent orders stay read-only. `tests/order_edit.test.cjs` covers this.
 
 ## UI text
 

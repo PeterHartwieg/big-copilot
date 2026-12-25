@@ -461,6 +461,50 @@ test('Edit opens the current lines without Link, and a copied order can be resto
   } finally { await page.close(); }
 });
 
+test('Edit removes a line from a one-off order only with a Link that lists wholesale.edit', async () => {
+  const page = await board(fixture());
+  const dlg = 'dialog.gw-dlg';
+  const open = async features => {
+    await page.evaluate(list => {
+      window.poSent = [];
+      SOURCE.link = () => ({writes: ['wholesale', 'imports'], features: list, stamp: 's1', source: 1,
+        character: '', company: '', day: 3, hour: 10, minute: 0});
+      odBoardScope = odScope();
+      SOURCE.write = async (kind, body, opts) => {
+        window.poSent.push({kind, body, dryRun: opts.dryRun});
+        return {status: 200, error: null, body: {ok: true, quote: 'q', rows: [{address: body.address, error: null, set: true,
+          cost: 65, nextDeliveryDay: 40, items: body.items.filter(i => i.amount > 0)}]}};
+      };
+      D.wholesale = {rows: [], margin: 0.15, available: true, suppliers: [], contracts: [{
+        id: 'w:shop#3|wh#1|0', shop: 'shop#3', s: 2, supplier: 'wh#1', supplierName: 'Warehouse Market',
+        mode: 'once', enabled: true, next: 40, fee: 25,
+        items: [{slug: 'soda', item: 'Soda', amount: 40, price: 2}, {slug: 'gift', item: 'Gift', amount: 10, price: 4}]}]};
+      document.querySelectorAll('#pageSupply section').forEach(el => { el.hidden = false; });
+      drawDeliveriesView();
+    }, features);
+    await page.click('#secDeliveries .po-edit[data-po-edit="wholesale"]');
+  };
+  try {
+    await open(['wholesale.undo']);
+    assert.match(await page.$eval(dlg, el => el.innerText), /later Link update/);
+    assert.equal(await page.locator(`${dlg} input[data-po-amount]`).count(), 0);
+    await page.click(`${dlg} [data-od-close]`);
+
+    await open(['wholesale.undo', 'wholesale.edit']);
+    assert.match(await page.$eval(dlg, el => el.innerText), /An amount of 0 removes that product/);
+    await page.fill(`${dlg} [data-po-amount="0"]`, '0');
+    await page.click(`${dlg} [data-gw-b="review"]`);
+    await page.waitForSelector(`${dlg}[data-phase="ready"]`);
+    assert.match(await page.$eval(`${dlg} .po-diff`, el => el.innerText), /Soda\s+40\s+Removed/);
+    await page.click(`${dlg} [data-gw-b="apply"]`);
+    await page.waitForSelector(`${dlg}[data-phase="done"]`);
+    const sent = await page.evaluate(() => window.poSent);
+    assert.deepEqual(sent.map(s => [s.dryRun, s.body.mode, s.body.quote]), [[true, 'edit', undefined], [false, 'edit', 'q']]);
+    assert.deepEqual(sent[1].body.items, [{item: 'soda', amount: 0}, {item: 'gift', amount: 10}]);
+    assert.deepEqual(page.errors, []);
+  } finally { await page.close(); }
+});
+
 test('the contract lists wear a New badge until Edit is opened', async () => {
   const page = await board(fixture());
   try {

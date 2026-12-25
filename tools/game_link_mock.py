@@ -48,7 +48,7 @@ it is refused screen_open. --hire-gone <id> (or /debug/config "hireGone") makes 
 --myemployees (or "myEmployees") the phone's MyEmployees app open.
 
 --features (or /debug/config "features") names what /health lists as
-`features`, by default hire.reschedule,hire.undo,rent.undo,wholesale.undo as mod 0.7.0 does; "" is an
+`features`, by default every feature of mod 0.9.0; "" is an
 older mod, whose /health then leaves marketing, rent and wholesale out of the default --writes
 (through /debug/config, set "writes" as well).
 With hire.reschedule a hire call may carry the week of a site no
@@ -125,7 +125,7 @@ ENDPOINTS = (["/health", "/save", "/facts", "/refresh"] + [f"/write/{k}" for k i
 REFUSED_DEFAULT = {"uniforms": "no_locker", "imports": "locked", "schedule": "screen_open", "hire": "screen_open",
                    "marketing": "agency_closed", "rent": "villa", "wholesale": "supplier_closed", "streetFoodRoute": "vehicle_busy"}
 UNDOABLE = ("uniforms", "imports", "schedule", "hire", "marketing", "rent", "wholesale")
-FEATURES = ("hire.reschedule", "hire.undo", "rent.undo", "wholesale.undo", "streetFood.routes")
+FEATURES = ("hire.reschedule", "hire.undo", "rent.undo", "wholesale.undo", "wholesale.edit", "streetFood.routes")
 HQ_TYPE = "ba:businesstype_headquarters"
 CLEANING_STATION = "ba:itemname_cleaningstation"
 LOCKER = "ba:itemname_uniformlocker"
@@ -1358,8 +1358,9 @@ class Link:
     def _wholesale(self, save, body, dry):
         address, supplier = (_address(body.get(k), k) for k in ("address", "supplier"))
         mode, snapshot = body.get("mode"), body.get("snapshot")
-        if mode not in ("weekly", "once") or not isinstance(snapshot, str) or not snapshot:
-            raise BadRequest("mode must be weekly or once, and snapshot must be a nonempty string")
+        edits = mode == "edit" and "wholesale.edit" in self.features
+        if not (edits or mode in ("weekly", "once")) or not isinstance(snapshot, str) or not snapshot:
+            raise BadRequest("mode must be weekly, once or edit (with wholesale.edit), and snapshot must be a nonempty string")
         expect = body.get("expect")
         if not isinstance(expect, dict) or any(not isinstance(expect.get(k), str) or not expect[k] for k in ("character", "company")):
             raise BadRequest("expect.character and expect.company are required strings")
@@ -1368,11 +1369,11 @@ class Link:
         items = body.get("items")
         if not isinstance(items, list) or not 1 <= len(items) <= 200:
             raise BadRequest("items must contain 1 to 200 products")
-        wanted = {}
+        wanted, least = {}, 0 if edits else 1
         for i in items:
             if not isinstance(i, dict) or not isinstance(i.get("item"), str) or not i["item"] \
-                    or i["item"] in wanted or not _whole(i.get("amount")) or not 1 <= i["amount"] <= 1000000:
-                raise BadRequest("products must be unique with integer amounts from 1 to 1000000")
+                    or i["item"] in wanted or not _whole(i.get("amount")) or not least <= i["amount"] <= 1000000:
+                raise BadRequest(f"products must be unique with integer amounts from {least} to 1000000")
             wanted[i["item"]] = i["amount"]
         contracts = self._wholesale_state(save)
         site, vendor = self._registration(save, address), self._registration(save, supplier)
@@ -1413,20 +1414,31 @@ class Link:
             error = "no_storage"
         elif len(existing) > 1:
             error = "duplicate_contracts"
-        elif before and before["enabled"] and (mode == "once" or not before["repeating"] or before["urgent"]):
+        elif edits and not before:
+            error = "no_contract"
+        elif edits and not before["enabled"]:
+            error = "stopped"
+        elif edits and before["urgent"]:
+            error = "urgent"
+        elif not edits and before and before["enabled"] and (mode == "once" or not before["repeating"] or before["urgent"]):
             error = "active_order"
         elif before and self._lock_window() and before["day"] == self._imminent_monday():
             error = "locked"
-        elif mode == "weekly" and before and any(i["amount"] > 0 and i["item"] not in wanted for i in before["items"]):
+        elif mode != "once" and before and any(i["amount"] > 0 and i["item"] not in wanted for i in before["items"]):
             error = "other_products"
+        elif edits and not any(wanted.values()):
+            error = "no_amounts"
+        repeats = before["repeating"] if edits and before else mode == "weekly"
         for name, amount in sorted(wanted.items()):
             if error:
                 break
             product = terms.get("products", {}).get(name, {})
             old = next((i for i in (before or {}).get("items", []) if i["item"] == name), {})
+            if edits and amount in (0, old.get("amount")):
+                continue
             if name not in sale or name not in offered:
                 error = "product_unavailable"
-            elif mode == "weekly" and any(c is not before and c["address"] == _wire(address) and c["enabled"] and c["repeating"]
+            elif repeats and any(c is not before and c["address"] == _wire(address) and c["enabled"] and c["repeating"]
                                         and any(i["item"] == name and i["amount"] > 0 for i in c["items"]) for c in contracts):
                 error = "other_contract"
             elif not already_set and not terms.get("limitsDisabled") and amount > max(0, product.get("cap", 1000000) - old.get("ordered", 0)):
@@ -1444,11 +1456,13 @@ class Link:
                     i["amount"] = 0
             for name, amount in sorted(wanted.items()):
                 item = next((i for i in after["items"] if i["item"] == name), None)
+                if item is None and not amount:
+                    continue
                 if item is None:
                     item = {"item": name, "ordered": 0, "last": 0}
                     after["items"].append(item)
                 item["amount"] = amount
-            after.update(enabled=True, repeating=mode == "weekly", urgent=False)
+            after.update(enabled=True, repeating=repeats, urgent=False)
             changed = before != after
             if changed:
                 after["day"] = self._monday()
@@ -2715,7 +2729,7 @@ def main() -> None:
     ap.add_argument("--writes", default=",".join(WRITE_KINDS),
                     help='the write kinds /health lists, comma-separated; "" leaves the key out, as mod 0.1.0 does')
     ap.add_argument("--features", default=",".join(FEATURES),
-                    help='what /health lists as features, comma-separated (default: %(default)s, as mod 0.7.0); '
+                    help='what /health lists as features, comma-separated (default: %(default)s, as mod 0.9.0); '
                          '"" for an older mod: a hire refuses a reschedule-only site with 400 and its undo is no_undo, '
                          'rent/wholesale undo is no_undo, and /health leaves marketing, rent and wholesale out of the default writes')
     ap.add_argument("--refuse-write", metavar="ERROR[:DETAIL]",

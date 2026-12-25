@@ -1,5 +1,11 @@
 [
   {
+    "pr": 582,
+    "date": "2026-12-25",
+    "title": "Remove a product and edit one-off orders",
+    "summary": "With Big Copilot Link 0.9.0 or later, Edit can remove a product from a wholesale order: set its amount to 0, review, then apply or undo. Running one-off wholesale and import orders can be changed too, and stay one-off. Urgent and stopped orders remain read-only, and cancelling a whole order stays in BizMan. With an older Link, Edit works as before."
+  },
+  {
     "pr": 551,
     "date": "2026-12-25",
     "title": "Edit a purchase order without rebuilding it",

@@ -9,6 +9,8 @@ Schema version **5**. Current clients also accept versions 1, 2, 3 and 4.
 Version 5 (mod 0.8.1) adds independent marketing capability validation, registered
 vehicle prices and conservative HMP/RLO economy observations in paired facts.
 Mod 0.8.2 adds optional `runningBuild` on `/health` without a new schema version.
+Mod 0.9.0 adds `mode: "edit"` to `POST /write/wholesale` and the feature `wholesale.edit`,
+without a new schema version: a client sends the mode only when the feature is listed.
 Mod 0.8.3 adds a host allowlist as defence in depth, without a new schema version.
 On Windows/Mono, foreign host names already get the runtime's 400 before the mod;
 the mod's 403 covers a wrong port and other disallowed Host values that reach it.
@@ -467,7 +469,8 @@ state from the listener's threads.
   `hire.undo` (`POST /write/undo {"kind": "hire"}` undoes a hire call). A client asks for
   a feature only when it is listed, and says nothing about a token it does not know.
   0.6.0 adds `rent.undo` (`POST /write/undo {"kind": "rent"}`);
-  0.7.0 adds `wholesale.undo`.
+  0.7.0 adds `wholesale.undo`;
+  0.9.0 adds `wholesale.edit` (see `POST /write/wholesale`).
   Additive: `schemaVersion` stays 1. A capability is named rather than read off
   `modVersion`, whose numbers may be renamed before a release.
 
@@ -729,7 +732,8 @@ named "Default", else the first of `GameInstance.employeePresets`; a string name
   product). `expect` is the product's `amount` as the bytes had it.
 - `activate: true` switches a stopped contract on the way the game's Start does, and turns
   Repeating on with it; on a running contract it changes nothing. `false` leaves the
-  running state alone. A write never stops a contract.
+  running state alone. A write never stops a contract. An amount change keeps Repeating, so a
+  running one-off stays one-off; the board offers that edit only beside `wholesale.edit`.
 - An amount change on a running contract needs `DeliveryHelper.CanModifyContract` for its
   next delivery, as the game's Cancel does; inside the lock window (Sunday 20:00 to Monday
   08:00) that contract is refused `locked`.
@@ -1294,8 +1298,8 @@ requires another explicit placement. Normal browser pairing is still required.
  "items":[{"item":"ba:itemname_sodacan","amount":810}]}
 ```
 
-- `mode` is `weekly` or `once`; `items` has 1–200 unique product names and whole
-  unit amounts from 1 to 1,000,000. `expect` requires both identity fields.
+- `mode` is `weekly`, `once` or, with `wholesale.edit`, `edit`; `items` has 1–200 unique
+  product names and whole unit amounts from 1 to 1,000,000, or from 0 in `edit`. `expect` requires both identity fields.
 - `snapshot` is the stamp of the bytes used to build the board, not a later health
   stamp. It must still equal the mod's current snapshot stamp.
 - A successful dry run returns an opaque `quote`. Apply repeats the request with
@@ -1314,6 +1318,14 @@ requires another explicit placement. Normal browser pairing is still required.
   amounts for products outside the request is refused, so restarting it cannot
   silently order unlisted products. `once` requires a new or inactive contract and
   clears its old amounts, retaining delivery counters.
+- `edit` (mod 0.9.0, `wholesale.edit`) changes the running contract of that pair in place,
+  weekly or one-off, and keeps its Repeating setting and delivery counters. `items` names every
+  product the contract orders: 0 removes that product, a new name adds one, and a positive
+  product left out is refused `other_products` rather than dropped. All zeros is `no_amounts`:
+  a whole order is cancelled in BizMan. No contract is `no_contract`, a stopped one `stopped`
+  (it is never started again) and an urgent one `urgent`. Removed and unchanged products skip
+  the eligibility, limit, backorder and shortage checks, as they do in BizMan. An older mod
+  answers `edit` with `400`.
 - Changed orders start at `DeliveryHelper.GetNextDeliveryDay()`: Monday 08:00,
   with the game's Sunday 20:00–Monday 08:00 cut-off. The game may therefore schedule
   the following week. This endpoint never rushes a delivery. An unchanged weekly
@@ -1332,18 +1344,20 @@ Success (`dryRun` matches the request):
           "items":[{"item":"ba:itemname_sodacan","amount":810}]}]}
 ```
 
-`set:false` means the weekly order already matches. A refused dry run is HTTP 200,
+`set:false` means the order already matches. A refused dry run is HTTP 200,
 `ok:false`, with one row error. A refused apply is HTTP 409 with root `error` equal
 to `changed` for a stale identity, snapshot or quote, otherwise `refused`.
 Other row codes are `not_rented`, `not_supported`, `supplier_missing`, `no_contact`,
 `supplier_closed`, `screen_open`, `no_storage`, `duplicate_contracts`, `active_order`,
 `locked`, `other_products`, `product_unavailable`, `other_contract`, `over_cap`,
-`backorder` and `shortage`. No partial write occurs.
+`backorder` and `shortage`, and for `edit` also `no_contract`, `stopped`, `urgent` and
+`no_amounts`. No partial write occurs.
 
 `features` includes `wholesale.undo`. `POST /write/undo {"kind":"wholesale"}`
 removes a newly created contract or restores the prior contract, including product
-amounts, delivery counters, flags and date. It requires the same game day, the exact
-contract state left by apply, an unlocked contract and a closed Deliveries screen.
+amounts, delivery counters, flags and date. It requires the same game day, the
+contract state left by apply (from mod 0.9.0 the empty product rows BizMan adds when it shows
+a contract do not count), an unlocked contract and a closed Deliveries screen.
 It may undo after the wholesaler closes. The usual `nothing_to_undo` applies after
 undo or city reload; an edited or delivered contract returns `changed`. The response
 has `undo:true` and one row; undo does not quote a purchase cost, and a removed
