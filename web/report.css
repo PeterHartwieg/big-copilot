@@ -1,8 +1,8 @@
 body:has(.br-dialog[open]){overflow:hidden}
-.br-dialog{width:min(560px,calc(100vw - 32px));max-width:none;max-height:calc(100dvh - 32px);padding:0;border:1px solid var(--rule);border-radius:14px;background:var(--ground);color:var(--ink);box-shadow:0 24px 80px #00000055;overflow:auto;overscroll-behavior:contain}
+.br-dialog{width:min(560px,calc(100vw - 32px));max-width:none;max-height:calc(100dvh - 32px);padding:0;border:1px solid var(--rule);border-radius:16px;background:var(--surface);color:var(--ink);box-shadow:var(--pop-shadow);overflow:auto;overscroll-behavior:contain}
 .br-dialog::backdrop{background:#00000088;backdrop-filter:blur(5px)}
 .br-form{margin:0}
-.br-head{position:sticky;top:0;z-index:1;display:flex;align-items:center;justify-content:space-between;gap:16px;padding:22px 28px;border-bottom:1px solid var(--rule);background:var(--ground)}
+.br-head{position:sticky;top:0;z-index:1;display:flex;align-items:center;justify-content:space-between;gap:16px;padding:22px 26px;border-bottom:1px solid var(--rule-soft);background:var(--surface)}
 .br-head h2{margin:0;font-size:24px;font-weight:600;letter-spacing:-.04em}
 .br-x{flex:none;width:32px;height:32px;border:1px solid var(--rule);border-radius:8px;background:transparent;color:var(--ink-2);font-size:20px;line-height:1;cursor:pointer}
 .br-x:hover{color:var(--ink)}
@@ -30,7 +30,7 @@ body:has(.br-dialog[open]){overflow:hidden}
 .br-status.bad{color:var(--neg)}
 .br-status a,.br-privacy{color:var(--accent)}
 .br-privacy{display:inline-block;margin:12px 0 4px;font-size:12px}
-.br-foot{position:sticky;bottom:0;display:flex;justify-content:flex-end;gap:10px;padding:14px 28px 20px;border-top:1px solid var(--rule-soft);background:var(--ground)}
+.br-foot{position:sticky;bottom:0;display:flex;justify-content:flex-end;gap:10px;padding:14px 26px 20px;border-top:1px solid var(--rule-soft);background:var(--surface)}
 .br-foot .btn2:disabled{opacity:.45;cursor:default;transform:none}
 .br-foot .btn2[hidden]{display:none}
 .br-dialog button:focus-visible,.br-dialog a:focus-visible,.br-check input:focus-visible{outline:2px solid var(--accent);outline-offset:3px}

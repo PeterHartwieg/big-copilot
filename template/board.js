@@ -3767,6 +3767,7 @@ function wireSiteCrumbs(){
 function paintSiteUp(on){
   const host = $("pageCompany");
   if(host) host.classList.toggle("ss-siteup", on);
+  if(typeof ctlHoist === "function") ctlHoist();
   if(on) ssMeasureMast();
 }
 function ssMeasureMast(){
@@ -15458,7 +15459,7 @@ function ctlReturn(el){
 function ctlHoist(){
   const slot = ctlSlot();
   if(!slot) return;
-  const want = route;
+  const want = page === "company" && siteOpen ? "" : route;
   [...slot.children].forEach(el => { if(el.dataset.viewCtl !== want || !(el._ctlHome && el._ctlHome.isConnected)) ctlReturn(el); });
   const el = [...document.querySelectorAll(".wrap .page [data-view-ctl]")].find(x => x.dataset.viewCtl === want);
   if(el){

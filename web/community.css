@@ -2,9 +2,9 @@
 .live.community-unavailable:not(.stale):not(.off){display:none}
 
 body:has(.community-dialog[open]){overflow:hidden}
-.community-dialog{width:min(560px,calc(100vw - 32px));max-width:none;max-height:calc(100dvh - 32px);padding:0;border:1px solid var(--rule);border-radius:14px;background:var(--ground);color:var(--ink);box-shadow:0 24px 80px #00000055;overflow:auto;overscroll-behavior:contain}
+.community-dialog{width:min(560px,calc(100vw - 32px));max-width:none;max-height:calc(100dvh - 32px);padding:0;border:1px solid var(--rule);border-radius:16px;background:var(--surface);color:var(--ink);box-shadow:var(--pop-shadow);overflow:auto;overscroll-behavior:contain}
 .community-dialog::backdrop{background:#00000088;backdrop-filter:blur(5px)}
-.community-head{position:sticky;top:0;z-index:1;display:flex;align-items:center;justify-content:space-between;gap:16px;padding:24px 28px;border-bottom:1px solid var(--rule);background:var(--ground)}
+.community-head{position:sticky;top:0;z-index:1;display:flex;align-items:center;justify-content:space-between;gap:16px;padding:22px 26px;border-bottom:1px solid var(--rule-soft);background:var(--surface)}
 .community-head h2{margin:0;font-size:24px;font-weight:600;letter-spacing:-.04em}
 .community-head p{margin:5px 0 0;color:var(--ink-2);font-size:12px}
 .community-body{padding:18px 28px 24px}
