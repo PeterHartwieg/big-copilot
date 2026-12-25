@@ -75,8 +75,8 @@ thead th[data-dir="desc"] svg.sort{transform:rotate(180deg)}
 thead th .supply-sort{all:unset;cursor:pointer}
 thead th .supply-sort:focus-visible{outline:2px solid var(--accent);outline-offset:3px;border-radius:2px}
 tr.kid.on td{background:var(--accent-soft)}
-.seg select.sitepick{appearance:none; -webkit-appearance:none; font:600 12.5px Archivo,"Helvetica Neue",Arial,sans-serif; color:var(--ink); background:var(--raised); border:1px solid var(--rule); border-radius:7px; padding:6px 28px 6px 11px; cursor:pointer; max-width:260px; transition:border-color .15s,background .15s}
-.seg select.sitepick:hover{border-color:var(--accent);background:var(--surface)}
+.seg select.sitepick{appearance:none; -webkit-appearance:none; font:600 12.5px Archivo,"Helvetica Neue",Arial,sans-serif; color:var(--ink); background-color:var(--raised); border:1px solid var(--rule); border-radius:7px; padding:6px 28px 6px 11px; cursor:pointer; max-width:260px; transition:border-color .15s,background-color .15s}
+.seg select.sitepick:hover{border-color:var(--accent);background-color:var(--surface)}
 .seg select.sitepick option,.seg select.sitepick optgroup{color:var(--ink); background:var(--surface)}
 .flow .pipe.paused{stroke:var(--neg);stroke-opacity:.7}
 .scrollx{overflow-x:auto;max-width:100%;min-width:0}
@@ -2889,10 +2889,10 @@ body.no-save .nx-tabs{display:none}
 .ov-band.hide{display:none}
 #alertSection .find.ov-f{grid-template-columns:18px minmax(0,1fr) minmax(0,290px) auto minmax(154px,auto);gap:4px 16px;padding:13px 16px;cursor:default;border-radius:12px;background:var(--surface);border:1px solid var(--rule-soft);box-shadow:var(--shadow);transition:border-color .15s,background .15s,box-shadow .15s,opacity .35s,transform .35s}
 #alertSection .find.ov-f.crit{border-color:color-mix(in srgb,var(--neg) 26%,var(--rule));border-left:3.5px solid var(--neg)}
-#alertSection .find.ov-f.crit:hover{border-color:color-mix(in srgb,var(--neg) 46%,var(--rule));background:color-mix(in srgb,var(--neg) 3%,var(--surface));box-shadow:var(--shadow-md)}
+#alertSection .find.ov-f.crit:hover{border-top-color:color-mix(in srgb,var(--neg) 46%,var(--rule));border-right-color:color-mix(in srgb,var(--neg) 46%,var(--rule));border-bottom-color:color-mix(in srgb,var(--neg) 46%,var(--rule));background:color-mix(in srgb,var(--neg) 3%,var(--surface));box-shadow:var(--shadow-md)}
 #alertSection .find.ov-f.watch{border-left:3px solid color-mix(in srgb,var(--warn) 65%,transparent)}
 #alertSection .find.ov-f.opp{border-left:3px solid color-mix(in srgb,var(--accent) 65%,transparent)}
-#alertSection .find.ov-f:not(.crit):hover{border-color:var(--rule);background:color-mix(in srgb,var(--raised) 50%,var(--surface))}
+#alertSection .find.ov-f:not(.crit):hover{border-top-color:var(--rule);border-right-color:var(--rule);border-bottom-color:var(--rule);background:color-mix(in srgb,var(--raised) 50%,var(--surface))}
 #alertSection .find.ov-f .mark{grid-column:1;grid-row:1/3;width:9px;height:9px;align-self:center}
 #alertSection .find.ov-f.crit .mark{box-shadow:0 0 0 4px var(--neg-soft)}
 .ov-t{grid-column:2;grid-row:1/3;display:flex;flex-direction:column;gap:5px;min-width:0}
@@ -3448,7 +3448,7 @@ dialog.hs-sheet::backdrop{background:#000;opacity:.45}
 .field select:hover,select.linepick:hover,#savePlatform:hover{border-color:var(--ink-3)}
 .field select:focus-visible,#savePlatform:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
 select option,select optgroup{color:var(--ink);background:var(--surface)}
-.sd-app{--sd-w:252px;display:grid;grid-template-columns:var(--sd-w) minmax(0,1fr);align-items:start}
+.sd-app{--sd-w:256px;display:grid;grid-template-columns:var(--sd-w) minmax(0,1fr);align-items:start}
 body.sd-rail .sd-app{--sd-w:64px}
 .sd{position:sticky;top:var(--release-height,0px);z-index:6;height:calc(100vh - var(--release-height,0px) - var(--sd-cut,0px));min-width:0;
   border-right:1px solid var(--rule-soft);background:var(--sidebar)}
@@ -3994,7 +3994,7 @@ a.sb-plan:hover em{color:var(--ink);text-decoration:underline}
   .os-finder .frow .lab{overflow-wrap:anywhere}
 }
 
-@container (max-width:540px){
+@container (max-width:560px){
   .os-store table,.os-store tbody{display:block;width:100%;min-width:0}
   .os-store table tr{display:grid;grid-template-columns:minmax(0,1fr) auto;padding:7px 12px;gap:0 12px;border-bottom:1px solid var(--rule-soft)}
   .os-store table tr:last-child{border-bottom:0}
