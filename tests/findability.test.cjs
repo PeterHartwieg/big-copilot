@@ -1,13 +1,7 @@
 const {boardHtml} = require('./_page.cjs');
-// Findability: the cross-links from the thing on screen to the page that
-// answers the next question about it, the membership line under a Portfolio
-// chain, and the read-out each site block opens on before anything is pointed
-// at. Install Playwright and its Chromium browser to run; NODE_PATH may point
-// at an existing Playwright installation.
 const {test, before, after} = require('node:test');
 const assert = require('node:assert/strict');
 const {en, enRe, enText, textRe} = require('./_i18n.cjs');
-// The readout renders catalogue markup as text.
 const {chromium} = require('playwright');
 
 let browser;
@@ -20,11 +14,8 @@ after(async () => { await browser?.close(); });
 
 const KEY = 'ba:street_secondavenue#10';
 const OTHER = 'ba:street_broadway#2';
-// Tokens are a one-to-one encoding of the item's own label, as the panel spells them.
 const tok = s => 'sp-' + s.replace(/[^A-Za-z0-9-]/g, c => '_' + c.codePointAt(0).toString(16) + '_');
 
-// A board with two gift shops and whatever else the test adds. `shop` and
-// `peer` override the two sites, `extra` appends more.
 async function board(o = {}) {
   const page = await browser.newPage({viewport: {width: 1280, height: 1000}});
   await page.route('https://**', route => route.abort());
@@ -68,13 +59,12 @@ async function board(o = {}) {
 // visibility wait does not cover it. Wait for the rendered state itself.
 // checkVisibility sees an ancestor's skip only: point it inside a section.
 async function textOf(locator) {
-  const el = await locator.first().elementHandle();  // waits until attached
+  const el = await locator.first().elementHandle();
   await locator.page().waitForFunction(node => node.checkVisibility({contentVisibilityAuto: true}), el, {polling: 'raf'});
   return el.innerText();
 }
 const readOf = (page, block) => textOf(page.locator(`#sitePanel [data-block="${block}"] .sp-readout`));
 
-// One hour a day, noon, with six customers against three of capacity: at the ceiling.
 const grid = (office, staffedAt) => {
   const rows = () => Array.from({length: 24}, (_, h) => h === 12 ? staffedAt : 0);
   return [{
@@ -88,19 +78,12 @@ const grid = (office, staffedAt) => {
   }];
 };
 
-// --- default read-outs -------------------------------------------------------
-
 test('a shop block reads out its most telling cell before anything is pointed at', async () => {
   const page = await board({hours: grid(false, 3)});
   try {
-    // The hour grid opens on the busiest hour spent at the ceiling, Monday first.
-    // "Worst hour" says the ceiling; the line does not say it again.
     assert.match(await textOf(page.locator('#hourRead')), new RegExp('^' + enRe('sp.hour.worst').source + ' · ' + enRe('sp.hour.when', {d: 1, h: '12'}).source + ' ' + enRe('sp.hour.customers', {n: 6}).source + ' · ' + enRe('sp.hour.registers').source + '$'));
     assert.equal(await readOf(page, 'pull'), en('sp.pull.read', {traffic: 41, marketing: 31, short: 28}).replace(/<[^>]*>/g, ''));
-    // Nothing on the page asks to be hovered any more.
-    // Pins the wording: retired hover instructions must stay absent.
     assert.doesNotMatch(await textOf(page.locator('#sitePanel')), /Hover an? /);
-    // A pointer replaces the line; leaving the block puts the reading back.
     await page.hover('#sp-hours .hc[data-read*="' + en('sp.hour.when', {d: 6, h: '15'}) + '"]');
     assert.match(await textOf(page.locator('#hourRead')), new RegExp('^' + enRe('sp.hour.when', {d: 6, h: '15'}).source + ' ' + enRe('sp.hour.customers', {n: 2}).source));
     await page.mouse.move(2, 2);
@@ -118,7 +101,6 @@ test('an office reads out its lowest standard, and a big crew who is off', async
   const page = await board({shop: {status: 'office', type: 'Law Firm', people}});
   try {
     assert.equal(await readOf(page, 'standards'), en('sp.sat.lowest', {what: en('sp.sat.cleanliness'), v: 62}).replace(/<[^>]*>/g, ''));
-    // Persons 1, 6 and 11 are off: two named, the third counted.
     assert.equal(await textOf(page.locator('#sp-crew .sp-readout')), en('sp.crew.offmore', {names: 'Person 1, Person 6', n: 1}));
   } finally { await page.close(); }
 });
@@ -137,7 +119,6 @@ const importRow = (over = {}) => Object.assign({
   arrives: 33, from: 'Acme', level: 'critical', reason: 'shortfall',
 }, over);
 
-/* Python's verdict on a line (supplyFact), which the depot and factory read-outs follow. */
 const sf = (st, why = null, extra = {}) => ({st, why, lvl: st === 'covered' ? 'ok' : 'critical', role: 'depot',
   cad: 'weekly', use: 0, need: 0, have: 0, setTo: null, parts: {lines: 0, sites: 0, route: 0}, ...extra});
 
@@ -182,7 +163,6 @@ const FACTORY = {...DEPOT, name: 'HART. Works', type: 'Factory',
                  lines: [{item: 'Burger', slug: 'burger', units: 2100, rate: 0, price: 1, revenue: 0, soldPerDay: 0}]};
 const factories = site => ({sites: [site], machines: 4, unnamed: 1, character: 'xl-fixture',
                             aliases: {}, depots: {}, depotOther: {}});
-// The beef's top-up is below a day's need; the grapes are fed.
 const INPUT_FACTS = {0: {
   gb: sf('short', 'target', {role: 'input', cad: 'daily', use: 9600, need: 9600, have: 8000, setTo: 9600}),
   grapes: sf('covered', null, {role: 'input', cad: 'daily', use: 2400, need: 2400, have: 2400}),
@@ -201,7 +181,6 @@ test('a factory reads out the machine that makes nothing, else the least staffed
       en('sp.lines.least', {item: 'Bottle of Wine', read: en('sp.mach.read.off2', {slot: 3, hours: 144, of: 168, off: 'on Sundays'})}).replace(/<[^>]*>/g, ''));
     assert.equal(await readOf(page, 'inputs'), en('sp.inputs.step'));
   } finally { await page.close(); }
-  // Covered because Produce up to holds the wine back says so, not "in step".
   page = await board({shop: FACTORY, supply: {factories: factories({...FACTORY_SITE, unnamed: [],
     lines: FACTORY_SITE.lines.map(l => ({...l, limitHeld: l.slug === 'wine'})),
     needs: [FACTORY_SITE.needs[0]]}), facts: {0: {...INPUT_FACTS[0],
@@ -211,14 +190,11 @@ test('a factory reads out the machine that makes nothing, else the least staffed
   } finally { await page.close(); }
 });
 
-// --- cross-links -------------------------------------------------------------
-
 test("the guide's Prices in your save is linked from Products & prices; the Shelves head, beside the header's Prices button, has no second link", async () => {
   let page = await board();
   try {
     assert.equal(await page.locator('#sp-shelves .sechead .xl-guide').count(), 0);
     assert.equal(await page.locator('#sitePanel .sitehead [data-site-go="businesses/prices"]').count(), 1);
-    // Products & prices carries the guide's prices, and following it opens the guide there.
     await page.evaluate(() => openRoute('businesses/prices'));
     const link = page.locator('#secPrices [data-price-guide]');
     assert.equal(await link.getAttribute('href'), '#wiki/businesstypes-giftshop/prices');
@@ -265,14 +241,12 @@ test('a Products row opens the store that sells the most of it, Shelves lit', as
     await page.evaluate(() => { siteOpen = false; drawSite(); showSub('company', 'products'); drawProducts(); });
     const link = page.locator('#secProducts .xl-sells', {hasText: 'Cheap Gift'});
     assert.equal(await link.getAttribute('data-tip'), en('co.prod.open.top.of', {site: 'HART. Other', n: 2}));
-    // The link's seller is not the bar's scale: every bar has a real width.
     assert.deepEqual(await page.$$eval('#secProducts .bar i', bars => bars.map(i => i.style.width)), ['100%', '1%']);
     await link.click();
     assert.equal(await page.evaluate(() => [page, sub.company, siteOpen, siteKey].join(' ')),
                  `company results true ${OTHER}`);
     assert.equal(await page.locator('#sp-shelves.xl-arrived').count(), 1);
     assert.equal(await page.locator(`#sp-shelves tr[data-el~="${tok('s-cheapgift')}"].sp-hit`).count(), 1);
-    // A bag sits among the folded odds and ends, so the fold opens for it.
     await page.evaluate(() => { showSub('company', 'products'); });
     await page.locator('#secProducts .xl-sells', {hasText: 'Paper Bag'}).click();
     assert.equal(await page.evaluate(() => [siteKey, showAllShelves].join(' ')), `${KEY} true`);
@@ -304,7 +278,6 @@ test('a product stocked but not sold yet still opens a store that stocks it', as
 test('a depot or factory holding a product is never where its Products row lands', async () => {
   const line = (item, slug, revenue, units) => ({item, slug, revenue, rate: 0, units, price: 30, soldPerDay: 0});
   const product = {item: 'New Gift', slug: 'newgift', revenue: 0, units: 0, week: 0, stock: 5000, stores: 0, price: 0, peak: null};
-  // The depot holds far more than the shop; the shop is still the one with Shelves.
   let page = await board({
     shop: {lines: [line('New Gift', 'newgift', 0, 10)]},
     extra: [{...DEPOT, key: 'd1', name: 'HART. Depot', lines: [line('New Gift', 'newgift', 0, 4000)]},
@@ -317,7 +290,6 @@ test('a depot or factory holding a product is never where its Products row lands
     assert.equal(await page.evaluate(() => siteKey), KEY);
     assert.equal(await page.locator(`#sp-shelves tr[data-el~="${tok('s-newgift')}"].sp-hit`).count(), 1);
   } finally { await page.close(); }
-  // Only a depot holds it: no store to open, so the product is not a link.
   page = await board({
     extra: [{...DEPOT, key: 'd1', name: 'HART. Depot', lines: [line('New Gift', 'newgift', 0, 4000)]}],
     products: [product],
@@ -331,7 +303,6 @@ test('a depot or factory holding a product is never where its Products row lands
 
 test('an office fee opens its office with the Fees row lit, and office cargo is never a target', async () => {
   const fee = {item: 'Lawyer Fee', slug: 'lawyerfee', revenue: 900, rate: 3, units: 0, price: 300, soldPerDay: 3};
-  // Phones boxed up in the office's cargo: more than the shop holds, but no row.
   const cargo = {item: 'Phone', slug: 'phone', revenue: 0, rate: 0, units: 40, price: 0, soldPerDay: 0};
   const phone = {item: 'Phone', slug: 'phone', revenue: 0, rate: 0, units: 6, price: 90, soldPerDay: 0};
   const page = await board({
@@ -354,8 +325,6 @@ test('an office fee opens its office with the Fees row lit, and office cargo is 
   } finally { await page.close(); }
 });
 
-// --- the Portfolio --------------------------------------------------------------
-
 test('a chain row says what it is made of, not only how many sites', async () => {
   const page = await board({
     extra: [
@@ -377,9 +346,6 @@ test('a chain row says what it is made of, not only how many sites', async () =>
   } finally { await page.close(); }
 });
 
-/* --- a site's own page, and the names that lead to it ------------------ */
-
-/* A site's address is its key's slug. */
 const HERE = '#site/secondavenue-10', THERE = '#site/broadway-2';
 const CHAIN = {name: 'Gift Shops', sites: [KEY, OTHER], count: 2, suppliedBy: [], revenue: 1400, change: null,
   last7: 0, prev7: 0, cogs: 0, wages: 600, rent: 200, marketing: 0, theft: 0, profit: 400, margin: 28.6};
@@ -393,26 +359,21 @@ test("a site's page stands on its own, under a crumb row that carries the picker
   try {
     await page.evaluate(key => { siteOpen = false; drawSite(); openSite(key); }, KEY);
     assert.equal(await page.evaluate(() => location.hash), HERE);
-    // The rest of Results and the Company views step aside.
     for (const sel of ['#secDaily', '#secRhythm', '#secPortfolio', '#companyNav'])
       assert.equal(await page.locator(sel).isHidden(), true, sel);
     assert.equal(await page.locator('#secDetail').isVisible(), true);
     assert.equal(await page.locator('#nav > a.on').getAttribute('data-id'), 'businesses', 'Businesses stays lit');
-    // The crumb row sits above the head and holds the picker; the close is gone.
     assert.equal(await page.locator('#sitePanel > .ss-crumbs + .sitehead').count(), 1);
     assert.equal(await page.locator('.ss-crumbs #sitePick select.sitepick').count(), 1);
     assert.equal(await page.locator('#siteClose').count(), 0);
     assert.equal(await page.locator('.ss-crumb').textContent(), en('nav.ask.portfolio'));
     assert.equal(await page.locator('.ss-trail').textContent(), 'Gift Shops›HART. Gifts');
-    // The picker's neighbour is a link to its address.
     assert.equal(await page.locator('#sitePick .seg a[data-key]').first().getAttribute('href'), THERE);
-    // "Portfolio" is the way back: Results whole again, the portfolio in view.
     await page.locator('.ss-crumb').click();
     assert.equal(await page.evaluate(() => [location.hash, siteOpen].join(' ')), '#businesses/results false');
     for (const sel of ['#secDaily', '#secPortfolio', '#localNav a[data-route="businesses/results"].on'])
       assert.equal(await page.locator(sel).isVisible(), true, sel);
     assert.equal(await page.locator('#secDetail').isHidden(), true);
-    // The chain in the trail opens that chain there.
     await page.evaluate(key => openSite(key), KEY);
     await page.locator('.ss-trail a[data-ss="chain"]').click();
     assert.equal(await page.evaluate(() => openChains.has('Gift Shops')), true);
@@ -431,25 +392,19 @@ test("a finding row's name opens the site's page; the rest of the row still open
     assert.equal(await textOf(name), 'HART. Gifts');
     assert.equal(await name.getAttribute('href'), HERE);
     assert.equal(await name.getAttribute('data-tip'), en('map.site.open'));
-    // The map button stays beside the name, outside the link.
     assert.equal(await page.locator('#alertSection .find .site > .map-shortcut').count(), 1);
     await name.click();
-    // A name lights no finding, but it says where it was clicked, as a finding does.
     assert.equal(await page.evaluate(() => [location.hash, siteOpen, spArrived, siteFrom.label].join(' ')),
                  HERE + ' true  ' + en('nav.from.overview'));
     assert.equal(await page.locator('.ss-crumb.from').textContent(), en('nav.from.overview'));
-    // The row itself: the finding, lit, and the crumb names Today.
     await page.evaluate(() => showPage('today'));
     await page.locator('#alertSection .find .what').click();
     assert.equal(await page.evaluate(() => [location.hash, siteOpen, spArrived].join(' ')),
                  `${HERE} true loss1`);
     assert.equal(await page.locator('.ss-crumb.from').textContent(), en('nav.from.overview'));
     assert.equal(await page.locator('.ss-trail').textContent(), en('nav.ask.portfolio') + '›Gift Shops›HART. Gifts');
-    // A finding's landing says why the reader is here, in the strip above the
-    // page, whose way back takes the crumb's place.
     assert.equal(await page.locator('#arrive').isVisible(), true);
     assert.match(await page.locator('#arrive').innerText(), /HART\. Gifts/);
-    // Pins the wording: the retired arrival-strip explanation must stay absent.
     assert.doesNotMatch(await page.locator('#arrive').innerText(), /You came from/);
     assert.equal(await page.locator('.ss-crumb.from').isVisible(), false, 'one way back, not two');
     await page.locator('#arrive .nx-back').click();
@@ -464,12 +419,10 @@ test('every finding is reached from the keyboard, a synthetic one too, and lands
   try {
     await page.evaluate(([f, company, text]) => {
       siteOpen = false; drawSite();
-      // As _alerts() writes it: about "Company", with no site of its own.
       D.alerts = [{id: 'c1', level: 'warn', site: company, siteKey: null, group: 'companydemand', text}, f];
       drawAlerts(); showPage('today');
       document.activeElement?.blur();
     }, [FINDING, en('f.site.company'), en('f.companydemand', {n: 1, demands: 'Gold Health Insurance for 1'})]);
-    // Tab from the top of the page to the first finding: its sentence is a button.
     const tabTo = async test => {
       for (let i = 0; i < 80; i++) {
         await page.keyboard.press('Tab');
@@ -484,30 +437,22 @@ test('every finding is reached from the keyboard, a synthetic one too, and lands
       'the synthetic row has its sentence to focus, with nothing before it');
     assert.equal(await page.evaluate(() => document.activeElement.tagName), 'BUTTON',
       'a button: no link, so no new-tab expectation to break');
-    // Its name says whose finding it is, and the row opens its detail as it
-    // does under the pointer.
-    // The row shows the finding's headline, cut at its first colon (splitFinding()).
     const head = en('f.companydemand', {n: 1, demands: ''}).split(':')[0];
     assert.equal(await page.getByRole('button', {name: `${en('f.site.company')}: ${head}`, exact: true}).count(), 1);
-    // The detail fades in under the focus: wait for the fade to finish, then
-    // say what it shows.
     await page.waitForFunction(() => !document.querySelector('#alertSection .find[data-id="c1"] .more').getAnimations().length,
       null, {polling: 50});
     assert.equal(await page.locator('#alertSection .find[data-id="c1"] .more').evaluate(m => getComputedStyle(m).opacity), '1');
     await page.keyboard.press('Space');
     assert.equal(await page.evaluate(() => [location.hash, siteKey].join(' ')), `${HERE} ${KEY}`);
     assert.equal(await page.locator('#sp-crew.xl-arrived').count(), 1, 'the Crew that shows the demand rings');
-    // A site's row: the name first, then the finding.
     await page.evaluate(() => { showPage('today'); document.activeElement?.blur(); });
     assert.ok(await tabTo(() => document.activeElement.closest('.find')?.dataset.id === 'loss1'
       && document.activeElement.classList.contains('ss-sl')));
-    // Then the map button beside it, then the finding itself.
     assert.ok(await tabTo(() => document.activeElement.closest('.find')?.dataset.id === 'loss1'
       && document.activeElement.className === 'what'));
     assert.equal(await page.getByRole('button', {name: new RegExp('^HART\\. Gifts:? ' + enRe('f.loss', {w: 200}).source)}).count(), 1);
     await page.keyboard.press('Enter');
     assert.equal(await page.evaluate(() => [location.hash, spArrived].join(' ')), `${HERE} loss1`);
-    // A silenced row leaves the Tab order with its fold.
     await page.evaluate(() => { showPage('today'); document.activeElement?.blur(); });
     await page.locator('#alertSection .find[data-id="c1"] .mark').click();
     assert.equal(await page.locator('#alertSection .find[data-id="c1"]').evaluate(f => f.inert), true);
@@ -527,12 +472,9 @@ test("the address bar only ever trades another spelling of the open site's own a
   try {
     await page.evaluate(key => { siteOpen = false; drawSite(); openSite(key); }, KEY);
     await page.evaluate(() => { history.replaceState({...history.state, other: 'kept'}, '', location.hash); });
-    // Capitals are another spelling of this site's address: the bar gives way
-    // to its own, and the entry keeps its state.
     await page.evaluate(() => { history.replaceState(history.state, '', '#site/SecondAvenue-10'); drawSite(); });
     assert.equal(await page.evaluate(() => location.hash), HERE);
     assert.equal(await page.evaluate(() => history.state && history.state.other), 'kept');
-    // Another site's address, or one that opens nothing, is left as it is.
     for (const to of [THERE, '#site/nowhere-1'])
       assert.equal(await page.evaluate(to => { history.replaceState(history.state, '', to); drawSite(); return location.hash; }, to), to);
   } finally { await page.close(); }
@@ -544,20 +486,15 @@ test('the portfolio and the Supply views name a site by a link to its page', asy
     await page.evaluate(() => { siteOpen = false; drawSite(); openChains.add('Gift Shops'); drawPortfolio(); });
     const kid = page.locator(`#portfolio tr.kid[data-key="${OTHER}"] a.ss-sl`);
     assert.equal(await kid.getAttribute('href'), THERE);
-    // A click on a portfolio name opens the page, as the row does.
     await kid.click();
     assert.equal(await page.evaluate(() => [location.hash, siteKey].join(' ')), `${THERE} ${OTHER}`);
-    // From the portfolio the way back is the portfolio.
     assert.equal(await page.evaluate(() => siteFrom), null);
-    // Supply › Shops: the shop cell of a real row (after the tick).
     await page.evaluate(() => { sbMode.deliveries = 'all'; reveal('secDeliveries'); drawDeliveriesView(); wireAll(); });
     const cell = page.locator('#secDeliveries [data-sb-table="shops"] tbody tr').first().locator('td').nth(1);
     assert.equal(await cell.locator('a.ss-sl').getAttribute('href'), THERE);
     assert.equal(await cell.locator('.map-shortcut').count(), 1, 'the map button stays beside it');
     await cell.locator('a.ss-sl').click();
     assert.equal(await page.evaluate(() => [location.hash, page, siteKey].join(' ')), `${THERE} company ${OTHER}`);
-    // Anywhere else the crumb names the view the name was clicked on: the
-    // Shops scope is Supply › Deliveries.
     assert.equal(await page.evaluate(() => siteFrom && siteFrom.label), en('nav.view.deliveries'));
   } finally { await page.close(); }
 });
@@ -569,10 +506,8 @@ test("a crumb back to another site's page is the browser's Back, not a new visit
       siteOpen = false; drawSite();
       D.alerts = [f]; drawAlerts(); showPage('today');
     }, FINDING);
-    // Today, a site's name: its page, "‹ Today".
     await page.locator('#alertSection .find .site a.ss-sl').click();
     assert.equal(await page.evaluate(() => siteFrom.label), en('nav.from.overview'));
-    // Another site's name on that page: its page, "‹ HART. Gifts".
     await page.evaluate(href => {
       const a = document.createElement('a');
       a.className = 'ss-sl'; a.href = href; a.id = 'probeOther'; a.textContent = 'HART. Other';
@@ -582,7 +517,6 @@ test("a crumb back to another site's page is the browser's Back, not a new visit
     const first = await page.evaluate(() => shortName(D.businesses[0]));
     assert.deepEqual(await page.evaluate(() => [location.hash, siteFrom.label]), [THERE, first]);
     const length = await page.evaluate(() => history.length);
-    // The crumb goes back to the first site, where its own way back is still Today.
     await page.locator('.ss-crumb.from').click();
     await page.waitForFunction(here => location.hash === here, HERE);
     assert.equal(await page.evaluate(() => siteFrom && siteFrom.label), en('nav.from.overview'));
@@ -622,7 +556,6 @@ test("another character's save closes the page, its crumb and its evidence with 
       D.alerts = [f]; drawAlerts(); showPage('today'); goToAlert(f);
     }, FINDING);
     assert.equal(await page.evaluate(() => [location.hash, spArrived, siteFrom.label].join(' ')), HERE + ' loss1 ' + en('nav.from.overview'));
-    // The same address stands in the other company's save.
     await page.evaluate(() => { D = {...D, meta: {...D.meta, character: 'someone-else'}}; drawSite(); });
     assert.equal(await page.evaluate(() => [location.hash, siteOpen, spArrived, siteFrom].join(' ')), '#businesses/results false  ');
     assert.equal(await page.locator('#secPortfolio').isVisible(), true);
@@ -640,8 +573,6 @@ test("a site's page on a phone: a sticky crumb row, arrows round the list, nothi
     assert.equal(await page.locator('#sitePick > a.ibtn').first().isVisible(), true);
     assert.equal(await page.locator('#sitePick .seg > span').first().isHidden(), true);
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.getBoundingClientRect().width), 'nothing scrolls sideways');
-    // Scrolled well past it, the row still sits at the top of the window (the
-    // sidebar is a drawer on a phone, so nothing stands above it).
     const stuck = await page.evaluate(async () => {
       scrollTo(0, document.querySelector('.ss-crumbs').offsetTop + 600);
       await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
@@ -650,9 +581,7 @@ test("a site's page on a phone: a sticky crumb row, arrows round the list, nothi
     });
     assert.ok(stuck.y > 400, `the page scrolled: ${JSON.stringify(stuck)}`);
     assert.ok(Math.abs(stuck.top - stuck.mast) <= 1, `stuck at the top: ${JSON.stringify(stuck)}`);
-    // A block landed on comes to rest below the crumb row, not under it.
     await page.evaluate(() => { scrollTo(0, 0); window.xlScroll = null; xlArrive('#sp-shelves'); });
-    // The smooth scroll's end state: moved off the top, and still over three frames.
     await page.waitForFunction(() => {
       const mark = window.xlScroll;
       window.xlScroll = {y: scrollY, frames: mark && mark.y === scrollY ? mark.frames + 1 : 0};

@@ -1,8 +1,3 @@
-// Renders art.html into how-it-works.png, the extra image on the Workshop page.
-//   node mod/workshop/render.cjs
-// The live thumbnail.png (the preview the in-game Mod Creator takes from the
-// mod folder's root, 1 MB at most) is made by hand. art.html still holds the
-// older orb thumbnail; only `--thumbnail` renders it over thumbnail.png.
 const path = require("path");
 const fs = require("fs");
 const { pathToFileURL } = require("url");

@@ -1,5 +1,3 @@
--- Translation text is public. Only active votes carry a source-scoped HMAC;
--- candidate history stores no author, browser id, IP address or save data.
 CREATE TABLE translation_entries (
   lang TEXT NOT NULL,
   key TEXT NOT NULL,
@@ -39,7 +37,6 @@ CREATE TABLE translation_revisions (
   revision INTEGER NOT NULL DEFAULT 0
 ) WITHOUT ROWID;
 
--- Winner and revision changes share the mutation transaction. Ties keep the incumbent.
 CREATE TRIGGER translation_candidate_insert AFTER INSERT ON translation_candidates
 BEGIN
   UPDATE translation_entries SET selected_id = (
@@ -56,7 +53,6 @@ BEGIN
     ON CONFLICT(lang) DO UPDATE SET revision = revision + 1;
 END;
 
--- Winner and revision changes share the mutation transaction. Ties keep the incumbent.
 CREATE TRIGGER translation_candidate_hide AFTER UPDATE OF hidden ON translation_candidates
 BEGIN
   UPDATE translation_entries SET pinned_id = NULL
@@ -76,7 +72,6 @@ BEGIN
     ON CONFLICT(lang) DO UPDATE SET revision = revision + 1;
 END;
 
--- Winner and revision changes share the mutation transaction. Ties keep the incumbent.
 CREATE TRIGGER translation_vote_insert AFTER INSERT ON translation_votes
 BEGIN
   UPDATE translation_entries SET selected_id = (
@@ -93,7 +88,6 @@ BEGIN
     ON CONFLICT(lang) DO UPDATE SET revision = revision + 1;
 END;
 
--- Winner and revision changes share the mutation transaction. Ties keep the incumbent.
 CREATE TRIGGER translation_vote_switch AFTER UPDATE OF candidate_id ON translation_votes
 BEGIN
   UPDATE translation_entries SET selected_id = (
@@ -110,7 +104,6 @@ BEGIN
     ON CONFLICT(lang) DO UPDATE SET revision = revision + 1;
 END;
 
--- Winner and revision changes share the mutation transaction. Ties keep the incumbent.
 CREATE TRIGGER translation_vote_delete AFTER DELETE ON translation_votes
 BEGIN
   UPDATE translation_entries SET selected_id = (
@@ -127,7 +120,6 @@ BEGIN
     ON CONFLICT(lang) DO UPDATE SET revision = revision + 1;
 END;
 
--- Pinning is an operator action. It restores hidden text and picks it atomically.
 CREATE TRIGGER translation_pin AFTER UPDATE OF pinned_id ON translation_entries
 BEGIN
   UPDATE translation_candidates SET hidden = 0 WHERE id = NEW.pinned_id AND hidden <> 0;

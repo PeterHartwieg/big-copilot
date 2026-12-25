@@ -1,9 +1,3 @@
-"""The hype finding: one line per shop, whatever number of waves it rides.
-
-A shop's takings under hype are one number. Two waves in one neighbourhood that
-land hardest on the same shop used to write two lines with the same id, each
-saying the whole of that shop's lift rides on it.
-"""
 import unittest
 
 from ba_dashboard import _alerts, site_key
@@ -33,7 +27,6 @@ def baseline(revenue, basis="the no-hype [GD] HART. Electro"):
 
 
 def hype_lines(hype, businesses=None, trends=()):
-    # Trading shops at the promotion cap, so the hype lines are all they raise.
     businesses = businesses or [
         stub(key, name, "retail", revenue=1.0, promotion=100)
         for key, name in ((ELECTRO, "[IC] HART. Electro"), (GIFTS, "[IC] HART. Gifts"))]
@@ -64,8 +57,6 @@ class HypeLineTests(MsgAsserts, unittest.TestCase):
         first, later = list_items(waves.p["waves"])
         self.assertMsg(first, "f.hype.part.first", n=7, days=2)
         self.assertMsg(later, "f.hype.part.later", n=3, days=13)
-        # The soonest end sets the level; the baseline is the first wave's, since
-        # the days before the second one already carry the first.
         self.assertEqual(line["level"], "critical")
         self.assertEqual(line["worth"], 74624)
 

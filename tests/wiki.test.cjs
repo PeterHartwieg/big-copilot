@@ -1,20 +1,6 @@
-/* The wiki module, run the way the board runs it: web/wiki.js spliced into the
-   board script, which runs whole in a vm (tests/_board.cjs), with the board's
-   page switching, tooltips and section loading stood in for and the city map
-   left out, so the routing, the search, the rendering of the game's own
-   markdown and the save-side strip are all exercised against the real source
-   rather than a copy of it.
-
-   The fixture is the shape agreed for web/wiki-data.json: schemaVersion 1,
-   categories, pages, and the verified guide the authored page is drawn from.
-   It is written here, so these tests hold with or without the real file.
-
-    node --test tests/wiki.test.cjs
-*/
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const {en, enRe} = require('./_i18n.cjs');
-// Match UI messages after the wiki escapes them into HTML.
 const htmlRe = (key, params = {}, options = {}) => {
   const re = enRe(key, params, options);
   return new RegExp(re.source.replace(/&/g, '&amp;').replace(/'/g, "(?:'|&#39;)"), re.flags);
@@ -24,12 +10,7 @@ const vm = require('node:vm');
 const path = require('node:path');
 const {loadBoard} = require('./_board.cjs');
 
-/* render() splices web/wiki.js into the board script; the board's own
-   helpers (ssEsc, spEsc, hrNum, the neighbourhood tags, tt() from web/i18n.js)
-   are the real ones. */
 const WIKI = fs.readFileSync(path.join(__dirname, '..', 'web', 'wiki.js'), 'utf8');
-/* The board's neighbourhood tables, as render() writes them in: keyed by the
-   game's key, the words looked up only to be shown. */
 const HOOD_EN = {midtown: 'Midtown', hellskitchen: "Hell's Kitchen", murrayhill: 'Murray Hill',
   lowermanhattan: 'Lower Manhattan', garmentdistrict: 'Garment District', industrycity: 'Industry City',
   thehamptons: 'The Hamptons'};
@@ -43,24 +24,16 @@ const withWiki = source => FILLS.reduce((text, [placeholder, fill]) => {
   assert.ok(text.includes(placeholder), `the board script has no ${placeholder} to fill`);
   return text.replace(placeholder, () => fill);
 }, source);
-/* What the board answers on the window at load, apart from its source: the
-   inert stub tests/_board.cjs uses, and no source to read from. */
 const inert = new Proxy(function(){}, {
   get: (_, k) => k === Symbol.toPrimitive ? () => 0 : k === Symbol.iterator ? function*(){} : k === 'length' ? 0 : inert,
   apply: () => inert, construct: () => inert, set: () => true,
 });
 const LOAD_WINDOW = new Proxy({}, {get: (_, k) => k === 'LEDGER_SOURCE' ? {} : inert[k]});
-/* The board's own `let`s a test reads or sets as w.context.<name>. */
 const BOARD_LETS = new Set(['D', 'page', 'planType', 'planCounts']);
 
 const LOCATIONS = JSON.parse(
   fs.readFileSync(path.join(__dirname, '..', 'web', 'maps', 'locations.json'), 'utf8'));
 
-/* --- the fixture -------------------------------------------------------- */
-
-/* The bodies carry the shapes the real help writes: a requirements list in the
-   page's own words, links to pages that exist and to slugs that do not, an
-   address, and one bold that never closes. */
 const GIFT_BODY = `**Gift Shop** businesses operate out of retail buildings.
 
 Some items can be ordered from [Wholesalers](wholesalers-locations); the rest from [Importers](importers-contract).
@@ -81,7 +54,6 @@ const CHEAP_BODY = `**Gift (Cheap)** is sold from [Gift Shops](businesstypes-gif
 The product can be imported from the following locations:
 * [Bluestone Imports](address: 4 pier)`;
 
-/* Supplier keys are the city's own building keys, as the extraction emits them. */
 const PEDERSON = 'ba:street_fifthavenue#13';
 const BLUESTONE = 'ba:street_pier#4';
 const HARVEST = 'ba:street_pier#9';
@@ -168,8 +140,6 @@ const TOPIC = {
 
 const DATA = {
   schemaVersion: 1,
-  // The game's own category keys, stored in the help menu's order, which is not
-  // the order the shelf leads with.
   categories: [
     {id: 'help_general', label: 'General', count: 1, pageIds: ['general-movement']},
     {id: 'help_importers', label: 'Wholesale / Import', count: 1, pageIds: ['wholesalers-locations']},
@@ -187,23 +157,15 @@ const DATA = {
       body: 'A **Florist** sells [Gift (Cheap)](products-cheapgift).'},
     {id: 'products-cheapgift', categoryId: 'common_sellable_products', title: 'Gift (Cheap)', body: CHEAP_BODY,
       key: 'ba:itemname_cheapgift'},
-    // A page whose title is hostile on purpose: the source text is data.
     {id: 'products-giftwrap', title: '<img src=x onerror="alert(1)">Gift Wrap',
       body: 'Sold by [Gift Shops](businesstypes-giftshop) and <b>nobody</b> else.\n\nSee [Exercise](common_exercise).'},
   ],
   guides: {'businesstypes-giftshop': GIFT_GUIDE},
-  // The hand-authored articles, in the shape tools/wiki_topics.json writes:
-  // written beside the payload rather than read from the game's help, so each
-  // one closes with the line saying what it was checked against.
   topics: [TOPIC],
-  // The date is the newest source modification time, and the save build is not
-  // knowable from an installation, so the extraction states it as null.
   provenance: {sourceDate: '2026-09-03', saveBuildNumber: null,
     steam: {buildId: '25231854', appId: '1331550'}},
 };
 const CATEGORY_COUNT = DATA.categories.length;
-
-/* --- the board around it ------------------------------------------------ */
 
 function element(id) {
   const node = {
@@ -222,13 +184,6 @@ function element(id) {
   return node;
 }
 
-/* `seen` is the board's feature-discovery store, the one thing the module reads
-   before it draws anything: the nav's NEW badge and the Wiki's own marks share
-   its keys. */
-/* `reduced` is a reader who has turned motion down, which the board reads
-   once, as it loads. `w.context` is the board's global scope: its `let`s in
-   BOARD_LETS read and set the board's own bindings, and `$` is what the
-   board's $() finds by id (the board's $ asks the document). */
 function wiki({data = DATA, fetchImpl, save = null, seen = {}, reduced = false} = {}) {
   if (save) require('./_payload_contract.cjs').assertPayloadShape(save, 'wiki');
   const root = element('wikiRoot');
@@ -250,11 +205,8 @@ function wiki({data = DATA, fetchImpl, save = null, seen = {}, reduced = false} 
       return true;
     },
   });
-  // The page around the wiki, as before the board's own boot: no
-  // feature-discovery store, so the wiki keeps its marks itself.
   delete board.featureDiscovery;
   Object.assign(board, {
-    // These fixtures are full CLI payloads; section waits have their own cases below.
     odNeed: () => true, odReady: () => true,
     odWaitHtml: name => `<div class="od-wait" role="status">Waiting for ${name}</div>`,
     showPage(id){ drawn.push(['page', id]); },
@@ -262,7 +214,6 @@ function wiki({data = DATA, fetchImpl, save = null, seen = {}, reduced = false} 
     drawPlan(){ drawn.push(['plan', call('planType')]); },
     wireTips(){}, wireReveal(){},
     hideTip(){ tipsDropped.push(1); },
-    // The Growth hand-off on its own: Plan a factory's way in has its suites.
     openPlan: undefined,
     requestAnimationFrame(){}, cancelAnimationFrame(){}, setTimeout(){},
     history: {replaceState(){}},
@@ -297,8 +248,6 @@ function wiki({data = DATA, fetchImpl, save = null, seen = {}, reduced = false} 
   };
 }
 
-/* --- routes -------------------------------------------------------------- */
-
 test('every wiki route survives the trip through the hash and back', () => {
   const w = wiki();
   const trips = [
@@ -314,7 +263,6 @@ test('every wiki route survives the trip through the hash and back', () => {
   }
   assert.equal(w.call(`wikiHref({kind:"page", id:"products-cheapgift"})`), '#wiki/products-cheapgift');
   assert.equal(w.call(`wikiHref({kind:"category", id:"help_products"})`), '#wiki/c/help_products');
-  // A half-typed escape is a route that does not exist, not an exception.
   assert.doesNotThrow(() => w.call(`wikiParse("wiki/%E0%A4%A")`));
   assert.equal(w.call(`wikiParse("wiki/%")`).kind, 'page');
   assert.equal(w.call(`wikiParse("wiki/q/%E0")`).query, '%E0');
@@ -328,10 +276,8 @@ test('a link into a guide section is a route of its own, and a page id is never 
   assert.deepEqual({kind: got.kind, id: got.id, section: got.section},
     {kind: 'page', id: 'businesstypes-giftshop', section: 'prices'});
   assert.equal(w.call(`wikiHref(wikiParse("wiki/businesstypes-giftshop/prices"))`), '#wiki/businesstypes-giftshop/prices');
-  // Only a section the wiki knows is read off the end; anything else is the id.
   const other = w.call(`wikiParse("wiki/topic/how-rent-works")`);
   assert.deepEqual({id: other.id, section: other.section}, {id: 'topic/how-rent-works', section: ''});
-  // The board reaches a guide by the type slug the save carries.
   assert.equal(w.call(`wikiTypeHref("ba:businesstype_giftshop", "prices")`), '#wiki/businesstypes-giftshop/prices');
   assert.equal(w.call(`wikiTypeHref("ba:businesstype_lawfirm")`), '#wiki/businesstypes-lawfirm');
   assert.equal(w.call(`wikiTypeHref("")`), '');
@@ -344,7 +290,6 @@ test('opening another page starts at its own top, however far down its link was'
   w.context.window.scrollY = 900;
   await w.go('wiki/products-cheapgift');
   assert.deepEqual(w.scrolled, [[0, 0]]);
-  // Typing in the search is not a new page, so the reader is left where they are.
   w.root.fire('input', {target: {closest: sel => sel === '#wikiSearch' ? {value: 'gift'} : null}});
   assert.equal(w.scrolled.length, 1);
 });
@@ -358,8 +303,6 @@ test('the catalogue is fetched once, with the build stamp on it', async () => {
   assert.equal(w.fetched.length, 1, 'moving around the wiki does not fetch it again');
 });
 
-/* --- failure, and the way out of it ------------------------------------- */
-
 test('a catalogue that will not load says so and offers a retry that works', async () => {
   let attempts = 0;
   const w = wiki({fetchImpl: async () => {
@@ -372,7 +315,6 @@ test('a catalogue that will not load says so and offers a retry that works', asy
   assert.match(failed, /network down/);
   assert.match(failed, /data-wiki-retry/);
   assert.doesNotMatch(failed, /undefined/);
-  // The retry is the button the reader can actually see.
   w.root.fire('click', {target: {closest: sel => sel === '[data-wiki-retry]' ? {} : null}});
   await new Promise(r => setImmediate(r));
   await new Promise(r => setImmediate(r));
@@ -398,20 +340,16 @@ test('a page the catalogue does not have is a said-so, not a dead link', async (
 
 test('a hand-authored topic reads as a page, and says where its numbers came from', async () => {
   const w = wiki();
-  // The front page is the way to it without knowing it is there.
   const home = await w.load('wiki');
   assert.match(home, enRe('wiki.topics.label'));
   assert.match(home, /topic%2Fhow-rent-works/);
-  // And the search finds it exactly as it finds a help page.
   assert.deepEqual([...w.call(`wikiFind("rent")`)].map(h => h.id), ['topic/how-rent-works']);
 
   const html = await w.go('wiki/topic%2Fhow-rent-works');
   assert.match(html, /<h1>How rent works<\/h1>/);
-  // Our reading, not the game's help, so it wears the Big Copilot badge.
   assert.match(html, htmlRe('wiki.badge.model.tip'));
   assert.match(html, /rent per day = floor area × \(30 \+ traffic index\) × district rate/);
   assert.match(html, /<b>1\.033<\/b>/);
-  // Seven districts, one row each, under the two column headers.
   const body = html.split('<tbody>')[1].split('</tbody>')[0];
   assert.equal((body.match(/<tr>/g) || []).length, 7);
   assert.match(html, /<th scope="row">Midtown<\/th><td data-label="Rate">0\.02482<\/td>/);
@@ -422,8 +360,6 @@ test('a hand-authored topic reads as a page, and says where its numbers came fro
 });
 
 test('what is new in the Wiki is badged until the reader reaches it', async () => {
-  // Nothing seen: the shelf that gained something and the entry that is new
-  // both say so, in the board's own markup and each under its own feature id.
   const seen = {};
   const w = wiki({seen});
   const home = await w.load('wiki');
@@ -431,10 +367,8 @@ test('what is new in the Wiki is badged until the reader reaches it', async () =
     'the shelf and the one new entry, and nothing else');
   assert.match(home, new RegExp(htmlRe('wiki.topics.label').source + "<span class=\"feature-new\" data-new-feature=\"wiki-topics\">" + htmlRe('wiki.new').source + "<", ''));
   assert.match(home, new RegExp('How rent works<span class="feature-new" data-new-feature="wiki-topic-how-rent-works">' + htmlRe('wiki.new').source + '<'));
-  // Never the nav's own id: sharing it would clear these the moment the tab opened.
   assert.doesNotMatch(home, /data-new-feature="wiki"/);
 
-  // Reaching the article puts both marks down, through the board's own store.
   await w.go('wiki/topic%2Fhow-rent-works');
   assert.equal(seen['ba_dash_feature_seen:wiki-topic-how-rent-works'], '1');
   assert.equal(seen['ba_dash_feature_seen:wiki-topics'], '1');
@@ -442,14 +376,12 @@ test('what is new in the Wiki is badged until the reader reaches it', async () =
   assert.doesNotMatch(await w.go('wiki'), /feature-new/);
   assert.match(w.root.innerHTML, enRe('wiki.topics.label'), 'the shelf itself stays; only the badge goes');
 
-  // A reader who has already met it is not told again.
   const quiet = wiki({seen: {'ba_dash_feature_seen:wiki-topics': '1',
     'ba_dash_feature_seen:wiki-topic-how-rent-works': '1'}});
   assert.doesNotMatch(await quiet.load('wiki'), /feature-new/);
 });
 
 test('a mark the board has retired is not drawn', async () => {
-  // The board's helper decides: past its window (or met) the mark stays off.
   const w = wiki();
   w.context.featureDiscovery = {isNew: () => false, visit(){}, refresh(){}};
   assert.doesNotMatch(await w.load('wiki'), /feature-new/);
@@ -474,14 +406,10 @@ test('a build that carries no topics simply has none of them', async () => {
   assert.match(await w.go('wiki/topic%2Fhow-rent-works'), enRe('wiki.missing.title'));
 });
 
-/* --- search -------------------------------------------------------------- */
-
 test('search ranks a name that starts with the words above one that contains them', async () => {
   const w = wiki();
   await w.load('wiki');
   const ids = query => [...w.call(`wikiFind(${JSON.stringify(query)})`)].map(h => h.id);
-  // Gift (Cheap) and Gift Shop both open with the word, alphabetically; Gift
-  // Wrap's title opens with something else, so it comes after both.
   assert.deepEqual(ids('gift'), ['products-cheapgift', 'businesstypes-giftshop', 'products-giftwrap']);
   assert.deepEqual(ids('GIFT'), ids('gift'), 'case is not a filter');
   assert.deepEqual(ids(''), [], 'an empty search finds nothing, rather than everything');
@@ -518,13 +446,11 @@ test('typing into the search rewrites the route without filling the Back button'
   assert.match(w.root.innerHTML, /href="#wiki\/businesstypes-giftshop"/);
 });
 
-/* A search box that behaves like one: the caret is where the reader put it. */
 function searching(w) {
   const field = {value: '', selectionStart: 0, selectionEnd: 0, focused: false,
     focus(){ this.focused = true; w.context.document.activeElement = this; },
     setSelectionRange(a, b){ this.selectionStart = a; this.selectionEnd = b; },
     closest(sel){ return sel === '#wikiSearch' ? this : null; }};
-  // $ hands the module this field wherever it asks for the search.
   const inner = w.context.$;
   w.context.$ = id => (id === 'wikiSearch' ? field : inner(id));
   return field;
@@ -537,7 +463,7 @@ test('the caret survives a redraw, including when the last letter is cleared', a
   field.value = 'gift';
   field.focused = true;
   w.context.document.activeElement = field;
-  field.selectionStart = field.selectionEnd = 2;   // the reader is editing mid-string
+  field.selectionStart = field.selectionEnd = 2;
   w.root.fire('input', {target: field});
   assert.equal(field.focused, true, 'the field keeps the focus it had');
   assert.deepEqual([field.selectionStart, field.selectionEnd], [2, 2], 'and the caret stays where it was');
@@ -553,7 +479,7 @@ test('a click on Show all leaves the search alone', async () => {
   await w.load('wiki/q/gift');
   const field = searching(w);
   field.value = 'gift';
-  w.context.document.activeElement = null;      // the reader clicked a button, not the field
+  w.context.document.activeElement = null;
   w.root.fire('click', {target: {closest: sel => sel === '[data-wiki-all]' ? {} : null}});
   assert.equal(field.focused, false, 'focus is not stolen from whatever the reader clicked');
 });
@@ -577,8 +503,6 @@ test('a long result list is cut, and the reader can ask for all of it', async ()
   assert.equal((w.root.innerHTML.match(/class="wk-hit"/g) || []).length, 40);
 });
 
-/* --- categories ---------------------------------------------------------- */
-
 test('a category lists the pages this build actually holds', async () => {
   const w = wiki();
   const html = await w.load('wiki/c/common_business_types');
@@ -595,8 +519,6 @@ test('the shelf leads with what a player reaches for, keeping the file\'s ids an
   const order = [...html.matchAll(/href="#wiki\/c\/([a-z_]+)"/g)].map(m => m[1]);
   assert.deepEqual(order, ['common_business_types', 'common_sellable_products', 'help_importers', 'help_general'],
     'business types first and general last, whatever order the help menu stores');
-  // The one label the game writes as a file path reads as a shelf here; the
-  // rest keep the game's own words.
   assert.match(html, new RegExp('<b>' + htmlRe('wiki.cat.importers').source + '</b>'));
   assert.match(html, /<b>Goods and Services<\/b>/);
   assert.match(html, /<b>Business Types<\/b>/);
@@ -609,8 +531,6 @@ test('a page that only its category names still lands in that category', async (
   const page = w.call('wikiData.byId.get("products-giftwrap")');
   assert.equal(page.categoryId, 'common_sellable_products', 'the category list fills in what the page left out');
 });
-
-/* --- the game's own markdown -------------------------------------------- */
 
 test('a link to a page this build has becomes a link; one it has not stays words', async () => {
   const w = wiki();
@@ -630,7 +550,6 @@ test('help text is rendered as data: no markup, no scripts, no strange links', a
   assert.match(html, /&lt;img src=x onerror=/);
   assert.doesNotMatch(html, /alert\(1\)"/);
   assert.match(html, /&lt;b&gt;nobody&lt;\/b&gt;/, 'markup inside the body is escaped too');
-  // common_exercise is one of the help's own dangling links: it degrades.
   assert.doesNotMatch(html, /href="#wiki\/common_exercise"/);
   assert.match(html, /See Exercise\./);
 });
@@ -666,8 +585,6 @@ test('the game bolds whole sentences, links and all, and the links still work', 
   assert.doesNotMatch(out, /\]\(/, 'nothing of the markdown is left showing');
 });
 
-/* --- addresses and the city map ----------------------------------------- */
-
 test('every way the help writes an address resolves to one building key', () => {
   const w = wiki();
   const cases = [
@@ -678,7 +595,6 @@ test('every way the help writes an address resolves to one building key', () => 
     ['2 25th Street', 'ba:street_twentyfifthstreet#2'],
     ['4 Pier', 'ba:street_pier#4'],
     ['4 pier', 'ba:street_pier#4'],
-    // The two streets the help shortens by name rather than by number.
     ['5 bw', 'ba:street_broadwaystreet#5'],
     ['15 Broadway Street', 'ba:street_broadwaystreet#15'],
     ['1 tur', 'ba:street_hamptonsturnpike#1'],
@@ -727,11 +643,6 @@ test('with no map data at all the addresses still read', async () => {
   assert.ok(true, 'a map that will not load does not take the page down with it');
 });
 
-/* --- the real catalogue, when this checkout has one ---------------------- */
-/* web/wiki-data.json is built from an installed game, so it is not in every
-   checkout. Where it is, every page it carries goes through the reader here:
-   the corpus is the only place the game's own oddities all show up at once. */
-
 const REAL = path.join(__dirname, '..', 'web', 'wiki-data.json');
 const real = fs.existsSync(REAL) ? JSON.parse(fs.readFileSync(REAL, 'utf8')) : null;
 
@@ -745,8 +656,6 @@ test('every page of the shipped catalogue renders without leaking its source', {
     if (/<(?!\/?(b|ul|li|p|h3|a|span|br)\b)/.test(html)) trouble.push([page.id, 'unexpected markup']);
     if (/\]\(/.test(text)) trouble.push([page.id, 'a link the reader did not render']);
     if (/javascript:|onerror=|onclick=/i.test(html)) trouble.push([page.id, 'something that could run']);
-    // Locale keys and file names are evidence, not reading: they live behind
-    // the disclosure, never in the page's own words.
     if (/help_[a-z_:]+_content|ba:[a-z]+_[a-z0-9]+/.test(text)) trouble.push([page.id, 'a source key in the reading']);
   }
   assert.deepEqual(trouble, []);
@@ -764,18 +673,12 @@ test('every address the shipped catalogue links to is a building on the map', {s
   });
   assert.deepEqual(unresolved, [], 'an address that resolves to nothing would be a pin that goes nowhere');
   assert.ok(raw.size > 20, 'and the corpus really does carry addresses');
-  // The extraction resolves the guide's suppliers itself; the two agree.
-  // A guide lists the site keys it names; the rows sit once, in the top-level table.
   for (const key of real.guides['businesstypes-giftshop'].SUPPLIERS) {
     const supplier = real.SUPPLIERS[key];
     assert.equal(w.call(`wikiAddressKey(${JSON.stringify(supplier.street)})`), key, supplier.name);
   }
 });
 
-/* The payload writes what the guides share once (share_guide_tables() in
-   tools/build_wiki_data.py): supplier rows in a top-level table the guide names
-   by key, its SOURCES in provenance.guideSources, its labels in the top-level
-   COPY. A guide written that way draws exactly as one carrying its own. */
 test('a guide written with the shared tables draws as one carrying its own', async () => {
   const {SUPPLIERS, SOURCES, ...rest} = GIFT_GUIDE;
   const shared = {...DATA, SUPPLIERS: {...SUPPLIERS},
@@ -784,8 +687,6 @@ test('a guide written with the shared tables draws as one carrying its own', asy
   for (const route of ['wiki/businesstypes-giftshop', 'wiki/general-movement'])
     assert.equal(await wiki({data: shared}).load(route), await wiki().load(route), route);
 });
-
-/* --- the authored page --------------------------------------------------- */
 
 test('the verified business is drawn as the design draws it', async () => {
   const w = wiki();
@@ -803,15 +704,10 @@ test('the verified business is drawn as the design draws it', async () => {
 test('the page claims help, and claims a second file only for what was read in one', async () => {
   const w = wiki();
   const html = await w.load('wiki/businesstypes-giftshop');
-  // The fixtures were counted in the shops the game ships, so that much is a
-  // second kind of file — and the chip says exactly that much.
   assert.match(html, new RegExp("<i><\\/i>" + htmlRe('wiki.guide.chip.counted').source + "<", ''));
-  // Pins the wording: no blanket verification claim over the whole page.
   assert.doesNotMatch(html, /Every claim on this page/, 'no blanket claim over the whole page');
   assert.match(html, new RegExp("class=\"chip help\"[^>]*><i><\\/i>" + htmlRe('wiki.guide.chip.help').source + "<", ''));
-  // Two help pages agreeing is help agreeing with itself, and says so.
   assert.match(html, new RegExp("class=\"chip help\"[^>]*>.{0,400}" + htmlRe('wiki.graph.both').source, 's'));
-  // Pins the wording: agreement within one help file is not an independent check.
   assert.doesNotMatch(html, /checked both ways/);
 
   const bare = wiki({data: {...DATA, guides: {'businesstypes-giftshop': {...GIFT_GUIDE,
@@ -823,9 +719,6 @@ test('the page claims help, and claims a second file only for what was read in o
   assert.doesNotMatch(plain, /class="chip ok"/, 'and no green badge anywhere on it');
 });
 
-/* The row a square belongs to: the kind is on the row, the id on the square,
-   because a requirement the help writes with links keeps them and a link may
-   not sit inside a checkbox. */
 function row(html, id) {
   const at = html.indexOf(`data-tick="${id}"`);
   if (at < 0) return '';
@@ -836,12 +729,9 @@ function row(html, id) {
 test('the checklist fills a square only where the business page itself requires it', async () => {
   const w = wiki();
   const html = await w.load('wiki/businesstypes-giftshop');
-  // Its own words, from its own requirements list. Every square is keyed to the
-  // business as well as the item, so two guides never tick each other's lines.
   assert.match(row(html, 'businesstypes-giftshop:req-stackofshoppingbaskets'), /^<div class="wk-item req"/);
   assert.match(html, /Point of Sales/, 'in the page\'s own wording, not ours');
   assert.match(html, /At least one product to sell/);
-  // A shelf the business page never mentions is a suggestion, not a rule.
   assert.match(row(html, 'businesstypes-giftshop:fix-roundedshelf'), /^<div class="wk-item"/);
 
   const quiet = wiki({data: {...DATA, pages: DATA.pages.map(p => p.id === 'businesstypes-giftshop'
@@ -850,8 +740,6 @@ test('the checklist fills a square only where the business page itself requires 
   assert.doesNotMatch(html2, /data-tick="[^"]*:req-/, 'a page that requires nothing fills no squares');
   assert.match(html2, /data-tick="businesstypes-giftshop:fix-roundedshelf"/, 'the suggestions are still there');
 
-  // Where the extraction states the requirements itself, that list wins over
-  // the page text this reader would otherwise parse.
   const told = wiki({data: {...DATA, guides: {'businesstypes-giftshop': {...GIFT_GUIDE, BUSINESS: {...GIFT_GUIDE.BUSINESS,
     requirements: ['A Cash Register', {name: 'Rounded Shelf'}]}}}}});
   const html3 = await told.load('wiki/businesstypes-giftshop');
@@ -883,7 +771,6 @@ test('wholesale is three states, and only one of them is a claim', async () => {
   assert.match(html, new RegExp("wk-pill no[^>]*>" + htmlRe('wiki.card.wholesale.none').source, ''));
   assert.match(html, htmlRe('wiki.card.wholesale.none.tip', {}, {}));
   assert.match(html, htmlRe('wiki.guide.lede.none', {product: 'Gift (Expensive)'}, {}));
-  // Pins the wording: absent help must not be described as a buying prohibition.
   assert.doesNotMatch(html, /products? cannot|cannot be ordered|cannot buy/,
     'an absence in the help is never written up as a prohibition');
 
@@ -918,7 +805,6 @@ test('a fixture with no stated capacity shows none, rather than an empty number'
   assert.doesNotMatch(shelf, htmlRe('wiki.setup.holds'), 'no capacity stated, none shown');
   assert.doesNotMatch(html, /<b><\/b>/);
   assert.doesNotMatch(html, /null|undefined|NaN/);
-  // What the shipped shops hold was still counted, so that much is still said.
   assert.match(html, htmlRe('wiki.fix.observed', {}, {}));
 
   const silent = wiki({data: {...DATA, guides: {'businesstypes-giftshop': {...GIFT_GUIDE, FIXTURES: {...GIFT_GUIDE.FIXTURES,
@@ -931,10 +817,8 @@ test('a fixture with no stated capacity shows none, rather than an empty number'
 test('a place wears the board\'s own two letters and keeps its house number', async () => {
   const w = wiki();
   const html = await w.load('wiki/businesstypes-giftshop');
-  // The Hamptons is HA everywhere else on the board, and so it is here.
   assert.match(html, /<span class="hood" data-hood-color="ba:neighborhood_thehamptons" data-tip="The Hamptons">HA<\/span>/);
   assert.doesNotMatch(html, />TH</, 'not initials of our own invention');
-  // 4 Pier and 9 Pier are different buildings: the number is the address.
   assert.match(html, /Bluestone Imports<b>4 Pier<\/b>/);
   assert.doesNotMatch(html, /<b>Pier<\/b>/);
   assert.match(html, /data-map-id="ba:street_pier#4"/, 'and the pin goes to that one');
@@ -951,7 +835,6 @@ test('the weekly-limit note is the extraction\'s own, not lore typed into the pa
   assert.match(html, /caps each item per week and resets Monday 08:00/, 'quoted from the gap the file records');
   assert.doesNotMatch(html, /Sunday 20:00/, 'nothing the extraction did not say');
 
-  // Detailed gap notes stay under Source, with readable names instead of keys.
   const keyed = wiki({data: {...DATA, guides: {'businesstypes-giftshop': {...GIFT_GUIDE, GAPS: [{what: 'Weekly delivery limits',
     detail: 'help_wholesalers_weeklylimits_content says every wholesaler caps each item per week.'}]}}}});
   const html3 = await keyed.load('wiki/businesstypes-giftshop');
@@ -970,7 +853,6 @@ test('the day figure is named as an assumption, not as a measurement', async () 
   const w = wiki();
   const html = await w.load('wiki/businesstypes-giftshop');
   assert.match(html, htmlRe('wiki.copy.fullDayHint', {}, {}));
-  // Pins the wording: assumed output must not claim uninterrupted or measured production.
   assert.doesNotMatch(html, /never idles|measured factory draw/);
 });
 
@@ -978,7 +860,6 @@ test('no page claims the game files carry no prices anywhere', async () => {
   const w = wiki();
   for (const hash of ['wiki', 'wiki/businesstypes-giftshop', 'wiki/products-cheapgift']) {
     const html = await w.go(hash);
-    // Pins the wording: the help catalogue must not claim the game has no prices.
     assert.doesNotMatch(html, /no prices anywhere|carries no price/i, hash);
   }
 });
@@ -986,7 +867,6 @@ test('no page claims the game files carry no prices anywhere', async () => {
 test('the stamp dates the game files and names a build only as a save build, in the search\'s tip', async () => {
   const w = wiki();
   const html = await w.load('wiki');
-  // In the tip, not a chip on the page (declutter M2).
   assert.match(html, new RegExp('data-tip="[^"]*' + htmlRe('wiki.stamp.date.said', {date: '2026-09-03'}).source));
   assert.doesNotMatch(html, new RegExp('class="[^"]*chip[^"]*"[^>]*>' + htmlRe('wiki.stamp.date.said').source));
   assert.doesNotMatch(html, /build 3675/, 'the mockup\'s number is not a fact about this install');
@@ -1006,7 +886,6 @@ test('a page the guide does not cover is a reader, not the authored layout', asy
   assert.match(html, /Gift \(Cheap\)/);
   assert.match(html, /href="#wiki\/businesstypes-giftshop"/, 'its links reach the pages that exist');
   assert.match(html, enRe('wiki.src.title'));
-  // With no guide of its own, its source list is the Gift Shop guide's.
   assert.match(html, /<ul class="wk-files"><li><b>[^<]+<\/b><span>[^<]+<\/span><\/li><\/ul>/);
   assert.match(html, /<code>Steam app \/ depot build<\/code><span>app 1331550, buildid 25231854<\/span>/);
 });
@@ -1024,13 +903,10 @@ test('the relation graph wires products to fixtures and to their supply', async 
   assert.ok(!edges.includes('p:expensivegift|s:wholesale|hop'),
     'the product with no wholesaler has no line to one');
   assert.equal(model.nodes.product.length, 2);
-  // Each recipe brings its own workstation, so the node is that station's.
   assert.ok(model.nodes.source.some(n => n.name === 'Consumer Goods Workstation'),
     'and the factory is a source like any other');
 });
 
-/* A graph the module can drive: three lanes of nodes, the paths a redraw would
-   make, a foot with the seat the ball waits in, and the ball itself. */
 function fakeGraph(w, edges) {
   const graph = element('wikiGraph');
   graph.dataset.edges = JSON.stringify(edges);
@@ -1059,14 +935,12 @@ function fakeGraph(w, edges) {
   graph.querySelector = sel => ({'.wk-say': say, '.wk-ball': ball, '.wk-shadow': shadow, '.wk-graphfoot': foot,
     '.wk-park': park, '.wk-wires': svg, '[data-wiki-letgo]': letgo})[sel] || null;
   w.context.$ = id => (id === 'wikiGraph' ? graph : id === 'wikiRoot' ? w.root : null);
-  // The board's $$() asks the graph for its nodes and lines.
   graph.querySelectorAll = sel => sel === '.wk-node' ? nodes
     : sel === 'path' ? paths
     : sel === 'path.lit' ? paths.filter(p => p.classList.contains('lit'))
     : [];
   return {graph, nodes, ball, shadow, say, letgo, sampled,
     paths: () => paths,
-    /* What a resize does: fresh path elements in place of the old ones. */
     rebuild(){ paths.forEach(p => { p.isConnected = false; }); paths = makePaths(); },
   };
 }
@@ -1093,7 +967,7 @@ test('a resize redraws the wires and the pick survives it', async () => {
   const g = fakeGraph(w, [['p:a', 'f:b', 'on'], ['p:a', 's:c', 'hop']]);
   w.call('wikiPick("p:a")');
   assert.deepEqual(g.paths().map(p => p.classList.contains('lit')), [true, true]);
-  g.rebuild();                       // the layout changed; these are new paths
+  g.rebuild();
   assert.deepEqual(g.paths().map(p => p.classList.contains('lit')), [false, false]);
   w.call('wikiWires()');
   assert.deepEqual(g.paths().map(p => p.classList.contains('lit')), [true, true],
@@ -1114,7 +988,7 @@ test('the ball rides supply into the product first, then the product onto its sh
   assert.equal(leg, 'p:a->s:c', 'the dashed supply line is ridden first');
   assert.equal(at, 100, 'and from the supplier end, so the goods travel into the product');
   g.sampled.length = 0;
-  frames[frames.length - 1](5000);   // past the end of that leg
+  frames[frames.length - 1](5000);
   assert.equal(g.sampled[0][1], 0, 'it arrives at the product');
   frames[frames.length - 1](5001);
   assert.equal(g.sampled[1][0], 'p:a->f:b', 'and only then goes on to the shelf');
@@ -1157,8 +1031,6 @@ test('the ball stops when the wiki is no longer the page on screen', async () =>
   assert.equal(frames.length, before, 'no further frame is asked for once the page has gone');
 });
 
-/* --- the strip a save fills --------------------------------------------- */
-
 test('with no save open the page says what it would show, and shows no number', async () => {
   const w = wiki();
   const html = await w.load('wiki/products-cheapgift');
@@ -1183,7 +1055,6 @@ test('with a save open the strip is that save\'s own numbers, matched by the pag
 });
 
 test('a save row that only shares the page\'s name is not the page\'s thing', async () => {
-  // Two items can share a name; the page is matched on the key it documents.
   const w = wiki({save: {
     products: [{item: 'Gift (Cheap)', slug: 'ba:itemname_cheapgiftother', revenue: 500, units: 40, stores: 2, price: 12.5}],
     businesses: [], market: {rows: [{item: 'Gift (Cheap)', slug: 'ba:itemname_cheapgiftother',
@@ -1198,8 +1069,6 @@ test('a save that says nothing about this page leaves the strip empty and says w
   const html = await w.load('wiki/products-cheapgift');
   assert.match(html, htmlRe('wiki.yours.nomatch', {}, {}));
 });
-
-/* --- the hand-off to Growth ---------------------------------------------- */
 
 test('the Growth hand-off really selects the range when the planner has it', async () => {
   const w = wiki({save: {plan: {catalogue: {'ba:businesstype_giftshop': {type: 'Gift Shop', products: ['x']}}},
@@ -1232,8 +1101,6 @@ test('a save whose catalogue lacks the type says that, rather than offering the 
   assert.match(slot.innerHTML, htmlRe('wiki.plan.missing'));
 });
 
-/* --- the squares you tick ------------------------------------------------ */
-
 test('a setup square is a real checkbox, and each card keeps its own score', async () => {
   const w = wiki();
   const html = await w.load('wiki/businesstypes-giftshop');
@@ -1254,7 +1121,6 @@ test('a setup square is a real checkbox, and each card keeps its own score', asy
   const group = element('group');
   group.querySelector = sel => (sel === '.wk-ph' ? bar : sel === 'b' ? score : null);
   bar.querySelector = () => score;
-  // The board's $$() asks the page for its groups and each group for its squares.
   w.root.querySelectorAll = sel => (sel === '.wk-group' ? [group] : []);
   group.querySelectorAll = sel => (sel === '[data-tick]' ? items : []);
 
@@ -1269,10 +1135,6 @@ test('a setup square is a real checkbox, and each card keeps its own score', asy
   assert.equal(score.textContent, '0/2');
 });
 
-/* A translation is text: in a sentence that carries markup only its <b> is
-   put back, and a name inside it is escaped; one whose plural follows the
-   count its verb follows gets that count. */
-// Pins the wording: translated fixtures test escaping, retained markup and plural selection.
 test('a translated sentence cannot become markup, and keeps only its <b>', async () => {
   const w = wiki();
   await w.load('wiki/businesstypes-giftshop');
@@ -1285,7 +1147,6 @@ test('a translated sentence cannot become markup, and keeps only its <b>', async
   assert.doesNotMatch(html, /<img src=x>/);
   assert.match(html, /1 Händler &amp; Co/);
   assert.match(html, /<b>&lt;i&gt;Gift \(Expensive\)&lt;\/i&gt; fehlt<\/b>/);
-  // The verb follows the part, not the whole: one of two products.
   w.call(`ttSetTable("de", {"wiki.guide.lede.some_one": "ONE {n}/{total}", "wiki.guide.lede.some_other": "OTHER {n}/{total}"})`);
   const again = await w.go('wiki/businesstypes-florist') && await w.go('wiki/businesstypes-giftshop');
   assert.match(again, /ONE 1\/2/);
@@ -1312,7 +1173,6 @@ test('the company strip draws core slots while products wait and the planner use
   assert.deepEqual(asked, ['products']);
   assert.match(slot.innerHTML, /data-wiki-plan/);
   assert.doesNotMatch(slot.innerHTML, /Waiting for plan/);
-  // An asynchronous Wiki draw finishing after navigation asks for nothing.
   asked.length = 0;
   w.context.page = 'map';
   w.call('wikiYours({key: "ba:itemname_cheapgift"}); wikiPlanControl()');

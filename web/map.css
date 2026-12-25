@@ -1,13 +1,10 @@
-/* The map artwork keeps its approved dark palette in either dashboard theme. */
 .map-shortcut{display:inline-flex;align-items:center;justify-content:center;vertical-align:middle;margin-left:5px;padding:4px;border:1px solid var(--rule);border-radius:4px;background:var(--surface);color:var(--ink-2);cursor:pointer;line-height:1;flex:none}
 .map-shortcut svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linejoin:round;stroke-linecap:round}
 .map-shortcut:hover{color:var(--accent);border-color:var(--accent)}
 .map-shortcut:focus-visible,.city-map button:focus-visible,.city-map input:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
 
-/* header row: layer chips, the ? mark, search with the live count -------------- */
-.map-head{margin-top:28px;position:relative;z-index:1} /* below the sticky masthead when scrolled */
+.map-head{margin-top:28px;position:relative;z-index:1}
 .layers{display:inline-flex;flex-wrap:wrap;gap:2px}
-/* Each layer names itself beside its count: "Mine 26 · Owned 0 · Homes 3". */
 .sev.lay .lw{color:var(--ink-2)}
 .sev.lay .n{color:var(--ink)}
 .sev.lay{border:1px solid transparent;background:none;font:500 12.5px/1 "IBM Plex Mono",monospace;appearance:none;-webkit-appearance:none}
@@ -21,14 +18,8 @@
 .srch input::-webkit-search-cancel-button{display:none}
 .srch .cnt{font-size:11px;color:var(--ink-3);flex:none}
 
-/* find a location: a mode of the map page --------------------------------------
-   One switch decides what is on screen. Off, the page is the plain map and its
-   header (.moff). On, the header steps aside and the panel grows a block of
-   filters (.fonly) above its results. */
 .city-map:not(.finder) .fonly{display:none}
 .city-map.finder .moff{display:none}
-/* One control, one look. Outlined is "not chosen", filled is "chosen"; nothing
-   is ever dimmed, because a dim control reads as one you cannot have. */
 .fchip{display:inline-flex;align-items:center;gap:5px;box-sizing:border-box;height:26px;padding:0 9px;
   border:1px solid var(--rule);border-radius:6px;background:none;color:var(--ink-2);
   font:500 11.5px/1 "IBM Plex Mono",monospace;cursor:pointer;white-space:nowrap;
@@ -39,17 +30,11 @@
 .fchip.on b{color:var(--ink-2)}
 .fchip.hd{padding:0 8px;letter-spacing:.08em}
 .fchip.hd.on{background:var(--hood-fill,var(--raised))}
-/* The switch sits in the map window, in the same button the zoom controls use;
-   the accent marks it pressed, the way a layer chip marks itself on. */
 .fswitch{position:absolute;left:16px;top:16px;z-index:5}
 .fswitch .ibtn{box-shadow:0 2px 8px #0003;width:auto;display:inline-flex;align-items:center;gap:7px;padding:0 12px 0 10px;
   font:500 12.5px/1 Archivo,"Helvetica Neue",Arial,sans-serif;white-space:nowrap}
 .fswitch .ibtn svg{width:17px;height:17px;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
-/* The stage keeps its dark artwork in either theme, so the pressed state tints
-   the button's own surface rather than replacing it with a translucent wash. */
 .fswitch .ibtn[aria-pressed="true"]{background:color-mix(in oklab,var(--accent) 24%,var(--surface));border-color:var(--accent);color:var(--accent)}
-/* The type picker is the page's own select: its own border, the native caret
-   replaced by the chevron the rest of the board draws. */
 .fsel{position:relative;display:inline-flex;align-items:center}
 .fsel select{appearance:none;-webkit-appearance:none;box-sizing:border-box;height:26px;padding:0 26px 0 9px;
   border:1px solid var(--rule);border-radius:6px;background:var(--surface);color:var(--ink);
@@ -59,7 +44,6 @@
 .fsel select option{color:var(--ink);background:var(--surface)}
 .fsel.on select{background:var(--accent-soft);border-color:var(--accent)}
 .fsel .fchev{position:absolute;right:8px;display:grid;place-items:center;color:var(--ink-3);transform:rotate(90deg);pointer-events:none}
-/* Layout choices live in a searchable dropdown instead of wrapping the panel. */
 .flayout-toggle{max-width:calc(100% - 51px);min-width:150px;justify-content:space-between}
 .flayout-toggle span{overflow:hidden;text-overflow:ellipsis}
 .flayout-toggle svg{width:12px;height:12px;flex:none;transform:rotate(90deg);fill:none;stroke:currentColor;stroke-width:1.7}
@@ -84,20 +68,14 @@
 .fchip.num input{width:34px;border:0;background:none;color:var(--ink);font:inherit;text-align:right;outline:none;padding:0;-moz-appearance:textfield}
 .fchip.num input::-webkit-outer-spin-button,.fchip.num input::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}
 .fchip.num.on{color:var(--ink-2)}
-/* the filter block: the panel's own head, above its results */
 .places .filters{flex:none;padding:10px 11px;border-bottom:1px solid var(--rule);display:flex;flex-direction:column;gap:6px}
 .frow{display:flex;align-items:center;flex-wrap:wrap;gap:5px}
 .frow[hidden]{display:none}
 .frow .lab{flex:none;width:46px;font:500 9px/1 "IBM Plex Mono",monospace;letter-spacing:.04em;text-transform:uppercase;color:var(--ink-3)}
 .frow .why{margin-left:auto}
-/* Saved searches: each chip carries its own delete, joined to it on the right;
-   Save opens a name field beside it, with an x to drop the name. */
 .fsaved{display:flex;flex-wrap:wrap;gap:5px;flex:1;min-width:0}
-/* The row can run to two lines; its label stays level with the first. */
 .frow.fsaves{align-items:flex-start}
 .frow.fsaves .lab{line-height:26px}
-/* The chips and the Save controls sit in one wrapping row; only the chips are
-   drawn again, so each part is its own element laid out as if it were not. */
 .fsaved-list,.fsaved-new{display:contents}
 .fsaved [hidden]{display:none}
 .fsave{display:inline-flex}
@@ -120,29 +98,18 @@
 .fhead span.on{color:var(--ink)}
 .fhead span.on::after{content:" ↓";color:var(--accent)}
 .fhead [data-s="takeoverPrice"],.fhead [data-s="buildingPrice"],.fhead.sale [data-s="price"]{white-space:normal;line-height:1.25;overflow-wrap:anywhere}
-/* A header is a span with a button role: the browser's own focus ring lands on
-   it after a click and reads as a change to the column. Keyboard focus keeps a
-   ring, in the board's own accent. */
 .fhead span[data-s]:focus:not(:focus-visible){outline:none}
 .fhead span[data-s]:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .place.fr{grid-template-columns:26px 24px 1fr 40px 40px 40px 40px 40px var(--finder-cost-width,52px);gap:0 5px;padding:9px 8px 9px 6px}
-/* A warehouse leads with its floor area, so it has one number column fewer. */
 .fhead.wh,.place.fr.wh{grid-template-columns:26px 24px 1fr 40px 40px 40px 40px var(--finder-cost-width,52px)}
-/* A factory plan's warehouse list: m², vehicles, rent, deposit (Plan a factory). */
 .fhead.wh.fpw,.place.fr.wh.fpw{grid-template-columns:26px 24px 1fr 44px 52px 0 50px 60px}
 .place.fr .rk{display:flex;align-items:center;justify-content:flex-end;gap:3px;font:500 10.5px/1 "IBM Plex Mono",monospace;color:var(--ink-3)}
-/* Green is an empty floor to rent, amber a rival to buy out. */
 .place.fr .rk i{flex:none;width:5px;height:5px;border-radius:50%;background:var(--accent)}
 .place.fr.buy .rk i{background:var(--warn)}
-/* A ranked row's second line is why it is where it is, so it never waits for a
-   hover the way a plain map row's address does. */
 .place.fr .nm small{max-height:none;opacity:1;margin-top:1px;white-space:nowrap}
 .place.fr .fr-phone-fact{display:none}
 .place.fr .v{font-family:"IBM Plex Mono",monospace;font-size:12px;text-align:right;color:var(--ink-2);white-space:nowrap}
 .place.fr .v.sc{color:var(--ink);font-weight:500}
-/* The shaded columns read like the market grid: the stronger the number, the
-   more of the accent behind it. What signing costs is left plain — a big
-   deposit is not a good one. */
 .place.fr .v.sh{border-radius:4px;padding:4px 6px;margin:-4px 0;align-self:center}
 .fhead.fr-takeover,.place.fr.fr-takeover{grid-template-columns:26px 24px minmax(0,1fr) repeat(5,40px) 80px 80px}
 .fhead.fr-takeover.wh,.place.fr.fr-takeover.wh{grid-template-columns:26px 24px minmax(0,1fr) repeat(4,40px) 80px 80px}
@@ -159,22 +126,17 @@
 .city-map .site .st.rival i{background:var(--warn)}.city-map .site .st.na i{background:var(--ink-3)}
 .city-map .site .facts{display:grid;grid-template-columns:1fr 1fr;gap:5px 14px;margin-top:8px;font-size:11.5px;color:var(--ink-3)}
 .city-map .site .facts b{font-family:"IBM Plex Mono",monospace;font-weight:500;color:var(--ink);float:right}
-/* Who owns the place and who trades from it are names, not figures: they take
-   the card's own type and the full width. */
 .city-map .site .facts .wide{grid-column:1/-1;display:flex;align-items:baseline;gap:10px;justify-content:space-between}
 .city-map .site .facts .wide b{float:none;font-family:inherit;text-align:right;min-width:0}
 .city-map .site .facts [data-tip]{cursor:help;border-bottom:1px dotted var(--rule)}
 .city-map .site .fit{margin-top:8px;font-size:12px;color:var(--ink-2);padding-right:28px}
 .city-map .site .fit b{color:var(--ink);font-weight:500}
-/* The board's ? badge is a circle; inside the card the same class is the
-   paragraph that explains the ranking. */
 .city-map .site .why{width:auto;height:auto;display:block;border:0;border-radius:0;cursor:default;overflow:visible;
   margin:6px 0 0;padding-right:28px;font:400 11.5px/1.45 Archivo,"Helvetica Neue",Arial,sans-serif;
   color:var(--ink-3);text-align:left}
 .city-map .site .nums .num b.sc{color:var(--accent)}
 
-/* the stage --------------------------------------------------------------------- */
-.citymap{position:relative;margin-top:16px;z-index:1} /* its own stacking context: the panel never rides over the sticky masthead */
+.citymap{position:relative;margin-top:16px;z-index:1}
 .citymap.narrow{display:flex;flex-direction:column;gap:12px}
 .stage{position:relative;height:720px;border-radius:10px;border:1px solid var(--rule-soft);background:#0d100f;overflow:hidden;user-select:none;-webkit-user-select:none;min-width:0}
 .map-canvas{display:block;width:100%;height:100%;touch-action:none;cursor:grab}
@@ -189,9 +151,6 @@
 .stage.all .map-canvas .fp.home{stroke:#e9ece6;stroke-opacity:1}
 .map-canvas .fp.dim{fill-opacity:.06;stroke-opacity:.35}
 .map-canvas .fp.hot,.map-canvas .fp:hover{fill:#a2f8c4;fill-opacity:.4;stroke:#d9ffe8;stroke-width:2;vector-effect:non-scaling-stroke}
-/* The picked footprint is magenta, a colour no layer uses, so it stands out
-   among the green candidates, the amber buy-outs and your own sites; it
-   outranks the finder's faded own sites and the All layer's outlines too. */
 .stage .map-canvas path.fp.sel,.stage.finder .map-canvas path.fp.sel,.stage.all .map-canvas path.fp.sel{fill:#ff4fd8;fill-opacity:.6;stroke:#ffd6f6;stroke-opacity:1;stroke-width:3;stroke-dasharray:none;vector-effect:non-scaling-stroke}
 .map-pips{pointer-events:none}
 .pip{display:none;stroke:#0d100f;stroke-width:1.5;vector-effect:non-scaling-stroke}
@@ -201,7 +160,6 @@
 .stage.interacting .map-detail-background{display:none}
 .stage.interacting .map-fast-background{display:inline}
 .stage.interacting .fp{pointer-events:none}
-/* what must not scale with the map sits in an HTML layer over the SVG */
 .stage .layer{position:absolute;inset:0;pointer-events:none;z-index:3}
 .dlabel{position:absolute;left:0;top:0;font:600 10.5px/1 "IBM Plex Mono",monospace;letter-spacing:.16em;color:#bdcbbf;text-shadow:0 0 6px #0d100f,0 0 2px #0d100f;white-space:nowrap;transition:opacity .25s}
 .stage.zoomed .dlabel{opacity:0}
@@ -211,14 +169,12 @@
 .stage.panel .zoomer{right:calc(var(--finder-panel-width) + 32px)}
 .citymap.narrow .stage.panel .zoomer{right:16px}
 .zoomer .ibtn{font:500 18px/1 "IBM Plex Mono",monospace;box-shadow:0 2px 8px #0003}
-/* full screen: the map box takes the screen, the stage the height */
 .citymap:fullscreen{background:var(--ground);padding:16px;margin:0;box-sizing:border-box}
 .citymap:fullscreen .stage{height:calc(100vh - 32px);border-radius:8px}
 .citymap:fullscreen .places{top:32px;right:32px;bottom:32px}
 .citymap:fullscreen .stage.panel .zoomer{right:calc(var(--finder-panel-width) + 48px)}
 .citymap.narrow:fullscreen .stage.panel .zoomer{right:16px}
 
-/* the ball lives in Central Park ------------------------------------------------ */
 .ball{position:absolute;left:0;top:0;width:60px;height:60px;z-index:4;cursor:pointer;will-change:transform;transform-origin:50% 100%;pointer-events:auto}
 .ball i{display:block;width:100%;height:100%;border-radius:50%;
   background:radial-gradient(circle at var(--hx,32%) var(--hy,30%),#d9ffe8 0%,#7fe3a8 14%,#43c07a 38%,#146b3c 78%,#0b3d23 100%);
@@ -229,11 +185,7 @@
 .ball.spin i{animation:coinspin .6s linear}
 .shadow{position:absolute;left:0;top:0;width:88px;height:14px;border-radius:50%;background:#000;opacity:.5;filter:blur(5px);z-index:3;pointer-events:none;transform-origin:50% 50%}
 
-/* places: a floating panel over the map ------------------------------------------ */
 .places{position:absolute;top:16px;right:16px;bottom:16px;width:var(--finder-panel-width);box-sizing:border-box;display:flex;flex-direction:column;z-index:5;border-radius:10px;border:1px solid var(--rule);background:color-mix(in srgb,var(--surface) 92%,transparent);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);overflow:hidden}
-/* Two independent purchases need two readable price columns and an address. */
-/* Tablets and smaller desktops keep the original panel width; secondary columns move
-   out of the comparison so the addresses and costs still have room. */
 @media(min-width:601px) and (max-width:1359px){
  .citymap:has(.fhead.fr-costs){--finder-panel-width:485px}
  .fhead.fr-takeover,.place.fr.fr-takeover,.fhead.fr-takeover.wh,.place.fr.fr-takeover.wh{grid-template-columns:26px 24px minmax(0,1fr) 40px 40px 80px 80px}
@@ -254,8 +206,6 @@
 .places .more:hover{color:var(--ink);background:var(--raised)}
 .places .empty{padding:24px 14px;font-size:12.5px;color:var(--ink-3);text-align:center}
 
-/* the site card: opens beside the footprint. Scoped to the map views: the
-   board's finding rows wrap business names in a .site span of their own. */
 .city-map .site{position:absolute;left:0;top:0;width:290px;z-index:6;border-radius:10px;border:1px solid var(--rule);background:var(--surface);box-shadow:0 12px 40px #0008;padding:14px 16px 14px;opacity:0;pointer-events:none;transition:opacity .25s}
 .city-map .site.in{opacity:1;pointer-events:auto}
 .city-map .site[hidden]{display:none}
@@ -269,7 +219,6 @@
 .city-map .site .num{display:flex;flex-direction:column;gap:3px}
 .city-map .site .num b{font-family:"IBM Plex Mono",monospace;font-size:17px;font-weight:500;letter-spacing:-.02em}
 .city-map .site .num span{font-family:"IBM Plex Mono",monospace;font-size:10px;letter-spacing:.12em;text-transform:uppercase;color:var(--ink-3)}
-/* the finder's demand figure is a way back to the type's Growth row */
 .city-map .site a.mf-grow{color:inherit;text-decoration:none;cursor:pointer}
 .city-map .site a.mf-grow:hover span,.city-map .site a.mf-grow:focus-visible span{color:var(--ink)}
 .city-map .site .finds2{margin-top:12px;display:flex;flex-direction:column;gap:6px}
@@ -280,14 +229,8 @@
 .city-map .site .f .fa{display:inline-block;font-family:"IBM Plex Mono",monospace;color:var(--ink);margin-left:6px;white-space:nowrap}
 .city-map .site .f .fa small{font-size:9.5px;letter-spacing:.08em;color:var(--ink-3);margin-left:3px}
 .city-map .site .num b .pos{color:var(--pos)}.city-map .site .num b .neg{color:var(--neg)}
-/* "its page": the labelled way to the site's own page, under what the card
-   says, so it never sits on a finding's last line. The button's look is the
-   board's .ss-pagego. */
 .city-map .site .go2{display:flex;width:max-content;margin:12px 0 0 auto}
 .city-map .site .go2[hidden]{display:none}
-/* A plan's finder (Expansion › Open a store): the type is the plan's, named
-   on a chip that is not a control, and the card's last word is the plan's
-   button. Its look is the board's .os-cta; only its place is set here. */
 .fchip.fplan-type{cursor:default}
 .fchip.fplan-type:hover{color:var(--ink);border-color:var(--accent)}
 .fplan-note{font-size:11px;color:var(--ink-3)}
@@ -298,33 +241,27 @@
 
 .map-status{font-size:12px;color:var(--ink-2);line-height:1.5;margin:8px 0}
 
-/* the shortcut dialog: restyled in the dialog step ------------------------------------ */
 .map-dialog{width:min(1120px,calc(100vw - 32px));max-width:none;max-height:calc(100dvh - 32px);box-sizing:border-box;overflow:auto;border:1px solid var(--rule);border-radius:12px;background:var(--ground);color:var(--ink);padding:18px 20px 20px}
 .map-dialog::backdrop{background:#000a}
 .map-dialog-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px}
 .map-dialog-head h2{margin:0;font-size:18px;font-weight:600;letter-spacing:-.01em}
 .map-dialog .stage{height:560px}
 body.map-modal-open{overflow:hidden}
-/* narrow: the panel drops under the stage; the card and chrome keep their places */
 @media(max-width:760px){
  .stage{height:52dvh;min-height:300px}
  .citymap.narrow .places{position:static;width:auto;max-width:none;max-height:45dvh;backdrop-filter:none;background:var(--surface)}
- /* The filters alone can outgrow a phone's panel, so there the panel scrolls
-    as one piece and the results follow the filters. */
  .citymap.narrow .places{overflow-y:auto;overscroll-behavior:contain}
  .citymap.narrow .places .list{flex:none;overflow:visible}
  .fhead,.place.fr{grid-template-columns:26px 24px 1fr 38px 38px 38px 38px 38px var(--finder-cost-width,50px)}
  .fhead.wh,.place.fr.wh{grid-template-columns:26px 24px 1fr 38px 38px 38px 38px var(--finder-cost-width,50px)}
  .fhead.fr-takeover,.place.fr.fr-takeover,.fhead.fr-takeover.wh,.place.fr.fr-takeover.wh{grid-template-columns:26px 24px minmax(0,1fr) 38px 38px 80px 80px}
  .fhead.sale,.place.fr.sale{grid-template-columns:24px minmax(0,1fr) 38px 80px 80px 64px}
- /* A text field under 16px makes a phone browser zoom the page in on focus. */
  .fchip,.fdel{height:32px}
  .fdel{width:30px}
  .frow.fsaves .lab{line-height:32px}
  .fchip.num input,.fchip.fname input{font-size:16px}
  .fsel select{height:32px;font-size:16px}
  .map-head .aside{flex-basis:100%}
- /* The named chips wrap onto a second line; the ? stays beside them. */
  .map-head > .layers{flex:1 1 0;min-width:0}
  .sev.lay{padding:6px 7px;gap:5px}
  .srch,.srch:focus-within{width:100%}
@@ -332,9 +269,6 @@ body.map-modal-open{overflow:hidden}
  .map-dialog{width:calc(100vw - 12px);max-height:calc(100dvh - 12px);padding:12px}
  .map-dialog .stage{height:60dvh}
 }
-/* On a phone the fixed columns would leave the address nothing. Traffic,
-   demand and floor area step aside. Capacity (factory rent when planning)
-   moves below the address; the score keeps its column. */
 @media(max-width:600px){
  .place.fr .fr-phone-fact{display:block;margin-top:2px;font-size:10px;line-height:1.4;white-space:normal;overflow-wrap:anywhere;color:var(--ink-2)}
  .fhead:not(.sale),.place.fr:not(.sale){grid-template-columns:28px 24px 1fr 42px var(--finder-cost-width,56px)}
@@ -343,10 +277,7 @@ body.map-modal-open{overflow:hidden}
  .fhead.wh span:nth-child(n+5):nth-child(-n+7),
  .place.fr.wh > :nth-child(n+5):nth-child(-n+7){display:none}
  .fhead.wh.fpw,.place.fr.wh.fpw{grid-template-columns:28px 24px 1fr 42px 56px}
- /* On the purchase lists the two costs take priority; keep the address and
-    its capacity line beside them, with every other fact on the building card. */
  .fhead.fr-costs,.place.fr.fr-costs,.fhead.fr-takeover.wh,.place.fr.fr-takeover.wh{grid-template-columns:minmax(0,1fr) 80px 80px}
- /* Leave room for a full address even at 320px with classic scrollbars. */
  .fhead.fr-costs,.place.fr.fr-costs{padding-left:5px;padding-right:0;column-gap:2px}
  .place.fr.fr-costs .nm{white-space:normal;overflow-wrap:anywhere}
  .fhead.fr-takeover > :nth-child(-n+2),.place.fr.fr-takeover > :nth-child(-n+2),
@@ -356,17 +287,11 @@ body.map-modal-open{overflow:hidden}
  .fhead.sale > :nth-child(4),.place.fr.sale > :nth-child(4),
  .fhead.sale > :nth-child(7),.place.fr.sale > :nth-child(7){display:none}
 }
-/* At the smallest phone size, two classic scrollbars can consume 30px.
-   Give the address a full line and keep the two purchase amounts together. */
 @media(max-width:360px){
  .fhead.fr-costs,.place.fr.fr-costs,.fhead.fr-takeover.wh,.place.fr.fr-takeover.wh{grid-template-columns:repeat(2,minmax(80px,1fr));row-gap:4px}
  .place.fr.fr-costs .nm,.fhead.fr-takeover > :nth-child(3),.fhead.sale > :nth-child(2){grid-column:1/-1}
 }
 @media(pointer:coarse){.map-shortcut{min-width:32px;min-height:32px}.city-map .ibtn,.place{min-height:44px}}
-/* floor plans (issue #70): every class is lp- prefixed ----------------------------
-   The plans are painted in the board's tokens, so they follow the theme; the map
-   under them stays dark in both, as it always has. Bays are the ground showing
-   through the floor, so they read as gaps on any background. */
 .lp-svg{display:block;flex:none}
 .lp-svg .lp-f{fill:color-mix(in oklab,var(--ink) 15%,var(--surface))}
 .lp-svg .lp-b{fill:var(--ground)}
@@ -379,8 +304,6 @@ body.map-modal-open{overflow:hidden}
 .lp-scale i{display:block;height:6px;border:1.5px solid var(--ink-3);border-top:0;box-sizing:border-box}
 .lp-lab{font:500 10px/1 "IBM Plex Mono",monospace;letter-spacing:.12em;text-transform:uppercase;color:var(--ink-3);white-space:nowrap}
 .fswitch .feature-new{margin-left:2px}
-/* the picked building's plan, in its card under the facts: the card's width,
-   and what height the stage leaves it (--lp-plan-max, set by sizeCardPlan) */
 .city-map .site .lp-plan{margin-top:10px;padding-top:10px;border-top:1px solid var(--rule-soft)}
 .city-map .site .lp-plan[hidden]{display:none}
 .lp-planhead{display:flex;align-items:baseline;gap:8px;margin-bottom:7px}
@@ -390,19 +313,12 @@ body.map-modal-open{overflow:hidden}
 .lp-scalehost{margin-left:auto}
 .lp-planbox{border-radius:7px;background:var(--ground);padding:6px}
 .lp-planbox .lp-svg{width:100%;height:auto;max-height:var(--lp-plan-max,160px)}
-/* a card taller than the stage (a phone) scrolls inside it */
 .city-map .site.lp-scroll{overflow-y:auto;overscroll-behavior:contain}
 .city-map .site.lp-scroll .tail{display:none}
-/* and its close button stays in reach while it scrolls */
 .city-map .site.lp-scroll .x{position:sticky;top:0;float:right;margin:-4px -6px 0 8px;z-index:1;background:var(--surface)}
 .city-map .site.lp-scroll .x:hover{background:var(--raised)}
 .city-map .site.lp-scroll h3{padding-right:0}
 
-/* --- Street Food: the opportunity map (StreetFoodMapView) --------------------
-   One colour per layer, shared with the board's layer chips and the ribbon
-   (--sf-c-*, on the view's .sf-scope); a footprint with nothing in a lit layer stays as the city is.
-   Open, closed and hours unknown differ in fill and outline, never colour
-   alone: closed is faint, unknown is outlined with dashes. */
 .sf-scope{--sf-c-office:#6ea8ff;--sf-c-nightlife:#b48cff;--sf-c-shows:#ff7ab8;--sf-c-industrial:#c2ab78;
   --sf-c-retail:#43c07a;--sf-c-residential:#e7c35a;--sf-c-park:#3fb7b0;--sf-c-event:#f0913a;--sf-c-commissary:#e9ece6}
 .sf-city .citymap{margin-top:0}
@@ -437,9 +353,6 @@ body.map-modal-open{overflow:hidden}
 .sf-pin.sf-veh svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 @media(max-width:760px){ .sf-city .stage{height:56dvh;min-height:300px} }
 
-/* Checked stopping places (paintSpots()): small dots once the map is zoomed
-   in, the ones near the inspected place and the picked one always. A hollow
-   ring for a truck's parking spot, a filled dot for a cart's pavement spot. */
 .sf-spots .sf-sp{fill:#e9ece6;fill-opacity:.55;stroke:#0d100f;stroke-width:1;vector-effect:non-scaling-stroke;cursor:pointer;display:none}
 .sf-spots .sf-sp.truck{fill:#0d100f;fill-opacity:.6;stroke:#e9ece6;stroke-width:1.4}
 .stage.zoomed .sf-spots .sf-sp{display:inline}

@@ -43,7 +43,7 @@ from xml.sax.saxutils import escape as xml_escape
 
 try:
     from .wiki_data import expand_guides
-except ImportError:  # direct tools script
+except ImportError:
     from wiki_data import expand_guides
 
 SITE = "https://bigcopilot.com"
@@ -55,8 +55,6 @@ OUT_DIR = "wiki"
 SITEMAP = "sitemap.xml"
 ROBOTS = "robots.txt"
 
-# The shelf's order and labels, as web/wiki.js keeps them (WIKI_CAT_ORDER,
-# WIKI_CAT_LABEL). Categories the list does not know come last, in file order.
 CAT_ORDER = ("common_business_types", "common_sellable_products", "common_furniture",
              "help_importers", "common_factoryrecipes", "common_factorymachines",
              "common_factory_ingredients", "building_title", "employee_types",
@@ -64,8 +62,6 @@ CAT_ORDER = ("common_business_types", "common_sellable_products", "common_furnit
              "help_general")
 CAT_LABEL = {"help_importers": "Wholesalers & importers"}
 
-# An id becomes a path segment as it stands, so it may hold nothing a URL would
-# have to escape, and may not shadow the two route prefixes.
 SAFE_ID = re.compile(r"[a-z0-9][a-z0-9_-]*\Z")
 RESERVED = {"c", "topic"}
 
@@ -73,7 +69,6 @@ FAVICON = ("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox
            "%3Crect width='32' height='32' rx='7' fill='%230d100f'/%3E%3Ccircle cx='16' cy='16' "
            "r='8' fill='%2343c07a'/%3E%3C/svg%3E")
 
-# The legal pages' palette, light or dark by the visitor's system setting.
 CSS = """\
 :root{--ground:#0d100f;--panel:#141816;--ink:#e9ece6;--ink-2:#9aa39d;--rule:#262c28;--accent:#43c07a;--on-accent:#0d100f;color-scheme:dark}
 @media (prefers-color-scheme:light){:root{--ground:#eef0ea;--panel:#f7f8f4;--ink:#15181a;--ink-2:#5b6469;--rule:#d2d6cd;--accent:#00703a;--on-accent:#fff;color-scheme:light}}
@@ -104,10 +99,7 @@ thead th{color:var(--ink-2);font-weight:500}
 """
 
 
-# --- the game's markdown, as web/wiki.js reads it -------------------------------
-
 def text(value) -> str:
-    """Text between tags or inside an attribute; the same five as ssEsc() in the board script."""
     table = {"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}
     return re.sub(r"[&<>\"']", lambda m: table[m.group(0)], "" if value is None else str(value))
 
@@ -118,8 +110,6 @@ BULLET = re.compile(r"^[*•‣-]\s+(.*)$")
 
 
 class Site:
-    """The payload, indexed for linking: which ids get a page, and where each goes."""
-
     def __init__(self, data: dict):
         self.data = data
         self.pages = [p for p in data.get("pages") or [] if p and p.get("id")]
@@ -133,17 +123,11 @@ class Site:
         self.topics = sorted((t for t in data.get("topics") or [] if t and t.get("slug")),
                              key=lambda t: str(t["slug"]))
         self.guides = data.get("guides") if isinstance(data.get("guides"), dict) else {}
-        # When the game's help was last changed, as the payload states it; None
-        # when it states none, so no page claims a date it cannot back.
         provenance = data.get("provenance") if isinstance(data.get("provenance"), dict) else {}
         date = str(provenance.get("sourceDate") or "")
         self.source_date = date if ISO_DATE.match(date) else None
-        # The pages that get a static page of their own: every help page outside furniture.
         self.static = [p for p in self.pages if p.get("categoryId") != FURNITURE]
         self.static_ids = {str(p["id"]) for p in self.static}
-        # Two entries the game names alike ("Bag of Lettuce" as a product and as
-        # a factory ingredient) get their category in the <title>, so no two
-        # pages share one.
         names: dict[str, int] = {}
         for p in self.static:
             key = str(p.get("title") or p["id"]).casefold()
@@ -155,12 +139,10 @@ class Site:
                 raise ValueError(f"wiki id {ident!r} cannot be a URL path segment as it stands")
 
     def entries(self, cat_id: str) -> list[dict]:
-        """A category's static entries, alphabetical, the way the app lists them."""
         found = [p for p in self.static if p.get("categoryId") == cat_id]
         return sorted(found, key=lambda p: (str(p.get("title") or p["id"]).casefold(), str(p["id"])))
 
     def href(self, page_id: str) -> str:
-        """Where a link to a help page goes: its static page, or the app for furniture."""
         if page_id in self.static_ids:
             return f"/wiki/{page_id}/"
         return f"/#wiki/{page_id}"
@@ -174,7 +156,6 @@ class Site:
         return text(label)
 
     def inline(self, raw, here: str) -> str:
-        """**bold** and [label](target), everything else escaped; wikiInline's rules."""
         source = "" if raw is None else str(raw)
         out, at = [], 0
         for m in INLINE.finditer(source):
@@ -204,17 +185,11 @@ class Site:
 
 
 def is_label(line: str) -> bool:
-    """wikiIsLabel: the rendering rule, 64 characters ending in a colon.
-
-    Deliberately stricter than `_LABEL_MAX` (200) in tools/wiki_data.py, which
-    is the extraction rule; tests/test_wiki_pages.py holds this one to wiki.js.
-    """
     bare = line.replace("**", "").strip()
     return 0 < len(bare) <= 64 and bare.endswith(":") and not re.search(r"[.!?]", bare)
 
 
 def markdown_blocks(raw) -> list[tuple[str, object]]:
-    """wikiBlocks: bullets become a list, label lines a heading, the rest paragraphs."""
     blocks: list[tuple[str, object]] = []
     para: list[str] = []
     items: list[str] | None = None
@@ -251,7 +226,6 @@ def markdown_blocks(raw) -> list[tuple[str, object]]:
 
 
 def unmark(line: str) -> str:
-    """One line as words: links keep their label, **bold** and *emphasis* go."""
     line = re.sub(r"\[([^\]\n]+)\]\(([^)\n]*)\)", r"\1", line).replace("**", "")
     line = re.sub(r"(?<!\w)\*(?=\S)([^*\n]+?)\*(?!\w)", r"\1", line)
     return re.sub(r"\s+", " ", line).strip()
@@ -261,19 +235,10 @@ TITLE_LINE = re.compile(r"\*\*[^*\n]+\*\*\Z")
 
 
 def sentences(raw) -> list[str]:
-    """The body as sentences, for the meta description.
-
-    A label line (wikiBlocks makes it a heading) is kept only as the lead-in to
-    the list below it, and dropped otherwise. Leading bold lines with
-    no sentence end are titles ("**Character Movement**") and go too. A line
-    that ends in a colon takes the list below it ("adding: A, B."); every other
-    line or list item is a sentence of its own, closed with a full stop if it
-    has none.
-    """
-    units: list[list[str]] = []   # [source line, words]
+    units: list[list[str]] = []
     for kind, value in markdown_blocks(raw):
         if kind == "h":
-            units.append(["", unmark(value)])   # kept only if a list follows it
+            units.append(["", unmark(value)])
             continue
         if kind == "ul" and units and units[-1][1].endswith(":"):
             units[-1][1] += " " + ", ".join(unmark(i) for i in value) + "."
@@ -286,7 +251,6 @@ def sentences(raw) -> list[str]:
 
 
 def description(raw, fallback: str) -> str:
-    """The first sentence, cut at a word under 160 characters when it runs long."""
     words = " ".join(sentences(raw))
     m = re.match(r"(.+?[.!?])(?:\s|$)", words)
     first = m.group(1) if m else words
@@ -295,14 +259,11 @@ def description(raw, fallback: str) -> str:
     return first or fallback
 
 
-# --- the pages ------------------------------------------------------------------
-
 def cat_label(cat: dict) -> str:
     return CAT_LABEL.get(str(cat["id"]), cat.get("label") or cat["id"])
 
 
 def json_ld(data) -> str:
-    """A JSON-LD block. '<', '>' and '&' are escaped so no value can close the tag."""
     raw = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
     raw = raw.replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
     return f'<script type="application/ld+json">{raw}</script>'
@@ -310,10 +271,6 @@ def json_ld(data) -> str:
 
 def structured(*, url: str, crumb: list[tuple[str, str]], heading: str, desc: str,
                article: bool, modified: str | None) -> str:
-    """schema.org for the page: where it sits (BreadcrumbList) and, for an entry
-    or topic, what it is (Article). A crumb with no page of its own is left out,
-    since every breadcrumb item but the last needs a URL; the page itself closes
-    the trail. The index alone gets no block: its trail would be itself."""
     trail = [(label, SITE + href) for label, href in crumb if href and SITE + href != url]
     trail.append((heading, url))
     graph = []
@@ -335,11 +292,6 @@ def structured(*, url: str, crumb: list[tuple[str, str]], heading: str, desc: st
 
 def document(*, path: str, title: str, desc: str, app: str, crumb: list[tuple[str, str]],
              heading: str, main: str, article: bool = False, modified: str | None = None) -> str:
-    """One page. path is the site path ('/wiki/x/'); app the in-app route ('#wiki/x').
-
-    article marks an entry or topic (og:type article, a schema.org Article);
-    modified is its dateModified, the game help's sourceDate, or None.
-    """
     trail = " › ".join(f'<a href="{text(href)}">{text(label)}</a>' if href else text(label)
                        for label, href in crumb)
     url = SITE + path
@@ -380,7 +332,6 @@ def document(*, path: str, title: str, desc: str, app: str, crumb: list[tuple[st
 
 
 def guide_table(site: Site, guide: dict, here: str) -> str:
-    """A business guide's products as one plain table: range, where sold, where from."""
     products = guide.get("PRODUCTS") if isinstance(guide.get("PRODUCTS"), dict) else {}
     fixtures = guide.get("FIXTURES") if isinstance(guide.get("FIXTURES"), dict) else {}
     suppliers = guide.get("SUPPLIERS") if isinstance(guide.get("SUPPLIERS"), dict) else {}
@@ -503,7 +454,6 @@ def index_page(site: Site) -> str:
 
 
 def sitemap(paths: list[tuple[str, str | None]]) -> str:
-    """Each (path, lastmod); a path with no date the payload can back gets no <lastmod>."""
     urls = "".join(f"  <url><loc>{xml_escape(SITE + p)}</loc>"
                    + (f"<lastmod>{xml_escape(d)}</lastmod>" if d else "") + "</url>\n"
                    for p, d in paths)
@@ -516,17 +466,8 @@ def robots() -> str:
 
 
 def build(data: dict) -> dict[str, str]:
-    """Every generated file, keyed by its path under web/ with forward slashes.
-
-    The guides are put back first (expand_guides(), which changes nothing the
-    second time), so a payload read without load() still names its suppliers.
-    """
     site = Site(expand_guides(data))
     files: dict[str, str] = {f"{OUT_DIR}/index.html": index_page(site)}
-    # <lastmod> is the game help's sourceDate on the pages drawn only from it.
-    # The app's front page, the hand-written topics and the index, which lists
-    # the topics, change with Big Copilot's own releases, which the payload does
-    # not date, so they get none.
     game = site.source_date
     paths: list[tuple[str, str | None]] = [("/", None), ("/wiki/", None)]
     for cat in site.categories:
@@ -544,13 +485,11 @@ def build(data: dict) -> dict[str, str]:
 
 
 def load(web: str) -> dict:
-    """The committed payload, each guide with its shared tables put back."""
     with open(os.path.join(web, "wiki-data.json"), encoding="utf-8") as fh:
         return expand_guides(json.load(fh))
 
 
 def existing(web: str) -> set[str]:
-    """What web/wiki/ holds now, as build() keys."""
     found = set()
     for folder, _dirs, names in os.walk(os.path.join(web, OUT_DIR)):
         for name in names:
@@ -560,7 +499,6 @@ def existing(web: str) -> set[str]:
 
 
 def check(web: str) -> list[str]:
-    """Generated files that are missing, differ, or should not be there; sorted."""
     files = build(load(web))
     stale = set(existing(web) - set(files))
     for rel, content in files.items():
@@ -574,7 +512,6 @@ def check(web: str) -> list[str]:
 
 
 def write(web: str) -> int:
-    """Write every page, drop pages the payload no longer has; returns the page count."""
     files = build(load(web))
     for rel in sorted(existing(web) - set(files)):
         os.remove(os.path.join(web, rel))

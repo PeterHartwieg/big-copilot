@@ -19,11 +19,6 @@ SAVE_SHAPE = {
 
 @contextmanager
 def patched(candidates, bundled=(), env=None):
-    """Detection sees only these candidates, bundles and environment.
-
-    The environment is replaced rather than overlaid, so a developer who has
-    BA_LOCALE set for their own install cannot change what these tests detect.
-    """
     with mock.patch.object(ba_save, "_LOCALE_CANDIDATES", tuple(candidates)), \
             mock.patch.object(ba_save, "_BUNDLED_LOCALES", tuple(bundled)), \
             mock.patch.dict(os.environ, env or {}, clear=True):
@@ -108,15 +103,12 @@ class FindLocaleTests(unittest.TestCase):
         self.assertEqual(ba_save.load_locale(broken), {})
 
     def test_a_missing_ba_locale_falls_through_to_a_candidate(self):
-        # A stale override must not hide an install that is really there.
         game = self.write("en.json", json.dumps({"ba:itemname_gymcovercharge": "Game text"}))
         gone = os.path.join(self.tmp.name, "moved-away", "en.json")
         with patched((game,), env={"BA_LOCALE": gone}):
             self.assertEqual(ba_save.find_game_locale(), game)
 
     def test_the_bundle_that_ships_is_really_there(self):
-        # Every other test replaces _BUNDLED_LOCALES, so nothing else would
-        # notice gametext.json moving and taking the fallback with it.
         root = os.path.dirname(os.path.dirname(os.path.abspath(ba_save.__file__)))
         found = [p for p in ba_save._BUNDLED_LOCALES
                  if os.path.isfile(p) and os.path.abspath(p).startswith(root)]
@@ -125,10 +117,6 @@ class FindLocaleTests(unittest.TestCase):
             self.assertIn("ba:itemname_hourlylawyerfee", json.load(fh))
 
     def test_the_bundle_is_recognised_however_it_is_spelled(self):
-        # Comparing the strings as given would pass trivially, so each spelling
-        # here reaches the same file by a different route. Case is deliberately
-        # not one of them: it only differs on a case-insensitive filesystem,
-        # and four of the candidate paths are Linux ones.
         real = next(p for p in ba_save._BUNDLED_LOCALES if os.path.isfile(p))
         self.assertTrue(ba_save.bundled_locale(real))
         self.assertTrue(ba_save.bundled_locale(
@@ -144,10 +132,6 @@ class FindLocaleTests(unittest.TestCase):
         self.assertFalse(ba_save.bundled_locale(None))
 
     def test_a_link_to_the_bundle_is_still_the_bundle(self):
-        # The guard that makes this work is realpath; every other spelling in
-        # the test above survives plain abspath, so without this case reverting
-        # realpath would break nothing. BA_LOCALE pointed at such a link would
-        # let build_web rebuild gametext.json from itself.
         real = next(p for p in ba_save._BUNDLED_LOCALES if os.path.isfile(p))
         link = os.path.join(self.tmp.name, "en.json")
         try:
@@ -174,8 +158,6 @@ class FindLocaleTests(unittest.TestCase):
         self.assertTrue(ba_save.bundled_locale(short))
 
     def test_a_broken_file_falls_through_to_text_that_loads(self):
-        # A path that exists is not text that loaded: a truncated en.json used
-        # to win the search and take every label down with it.
         broken = self.write("en.json", "{not json")
         empty = self.write("empty.json", "{}")
         good = self.write("good.json", json.dumps({"ba:itemname_gymcovercharge": "Gym Cover Charge"}))
@@ -197,23 +179,16 @@ class FindLocaleTests(unittest.TestCase):
             self.assertEqual(ba_save.load_best_locale(), (None, {}))
 
     def test_search_paths_report_what_would_be_tried(self):
-        # What the build prints when it cannot find the game, so the override
-        # is reported first and no unexpanded ~ reaches the message.
         home = self.tmp.name
         env = {"BA_LOCALE": "/override/en.json", "HOME": home, "USERPROFILE": home}
         with patched(("~/en.json",), env=env):
             paths = ba_save.locale_search_paths()
         self.assertEqual(paths[0], "/override/en.json")
-        # Compared against expanduser under the same environment: asserting on
-        # the spelling would fail where TMP resolves to an 8.3 short name.
         with mock.patch.dict(os.environ, env, clear=True):
             self.assertEqual(paths[1], os.path.expanduser("~/en.json"))
         self.assertNotEqual(paths[1], "~/en.json")
 
     def test_the_note_reports_the_table_not_the_path(self):
-        # The point of the note: a file that is there but holds nothing must
-        # not read as a healthy run. Asserting on find_locale alone would pass
-        # with the isfile version this replaced.
         import ba_dashboard
         truncated = self.write("en.json", "{not json")
         with patched((truncated,)):
@@ -232,12 +207,6 @@ class FindLocaleTests(unittest.TestCase):
         self.assertEqual(note, f"game text: {game}")
 
     def test_only_pyodide_gets_the_virtual_bundle_path(self):
-        # "/data/gametext.json" is where web/worker.js writes the text on
-        # Pyodide's virtual disk. Anywhere else it is someone else's file: on
-        # Windows it resolves against the current drive, and on Linux /data is
-        # an ordinary directory. Asserted for both platforms, since the suite
-        # runs on one of them and the entry it is about only appears on the
-        # other.
         for path in ba_save._BUNDLED_LOCALES:
             self.assertTrue(os.path.isabs(path), path)
         here = os.path.dirname(os.path.abspath(ba_save.__file__))
@@ -247,8 +216,6 @@ class FindLocaleTests(unittest.TestCase):
         self.assertEqual(ba_save._BUNDLED_LOCALES, ba_save._bundled_locales(here, sys.platform))
 
     def test_json_that_is_not_an_object_counts_as_malformed(self):
-        # It parses, so it used to read as text that loaded, and then failed on
-        # .get() inside a render and on .items() inside the build.
         for name, content in (("l.json", "[1, 2]"), ("s.json", '"text"'), ("n.json", "42")):
             self.assertEqual(ba_save.load_locale(self.write(name, content)), {}, name)
         good = self.write("good.json", json.dumps({"ba:itemname_gymcovercharge": "Gym"}))
@@ -256,9 +223,6 @@ class FindLocaleTests(unittest.TestCase):
             self.assertEqual(ba_save.load_best_locale()[0], good)
 
     def test_entries_that_are_not_strings_are_dropped(self):
-        # The annotation says dict[str, str], and downstream believes it: an int
-        # value reaches ships() as a TypeError and a list reaches a page as the
-        # label itself. A real en.json is strings throughout and loses nothing.
         mixed = self.write("en.json", json.dumps({
             "ba:itemname_ok": "Gym Cover Charge",
             "help_ba:itemname_x_content": 42,
@@ -268,17 +232,12 @@ class FindLocaleTests(unittest.TestCase):
         self.assertEqual(ba_save.load_locale(mixed), {"ba:itemname_ok": "Gym Cover Charge"})
 
     def test_a_file_of_only_non_string_entries_is_no_text_at_all(self):
-        # Dropping the entries has to leave an empty table, so the search moves
-        # on instead of stopping at a file that yielded nothing usable.
         junk = self.write("en.json", json.dumps({"ba:itemname_x": 1}))
         good = self.write("good.json", json.dumps({"ba:itemname_gymcovercharge": "Gym"}))
         with patched((junk, good)):
             self.assertEqual(ba_save.load_best_locale()[0], good)
 
     def test_main_binds_its_names_on_every_flag_combination(self):
-        # The binding is conditional on --watch/--backfill, so a combination
-        # that skipped it would raise NameError at the first use. Driven for
-        # real rather than read off the source, which drifts.
         import ba_cli
 
         for argv, watching, backfilling in (
@@ -294,8 +253,6 @@ class FindLocaleTests(unittest.TestCase):
                 self.assertEqual(bf.called, backfilling)
 
     def test_the_candidate_list_is_well_formed(self):
-        # Adjacent string literals merge silently if a comma is dropped, so the
-        # count is pinned: update it when a location is added on purpose.
         self.assertEqual(len(ba_save._LOCALE_CANDIDATES), 8)
         for path in ba_save._LOCALE_CANDIDATES:
             self.assertTrue(path.endswith("en.json"), path)

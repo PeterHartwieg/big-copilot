@@ -1,4 +1,3 @@
-// Exercise the generated site and its real app lifecycle with no save/runtime.
 const {test, before, after} = require('node:test');
 const assert = require('node:assert/strict');
 const {en, enRe} = require('./_i18n.cjs');
@@ -10,10 +9,6 @@ let browser;
 before(async () => { browser = await launch(); });
 after(async () => { await browser?.close(); });
 
-/* The page the browser is given is the generated one with the wiki's own two
-   files swapped for the ones in the tree, so a change to web/wiki.js or
-   web/wiki.css is exercised here before the build that will carry it. The
-   generated file is never written to; only the copy served to this browser. */
 function currentPage() {
   const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
   const swap = (text, head, tail, replacement) => {
@@ -26,7 +21,7 @@ function currentPage() {
   };
   let out = swap(html, '.wiki{margin-top:28px}', '.wiki .wk-cat{transform:none}\n}',
     fs.readFileSync(path.join(root, 'wiki.css'), 'utf8').trim());
-  return swap(out, "/* The Wiki page: the game's own help", 'ready: () => wikiStatus === "ready",\n};',
+  return swap(out, 'const WIKI_URL = "wiki-data.min.json";', 'ready: () => wikiStatus === "ready",\n};',
     fs.readFileSync(path.join(root, 'wiki.js'), 'utf8').trim());
 }
 
@@ -34,7 +29,6 @@ async function fixture(t, {hash='', width=1280, theme='dark', motion='reduce', c
   const context = await browser.newContext({viewport:{width,height:900}, colorScheme:theme, reducedMotion:motion});
   t.after(() => context.close());
   await context.addInitScript(() => {
-    // The Wiki never requests analysis. Keep unrelated Python startup offline.
     window.Worker = class { postMessage() {} terminate() {} };
     window.showDirectoryPicker = undefined;
   });
@@ -81,16 +75,13 @@ test('the landing Wiki entry is visible with and without reduced motion', async 
 test('a cold Wiki article link and reload work without a save', async t => {
   const {page, errors} = await fixture(t, {hash:'#wiki/businesstypes-giftshop'});
   await page.getByRole('heading', {name:'Gift Shop',exact:true,level:1}).waitFor();
-  // The article's h1 is the page's one: the board's own (#pageTitle) steps aside.
   assert.deepEqual(await page.getByRole('heading', {level:1}).allInnerTexts(), ['Gift Shop']);
   assert.equal(await page.locator('#landing').count(), 0);
-  // The seven places, including Mods, and the two references are present without a save.
   assert.equal(await page.locator('#nav a[data-id]').count(), 7);
   assert.equal(await page.locator('#navRefs a[data-id]').count(), 2);
   await page.reload();
   await page.getByRole('heading', {name:'Gift Shop',exact:true,level:1}).waitFor();
   assert.match(page.url(), /#wiki\/businesstypes-giftshop$/);
-  // The Wiki's home has no h1 of its own, so the board's names the place.
   await page.evaluate(() => { location.hash = '#wiki'; });
   await page.locator('#wikiSearch').waitFor();
   assert.deepEqual(await page.getByRole('heading', {level:1}).allInnerTexts(), [en('nav.ref.wiki2')]);
@@ -100,15 +91,12 @@ test('a cold Wiki article link and reload work without a save', async t => {
 test('a link into Prices in your save lands on that section, and only once', async t => {
   const {page, errors} = await fixture(t, {hash:'#wiki/businesstypes-giftshop/prices'});
   await page.getByRole('heading', {name:'Gift Shop',exact:true,level:1}).waitFor();
-  // The shelves' "Compare with market prices" lands here: the section's head
-  // at the top of the window, under the sticky masthead, not the guide's top.
   await page.waitForFunction(() => {
     const el = document.getElementById('wk-prices');
     return el && scrollY > 0 && Math.abs(el.getBoundingClientRect().top) < 260;
   });
   assert.match(await page.locator('#wk-prices h2').innerText(), enRe('wiki.prices.title'));
   assert.match(page.url(), /#wiki\/businesstypes-giftshop\/prices$/);
-  // A redraw afterwards leaves the reader where they have scrolled to.
   await page.evaluate(() => { scrollTo(0, 0); drawWiki(); });
   await page.waitForTimeout(100);
   assert.equal(await page.evaluate(() => scrollY), 0);
@@ -123,32 +111,22 @@ test('the same section link followed again, after leaving the Wiki, lands again'
     return el && scrollY > 0 && Math.abs(el.getBoundingClientRect().top) < 260;
   });
   await landed();
-  // Off to another page, then the shelves' link again: the route is the one
-  // the Wiki still holds, and it has to land all the same.
   await page.evaluate(() => { showPage('today'); scrollTo(0, 0); });
   assert.equal(await page.evaluate(() => [page, scrollY].join(' ')), 'today 0');
   await page.evaluate(() => { location.hash = '#wiki/businesstypes-giftshop/prices'; });
   await page.waitForFunction(() => page === 'wiki');
   await landed();
-  // A redraw while the Wiki is up still leaves the reader where they are.
   await page.evaluate(() => { scrollTo(0, 0); drawWiki(); wikiVisit(); });
   await page.waitForTimeout(100);
   assert.equal(await page.evaluate(() => scrollY), 0);
   assert.deepEqual(errors, []);
 });
 
-/* Back and Forward follow the one rule too: coming into the Wiki, or onto
-   another route inside it, lands on the route's section. */
 const landedOnPrices = page => page.waitForFunction(() => {
   const el = document.getElementById('wk-prices');
   return el && scrollY > 0 && Math.abs(el.getBoundingClientRect().top) < 260;
 });
 
-// A landing scrolls for a few frames while the sections above it paint;
-// the reader's own scroll waits for that, or the landing would undo it. The
-// landing (settleScroll()) stops once its target holds still for a frame, so
-// the end state is a scroll position and a page height unchanged for three
-// frames in a row.
 const settled = page => page.evaluate(() => { window.wikiSettle = null; }).then(() => page.waitForFunction(() => {
   const now = `${scrollY} ${document.documentElement.scrollHeight}`, mark = window.wikiSettle;
   window.wikiSettle = {now, frames: mark && mark.now === now ? mark.frames + 1 : 0};
@@ -160,15 +138,12 @@ test('Back and Forward onto a prices entry land on Prices, and a plain guide sta
   await page.getByRole('heading', {name:'Gift Shop',exact:true,level:1}).waitFor();
   await page.evaluate(() => { location.hash = '#wiki/businesstypes-giftshop/prices'; });
   await landedOnPrices(page);
-  // Each step below starts from the top, so the browser's own restoration of
-  // the entry's scroll position cannot pass for a landing.
   await settled(page);
   await page.evaluate(() => { scrollTo(0, 0); showPage('today'); });
   await page.evaluate(() => history.back());
   await page.waitForFunction(() => page === 'wiki');
   await landedOnPrices(page);
   assert.match(page.url(), /#wiki\/businesstypes-giftshop\/prices$/);
-  // Another guide, then Back: another route, so it lands on Prices again.
   await settled(page);
   await page.evaluate(() => scrollTo(0, 0));
   await page.evaluate(() => { location.hash = '#wiki/businesstypes-bookstore'; });
@@ -176,14 +151,11 @@ test('Back and Forward onto a prices entry land on Prices, and a plain guide sta
   await page.evaluate(() => history.back());
   await page.getByRole('heading', {name:'Gift Shop',exact:true,level:1}).waitFor();
   await landedOnPrices(page);
-  // Forward to the other guide, which names no section: its top.
   await page.evaluate(() => history.forward());
   await page.getByRole('heading', {name:'Bookstore',exact:true,level:1}).waitFor();
-  // From the Prices landing (scrolled down) to the guide's top.
   await page.waitForFunction(() => scrollY === 0);
   await settled(page);
   assert.equal(await page.evaluate(() => scrollY), 0);
-  // Back to Prices, Back again to the plain guide entry, then Forward: Prices.
   await page.evaluate(() => history.back());
   await landedOnPrices(page);
   await page.evaluate(() => history.back());
@@ -193,7 +165,6 @@ test('Back and Forward onto a prices entry land on Prices, and a plain guide sta
   await page.evaluate(() => history.forward());
   await page.waitForFunction(() => location.hash === '#wiki/businesstypes-giftshop/prices');
   await landedOnPrices(page);
-  // A redraw of the route on screen does not land again.
   await settled(page);
   await page.evaluate(() => { scrollTo(0, 0); drawWiki(); wikiVisit(); });
   await page.waitForTimeout(200);
@@ -205,7 +176,6 @@ test('a guide with no section, come back to from another page, starts at its top
   const {page, errors} = await fixture(t, {hash:'#wiki/businesstypes-giftshop'});
   await page.getByRole('heading', {name:'Gift Shop',exact:true,level:1}).waitFor();
   for (let visit = 0; visit < 2; visit++) {
-    // A long Today, read well down, and then the same guide again.
     await page.evaluate(() => {
       showPage('today');
       document.getElementById('pageToday').style.minHeight = '5000px';
@@ -214,7 +184,6 @@ test('a guide with no section, come back to from another page, starts at its top
     assert.equal(await page.evaluate(() => scrollY), 1500);
     await page.evaluate(() => { location.hash = '#wiki/businesstypes-giftshop'; });
     await page.waitForFunction(() => page === 'wiki');
-    // From 1500 down Today to the guide's top, and staying there.
     await page.waitForFunction(() => scrollY === 0);
     await settled(page);
     assert.equal(await page.evaluate(() => scrollY), 0, `visit ${visit + 1}`);
@@ -226,14 +195,12 @@ test('a landing still waiting for the catalogue is dropped when the reader moves
   let release;
   const holdData = new Promise(r => { release = r; });
   const {page, errors} = await fixture(t, {hash:'#wiki/businesstypes-giftshop/prices', holdData});
-  // Before the catalogue is in, the reader follows a link to another guide.
   await page.waitForFunction(() => page === 'wiki');
   await page.evaluate(() => { location.hash = '#wiki/businesstypes-bookstore'; });
   await page.waitForFunction(() => location.hash === '#wiki/businesstypes-bookstore');
   release();
   await page.getByRole('heading', {name:'Bookstore',exact:true,level:1}).waitFor();
   await settled(page);
-  // Its own top, not the Prices section the first link asked for.
   assert.equal(await page.evaluate(() => scrollY), 0);
   assert.deepEqual(errors, []);
 });
@@ -243,14 +210,11 @@ test('Back to the same guide with no section drops a landing still waiting for t
   const holdData = new Promise(r => { release = r; });
   const {page, errors} = await fixture(t, {hash:'#wiki/businesstypes-giftshop', holdData});
   await page.waitForFunction(() => page === 'wiki');
-  // The prices link, then Back to the guide itself, all before the catalogue is in.
   await page.evaluate(() => { location.hash = '#wiki/businesstypes-giftshop/prices'; });
-  // The Wiki has taken the route and holds the landing, waiting for the data.
   await page.waitForFunction(() => wikiRoute.section === 'prices' && wikiLanding === 'prices');
   assert.equal(await page.evaluate(() => wikiStatus), 'loading');
   await page.evaluate(() => history.back());
   await page.waitForFunction(() => location.hash === '#wiki/businesstypes-giftshop' && wikiRoute.section === '');
-  // Back on the sectionless route, the waiting landing is gone before the data is in.
   assert.equal(await page.evaluate(() => wikiLanding), '');
   release();
   await page.getByRole('heading', {name:'Gift Shop',exact:true,level:1}).waitFor();
@@ -260,10 +224,8 @@ test('Back to the same guide with no section drops a landing still waiting for t
 });
 
 test('a page without the section a link names starts at its top, not where the last page was', async t => {
-  // The same help page before and after, so only entering the Wiki moves the scroll.
   const {page, errors} = await fixture(t, {hash:'#wiki/general-energy'});
   await page.getByRole('heading', {name:'Energy',exact:true,level:1}).waitFor();
-  // A long Today read well down, and a Wiki tall enough to keep that scroll.
   await page.evaluate(() => {
     document.getElementById('pageWiki').style.minHeight = '6000px';
     showPage('today');
@@ -271,7 +233,6 @@ test('a page without the section a link names starts at its top, not where the l
     scrollTo(0, 1500);
   });
   assert.equal(await page.evaluate(() => scrollY), 1500);
-  // A help page has no Prices in your save.
   await page.evaluate(() => { location.hash = '#wiki/general-energy/prices'; });
   await page.getByRole('heading', {name:'Energy',exact:true,level:1}).waitFor();
   await settled(page);
@@ -297,12 +258,9 @@ test('search keeps focus when cleared and preserves mid-query edits', async t =>
   assert.deepEqual(errors, []);
 });
 
-/* The node in the graph's own product lane, never the chooser chip above it
-   that carries the same name once a range is too wide to draw at once. */
 function graphNode(page, name) {
   return page.locator('#wikiGraph').getByRole('button', {name, exact:true});
 }
-/* How many wires that node really has, read from the graph the page drew. */
 async function wires(page, name) {
   return page.evaluate(label => {
     const graph = document.getElementById('wikiGraph');
@@ -349,8 +307,6 @@ test('phone layouts fit in dark and light, with a single row of nav icons', asyn
     await page.getByRole('heading', {name:'Gift Shop',exact:true,level:1}).waitFor();
     const geometry = await page.evaluate(() => ({
       overflow:document.documentElement.scrollWidth > document.documentElement.clientWidth,
-      // A phone's places are its bottom bar (the sidebar is a drawer there),
-      // which a board with no save leaves out altogether.
       rows:[...document.querySelectorAll('#phoneNav a[data-id]')].filter(el=>el.getClientRects().length).map(el=>Math.round(el.getBoundingClientRect().top)),
     }));
     assert.equal(geometry.overflow, false, `${width}px ${theme} overflow`);
@@ -363,12 +319,7 @@ test('phone layouts fit in dark and light, with a single row of nav icons', asyn
   }
 });
 
-/* A guide for a business the shipped payload does not carry one for yet, built
-   out of the records it does carry so every address, fixture and recipe on it
-   is real. The extraction will supply the real ones; this is the shape. */
 function addGuides(data) {
-  // The Gift Shop's stations stay on the Gift Shop. The headings are the
-  // payload's shared COPY, which every guide reads.
   const {WORKSTATIONS, ...s} = data.guides['businesstypes-giftshop'];
   const product = (key, over) => ({...s.PRODUCTS[key], ...over});
   data.guides = {
@@ -402,11 +353,9 @@ test('a guide draws its services and its side range as cards of the same make', 
   const {page, errors} = await fixture(t, {hash:'#wiki/businesstypes-florist', changeData:addGuides});
   await page.getByRole('heading', {name:'Florist',exact:true,level:1}).waitFor();
   const seen = await page.locator('#wikiRoot h2').allTextContents();
-  // The headings are the payload's shared labels (its top-level COPY, guideUi).
   assert.deepEqual(seen, [en('wiki.ui.setupTitle'), en('wiki.ui.primaryTitle'), en('wiki.ui.servicesTitle'), en('wiki.ui.secondaryTitle'), en('wiki.ui.graphTitle'),
     en('wiki.ui.primaryRecipesTitle'), en('wiki.ui.secondaryRecipesTitle'), en('wiki.ui.suppliersTitle'), en('wiki.yours.title'), en('wiki.prices.title'), en('wiki.ui.sourceTitle')]);
   assert.equal(await page.locator('.wk-card').count(), 3, 'a card each for both ranges and the fee');
-  // The square is the control, and the row it belongs to answers to it.
   const square = page.locator('.wk-item .wk-tick').first();
   await square.click();
   assert.equal(await square.getAttribute('aria-checked'), 'true');
@@ -415,7 +364,6 @@ test('a guide draws its services and its side range as cards of the same make', 
   assert.equal(await page.locator('.wk-item.done').count(), 0);
   const service = page.locator('.wk-card.svc');
   assert.match(await service.innerText(), new RegExp("Delivery Fee[\\s\\S]*" + enRe('wiki.ui.automaticFee').source + "[\\s\\S]*A van", ''));
-  // A service's dependency keeps the help's own link, and it goes somewhere.
   await service.getByRole('link', {name:'Gift Shops',exact:true}).click();
   await page.getByRole('heading', {name:'Gift Shop',exact:true,level:1}).waitFor();
   assert.deepEqual(errors, []);
@@ -432,14 +380,10 @@ test('a wide range is chosen one product at a time, and the cards keep them all'
   assert.equal(await third.getAttribute('aria-pressed'), 'true');
   assert.equal(await page.locator('#wikiGraph [data-node="p:row3"]').count(), 1);
   assert.equal(await page.locator('#wikiGraph [data-node="p:row1"]').count(), 0);
-  // The lanes are still a picture: the wires are drawn for the product held.
   await page.waitForFunction(() => document.querySelectorAll('#wikiGraph path').length > 0);
   assert.deepEqual(errors, []);
 });
 
-/* The same synthetic guides, with a real page below the graph: one recipe flow
-   per product, which is what a phone has to scroll past when the chooser redraws
-   the guide. This is the shape the mobile jump was found on. */
 function addTallGuides(data) {
   addGuides(data);
   const s = data.guides['businesstypes-giftshop'];
@@ -453,8 +397,6 @@ function addTallGuides(data) {
     product.recipe = `make${i}`;
   });
 }
-/* A guide with more equipment than the opening list shows, so there is a tail
-   to expand: the office and the larger shops all carry one. */
 function addLongEquipment(data) {
   addGuides(data);
   const s = data.guides['businesstypes-giftshop'];
@@ -463,7 +405,6 @@ function addLongEquipment(data) {
   guide.FIXTURES = {...s.FIXTURES};
   for (let i = 1; i <= 8; i++) guide.FIXTURES[`crate${i}`] = {...spare, name: `Storage Crate ${i}`};
 }
-/* Where a thing sits on the screen, and how far down the page the reader is. */
 function placed(page, selector) {
   return page.evaluate(sel => {
     const el = document.querySelector(sel);
@@ -472,7 +413,6 @@ function placed(page, selector) {
     return {top: box.top, bottom: box.bottom, view: innerHeight, down: window.scrollY};
   }, selector);
 }
-/* What the keyboard is on, in terms a failure message can be read from. */
 function holding(page) {
   return page.evaluate(() => {
     const el = document.activeElement;
@@ -489,7 +429,6 @@ test('choosing another product on a phone keeps the chooser, the graph and the f
   const {page, errors} = await fixture(t, {hash:'#wiki/businesstypes-supermarket', width:390,
     changeData:addTallGuides});
   await page.getByRole('heading', {name:'Supermarket',exact:true,level:1}).waitFor();
-  // The reader is at the graph, with a page of recipes below it.
   await page.locator('.wk-picker').scrollIntoViewIfNeeded();
   for (const [from, to] of [['Aisle 1','Aisle 3'], ['Aisle 3','Aisle 6']]) {
     const key = `row${to.split(' ')[1]}`;
@@ -499,13 +438,11 @@ test('choosing another product on a phone keeps the chooser, the graph and the f
     await chosen.focus();
     await page.keyboard.press('Enter');
     await page.locator(`#wikiGraph [data-node="p:${key}"]`).waitFor();
-    // The control the reader pressed is still the control the reader is on.
     const now = await holding(page);
     assert.equal(now.tag, 'BUTTON', `focus fell to ${now.tag} after choosing ${to}`);
     assert.equal(now.inNav, false, 'and not back at the top of the navigation');
     assert.equal(now.focus, key, JSON.stringify(now));
     assert.equal(await chosen.getAttribute('aria-pressed'), 'true');
-    // The chooser has not moved under them, and the graph it redrew is in view.
     const after = await placed(page, '.wk-picker');
     assert.ok(Math.abs(after.top - before.top) <= 2,
       `the chooser moved ${Math.round(after.top - before.top)}px on the screen`);
@@ -528,13 +465,11 @@ test('expanding the equipment on a phone hands the keyboard the first piece it r
   await page.keyboard.press('Enter');
   await page.locator('[data-wiki-more]').waitFor();
   assert.ok(await page.locator('.wk-item .wk-tick').count() > hidden, 'the tail really was revealed');
-  // The control has gone, so the keyboard is on the first piece it uncovered.
   const now = await holding(page);
   assert.equal(now.tag, 'BUTTON', `focus fell to ${now.tag}`);
   assert.equal(now.inNav, false, 'and not back at the top of the navigation');
   assert.equal(now.inKit, true, 'and not somewhere else on the page');
   assert.equal(await page.locator('[data-wiki-more]').evaluate(el => document.activeElement === el), true);
-  // It stands where the control stood, on the screen and in the tab order.
   assert.ok(Math.abs(now.top - before.top) <= 2,
     `the list jumped ${Math.round(now.top - before.top)}px on the screen`);
   assert.ok(now.top >= 0 && now.top < now.view, `the revealed piece is off the screen: ${now.top}`);
@@ -570,25 +505,19 @@ test('the real source shapes read as lines, not as file markers', {skip: !guided
   await page.getByRole('heading', {name:'Hairdresser',exact:true,level:1}).waitFor();
   const open = page.locator('.wk-groups');
   const text = await open.innerText();
-  // No bullet the help file wrote, no furniture among the stock, nothing twice.
   assert.doesNotMatch(text, /(^|\s)\*\s+\w/m, 'a source bullet marker in the checklist');
   const card = name => open.locator('.wk-group').filter({has:page.getByRole('heading',{name,exact:true,level:3})});
   assert.doesNotMatch(await card(en('wiki.ui.stockTitle')).innerText(), /Hairdresser Chair/);
   assert.match(await card(en('wiki.ui.fixturesTitle')).innerText(), /Hairdresser Chair or Hairdresser Chair \(Modern\)/);
   assert.equal((await card(en('wiki.ui.staffTitle')).innerText()).match(/Hair Stylist/g).length, 1);
-  // The service cards still carry every line the source gives them.
   const service = page.locator('.wk-card.svc').first();
   assert.equal(await service.locator('.wk-need').count(), 3);
   assert.doesNotMatch(await service.innerText(), /(^|\s)\*\s+\w/m);
-  // The links in those lines are links, and they are not inside the checkbox.
   assert.equal(await page.locator('.wk-item .wk-tick a').count(), 0);
   assert.ok(await page.locator('.wk-item a.wk-link').count() > 0);
   assert.deepEqual(errors, []);
 });
 
-/* The office guides this build really ships: the workstation's own page asks
-   for a desk, a chair and a computer, and each of those is a requirement with
-   its own alternatives rather than a suggestion behind a control. */
 test('an office shows what its workstation needs, on a phone and at a desk',
   {skip: !guided.some(([id]) => id === 'businesstypes-lawfirm')}, async t => {
     for(const width of [320, 1280]) {
@@ -598,10 +527,8 @@ test('an office shows what its workstation needs, on a phone and at a desk',
         has:page.getByRole('heading', {name:en('wiki.ui.fixturesTitle'), exact:true, level:3})});
       const text = (await kit.evaluate(el => el.textContent)).replace(/\s+/g, ' ');
       assert.match(text, enRe('wiki.ui.linkedRequirements'), `${width}px: no caption for them`);
-      // A computer is on the opening list, not behind "Show all".
       assert.match(text, /Computer.*(Laptop|ZanaMan Computer)/, `${width}px: ${text}`);
       assert.equal(await kit.locator('[data-wiki-fix]').count(), 0, 'nothing of the workstation is hidden');
-      // Each of the three is a filled square, and none of them a suggestion.
       assert.equal(await kit.locator('.wk-item.req [data-tick*=":fix-need-"]').count(), 3);
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth), false,
         `${width}px pushes the page sideways`);
@@ -616,7 +543,6 @@ test('every guide this build ships draws a page of its own', {skip: !guided.leng
   const trouble = [];
   for(const [id, name] of guided) {
     await page.evaluate(hash => { location.hash = hash; }, `#wiki/${id}`);
-    // The page that was asked for, not whichever one was on screen before it.
     await page.getByRole('heading', {name, exact:true, level:1}).waitFor();
     /* The whole page, not only the part above the fold: the board leaves its
        sections to the browser's own content-visibility, so a section further
@@ -632,10 +558,6 @@ test('every guide this build ships draws a page of its own', {skip: !guided.leng
   assert.deepEqual(errors, []);
 });
 
-/* Where the help counts two kinds of goods on one shelf, the pill carries both
-   labelled rows. It has to fold inside its card: a number cut off at the card's
-   edge is a number the reader cannot check, and the largest of the two is never
-   picked in its place. */
 async function spill(page) {
   return page.evaluate(() => {
     const over = [];
@@ -653,7 +575,6 @@ async function spill(page) {
 
 test('a pill with two labelled capacities folds inside its card at every width', {skip: !guided.length},
   async t => {
-    // The longest capacity text this build carries, and the one the audit found.
     for(const [id, width] of [['businesstypes-bookstore',1440], ['businesstypes-bookstore',390],
       ['businesstypes-bookstore',320], ['businesstypes-giftshop',1440], ['businesstypes-giftshop',320]]) {
       const {page, errors} = await fixture(t, {hash:`#wiki/${id}`, width});
@@ -662,7 +583,6 @@ test('a pill with two labelled capacities folds inside its card at every width',
       const {over, sideways} = await spill(page);
       assert.deepEqual(over, [], `${id} at ${width}px`);
       assert.equal(sideways, false, `${id} at ${width}px pushes the page sideways`);
-      // And both rows really are there to read, not one of them dropped.
       if(id === 'businesstypes-bookstore') {
         const card = page.locator('.wk-card').filter({hasText:'Picture Book & Youth Novel'}).first();
         const text = await card.evaluate(el => el.textContent.replace(/\s+/g, ' '));
@@ -685,7 +605,6 @@ test('a capacity longer than any the payload carries still folds inside its card
       const product = guide.PRODUCTS.cheapgift;
       const key = product.fixtures[0];
       guide.FIXTURES[key].capacity = rows;
-      // Nothing settles which row is this product's, so the card shows them all.
       if(product.fixtureCapacities) delete product.fixtureCapacities[key];
     }});
     await page.getByRole('heading', {name:'Gift Shop',exact:true,level:1}).waitFor();
@@ -702,8 +621,6 @@ test('a capacity longer than any the payload carries still folds inside its card
   }
 });
 
-/* What the page does with a figure the help does not give. The guide is the
-   record the route actually reads, so that is the one the test unsettles. */
 test('unknown recipe output and wholesale availability stay unknown', async t => {
   const {page, errors} = await fixture(t, {hash:'#wiki/businesstypes-giftshop',changeData:data=>{
     const guide = data.guides['businesstypes-giftshop'];
@@ -716,13 +633,11 @@ test('unknown recipe output and wholesale availability stay unknown', async t =>
   const card = page.locator('.wk-card').filter({has:page.getByRole('heading',{name:'Gift (Cheap)',exact:true})});
   assert.match(await card.innerText(), enRe('wiki.card.wholesale.unknown'), 'unknown is said, not guessed');
   assert.doesNotMatch(await card.innerText(), new RegExp(enRe('wiki.card.wholesale.none').source + '|cannot', 'i'));
-  // Pins the wording: missing wholesale data must not claim that buying is impossible.
   assert.doesNotMatch(await card.innerText(), /cannot/i);
   assert.doesNotMatch(await page.locator('#wikiRoot').innerText(), /\b0\/(?:h|day)\b/);
   assert.deepEqual(errors, []);
 });
 
-/* A build whose payload carries only the one worked example still draws it. */
 test('save pricing is readable at desktop and phone widths and clears with the save', async t => {
   for(const width of [320, 1280]) {
     const {page, errors} = await fixture(t, {hash:'#wiki/businesstypes-giftshop', width});
@@ -735,8 +650,6 @@ test('save pricing is readable at desktop and phone widths and clears with the s
     });
     require('./_payload_contract.cjs').assertPayloadShape(await page.evaluate(() => D), 'wiki-browser');
     const section = page.locator('#wk-prices');
-    // Finish the guide's initial layout before scrolling to its prices; a
-    // late landing scroll can move this content-visibility section off screen.
     await settled(page);
     await section.scrollIntoViewIfNeeded();
     await page.waitForFunction(() => Array.from(document.querySelectorAll('.wk-prices'))
@@ -763,8 +676,6 @@ test('save pricing is readable at desktop and phone widths and clears with the s
 });
 
 
-/* A live refresh (a new save, every 30 s while watching) draws the same guide
-   again: what the reader opened, closed and focused stays as it was. */
 test('a live refresh keeps the open sections and the focus', async t => {
   const {page, errors} = await fixture(t, {hash:'#wiki/businesstypes-giftshop'});
   await page.getByRole('heading', {name:'Gift Shop',exact:true,level:1}).waitFor();
@@ -777,8 +688,8 @@ test('a live refresh keeps the open sections and the focus', async t => {
   });
   const prices = page.locator('details.wk-prices');
   assert.equal(await prices.count(), 2);
-  await prices.nth(0).locator('summary').click();   // closes the one open by default
-  await prices.nth(1).locator('summary').click();   // opens the second
+  await prices.nth(0).locator('summary').click();
+  await prices.nth(1).locator('summary').click();
   await prices.nth(1).locator('summary').focus();
   const state = () => page.evaluate(() => ({
     open: Array.from(document.querySelectorAll('details.wk-prices')).map(d => d.open),

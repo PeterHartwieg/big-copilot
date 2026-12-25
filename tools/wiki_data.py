@@ -1,9 +1,3 @@
-"""Parse documented game facts for the public wiki.
-
-Every number comes from the game help text. Missing facts stay unknown; the
-help can lag the running game, so these records are not runtime observations.
-"""
-
 from __future__ import annotations
 
 import hashlib
@@ -12,17 +6,11 @@ import os
 import re
 
 
-# The locale keys each kind of record is built from.
 _BUSINESS_HELP_RE = re.compile(r"^help_(ba:businesstype_[a-z0-9_]+)_content$")
 _ITEM_HELP_RE = re.compile(r"^help_(ba:itemname_[a-z0-9_]+)_content$")
 _RECIPE_HELP_RE = re.compile(r"^help_recipes_([a-z0-9_]+)_content$")
 _WORKSTATION_HELP_RE = re.compile(r"^help_factory_workstation_([a-z0-9]+)_content$")
 
-# Links the help uses, and the slug each one names. Products, fees and
-# furniture all sit on ba:itemname_ slugs underneath; only the help's own link
-# kind differs, and that difference is kept as `link` so nothing is lost.
-# `[Wholesalers](wholesalers-locations)` and `[X](address: 4 pier)` are the two
-# shapes: kind, then a dash or a colon and space.
 _LINK_RE = re.compile(r"\[([^\]]+)\]\(([a-z]+)(?:-|:\s*)([^)]*)\)")
 _SOLD_ITEM_RE = re.compile(r"\[([^\]]+)\]\((?:products|fees)-([a-z0-9_]+)\)")
 _QUANTITY_RE = re.compile(r"^\*\s*([\d,]+)\s*[xX]\s*\[([^\]]+)\]\((?:products)-([a-z0-9_]+)\)")
@@ -41,30 +29,14 @@ _WHOLESALE_RE = re.compile(
     r"The product can be purchased from any \[wholesale location\]"
 )
 
-# Sentences, not labels: they carry no colon and end in a full stop, which is
-# what keeps them out of the labelled sections below. This is the extraction
-# rule, deliberately looser than the 64-character rendering rule in
-# `is_label()` (tools/wiki_pages.py) and `wikiIsLabel()` (web/wiki.js): a long
-# heading still splits the facts here, yet is drawn as a paragraph on the page.
 _LABEL_MAX = 200
 
 
 class SourceError(Exception):
-    """A source file is missing, unreadable or not the format it claims."""
+    pass
 
 
 def expand_guides(payload: dict) -> dict:
-    """Give every guide of a public wiki payload its shared tables back, in place.
-
-    The payload writes what the guides share once (tools/build_wiki_data.py,
-    share_guide_tables()): the supplier rows sit in the top-level `SUPPLIERS`,
-    keyed by site key, and a guide lists the keys it names; a guide's `SOURCES`
-    is left out when it is the shared `provenance.guideSources`. This puts each
-    guide back in the shape it reads in, with `SUPPLIERS` an object of its own
-    rows and `SOURCES` always there. A guide already in that shape is left as it
-    is, so expanding twice changes nothing. `wikiExpandGuides()` in web/wiki.js
-    does the same for the page. Returns the payload.
-    """
     table = payload.get("SUPPLIERS") if isinstance(payload.get("SUPPLIERS"), dict) else {}
     shared = (payload.get("provenance") or {}).get("guideSources")
     for guide in (payload.get("guides") or {}).values():
@@ -78,13 +50,6 @@ def expand_guides(payload: dict) -> dict:
 
 
 def help_prefix(help_key: str) -> str | None:
-    """The helpstructure key a help page is listed under, if it is listed.
-
-    The table of contents keys its pages by the same prefix the locale uses
-    without the `help_` wrapper and the `_content` tail, so `giftshop`'s page
-    is found through `ba:businesstype_giftshop` and its slug comes back as
-    `businesstypes-giftshop`.
-    """
     for pattern in (
         _BUSINESS_HELP_RE,
         _ITEM_HELP_RE,
@@ -103,11 +68,8 @@ def help_prefix(help_key: str) -> str | None:
     return None
 
 
-# --- sources ------------------------------------------------------------
-
 
 def read_source(path: str) -> bytes:
-    """The bytes of a source file, failing clearly rather than quietly."""
     try:
         with open(path, "rb") as fh:
             return fh.read()
@@ -120,12 +82,6 @@ def sha256_hex(data: bytes) -> str:
 
 
 def load_locale(path: str) -> dict[str, str]:
-    """The locale file as {key: text}. Strict JSON, and loud about failure.
-
-    `ba_save.load_locale` returns {} when the file cannot be read, which is the
-    right behaviour for a dashboard that can still show a save. Here an empty
-    wiki is exactly the silent failure this parser must not produce.
-    """
     data = read_source(path)
     try:
         parsed = json.loads(data.decode("utf-8-sig"))
@@ -147,7 +103,7 @@ def repair_json(text: str) -> tuple[str, int]:
     `json.loads` to be used.
     """
     out: list[str] = []
-    pending = None  # index in `out` of a comma that may yet prove trailing
+    pending = None
     in_string = escape = False
     for ch in text:
         if in_string:
@@ -167,8 +123,6 @@ def repair_json(text: str) -> tuple[str, int]:
             pending = len(out)
             out.append(ch)
         elif ch in "}]":
-            # A comma still pending when a closer arrives was a trailing one,
-            # along with whatever whitespace followed it.
             if pending is not None:
                 del out[pending:]
                 pending = None
@@ -182,12 +136,6 @@ def repair_json(text: str) -> tuple[str, int]:
 
 
 def load_help_structure(path: str) -> tuple[list, dict]:
-    """The help menu's own table of contents, with how it was parsed.
-
-    Returns (pages, info). `pages` is a flat [{category, slug, prefix}] list;
-    `info` records the parse mode and what the repair had to do, so the
-    source metadata says which of the two parsers produced it.
-    """
     raw = read_source(path)
     text = raw.decode("utf-8-sig")
     try:
@@ -232,19 +180,8 @@ def _flatten_help_structure(data) -> list[dict]:
     return pages
 
 
-# --- labelled sections --------------------------------------------------
-#
-# A help page is a list of sections, each opened by a heading line and
-# followed by `* ` bullets. Headings either end in a colon ("Businesses of
-# this type primarily sell:") or are bare fragments ("To an Assembly
-# Machine"); prose is anything that ends in a full stop. Parsing the shape
-# rather than each page's exact wording is what lets one parser read all 869
-# help pages, and what keeps a page the game rewords from being parsed as if
-# it were still the old one.
-
 
 def sections(text: str) -> tuple[list[str], list[dict]]:
-    """A help page as (prose lines, [{label, bullets, inline}])."""
     prose: list[str] = []
     out: list[dict] = []
     current: dict | None = None
@@ -276,20 +213,17 @@ def sections(text: str) -> tuple[list[str], list[dict]]:
 
 
 def _is_label(line: str) -> bool:
-    """A heading, as opposed to a sentence of prose."""
     if line.endswith((".", "!", "?")) or len(line) > _LABEL_MAX:
         return False
     return True
 
 
 def key_of(label: str) -> str:
-    """A section label as a comparable key, markdown and case stripped."""
     plain = label.replace("**", "").replace("*", "").replace("_", " ")
     return re.sub(r"\s+", " ", plain).strip().lower()
 
 
 def bullets_of(section_list: list[dict], *needles: str) -> list[str]:
-    """The bullets of the first section whose label contains every needle."""
     for section in section_list:
         key = key_of(section["label"])
         if all(needle in key for needle in needles):
@@ -301,11 +235,8 @@ def prose_text(prose: list[str]) -> str:
     return "\n".join(prose)
 
 
-# --- links to records ---------------------------------------------------
-
 
 def ref(name: str, slug: str | None, link: str | None = None) -> dict:
-    """A mention of another record, or of an address, as the help wrote it."""
     out = {"name": name, "slug": slug}
     if link is not None:
         out["link"] = link
@@ -313,14 +244,6 @@ def ref(name: str, slug: str | None, link: str | None = None) -> dict:
 
 
 def parse_bullets(bullets: list[str], wanted: tuple[str, ...]) -> tuple[list[dict], list[dict]]:
-    """Links of the wanted kind(s) from bullet lines, plus what did not parse.
-
-    A bullet with no link is a real requirement the help states in words
-    ("At least one product to sell"), and a bullet joining two links with
-    "or" states alternatives the record must not read as "all of these", so
-    both come back as issues for the record's `unparsed` list rather than
-    being quietly dropped or quietly widened.
-    """
     links, issues = [], []
     for bullet in bullets:
         found = [m for m in _LINK_RE.finditer(bullet) if m.group(2) in wanted]
@@ -338,8 +261,6 @@ def parse_bullets(bullets: list[str], wanted: tuple[str, ...]) -> tuple[list[dic
 
 
 def primary_business_refs(blob: str) -> list[dict]:
-    """`**X** is a type of product primarily sold from [Gift Shops](...)`
-    as business refs, from an item page's own opening sentence."""
     out = []
     for sentence in _PRIMARY_SOLD_RE.findall(blob):
         for m in _LINK_RE.finditer(sentence):
@@ -361,7 +282,6 @@ def _slug_for(kind: str, target: str) -> str | None:
 
 
 def address_refs(bullets: list[str]) -> list[dict]:
-    """`[BlueStone Imports](address: 4 pier)` as {name, address}."""
     out = []
     for bullet in bullets:
         for m in _LINK_RE.finditer(bullet):
@@ -370,11 +290,8 @@ def address_refs(bullets: list[str]) -> list[dict]:
     return out
 
 
-# --- record extractors --------------------------------------------------
-
 
 def business_requirement_lines(text: str) -> list[str]:
-    """Listed requirements plus explicit, linked conditions stated in prose."""
     _, section_list = sections(text)
     lines = list(bullets_of(section_list, "requires the following furniture"))
     for line in text.splitlines():
@@ -386,12 +303,6 @@ def business_requirement_lines(text: str) -> list[str]:
 
 
 def furniture_by_business(text: str) -> dict[str, list[dict]]:
-    """Store-typed furniture lists, retaining the business links as scope.
-
-    The introductory sentence ends in a full stop, so it deliberately is not
-    a generic section heading. Read only this block, stopping at the next
-    non-bullet/non-business heading rather than swallowing supplier lists.
-    """
     out: dict[str, list[dict]] = {}
     active, businesses = False, []
     for line in text.splitlines():
@@ -418,7 +329,6 @@ def furniture_by_business(text: str) -> dict[str, list[dict]]:
 
 
 def extract_business(slug: str, text: str, names: dict[str, str], page_slugs: list[str]) -> dict:
-    """One business type: its range, its fittings, its skills, its suppliers."""
     prose, sections_ = sections(text)
     unparsed: list[dict] = []
     primary, primary_loose = parse_bullets(
@@ -478,7 +388,6 @@ def extract_business(slug: str, text: str, names: dict[str, str], page_slugs: li
 
 
 def extract_item(slug: str, text: str, names: dict[str, str], page_slugs: list[str]) -> dict:
-    """One item: product, fee, furniture or machine, with what its page states."""
     prose, sections_ = sections(text)
     unparsed: list[dict] = []
     blob = prose_text(prose)
@@ -618,8 +527,6 @@ def extract_recipe(
 
 
 def _rated_bullets(bullets: list[str], pattern: re.Pattern) -> tuple[list[dict], list[dict]]:
-    """`* 50 X [Clay](products-clay)` and `* 100 [Gift (Cheap)](products-cheapgift)`
-    as rated entries, with the lines that matched neither kept for reporting."""
     out, issues = [], []
     for bullet in bullets:
         match = pattern.match(bullet)
@@ -645,7 +552,6 @@ def _rated_bullets(bullets: list[str], pattern: re.Pattern) -> tuple[list[dict],
 def extract_workstation(
     slug: str, text: str, names: dict[str, str], page_slugs: list[str]
 ) -> dict:
-    """One workstation: the machines that make it up and the recipes it runs."""
     prose, sections_ = sections(text)
     unparsed: list[dict] = []
     machines, loose = parse_bullets(
@@ -673,13 +579,6 @@ def extract_workstation(
 
 
 def _item_kind(prose: list[str], sections_: list[dict] | None = None) -> str | None:
-    """The kind of item, taken from the page's own first sentence.
-
-    A kind is only claimed when the page says so in words it uses for that kind
-    alone; anything else stays unknown rather than being guessed from the slug.
-    A page that states how to collect the fee is a fee whatever its opening
-    line does - the cinema and theater tickets are worded that way.
-    """
     blob = prose_text(prose)
     if " is collected from customers" in blob or " is a fee collected" in blob:
         return "fee"
@@ -704,7 +603,6 @@ def _item_kind(prose: list[str], sections_: list[dict] | None = None) -> str | N
 
 
 def _other_businesses(sections_: list[dict], blob: str, unparsed: list[dict]) -> list[dict]:
-    """Where else an item can be sold, from the bullets or from one-line prose."""
     listed, loose = parse_bullets(
         bullets_of(sections_, "additionally, it can be sold from")
         or bullets_of(sections_, "additionally, it can be sold")
@@ -713,8 +611,6 @@ def _other_businesses(sections_: list[dict], blob: str, unparsed: list[dict]) ->
     )
     for line in loose:
         unparsed.append({"field": "soldFrom.otherBusinesses", "reason": "bullet without a link", "text": line})
-    # Missing terminal punctuation makes an inline sentence a section label.
-    # Read its links too, without treating unrelated section bullets as sellers.
     sentences = blob.split("\n") + [section["label"] + " " + section["inline"] for section in sections_]
     for sentence in sentences:
         if "can be sold from" not in sentence:
@@ -731,7 +627,6 @@ def _report_loose(unparsed: list[dict], field: str, issues: list[dict]) -> None:
 
 
 def _dedupe(refs: list[dict]) -> list[dict]:
-    """One entry per slug, in a stable order; nameless mentions keep their text."""
     seen, out = set(), []
     for entry in refs:
         key = json.dumps(entry, sort_keys=True)
@@ -742,15 +637,12 @@ def _dedupe(refs: list[dict]) -> list[dict]:
     return out
 
 
-# --- catalogue ----------------------------------------------------------
-
 
 def build_catalogue(
     locale: dict[str, str],
     *,
     help_pages: list[dict] | None = None,
 ) -> dict:
-    """Parse every business, item, recipe and workstation help page."""
     names = {
         key: text
         for key, text in locale.items()
@@ -819,7 +711,6 @@ def build_catalogue(
 
 
 def steam_build_id(manifest_path: str) -> dict:
-    """The Steam build id from an appmanifest, or a clear failure."""
     text = read_source(manifest_path).decode("utf-8", "replace")
     app_id = re.search(r'"appid"\s*"(\d+)"', text)
     if not app_id or app_id.group(1) != "1331550":

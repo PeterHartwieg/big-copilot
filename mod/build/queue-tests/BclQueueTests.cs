@@ -1,5 +1,3 @@
-// Run only inside the installed game's SDK Unity project. Synthetic work and
-// snapshot bytes only; no player save, gameplay writes or approval persistence.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -53,7 +51,7 @@ public static class BclQueueTests
     {
         if (SessionState.GetBool(Requested, false)) EditorApplication.playModeStateChanged += OnMode;
         else if (SessionState.GetString(PreviousScenes, "").Length > 0)
-            EditorApplication.delayCall += Finish; // also recover a prior scene-restoration exception
+            EditorApplication.delayCall += Finish;
     }
     public static void Run()
     {
@@ -74,9 +72,8 @@ public static class BclQueueTests
         {
             try
             {
-                // Empty SDK scene; never invoke serialize, gameplay writes or
-                // pairing/persistence. All queue payloads and HTTP bytes are synthetic.
                 dispatcher = MainThreadDispatcher.Install();
+                HostAllowlistPredicate();
                 DispatcherLimits();
                 CancellationAndLifecycle();
                 WriteWithdrawal();
@@ -113,6 +110,39 @@ public static class BclQueueTests
         }
         catch (Exception e) { UnityEngine.Debug.LogError("[BclQueueTests] scene restoration failed: " + e); code = 1; }
         finally { SessionState.SetString(PreviousScenes, ""); EditorApplication.Exit(code); }
+    }
+
+    // Predicate coverage only, independent of HttpListener's host validation.
+    // Windows/Mono returns its own 400 for foreign names before the mod; the
+    // mod's defence-in-depth 403 covers wrong ports and other values reaching it.
+    private static bool AllowedHost(string host, int port)
+    {
+        var method = typeof(LinkHttpServer).GetMethod("IsAllowedHost", BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public);
+        Check(method != null, "IsAllowedHost is present");
+        return (bool)method.Invoke(null, new object[] { host, port });
+    }
+
+    private static void HostAllowlistPredicate()
+    {
+        const int port = 8322;
+        Check(AllowedHost("127.0.0.1:8322", port), "numeric loopback with this port");
+        Check(AllowedHost("localhost:8322", port), "localhost is in the predicate allowlist, regardless of runtime rejection");
+        Check(AllowedHost("LocalHost:8322", port), "localhost is case-insensitive");
+        Check(AllowedHost(" 127.0.0.1:8322 ", port), "surrounding whitespace is ignored");
+        Check(AllowedHost("127.0.0.1:8325", 8325), "the listener port is the one that matches");
+        Check(!AllowedHost("127.0.0.1", port), "a missing port is refused");
+        Check(!AllowedHost("localhost", port), "localhost without the port is refused");
+        Check(!AllowedHost("127.0.0.1:8323", port), "a different port is refused");
+        Check(!AllowedHost("localhost:8323", port), "localhost on another port is refused");
+        Check(!AllowedHost("127.0.0.1:08322", port), "a padded port is refused");
+        Check(!AllowedHost("evil.example:8322", port), "a foreign name is refused");
+        Check(!AllowedHost("attacker.example", port), "a foreign name without a port is refused");
+        Check(!AllowedHost("notlocalhost:8322", port), "a name that only ends in localhost is refused");
+        Check(!AllowedHost("127.0.0.11:8322", port), "a longer address is refused");
+        Check(!AllowedHost("[::1]:8322", port), "IPv6 loopback is refused");
+        Check(!AllowedHost(null, port), "a missing Host is refused");
+        Check(!AllowedHost("", port), "an empty Host is refused");
+        Check(!AllowedHost("   ", port), "a blank Host is refused");
     }
 
     private static void DispatcherLimits()
@@ -170,8 +200,6 @@ public static class BclQueueTests
 
     private static void WriteWithdrawal()
     {
-        // Exercise the production CAS JobBox without a city. The synthetic write
-        // delegate must never reach gameplay; Gate returns cannot_write instead.
         var saves = new SaveService();
         var approvals = (ApprovalService)FormatterServices.GetUninitializedObject(typeof(ApprovalService));
         var owner = new WriteService(saves, approvals);
@@ -200,7 +228,7 @@ public static class BclQueueTests
         request.Method = method;
         request.Proxy = null;
         request.KeepAlive = false;
-        request.Timeout = 5000; // application contract assertions, not a CLI execution deadline
+        request.Timeout = 5000;
         if (origin != null) request.Headers["Origin"] = origin;
         if (method == "POST") request.ContentLength = 0;
         HttpWebResponse response;

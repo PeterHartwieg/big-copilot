@@ -4,8 +4,6 @@ using System.IO;
 using System.Linq;
 using BigCopilotLink;
 
-// Test-only interpreter of the keywords in the vendored frozen request schema.
-// No validator or schema is shipped in the runtime mod.
 internal static class OwnershipSchemaCheck
 {
     static Dictionary<string, object> schema;

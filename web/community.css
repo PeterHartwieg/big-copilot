@@ -1,17 +1,6 @@
-/* Community online count and voting dialog. Hosted build only: build_web.py
-   puts this in the head. Everything custom is prefixed community-; colours and
-   fonts come from the board's own tokens, and the buttons reuse .btn2. The
-   footer's vote card is the board's own markup, styled with the .sf- rules. */
-
-/* The count lives in the masthead's .live status, taking over its em beside
-   the green dot, so it wears the board's own typography and this file adds
-   only the unavailable state: the dot greys. Voting stays
-   a control in the footer. */
 .live.community-unavailable{color:var(--ink-3)}
 .live.community-unavailable:not(.stale):not(.off){display:none}
 
-/* The dialog: the changelog's shape, a little narrower. A closed dialog stays
-   display:none through the user-agent default; nothing here re-enables it. */
 body:has(.community-dialog[open]){overflow:hidden}
 .community-dialog{width:min(560px,calc(100vw - 32px));max-width:none;max-height:calc(100dvh - 32px);padding:0;border:1px solid var(--rule);border-radius:14px;background:var(--ground);color:var(--ink);box-shadow:0 24px 80px #00000055;overflow:auto;overscroll-behavior:contain}
 .community-dialog::backdrop{background:#00000088;backdrop-filter:blur(5px)}
@@ -44,5 +33,4 @@ body:has(.community-dialog[open]){overflow:hidden}
 .community-suggestion .btn2{align-self:flex-start}
 .community-suggestion :is(input,textarea,summary):focus-visible{outline:2px solid var(--accent);outline-offset:3px}
 
-/* A field under 16px makes a phone browser zoom on focus. */
 @media(max-width:640px){.community-suggestion :is(input,textarea){font-size:16px}}

@@ -1,4 +1,3 @@
-"""Rivals leaderboard arithmetic and persistent records, using synthetic saves only."""
 import json
 import os
 import tempfile
@@ -86,8 +85,6 @@ class WeeklyIncomeTests(unittest.TestCase):
         self.assertEqual(bd._rival_building_type(regs[0], {}), "office")
         self.assertEqual(bd._rival_building_type(regs[1], {}), "retail")
         self.assertIsNone(bd._rival_building_type(regs[2], {}))
-        # A venue the table cannot place keeps its own type, so a missing
-        # dailyIncomes list on it does not zero the rival.
         for kind, venue in (("ba:businesstype_cinema", "cinema"), ("ba:businesstype_theater", "theater")):
             self.assertEqual(bd._rival_building_type(site(4, None, businessTypeName=kind), {}), venue)
             self.assertEqual(self.incomes([site(1, [20], businessTypeName=office),
@@ -144,8 +141,6 @@ class TrustedHistoryTests(unittest.TestCase):
                          ({9: 90.0, 10: 100.0}, True))
 
     def test_fill_pruned_by_day_keeps_its_first_entry(self):
-        # Filled on day 7, then RunDaily on day 8 removed day 1 (older than
-        # six days back), not the list's first entry.
         self.assertEqual(self.trusted([(d, d * 10) for d in range(7, 1, -1)] + [(8, 80)]),
                          ({7: 70.0, 8: 80.0}, True))
 
@@ -191,7 +186,6 @@ class BackfillTests(unittest.TestCase):
                 self.assertNotIn(3, got)
 
     def test_rival_with_no_history_yet_is_absent_beside_rivals_with_one(self):
-        # A rival added today has no RunDaily entry yet: it was not in the city.
         save = RivalSave([state("a", [(d, 25) for d in range(3, 10)]), state("new")])
         got = bd._rivalry_backfill(save, {}, 9, {"a": 1, "new": 2})
         self.assertEqual(list(got), list(range(3, 9)))
@@ -288,8 +282,6 @@ class RivalryTests(unittest.TestCase):
             runs = []
             for day in (fx.DAY, fx.DAY + 7):
                 tree = fx.data_company(day)
-                # Give each save only its remembered week. The second needs
-                # the first build's live day to connect the consecutive run.
                 tree["rivalStates"][0]["weeklyIncomeHistory"] = [
                     {"m_Item1": d, "m_Item2": -100000} for d in range(day - 6, day + 1)]
                 rival = next(r for r in tree["BuildingRegistrations"] if r.get("businessOwnerRivalId"))

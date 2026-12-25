@@ -1,4 +1,3 @@
-"""Synthetic renovations, runtime rules and portable snapshot boundaries."""
 import base64
 import copy
 import hashlib
@@ -144,8 +143,6 @@ class BuildingFacts(unittest.TestCase):
         with self.assertRaises(ValueError): f.unpack(b'{"format":"big-copilot-save","version":1,"save":"!"}')
 
     def test_every_rejection_branch_of_validate(self):
-        # One case per raise in validate(), each pinned to its own message so a
-        # case cannot pass by tripping an earlier check.
         def building(x): return x["buildings"][0]
         def campaign(x): return x["marketingTypes"][0]
         def agency(x): return x["agencies"][0]
@@ -198,14 +195,12 @@ class BuildingFacts(unittest.TestCase):
             mutate(bad)
             with self.subTest(label), self.assertRaisesRegex(ValueError, message):
                 f.validate(bad)
-        # The pairing checks, each against the argument it compares.
         for kwargs, message in (({"raw": b"other"}, "different save"), ({"stamp": "later"}, "different refresh"),
                                 ({"character": "other"}, "different character")):
             with self.subTest(**kwargs), self.assertRaisesRegex(ValueError, message):
                 f.validate(self.facts, **kwargs)
         with self.assertRaisesRegex(ValueError, "schema"):
             f.validate([self.facts])
-        # A missing or empty catalogue is fine; residential -1 and unknown capacity are too.
         ok = copy.deepcopy(self.facts)
         ok.pop("marketingTypes")
         building(ok).update(version=-1, capacity=None, marketing=None)
@@ -283,8 +278,6 @@ class BuildingFacts(unittest.TestCase):
         for key, model in (("vehiclePrices", f.VEHICLE_MODEL), ("economy", f.ECONOMY_MODEL)):
             for version, identity in ((2, model), (1, "future-model-v2")):
                 with self.subTest(key=key, version=version, model=identity):
-                    # Neither v1 payload field exists: future shapes remain
-                    # intact through a portable save, without authorizing v1.
                     block = {"schemaVersion": version, "model": identity,
                              "entries": [["future", {"value": 123}]]}
                     facts = dict(self.facts, **{key: block})
@@ -328,7 +321,6 @@ class BuildingFacts(unittest.TestCase):
             save = self.load()
             self.assertEqual(d.ba_mods.vehicle_prices(save, {"known": 100, "unreadable": 200}),
                              (expected, True))
-            # Unrelated facts still load when optional registry entries failed.
             self.assertEqual(d.load_buildings(save)[GIFTS]["m"], 225)
 
     def test_ambiguous_provider_observation_loads_but_withholds_forecasts(self):
@@ -345,8 +337,6 @@ class BuildingFacts(unittest.TestCase):
             f.validate(self.facts)
 
     def test_live_city_accepts_residential_version_sentinel(self):
-        # Link captures the whole city, including homes without a numbered layout.
-        # Include every version in the shipped catalogue, not only owned shops.
         for key, row in d.load_buildings().items():
             if key == GIFTS:
                 continue
@@ -425,7 +415,6 @@ class BuildingFacts(unittest.TestCase):
                                          str(folder / "history.json"), str(names)))
         self.assertIn("businesses", core)
         section = json.loads(d.browser_section("premises", None))
-        # The local CLI's extraction and a deferred worker section agree.
         direct = d.extract(save, Names(data_names()), None)
         self.assertEqual(section["sections"]["premises"]["premises"], json.loads(json.dumps(direct["premises"])))
 

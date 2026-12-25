@@ -1,10 +1,3 @@
-"""The game names in the other languages the game ships: the tables, the build
-that writes them, the stamp that busts their caches, the footer's picker and the
-CLI's --lang.
-
-Synthetic game text wherever a table is built here; the committed tables under
-web/names/ are checked for shape, not rebuilt (that needs the installed game).
-"""
 import json
 import os
 import re
@@ -36,7 +29,6 @@ ENGLISH = {
 
 
 def write_locale(folder, listed, files):
-    """A locale folder as the game ships it: locale.json and one file a language."""
     Path(folder, "locale.json").write_text(json.dumps(listed), encoding="utf-8")
     for code, table in files.items():
         Path(folder, f"{code}.json").write_text(json.dumps(table, ensure_ascii=False), encoding="utf-8")
@@ -48,8 +40,8 @@ class NameTable(unittest.TestCase):
             "ba:itemname_paperbag": "Papiertüte",
             "ba:itemname_paperbag_description": "Eine Tüte.",
             "ba:businesstype_giftshop": "Geschenkeladen",
-            "ba:neighborhood_midtown": "Midtown",      # worded as in English: left out
-            "ba:skill_cleaning": "  ",                  # blank: left out, reads English
+            "ba:neighborhood_midtown": "Midtown",
+            "ba:skill_cleaning": "  ",
             "help_ba:itemname_paperbag_content": "Hält Dinge.",
             "common_ok": "OK",
         }
@@ -59,7 +51,6 @@ class NameTable(unittest.TestCase):
         })
 
     def test_coverage_counts_the_name_keys_only(self):
-        # Five name keys; a language naming two of them covers 40%.
         self.assertAlmostEqual(name_coverage(ENGLISH, {"ba:skill_cleaning": "Reinigung",
                                                        "ba:neighborhood_midtown": "Midtown",
                                                        "help_ba:itemname_paperbag_content": "x"}), 0.4)
@@ -73,7 +64,6 @@ class Build(unittest.TestCase):
                 "en": ENGLISH,
                 "de": {k: f"{v} (de)" for k, v in ENGLISH.items()},
                 "ar": {"common_ok": "حسنا"},
-                # fr is listed without a file: it names nothing.
             })
             tables, dropped = build_web.name_tables(tmp, ENGLISH)
         self.assertEqual(sorted(tables), ["de"])
@@ -101,15 +91,12 @@ class Build(unittest.TestCase):
 
     def test_the_committed_tables_hold_names_and_nothing_else(self):
         english = json.loads((ROOT / "web" / "py" / "gametext.json").read_text(encoding="utf-8"))
-        # The name keys, and the importers' under their ba: key (_name_text()).
         keys = set(_name_text(english))
         self.assertTrue({k for k in english if k.startswith(NAME_PREFIXES) and not k.endswith("_description") and english[k]} <= keys)
         for code in build_web.NAME_LANGS:
             with self.subTest(code):
                 table = json.loads((ROOT / "web" / "names" / f"{code}.json").read_text(encoding="utf-8"))
                 self.assertLessEqual(set(table), keys)
-                # Every table names most of what the page shows; a table of
-                # English would be empty, one of another game build half full.
                 self.assertGreater(len(table), NAME_COVERAGE * len(keys), code)
                 self.assertFalse([k for k, v in table.items() if v == english.get(k)])
 
@@ -139,7 +126,6 @@ class Build(unittest.TestCase):
 
 class Picker(unittest.TestCase):
     def test_only_the_site_offers_the_picker(self):
-        # The markup, not the selector: the board script names [data-gn-pick].
         self.assertNotIn('class="gn-pick"', footer_html())
         self.assertNotIn('class="gn-pick"', render(None))
         for landing in (False, True):
@@ -148,11 +134,9 @@ class Picker(unittest.TestCase):
                 self.assertIn('data-tt="foot.lang.head"', markup)
                 self.assertIn('<div class="gn-pick" data-gn-pick data-value="en" data-drafted="es fr it pt tr ru ko">', markup)
                 self.assertIn('aria-haspopup="listbox"', markup)
-                # The button shows the first choice until the script paints the kept one.
                 self.assertIn('<span class="gn-cur" lang="en" translate="no">English</span>', markup)
                 options = re.findall(r'<li data-value="([^"]+)" data-group="(page|names)" lang="\1" translate="no">'
                                      r'([^<]+)</li>', markup)
-                # The languages the whole page comes in first, then the names-only ones, each in table order.
                 self.assertEqual([c for c, _, _ in options],
                                  [c for c in GAME_NAME_LANGS if c in UI_LANGS]
                                  + [c for c in GAME_NAME_LANGS if c not in UI_LANGS])
@@ -162,11 +146,7 @@ class Picker(unittest.TestCase):
                 self.assertIn(("de", "Deutsch"), options)
                 self.assertIn(("ja", "日本語"), options)
 
-    # UI_LANGS against web/i18n.js and i18n/: tests/test_i18n_languages.py.
-
     def test_the_drafted_note_names_the_languages_still_mostly_unreviewed(self):
-        # The footer's "Machine-translated" note shows for a language while more
-        # than half its table awaits a native speaker (its draft marks in i18n/base.json).
         from tools import i18n
 
         def drafted(lang):
@@ -175,7 +155,6 @@ class Picker(unittest.TestCase):
         self.assertEqual(sorted(UI_LANGS_DRAFTED), sorted(l for l in UI_LANGS if l != "en" and drafted(l)))
 
     def test_the_two_pickers_label_themselves_apart(self):
-        # Both footers are in the page until the board replaces the landing.
         landing = re.search(r'aria-labelledby="(gnHead\w*) (gnHead\w*)"', footer_html(landing=True, site=True)).groups()
         board = re.search(r'aria-labelledby="(gnHead\w*) (gnHead\w*)"', footer_html(site=True)).groups()
         self.assertTrue(set(landing).isdisjoint(board), (landing, board))
@@ -198,7 +177,7 @@ class Lang(unittest.TestCase):
             page = render(None, names=names)
             self.assertIn('const GN_EMBED = {"lang":"de","names":{"ba:businesstype_giftshop":"Geschenkeladen"', page)
             with self.assertRaises(SystemExit):
-                cli_names("fr", os.path.join(tmp, "en.json"), ENGLISH)  # no fr.json: names nothing
+                cli_names("fr", os.path.join(tmp, "en.json"), ENGLISH)
 
     def test_an_unknown_language_or_no_game_is_refused(self):
         with self.assertRaises(SystemExit):
@@ -209,17 +188,11 @@ class Lang(unittest.TestCase):
 
 
 class Tokens(MsgAsserts, unittest.TestCase):
-    """Game names inside Python's sentences travel as tokens the page resolves;
-    what Python keeps for itself stays plain English."""
-
     def test_a_token_carries_its_key_and_its_english(self):
         from ba_dashboard import plain, tok
         said = f"{tok('ba:itemname_paperbag', 'Paper Bag')} runs dry"
-        # Pins the wording: token encoding and plain() decoding mechanics.
         self.assertEqual(said, "⟦ba:itemname_paperbag|Paper Bag⟧ runs dry")
-        # Pins the wording: plain() removes only the game-name token wrapper.
         self.assertEqual(plain(said), "Paper Bag runs dry")
-        # No key, no token: the words stay as they are.
         self.assertEqual(tok(None, "the depot"), "the depot")
         self.assertEqual(tok("7 Pier", "7 Pier"), "7 Pier")
         self.assertEqual(plain(None), None)
@@ -252,7 +225,6 @@ class Tokens(MsgAsserts, unittest.TestCase):
         line = next(a for a in payload["alerts"] if a["group"] == "atcap" and "⟦" in a["text"])
         self.assertMsg(line["text"], "f.atcap", limit=msg_param("sp.py.limit.role", role="Projectionist"))
         self.assertEqual(line["text"].p["limit"].p["role"], "⟦ba:skill_projectionist|Projectionist⟧")
-        # Pins the wording: existing silence ids hash the historical English limit.
         self.assertEqual(line["id"], _alert_id("atcap", finding["key"], "Projectionist staffing"))
 
     def test_nothing_python_keeps_carries_a_token(self):
@@ -273,9 +245,6 @@ class Tokens(MsgAsserts, unittest.TestCase):
 
 
 class WaitingOn(unittest.TestCase):
-    """A stopped line's inputs travel with their keys; what an input waits on is
-    named by the key each name came with."""
-
     def test_two_inputs_with_one_english_name_keep_their_own_keys(self):
         import ba_dashboard
         from ba_save import Names

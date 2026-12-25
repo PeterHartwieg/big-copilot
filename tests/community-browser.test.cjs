@@ -9,9 +9,6 @@ let browser;
 before(async () => { browser = await chromium.launch({headless:true, channel:process.env.PLAYWRIGHT_CHANNEL}); });
 after(async () => { await browser?.close(); });
 
-/* A reload drops the day newPage() pinned: pin it again. A badge can also be
-   hidden by age, so the suggestion visit itself is checked in storage, under
-   the key featureDiscovery writes. */
 async function repin(page) {
   await page.evaluate(() => featureDiscovery.asOf('2026-10-05'));
   assert.equal(await page.evaluate(() => localStorage.getItem('ba_dash_feature_seen:feature-requests')), '1');
@@ -47,8 +44,6 @@ async function setup(t, options = {}) {
     if(url.hostname !== 'community.test') return route.abort();
     const json = (body, status = 200) => route.fulfill({status, contentType:'application/json',body:JSON.stringify(body)});
     if(options.savedLanguageBeforeInit && url.pathname==='/i18n/de.json') {
-      // The real saved-language fetch completes after community's DOM listener
-      // is registered, while a later parser-blocking script holds DOMContentLoaded.
       await request.frame().page().waitForFunction(()=>window.communityListenerReady===true);
       return json({'nav.new':'Neu','foot.vote.cta':'Über Features abstimmen','foot.vote.title':'Über nächste Ideen abstimmen'});
     }
@@ -92,7 +87,6 @@ async function setup(t, options = {}) {
     if(!['index.html','app.js','community.js','community.css','version.json'].includes(name)) return route.abort();
     let body=fs.readFileSync(path.join(web,name),'utf8');
     if(options.savedLanguageBeforeInit && name==='community.js') body+='\nwindow.communityListenerReady = true;';
-    // A tab still on an app.js from before window.BigCopilotDialog existed.
     if(options.noDialogHelper && name==='community.js') body='delete window.BigCopilotDialog;\n'+body;
     if(options.savedLanguageBeforeInit && name==='index.html') {
       body=body.replace(/(<script src="community\.js[^"]*"><\/script>)/,'$1<script src="/community-timing-gate.js"></script>');
@@ -108,13 +102,10 @@ async function setup(t, options = {}) {
     await page.goto('https://community.test/');
     await page.waitForFunction(() => !!window.BigCopilotCommunity);
     await page.evaluate(() => { renderAll = drawMast; });
-    // Inside the suggestion badge's window however long the changelog grows.
     await page.evaluate(() => featureDiscovery.asOf('2026-10-05'));
     return page;
   }
   async function loadSave(page) {
-    // Wait for a build this call created, so a repeat load answers the new
-    // worker message instead of re-replying to one already answered.
     const builds = await page.evaluate(() => saveWorker.messages.filter(m => m.kind === 'build').length);
     await page.locator('#savePick').setInputFiles({name:'community-test.hsg',mimeType:'application/octet-stream',buffer:Buffer.from('fixture')});
     await page.waitForFunction(n => saveWorker.messages.filter(m => m.kind === 'build').length > n, builds);
@@ -146,18 +137,12 @@ test('landing is network quiet; actual save loading starts presence and preserve
   assert.deepEqual(Object.keys(state.heartbeats[0]),['browserId']);
   assert.match(state.heartbeats[0].browserId,/^[0-9a-f-]{36}$/i);
   assert.equal(await page.locator('#landing').count(),0);
-  // The count lives in the masthead's live status: its dot stays, and the
-  // footer's job is only the vote card, never a second copy of the count.
   assert.equal(await page.locator('#live b').count(),1);
   assert.equal(await page.locator('.sitefoot .community-online').count(),0);
   assert.equal(await page.locator('.sitefoot [data-vote-card]').first().isVisible(),true);
-  // A masthead rebuild repaints the stored count without another heartbeat.
   await page.evaluate(() => { renderAll(); });
   await online(page).waitFor();
   assert.equal(state.heartbeats.length,1);
-  // A failed rebuild marks the live status Stale; the next good save clears
-  // it and restores the count, again without a heartbeat. The failure goes to
-  // a fresh build, since an answered id is ignored.
   const builds = await page.evaluate(() => saveWorker.messages.filter(m => m.kind === 'build').length);
   await page.locator('#savePick').setInputFiles({name:'community-test.hsg',mimeType:'application/octet-stream',buffer:Buffer.from('fixture')});
   await page.waitForFunction(n => saveWorker.messages.filter(m => m.kind === 'build').length > n, builds);
@@ -198,14 +183,10 @@ test('each tab keeps its own id and schedule in memory, and nothing reaches brow
   assert.equal(await page.evaluate(() => localStorage.getItem('ba_community_state')),null,'the legacy id is removed');
   await page.evaluate(() => { window.dispatchEvent(new Event('focus')); window.dispatchEvent(new Event('online')); document.dispatchEvent(new Event('visibilitychange')); });
   assert.equal(state.heartbeats.length,2,'focus and connectivity events do not send before the due time');
-  // The clock belongs to the browser context, so both tabs reach their due time.
-  // Wait on the requests themselves: the count already reads "40 online" from
-  // the first heartbeats, and in-page timers run on the fake clock.
   await page.clock.fastForward(306000);
   for (let i = 0; i < 200 && state.heartbeats.length < 4; i++) await new Promise(resolve => setTimeout(resolve,25));
   assert.equal(state.heartbeats.length,4);
   assert.deepEqual(state.heartbeats.slice(2).map(h => h.browserId).sort(),[...ids].sort(),'each tab keeps its id between heartbeats');
-  // Presence adds nothing to browser storage; the board's own keys are not its business.
   const keysAfter = await page.evaluate(() => Object.keys(localStorage).sort());
   assert.deepEqual(keysAfter.filter(k => !keysBefore.includes(k) && !/^(ba_dash_|ba_line_names$|ba_order_marks_|ba_finder|ledger_)/.test(k)),[],'presence writes no storage key');
 });
@@ -228,9 +209,6 @@ test('a sleeping browser skips missed intervals and a failed heartbeat backs off
   const {page,state,loadSave} = await setup(t);
   await loadSave(page); await online(page).waitFor();
   state.failPresence = true;
-  // "Online count unavailable" also shows once the old count goes stale, so
-  // wait for the failed response itself, then let the page settle it before
-  // the clock moves again.
   const failed = page.waitForResponse('**/api/community/presence');
   await page.clock.fastForward(3600000);
   await failed;
@@ -241,7 +219,6 @@ test('a sleeping browser skips missed intervals and a failed heartbeat backs off
   await page.evaluate(() => { window.dispatchEvent(new Event('focus')); });
   assert.equal(state.heartbeats.length,2,'a failure waits at least a minute before retrying');
   state.failPresence = false;
-  // A response, not the request: the route records a heartbeat before fulfilling it.
   const retry = page.waitForResponse('**/api/community/presence');
   await page.clock.fastForward(100000);
   await retry;
@@ -251,8 +228,6 @@ test('a sleeping browser skips missed intervals and a failed heartbeat backs off
 
 test('a copy with no API loses the vote card, but one bad beat does not', async t => {
   const {page,state,loadSave} = await setup(t);
-  // Revealed before any request: the landing must stay quiet, so this cannot
-  // wait for the API to confirm itself.
   assert.equal(await page.locator('[data-vote-card]').first().isVisible(),true);
   assert.equal(state.heartbeats.length,0);
 
@@ -265,8 +240,6 @@ test('a copy with no API loses the vote card, but one bad beat does not', async 
   assert.equal(await page.locator('[data-vote-card]').first().isVisible(),true,
     'one failure is a blip: the card a reader can already see stays put');
 
-  // The second failure with nothing good in between is what a copy served
-  // without /api/community actually looks like.
   const second = page.waitForResponse('**/api/community/presence');
   await page.clock.fastForward(100000);
   await second;
@@ -281,9 +254,6 @@ test('a site that has answered keeps its vote card through a run of failures', a
   await loadSave(page); await online(page).waitFor();
   assert.equal(await page.locator('[data-vote-card]').first().isVisible(),true);
 
-  // presence.receivedAt is cleared by every failure, so it never meant "has
-  // ever answered". Two dropped beats used to read as "no API behind this copy"
-  // on a site that had been answering all along.
   state.failPresence = true;
   for (const wait of [3600000, 100000, 200000]) {
     const beat = page.waitForResponse('**/api/community/presence');
@@ -298,9 +268,6 @@ test('a site that has answered keeps its vote card through a run of failures', a
 
 test('a card hidden by an outage comes back when the API does', async t => {
   const {page,state,loadSave} = await setup(t);
-  // Cold start into an outage: two failures with nothing ever answered is the
-  // one case that hides the card, and only the reveal in settle()'s ok branch
-  // brings it back when the outage ends.
   state.failPresence = true;
   const first = page.waitForResponse('**/api/community/presence');
   await loadSave(page);
@@ -323,8 +290,6 @@ test('a card hidden by an outage comes back when the API does', async t => {
 test('a heartbeat whose settling throws still leaves the schedule running, without a page error', async t => {
   const {page,state,loadSave} = await setup(t);
   await loadSave(page); await online(page).waitFor();
-  // The only throw sendPresence() can pass on comes from settling the reply,
-  // so break the next paint once; the .catch in tick() has to absorb it.
   await page.evaluate(() => {
     const original = document.querySelector.bind(document);
     let broken = true;
@@ -370,7 +335,6 @@ test('voting fetches on demand, prevents duplicates and uses the mutation result
   await openVotes(page);
   await page.waitForFunction(() => document.querySelectorAll('dialog[open] button.community-vote[disabled]').length === 2);
   assert.equal(state.reads,2);
-  // Opening voting alone does not dismiss discovery of the suggestion form.
   assert.equal(await page.locator('[data-vote-card] [data-new-feature="feature-requests"]:not([hidden])').count(),2);
 });
 

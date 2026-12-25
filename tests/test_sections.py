@@ -1,13 +1,6 @@
-"""The payload's sections (#238): a core on every build, the rest on demand.
-
-build_core() computes what every build needs and records the history;
-section() computes one section from the Build it keeps; materialize_all() is
-both together, which extract(), the CLI and the watch server use. The
-browser's worker sends the core alone (browser_build()) and a section when a
-page asks (browser_section()). Synthetic saves only: never a real save.
-"""
 from __future__ import annotations
 
+from datetime import datetime
 import json
 import os
 import re
@@ -26,7 +19,6 @@ PRIVATE = ("_posts", "_hire", "_took")
 
 
 def private_fields(value, at=""):
-    """Every private field (a factory line's `_posts`, a plan row's `_hire`) under `value`."""
     if isinstance(value, dict):
         for key, item in value.items():
             if key in PRIVATE:
@@ -72,7 +64,6 @@ class Registry(unittest.TestCase):
                          {"keys": ["example", "other"], "needs": ["products"]})
 
     def test_no_warning_reads_a_section(self):
-        # The core is everything the warnings need: the alert keys are core.
         sections = {key for spec in ba_dashboard.SECTIONS.values() for key in spec["keys"]}
         for key in ("alerts", "minor", "alertsDemand", "businesses", "supply",
                     "hours", "hourFindings"):
@@ -84,8 +75,6 @@ class Registry(unittest.TestCase):
 
 
 class Sections(unittest.TestCase):
-    """The data company (shops, a factory and staff) on its day N."""
-
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.path = os.path.join(self.tmp.name, "payload.hsg")
@@ -104,12 +93,10 @@ class Sections(unittest.TestCase):
         build = self.build()
         sections = {key for spec in ba_dashboard.SECTIONS.values() for key in spec["keys"]}
         self.assertEqual(set(build.core) & sections, set())
-        # The fixture is a vanilla save, so it carries no optional key (`mods`).
         self.assertEqual(list(build.core),
                          [k for k in ba_dashboard.PAYLOAD_KEYS
                           if k not in sections and k not in ba_dashboard.OPTIONAL_KEYS])
         self.assertEqual(list(private_fields(build.core)), [])
-        # The private parts are kept on the Build instead.
         self.assertNotIn("world", build.shared, "planning world is deferred too")
         self.assertEqual(build.shared["planning"], {})
         self.assertTrue(build.private["posts"])
@@ -155,7 +142,6 @@ class Sections(unittest.TestCase):
     def test_every_section_computed_is_the_whole_payload(self):
         whole = normalise(ba_dashboard.extract(load_save(self.path), Names(dict(self.names)), None))
         build = self.build()
-        # A section asked for first brings what it needs with it.
         ba_dashboard.section(build, "hiring")
         self.assertEqual(set(build.sections), {"staffing", "officeStaffing", "factoryStaffing", "hiring"})
         again = normalise(ba_dashboard.materialize_all(build))
@@ -198,8 +184,6 @@ class Sections(unittest.TestCase):
         self.assertLess(details.index("factoryStaffing"), details.index("hiring"))
 
     def test_hiring_keeps_saying_it_is_working(self):
-        # Every site of the Staff page's key ticks the heartbeat: with no wait
-        # between messages, each one is heard.
         build = self.build()
         ba_dashboard.section(build, "factoryStaffing")
         heard = []
@@ -215,23 +199,19 @@ class Sections(unittest.TestCase):
         bench = [p["id"] for p in build.shared["world"]["bench"]]
         state = json.dumps(build.shared["world"]["state"], default=sorted)
         def half_way(*args):
-            args[-1].clear()  # the weeks it was writing into
+            args[-1].clear()
             raise RuntimeError("half way")
 
         with unittest.mock.patch.object(ba_dashboard, "_factory_site_plan", side_effect=half_way):
-            ba_dashboard.section(build, "factoryStaffing")  # each factory fails alone
+            ba_dashboard.section(build, "factoryStaffing")
         self.assertTrue(state != "{}")
         self.assertEqual([p["id"] for p in build.shared["world"]["bench"]], bench)
         self.assertEqual(json.dumps(build.shared["world"]["state"], default=sorted), state)
 
     def test_core_is_exactly_the_issue_list_and_cheap_map_layers_payroll_and_recipes(self):
         expected = "meta kpi names skillNames businesses daily loans supply rhythm market chains trends hypeExposure hours hourFindings marketingAgencies alerts minor alertsDemand payback cashFlow ledgerDays ownedBuildings homes staff plan".split()
-        # The Rivals leaderboard writes the history its run in first place is
-        # counted from, as cashFlow's ledger does (#414).
         expected.append("rivalry")
-        # Real estate's sidebar numbers: a few counts over the owned buildings.
         expected.append("realEstateCounts")
-        # The Portfolio footer's sites given up or sold that day, beside businesses.
         expected.append("sitesGone")
         self.assertEqual(set(self.build().core), set(expected))
 
@@ -255,7 +235,6 @@ class Sections(unittest.TestCase):
                 build = self.build()
                 for need in ba_dashboard.SECTIONS[name]["needs"]:
                     ba_dashboard.section(build, need)
-                # Materialise just the initial world where no earlier stage exists.
                 ba_dashboard._planning_world(build)
                 before = json.dumps({"world": build.shared["world"],
                                      "planning": build.shared["planning"]}, default=sorted)
@@ -274,9 +253,12 @@ class Sections(unittest.TestCase):
                 fresh = ba_dashboard.section(self.build(), name)
                 self.assertEqual(json.dumps(retried), json.dumps(fresh))
 
-    def test_cross_family_orders_keep_every_section_and_core_identical(self):
+    @unittest.mock.patch("ba_dashboard.dt.datetime", wraps=datetime)
+    def test_cross_family_orders_keep_every_section_and_core_identical(self, clock):
+        clock.now.side_effect = [datetime(2026, 11, 1, 10, minute) for minute in range(23, 27)]
         ordered = self.build()
         ba_dashboard.materialize_all(ordered)
+        expected_core = json.dumps(normalise(json.loads(json.dumps(ordered.core))))
         names = list(ba_dashboard.SECTIONS)
         orders = [names[::-1],
                   ["openStore", "staffing", "hiring", "goals", "products",
@@ -292,7 +274,7 @@ class Sections(unittest.TestCase):
                 for name in order:
                     ba_dashboard.section(build, name)
                     self.assertEqual(json.dumps(build.core), core)
-                self.assertEqual(json.dumps(build.core), json.dumps(ordered.core))
+                self.assertEqual(json.dumps(normalise(json.loads(core))), expected_core)
                 for name in names:
                     self.assertEqual(json.dumps(build.sections[name]),
                                      json.dumps(ordered.sections[name]), name)
@@ -358,8 +340,6 @@ class Sections(unittest.TestCase):
 
 
 class BrowserSections(unittest.TestCase):
-    """browser_build() and browser_section(), called as web/worker.js calls them."""
-
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         data = os.path.join(self.tmp.name, "data")
@@ -385,18 +365,14 @@ class BrowserSections(unittest.TestCase):
             self.assertNotIn(key, core)
         got = json.loads(ba_dashboard.browser_section("hiring", 7))
         self.assertEqual(got["generation"], 7)
-        # Asked for first, hiring brings the factory staffing it was planned over.
         self.assertEqual(set(got["sections"]), {"staffing", "officeStaffing", "factoryStaffing", "hiring"})
         self.assertEqual(set(got["sections"]["hiring"]), {"hiring", "candidates"})
-        # Asked again, what was asked for: nothing is computed twice.
         again = json.loads(ba_dashboard.browser_section("factoryStaffing", 7))
         self.assertEqual(set(again["sections"]), {"staffing", "officeStaffing", "factoryStaffing"})
         self.assertEqual(again["sections"]["factoryStaffing"],
                          got["sections"]["factoryStaffing"])
 
     def test_a_retry_after_a_failure_still_sends_what_it_needs(self):
-        # Factory staffing is computed, then hiring fails: the page got
-        # neither. The retry that works sends both.
         self.build(8)
         real = ba_dashboard.SECTIONS["hiring"]["produce"]
         ba_dashboard.SECTIONS["hiring"]["produce"] = lambda build: 1 / 0
@@ -409,8 +385,6 @@ class BrowserSections(unittest.TestCase):
         self.assertEqual(set(got["sections"]), {"staffing", "officeStaffing", "factoryStaffing", "hiring"})
 
     def test_what_the_page_holds_is_not_sent_again(self):
-        # #327: the page lists the sections of this build it holds; a second
-        # request sends only the rest, and the section asked for always.
         self.build(4)
         first = json.loads(ba_dashboard.browser_section("officeStaffing", 4, []))
         self.assertEqual(set(first["sections"]), {"staffing", "officeStaffing"})
@@ -418,12 +392,8 @@ class BrowserSections(unittest.TestCase):
         self.assertEqual(set(got["sections"]), {"factoryStaffing", "hiring"})
         self.assertEqual(got["sections"]["factoryStaffing"],
                          json.loads(ba_dashboard.browser_section("factoryStaffing", 4))["sections"]["factoryStaffing"])
-        # Listing the section asked for itself still sends it; unknown names
-        # are ignored.
         own = json.loads(ba_dashboard.browser_section("staffing", 4, ["staffing", "nonsense"]))
         self.assertEqual(set(own["sections"]), {"staffing"})
-        # A new build: the page holds nothing of it and lists nothing, and the
-        # whole chain comes again.
         self.build(5)
         fresh = json.loads(ba_dashboard.browser_section("hiring", 5, []))
         self.assertEqual(set(fresh["sections"]), {"staffing", "officeStaffing", "factoryStaffing", "hiring"})

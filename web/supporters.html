@@ -7,7 +7,6 @@
 <meta name="description" content="The people who keep Big Copilot running.">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230d100f'/%3E%3Ccircle cx='16' cy='16' r='8' fill='%2343c07a'/%3E%3C/svg%3E">
 <script>
-/* The theme the board's footer pinned, as on the legal pages. */
 try{ var t = localStorage.getItem("ba_dash_theme"); if(t === "light" || t === "dark") document.documentElement.setAttribute("data-theme", t); }catch(e){}
 </script>
 <link rel="stylesheet" href="/fonts/fonts.css">
@@ -56,8 +55,6 @@ a{color:var(--accent)}
   <p class="back"><a href="/">Back to Big Copilot</a> · <a href="privacy.html">Privacy</a></p>
 </main>
 <script>
-/* supporters.json holds the order and the names only, never amounts.
-   A null entry is a donor who has not agreed to be named. */
 (function(){
   var box = document.getElementById("list");
   function el(tag, cls, text){ var e = document.createElement(tag); if(cls) e.className = cls; if(text != null) e.textContent = text; return e; }

@@ -77,7 +77,7 @@ class RecipeIdentityTests(unittest.TestCase):
             self.assertEqual(need["perWeek"], n * 1680)
             self.assertEqual(need["depotNeed"], 5040)
             self.assertFalse(need["known"])
-            self.assertEqual(need["raiseImport"], None)  # daily target is the first issue
+            self.assertEqual(need["raiseImport"], None)
             self.assertEqual(need["raiseTarget"], 480 if n == 2 else 240)
 
     def test_table_overrides_old_names_without_learning_or_deleting_history(self):

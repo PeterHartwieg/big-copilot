@@ -1,9 +1,3 @@
-"""Game names are words; the game's keys are identities.
-
-The page names an item, a business type or a neighbourhood from the payload's
-`names`, and joins, stores and matches on the key only. These pin the keys the
-payload carries where it used to carry only a name.
-"""
 import json
 import os
 import unittest
@@ -42,7 +36,6 @@ class NeighbourhoodKeyTests(unittest.TestCase):
         self.assertEqual(len(keys), 7)
         self.assertEqual(set(HOOD_LABEL), keys)
         self.assertEqual(set(HOOD_TAG), keys)
-        # Every English name the rent fit was written by still finds its rate.
         self.assertEqual(set(HOOD_LABEL.values()), set(RENT_RATES))
 
     def test_python_sentences_keep_the_english_name(self):
@@ -54,7 +47,6 @@ class NeighbourhoodKeyTests(unittest.TestCase):
         self.assertEqual(_rent_estimate(row), round(100 * 70 * RENT_RATES["Midtown"]))
 
     def test_every_real_building_is_priced_by_its_neighbourhood(self):
-        # The rewritten table: no building lost its rate to the change of key.
         for row in load_buildings().values():
             if row.get("m") and row.get("t") != "residential":
                 self.assertIsNotNone(_rent_estimate(row), row)
@@ -77,7 +69,6 @@ class NamesTableTests(unittest.TestCase):
         self.assertNotIn("help_ba:itemname_paperbag_content", out)
 
     def test_a_board_without_game_text_still_names_its_neighbourhoods(self):
-        """And its importers: the seven neighbourhoods and the eight importers."""
         out = _game_names(Names({}))
         self.assertEqual(out["ba:neighborhood_midtown"], "Midtown")
         self.assertEqual(out["ba:importertypename_jetcargo"], "Jet Cargo Imports")
@@ -90,7 +81,6 @@ class NamesTableTests(unittest.TestCase):
 
 class ProductKeyTests(unittest.TestCase):
     def test_two_items_that_share_a_name_stay_two_products(self):
-        # The game names both lettuces "Bag of Lettuce"; they are two items.
         line = lambda slug: {"item": "Bag of Lettuce", "slug": slug, "revenue": 10.0,
                              "soldPerDay": 2, "soldPerWeek": 14, "units": 5}
         rows = _products([{"lines": [line("ba:itemname_lettuce"), line("ba:itemname_rawlettuce")]}])

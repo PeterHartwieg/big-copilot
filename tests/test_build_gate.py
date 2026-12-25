@@ -1,13 +1,3 @@
-"""The gate build_web.main() puts in front of everything it writes.
-
-The build needs the game's own en.json: the wiki reads helpstructure.json
-beside it, and rebuilding gametext.json from the bundle would report success
-while changing nothing. Each refusal here used to be a traceback, a silent
-no-op, or a missing file reported two steps later, so each one is pinned.
-
-    python -m unittest tests.test_build_gate
-"""
-
 from __future__ import annotations
 
 import json
@@ -35,7 +25,6 @@ class BuildGateTests(unittest.TestCase):
         return path
 
     def run_main(self, env):
-        """main() with detection under our control; returns the refusal."""
         with mock.patch.dict(os.environ, env, clear=True), \
                 mock.patch.object(ba_save, "_LOCALE_CANDIDATES", ()):
             with self.assertRaises(SystemExit) as caught:
@@ -59,9 +48,6 @@ class BuildGateTests(unittest.TestCase):
         self.assertIn("not inside a game install", message)
 
     def test_an_empty_locale_is_passed_over_not_taken_for_the_game(self):
-        # The board skips a file that holds nothing; the build follows the same
-        # rule, so this reports the search finding nothing rather than naming
-        # the empty file as though it were the game's text.
         empty = self.write(
             "Big Ambitions_Data", "StreamingAssets", "locale", "en.json", text="{}"
         )
@@ -70,15 +56,12 @@ class BuildGateTests(unittest.TestCase):
         self.assertNotIn(empty, message.split("Looked in:")[0])
 
     def test_the_gate_runs_before_anything_is_written(self):
-        # write_public_wiki used to go first, so a bad path surfaced as a
-        # missing helpstructure.json instead of the message above.
         loose = self.write("Desktop", "en.json")
         with mock.patch.object(build_web, "write_public_wiki") as wiki:
             self.run_main({"BA_LOCALE": loose})
         wiki.assert_not_called()
 
     def test_a_refused_wiki_build_stops_with_its_message_and_takes_the_flag(self):
-        # the class the wiki builder raises, which main() has to catch
         from tools.build_wiki_data import wiki_data
         SourceError = wiki_data.SourceError
         self.assertIs(build_web.SourceError, SourceError)

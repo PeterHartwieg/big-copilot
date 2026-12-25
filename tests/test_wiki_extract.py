@@ -1,14 +1,3 @@
-"""Regression tests for the wiki parser and source paths (tools/wiki_data.py).
-
-The fixtures are synthetic: a small locale and help structure written into a
-temporary directory, carrying the shapes the real game files use. Nothing here
-reads a private save or the installed game, so the tests hold wherever they
-run, and every claim the parser makes about a source is checked against
-text this file wrote itself.
-
-    python -m unittest tests.test_wiki_extract
-"""
-
 from __future__ import annotations
 
 import json
@@ -26,8 +15,6 @@ import ba_save
 import wiki_paths
 import wiki_data
 
-
-# --- fixtures -----------------------------------------------------------
 
 GIFT_HELP = """**Gift Shop** businesses operate out of retail buildings.
 
@@ -149,7 +136,6 @@ LOCALE = {
     "help_factory_workstation_consumergoods_content": WORKSTATION_HELP,
 }
 
-# Trailing commas on purpose: the game's own file is hand-edited the same way.
 HELP_STRUCTURE = """[
   {
     "CategoryLocalizorKey": "help_biztypes",
@@ -174,8 +160,6 @@ HELP_STRUCTURE = """[
 
 
 class FixtureCase(unittest.TestCase):
-    """A case with its own synthetic StreamingAssets directory."""
-
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
@@ -186,9 +170,7 @@ class FixtureCase(unittest.TestCase):
         with open(os.path.join(self.game, "helpstructure.json"), "w", encoding="utf-8") as fh:
             fh.write(HELP_STRUCTURE)
 
-    # helpers
     def extract(self, locale=None):
-        """Parsed records from the fixture directory."""
         return wiki_data.build_catalogue(
             wiki_data.load_locale(self.locale_path() if locale is None else locale),
             help_pages=wiki_data.load_help_structure(self.structure_path())[0],
@@ -236,14 +218,11 @@ class FixtureCase(unittest.TestCase):
         return link
 
     def loose_locale(self):
-        """A real en.json, with text, sitting outside any install."""
         path = os.path.join(self._tmp.name, "Desktop", "en.json")
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "w", encoding="utf-8") as fh:
             json.dump({"ba:itemname_gymcovercharge": "Gym Cover Charge"}, fh)
         return path
-
-# --- parsing: requirements, ranges and recipes ---------------------------
 
 
 class ParsingTests(FixtureCase):
@@ -276,8 +255,6 @@ class ParsingTests(FixtureCase):
     def test_a_requirement_offered_as_alternatives_is_not_read_as_a_list(self):
         fee = self.record(self.extract(), "item/haircuttingfee")
         self.assertEqual(fee["kind"], "fee")
-        # The "or" bullet is not claimed as "all of these"; the unambiguous
-        # skill link stands and the alternative stays in the raw help.
         self.assertEqual(
             [r["slug"] for r in fee["feeRequirements"]], ["ba:skill_hairstylist"]
         )
@@ -336,7 +313,6 @@ class ParsingTests(FixtureCase):
         )
 
     def test_a_recipe_without_a_rated_output_produces_no_record(self):
-        """The dashboard skips these too; a rate invented here would be a lie."""
         locale = dict(LOCALE)
         locale["help_recipes_ghostrecipe_content"] = (
             "**Ghost Recipe** can be manufactured in a [Factory](businesstypes-factory)."
@@ -361,8 +337,6 @@ class ParsingTests(FixtureCase):
         with self.assertRaisesRegex(wiki_data.SourceError, "no help_ba:businesstype"):
             wiki_data.build_catalogue({"ba:itemname_clay": "Clay"})
 
-
-# --- provenance ----------------------------------------------------------
 
 
 class ProvenanceTests(FixtureCase):
@@ -419,8 +393,6 @@ class ProvenanceTests(FixtureCase):
         self.assertEqual(wiki_paths.find_steam_manifest(data_dir), os.path.abspath(expected))
 
     def test_manifest_discovery_survives_the_macos_app_bundle(self):
-        # Inside a .app the data directory sits four levels below steamapps, not
-        # two, so counting levels finds nothing and the build id goes unknown.
         data_dir = os.path.join(
             self._tmp.name, "steamapps", "common", "Big Ambitions",
             "Big Ambitions.app", "Contents", "Resources", "Data",
@@ -429,16 +401,12 @@ class ProvenanceTests(FixtureCase):
         self.assertEqual(wiki_paths.find_steam_manifest(data_dir), os.path.abspath(expected))
 
     def test_a_copy_outside_common_does_not_borrow_the_build_id(self):
-        # Built under its own root so the answer cannot depend on where the
-        # machine puts its temp directory.
         self.write("steamapps/appmanifest_1331550.acf", '"appid" "1331550"')
         stray = os.path.join(self._tmp.name, "steamapps", "backups", "Big Ambitions_Data")
         os.makedirs(stray, exist_ok=True)
         self.assertIsNone(wiki_paths.find_steam_manifest(stray))
 
     def test_a_library_at_a_drive_or_share_root_is_still_found(self):
-        # At S:\ or \nas\steamapps the basename is empty, so a library there
-        # can never be recognised by name; the manifest beside common/ is.
         root = os.path.join(self._tmp.name, "library")
         data_dir = os.path.join(root, "common", "Big Ambitions", "Big Ambitions_Data")
         os.makedirs(data_dir, exist_ok=True)
@@ -454,28 +422,17 @@ class ProvenanceTests(FixtureCase):
         self.assertEqual(wiki_paths.game_data_dir(through), expected)
 
     def test_a_ba_locale_outside_the_install_is_refused(self):
-        # BA_LOCALE can name an en.json anywhere, but helpstructure.json is only
-        # beside the real locale folder; deriving a data directory from an
-        # unrelated parent used to send the build looking in the wrong place.
         loose = self.loose_locale()
         with mock.patch.object(ba_save, "_LOCALE_CANDIDATES", ()),                 mock.patch.dict(os.environ, {"BA_LOCALE": loose}, clear=True):
             with self.assertRaisesRegex(wiki_data.SourceError, "StreamingAssets"):
                 wiki_paths.default_paths(None)
 
     def test_no_game_anywhere_says_so(self):
-        # default_paths' own refusal, which nothing reached: build_web has its
-        # own message, and on a machine with the game this branch never runs.
-        # DEFAULT_LOCALE is _LOCALE_CANDIDATES[0], so once detection has found
-        # nothing there is nothing left to try. Pointed here at a file that
-        # does exist: a fallback to it would return instead of raising, which
-        # is what makes this fail if that dead branch comes back.
         with mock.patch.object(ba_save, "_LOCALE_CANDIDATES", ()),                 mock.patch.object(ba_save, "DEFAULT_LOCALE", self.locale_path()),                 mock.patch.dict(os.environ, {}, clear=True):
             with self.assertRaisesRegex(wiki_data.SourceError, "no game text found"):
                 wiki_paths.default_paths(None)
 
     def test_a_short_name_for_the_install_is_accepted(self):
-        # The realpath half of game_layout. Judging the spelling refuses this,
-        # and the Windows CLI is where 8.3 names turn up.
         if sys.platform != "win32":
             self.skipTest("8.3 short names are a Windows filesystem feature")
         import ctypes
@@ -486,16 +443,11 @@ class ProvenanceTests(FixtureCase):
         if os.path.normcase(short) == os.path.normcase(self.locale_path()):
             self.skipTest("8.3 names are disabled on this volume")
         self.assertTrue(os.path.isfile(short))
-        # Both sides being None would satisfy an equality on its own, so the
-        # expected answer is named outright.
         expected = wiki_paths.game_data_dir(self.locale_path())
         self.assertIsNotNone(expected)
         self.assertEqual(wiki_paths.game_data_dir(short), expected)
 
     def test_a_locale_folder_linked_out_of_an_install_stays_inside_it(self):
-        # game_layout's literal half. The target is deliberately NOT named
-        # locale/, so resolving refuses it and only the spelling as written
-        # recognises the install -- which is what this pins.
         modded = os.path.join(self._tmp.name, "modded-text")
         os.makedirs(modded, exist_ok=True)
         with open(os.path.join(modded, "en.json"), "w", encoding="utf-8") as fh:
@@ -507,10 +459,6 @@ class ProvenanceTests(FixtureCase):
         self.assertEqual(wiki_paths.game_data_dir(via), os.path.dirname(install))
 
     def test_the_two_directories_always_belong_together(self):
-        # helpstructure.json is read beside the locale folder. Deriving the
-        # data dir from one spelling and the streaming dir from another leaves
-        # it genuinely absent, not merely named oddly, so this links a locale
-        # into an install rather than reaching one through "..".
         b_locale = os.path.join(self._tmp.name, "real", "Big Ambitions_Data",
                                 "StreamingAssets", "locale")
         os.makedirs(b_locale, exist_ok=True)
@@ -528,15 +476,10 @@ class ProvenanceTests(FixtureCase):
         self.assertEqual(os.path.realpath(paths["help_structure"]), os.path.realpath(structure))
 
     def test_a_locale_folder_by_another_name_is_refused(self):
-        # StreamingAssets alone is not enough: helpstructure.json is found by
-        # stepping out of locale/, so a sibling folder would mislocate it.
         beside = os.path.join(os.path.dirname(self.game), "StreamingAssets", "other", "en.json")
         self.assertIsNone(wiki_paths.game_data_dir(beside))
 
     def test_an_install_linked_into_another_is_filed_under_its_own(self):
-        # game_layout's resolved half, and why it goes first: install A's
-        # en.json reaching into install B must be filed under B, or the
-        # catalogue records B's text beside A's help pages and build id.
         b_locale = os.path.join(self._tmp.name, "B", "Big Ambitions_Data",
                                 "StreamingAssets", "locale")
         os.makedirs(b_locale, exist_ok=True)
@@ -549,14 +492,11 @@ class ProvenanceTests(FixtureCase):
         self.assertEqual(wiki_paths.game_data_dir(via), b_data)
 
     def test_a_ba_locale_inside_an_install_resolves(self):
-        # macOS may expose the temp root through the /var -> /private/var alias.
         self.game = os.path.realpath(self.game)
         with mock.patch.dict(os.environ, {"BA_LOCALE": self.locale_path()}, clear=True):
             paths = wiki_paths.default_paths(None)
         self.assertEqual(paths, wiki_paths.default_paths(self.game))
 
-
-# --- malformed sources ---------------------------------------------------
 
 
 class MalformedSourceTests(FixtureCase):
@@ -573,8 +513,6 @@ class MalformedSourceTests(FixtureCase):
         path = self.write(os.path.join("StreamingAssets", "list.json"), "[]")
         with self.assertRaisesRegex(wiki_data.SourceError, "expected an object"):
             wiki_data.load_locale(path)
-
-# --- source paths -------------------------------------------------------
 
 
 class PathTests(FixtureCase):

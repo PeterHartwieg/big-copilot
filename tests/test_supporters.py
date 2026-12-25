@@ -1,4 +1,3 @@
-"""tools/supporters.py: the public supporters list from the private ledger."""
 import json
 from pathlib import Path
 import unittest
@@ -16,7 +15,6 @@ class Ranking(unittest.TestCase):
     def test_totals_rank_and_the_first_gift_breaks_a_tie(self):
         rows = [row("2026-09-01", "a@x", "10"), row("2026-09-02", "b@x", "15"),
                 row("2026-09-03", "a@x", "10"), row("2026-08-30", "c@x", "15")]
-        # a: 20; c and b tie at 15, c gave first.
         self.assertEqual(ranking(rows), [None, None, None])
         rows[0]["listed_as"] = "Ann A."
         rows[1]["listed_as"] = "Bob B."

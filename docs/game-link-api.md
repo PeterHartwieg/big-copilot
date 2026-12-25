@@ -9,6 +9,10 @@ Schema version **5**. Current clients also accept versions 1, 2, 3 and 4.
 Version 5 (mod 0.8.1) adds independent marketing capability validation, registered
 vehicle prices and conservative HMP/RLO economy observations in paired facts.
 Mod 0.8.2 adds optional `runningBuild` on `/health` without a new schema version.
+Mod 0.8.3 adds a host allowlist as defence in depth, without a new schema version.
+On Windows/Mono, foreign host names already get the runtime's 400 before the mod;
+the mod's 403 covers a wrong port and other disallowed Host values that reach it.
+Clients that already call `http://127.0.0.1:<port>` are unchanged.
 Version 4 (mod 0.8.0) adds reviewed Street Food route writes (`streetFoodRoute`, capability `streetFood.routes`).
 Version 3 adds wholesale orders (`wholesale`, mod 0.7.0) and guarded same-day undo.
 Version 2 adds the paired building-facts snapshot and marketing prediction guard below.
@@ -317,6 +321,19 @@ facts participate in the existing before/after consistency fingerprint.
 is **8322**; the mod's options panel offers 8322 to 8325. 8321 belongs to Peter's MCP
 bridge and 8765 to the Companion mod, so neither is used.
 
+From mod 0.8.3 a defence-in-depth check compares the `Host` header, as does the mock.
+The allowlist contains `127.0.0.1:<port>` and `localhost:<port>`: either spelling, any
+case, surrounding whitespace ignored, and the port required and equal to the
+port this listener bound. On Windows/Mono, `HttpListener` rejects foreign host
+names with its own 400 before the mod sees them. A wrong port or any other
+disallowed Host that reaches the mod (for example on another runtime) gets
+`403 {"error":"host_not_allowed"}` with no `Access-Control-*` headers, before
+CORS, `OPTIONS` or any route. A `HEAD` is 403 with no body.
+Windows/Mono also rejects `localhost:<port>` with 400 on main (0.8.2) and 0.8.3
+alike: a known, pre-existing limitation outside this change's scope. Use
+`http://127.0.0.1:<port>`, as the site and watcher already do. They normalize
+`localhost` and `[::1]` in a client URL to `127.0.0.1` before the call.
+
 The listener runs only while a city is loaded (`[ModEntryOnCityLoad]`): it starts in
 `OnLoadAsync` and stops in `OnUnloadAsync`. A client that gets a connection error
 treats it as "the game is not running or no save is loaded".
@@ -402,8 +419,8 @@ state from the listener's threads.
   "source": "game",
   "build": 3680,
   "runningBuild": 3682,
-  "character": "58e6a328-…",
-  "company": "HART. YT",
+  "character": "example-character",
+  "company": "Example Co",
   "day": 34,
   "hour": 14,
   "minute": 12,
@@ -514,8 +531,7 @@ the weeks of sites no hire or move reaches, and undoes it in one step (`features
 campaigns each site runs, and mod 0.6.0 `rent`, which sets the rent price of buildings the
 player owns. The game members each write calls are in
 `mod/BigCopilotLink/README.md` ("The game members it uses"), and what the board proposes is in
-`docs/dashboard-reference.md`; the scopes they were built from are in `docs/archive/`. This
-section is only the wire.
+`docs/dashboard-reference.md`. This section is only the wire.
 
 **Every write** is `POST /write/<kind>` with a JSON body (`Content-Type: application/json`,
 at most 256 KiB, a `hire` body at most 2 MiB, else `413 {"error":"too_large"}`) and the header
@@ -525,8 +541,9 @@ approved it (see "Approving a browser" below).
 - A request that names the same site, contract or product twice is `400 bad_request`.
 - **Approval.** A missing, unknown, expired or forgotten token, or one used from another
   allowed origin than the one it was issued to, answers `401 {"error":"not_paired"}` before
-  the body is read (an origin off the allowlist is `403` before that; see "CORS and the
-  browser"); the page drops its token and asks the game again. Reads (`/health`, `/save`,
+  the body is read (a `Host` off the allowlist is `403 {"error":"host_not_allowed"}`
+  before that, and an origin off the allowlist is `403` before the body; see "Where
+  the mod listens" and "CORS and the browser"); the page drops its token and asks the game again. Reads (`/health`, `/save`,
   `/refresh`) never need one.
 - **Dry run.** `"dryRun": true` in the body runs every check and answers the verdict and
   the values the game would hold, applying nothing. A well-formed, paired dry run normally
@@ -559,6 +576,7 @@ approved it (see "Approving a browser" below).
 | `200` | `{"ok": true, "kind", "dryRun", ...}` | Applied, or a dry run's verdict (`ok` false when an apply would be refused) |
 | `400` | `{"error":"bad_request","detail":"<what>"}` | Not JSON, a missing or mistyped field |
 | `401` | `{"error":"not_paired"}` | No valid token for this origin: ask the game to approve this browser |
+| `403` | `{"error":"host_not_allowed"}` | `Host` is not `127.0.0.1:<port>` or `localhost:<port>` (mod 0.8.3). Before the origin check and before any route, including `OPTIONS`. A `HEAD` has no body |
 | `403` | `{"error":"origin_not_allowed"}` | An `Origin` off the allowlist (mod 0.3.1 and later; a write got `401` before) |
 | `409` | `{"error":"changed","rows":[...]}` | An `expect` no longer holds; nothing written |
 | `409` | `{"error":"refused","rows":[...]}` | A rule refused a row (`rows[i].error`); nothing written |
@@ -638,6 +656,7 @@ Refusals of `POST /pair/request`:
 | `409` | `{"error":"cannot_pair","reason":"no_ui"}` | The game has no popup to show right now |
 | `409` | `{"error":"cannot_pair","reason":"saving"}` | As `cannot_write`: `saving`, `placement`, `interior`, `casino`, `other` |
 | `429` | `{"error":"throttled","retryAfter":<s>}` | A request is already pending, or this origin was just denied or let one expire (10 s, then 30 s, then 120 s on repeats) |
+| `403` | `{"error":"host_not_allowed"}` | `Host` is not `127.0.0.1:<port>` or `localhost:<port>`: no popup is shown |
 | `403` | `{"error":"origin_not_allowed"}` | An `Origin` off the allowlist: no popup is shown |
 | `400` / `413` | `bad_request` / `too_large` | Not JSON, or a body over 4 KiB |
 | `503` | `{"error":"busy"}` / `{"error":"main_thread_unavailable"}` | The game's main thread did not take the request within three seconds; no popup was shown |
@@ -658,7 +677,7 @@ Rules the mod keeps:
 
 ```json
 {"dryRun": true,
- "expect": {"character": "58e6a328-…", "company": "HART. YT"},
+ "expect": {"character": "example-character", "company": "Example Co"},
  "sites": [{"address": {"street": "ba:street_secondavenue", "number": 12},
             "skills": ["ba:skill_customerservice", "ba:skill_cleaning"],
             "presetId": null}]}
@@ -672,7 +691,7 @@ named "Default", else the first of `GameInstance.employeePresets`; a string name
 ```json
 {"ok": true, "kind": "uniforms", "dryRun": true,
  "presets": [{"id": "…", "name": "Default"}],
- "rows": [{"address": {}, "business": "Costy Co 2", "presetId": "…", "presetName": "Default",
+ "rows": [{"address": {}, "business": "Example Co 2", "presetId": "…", "presetName": "Default",
            "set": ["ba:skill_customerservice"],
            "skipped": [{"skill": "ba:skill_cleaning", "reason": "already_set"}],
            "error": null}]}
@@ -820,7 +839,15 @@ call may also write the weeks of sites nobody is hired into or moved to or from
 (`hire.undo`, under "Undoing a hire" below). Everything in "Every
 write" above holds, except that a mod before 0.4.0 has no undo for it and a candidate who has left the game's list
 is skipped rather than refused (below). The game paths it follows are under "What the mod
-does" below; the IL notes are `docs/archive/mod-write-back-scope.md` section 11.
+does" below, and the members it calls are in `mod/BigCopilotLink/README.md`.
+
+The candidate list is `GameInstance.CandidateEmployeeInstances`. `RecruitmentHelper.GenerateCandidate`
+starts a candidate's `hoursUntilExpiring` at 168, and `EmployeeHelper.RunHourly` takes one off every
+game hour and removes the candidate at 0; `EmployeeHelper.DiscardCandidate` removes one the same way.
+So the bytes' countdown is stale by the save's age: the candidate's presence in the list is the
+check (`gone`) and its wage the compare-and-set (`changed`). The call never opens a salary
+negotiation (the candidate is hired at their `hourlyWage`), does not read a candidate's `hired` or
+`declined` flags, and never lets anyone go; firing stays in MyEmployees.
 
 Why the one action extends this call rather than adding a `/write/staff`: the body, the
 checks, the answer and the apply order are this call's already; the change is one parse rule
@@ -921,10 +948,10 @@ confirm.
 
 ```json
 {"ok": true, "kind": "hire", "dryRun": true,
- "hired": [{"candidateId": "…", "name": "Ada Brandt", "business": "Costy Co 2", "wage": 26.5, "hoursLeft": 70}],
- "moved": [{"employeeId": "…", "name": "…", "from": "Costy Co 5", "to": "Costy Co 2", "shiftsCleared": 4}],
+ "hired": [{"candidateId": "…", "name": "Ada Brandt", "business": "Example Co 2", "wage": 26.5, "hoursLeft": 70}],
+ "moved": [{"employeeId": "…", "name": "…", "from": "Example Co 5", "to": "Example Co 2", "shiftsCleared": 4}],
  "skipped": [{"candidateId": "…", "name": "…", "reason": "gone", "hoursDropped": 44}],
- "sites": [{"address": {}, "business": "Costy Co 2", "before": {"shifts": 84, "print": "…"},
+ "sites": [{"address": {}, "business": "Example Co 2", "before": {"shifts": 84, "print": "…"},
             "after": {"shifts": 90, "print": "…"}, "removed": 84, "added": 90, "openedHours": false,
             "leftWithout": [], "warnings": [], "siteError": null}],
  "wageAdded": 48.5,
@@ -1022,10 +1049,10 @@ already undone). A dry run answers the verdict with `200`, `ok` false and the ro
 
 ```json
 {"ok": true, "kind": "hire", "dryRun": false, "undo": true, "stamp": "…",
- "hired": [{"candidateId": "…", "name": "Ada Brandt", "business": "Costy Co 2", "wage": 26.5, "hoursLeft": 69}],
- "moved": [{"employeeId": "…", "name": "…", "from": "Costy Co 2", "to": "Costy Co 5", "shiftsCleared": 3}],
+ "hired": [{"candidateId": "…", "name": "Ada Brandt", "business": "Example Co 2", "wage": 26.5, "hoursLeft": 69}],
+ "moved": [{"employeeId": "…", "name": "…", "from": "Example Co 2", "to": "Example Co 5", "shiftsCleared": 3}],
  "skipped": [],
- "sites": [{"address": {}, "business": "Costy Co 2", "before": {"shifts": 90, "print": "…"},
+ "sites": [{"address": {}, "business": "Example Co 2", "before": {"shifts": 90, "print": "…"},
             "after": {"shifts": 84, "print": "…"}, "removed": 90, "added": 84, "openedHours": false,
             "leftWithout": [], "warnings": [], "siteError": null}],
  "wageAdded": -26.5,
@@ -1045,13 +1072,12 @@ already undone). A dry run answers the verdict with `200`, `ok` false and the ro
 #### `POST /write/marketing`
 
 Mod 0.4.0 and later. Sets which marketing campaigns each site runs, and sets the site up so
-BizMan's Marketing page shows every switch for it. The board's plan is
-`docs/dashboard-reference.md` (Promotion); the IL notes are
-`docs/archive/marketing-write-scope.md`.
+BizMan's Marketing page shows every switch for it. The board's plan, and the game's campaign
+rules it follows, are in [Promotion](dashboard-reference.md#promotion).
 
 ```json
 {"dryRun": true,
- "expect": {"character": "58e6a328-…", "company": "HART. YT"},
+ "expect": {"character": "example-character", "company": "Example Co"},
  "sites": [{"address": {"street": "ba:street_secondavenue", "number": 12},
             "on": ["SmallInternet", "SmallBillboard"],
             "was": ["SmallBillboard", "LargeInternet"]}]}
@@ -1100,7 +1126,7 @@ reads "Big Copilot updated marketing at <business>".
 
 ```json
 {"ok": true, "kind": "marketing", "dryRun": true,
- "rows": [{"address": {}, "business": "Costy Co 2",
+ "rows": [{"address": {}, "business": "Example Co 2",
            "before": {"on": ["LargeInternet", "SmallBillboard"], "dailyCost": 1000.0,
                       "promotion": {"trafficIndex": 40, "marketing": 53, "total": 77}},
            "on": ["SmallInternet", "SmallBillboard"], "dailyCost": 600.0,
@@ -1176,11 +1202,11 @@ Mod 0.6.0 and later (`writes` lists `rent`, `features` lists `rent.undo`). Sets 
 a m² of buildings the player owns, exactly as BizMan's Real estate page does it
 (`RealEstateSettings.ApplyNewRent`): the new price waits in `pendingPricePerSqm` and the game
 copies it into `pricePerSqm` seven daily ticks later. The rules are in
-`research/real-estate-2026-10-12/rules.md` (sections 3 and 10; owner only).
+[Real estate](dashboard-reference.md#real-estate).
 
 ```json
 {"dryRun": true,
- "expect": {"character": "58e6a328-…", "company": "HART. YT"},
+ "expect": {"character": "example-character", "company": "Example Co"},
  "items": [{"address": {"street": "ba:street_twelfthstreet", "number": 24},
             "pricePerSqm": 3.73,
             "expect": {"pricePerSqm": 3.74, "pendingPricePerSqm": 0}}]}
@@ -1355,10 +1381,14 @@ restores whichever write came last.
 
 ### Anything else
 
-`404 {"error": "not_found", "endpoints": [...]}`, listing the paths above: 0.1.0 lists
-`/health`, `/save`, `/refresh`; 0.2.0 adds `/write/uniforms`, `/write/imports`,
-`/write/schedule`, `/write/undo`, `/pair/request`, `/pair/status`; 0.3.0 adds `/write/hire`;
-0.4.0 adds `/write/marketing`; 0.6.0 adds `/write/rent`.
+`404 {"error": "not_found", "endpoints": [...]}`. The current mod lists `/health`, `/save`,
+`/refresh`, `/pair/request`, `/pair/status`, `/write/uniforms`, `/write/imports`,
+`/write/schedule`, `/write/hire`, `/write/marketing`, `/write/rent`, `/write/wholesale`,
+`/write/streetFoodRoute` and `/write/undo` (`EndpointsJson` in `LinkHttpServer.cs`). It also
+serves `GET /facts` (above), which that list omits: the list is a discovery aid, not the set of
+accepted routes. Earlier mods listed fewer: 0.1.0 `/health`, `/save`, `/refresh`; 0.2.0 added
+`/write/uniforms`, `/write/imports`, `/write/schedule`, `/write/undo`, `/pair/request`,
+`/pair/status`; 0.3.0 `/write/hire`; 0.4.0 `/write/marketing`; 0.6.0 `/write/rent`.
 Methods other than the ones above answer `405`.
 
 ## Overload and pending work
@@ -1369,8 +1399,10 @@ of work requests waiting for the game's main thread. When admission or the
 32-item external main-thread queue is full, an allowed origin receives
 `503 {"error":"busy"}` with `Retry-After: 1` and readable CORS headers. An
 unapproved origin still receives 403 on actual requests (its preflight receives
-204 without CORS permission). HEAD refusals have no body; OPTIONS
-preflights remain available even when both admission pools are full.
+204 without CORS permission). A `Host` off the allowlist is refused with
+`403 {"error":"host_not_allowed"}` before admission, so it never receives `busy`
+or a preflight. HEAD refusals have no body; OPTIONS
+preflights for an allowed Host remain available even when both admission pools are full.
 
 The dispatcher runs at most eight queued actions per frame, checking a two
 millisecond budget between actions. An individual game operation cannot be
@@ -1408,12 +1440,18 @@ Access-Control-Allow-Private-Network: true     (only when the request carried
                                                 Access-Control-Request-Private-Network: true)
 ```
 
+Before that allowlist, mod 0.8.3 compares `Host` (see "Where the mod listens").
+A `Host` that is not `127.0.0.1:<port>` or `localhost:<port>` is
+`403 {"error":"host_not_allowed"}` for every method, including `OPTIONS` and
+`HEAD` (`HEAD` has no body), with no `Access-Control-*` headers. The origin
+allowlist is not consulted for that request.
+
 An `Origin` that is not on the list is turned away before the mod does any work: every
 method but `OPTIONS` answers `403 {"error":"origin_not_allowed"}` (a `HEAD`, `403` with
 no body), without any `Access-Control-*` headers, so the browser blocks even that. A
 preflight from it answers `204` without the headers above, which the browser refuses.
 Mods before 0.3.1 did the work (a `/refresh` serialized, a `/save` sent the bytes) and
-only withheld the headers; `/pair/request` alone already answered `403`. A request with no `Origin` (curl, the CLI watcher) is served
+only withheld the headers; `/pair/request` alone already answered `403`. A request with no `Origin` (curl, the CLI watcher) and an allowed `Host` is served
 as is.
 
 The allowlist: `https://bigcopilot.com`, `https://www.bigcopilot.com`, and any

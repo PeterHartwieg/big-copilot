@@ -3,8 +3,7 @@
 The PNGs come from research/floor-plans/render_plans.py in the main checkout (the game's own
 BuildingStructure prefabs, drawn top-down at 24 px a metre, flat colours, no anti-aliasing).
 Every colour is a class, so each class becomes one SVG path of merged rectangles, and the
-canvas can paint the plan in the board's own tokens in either theme. The same step is what
-the port would run at build time (NOTES.md, "Porting").
+canvas can paint the plan in the board's own tokens in either theme.
 
 Per layout it also counts what the canvas shows beside the plan:
 - doors: door-coloured pieces that touch the outside (an entrance, or a warehouse's loading

@@ -1,5 +1,3 @@
-/* The two purchases share an address, never a price: synthetic listings and
-   businesses overlap here, including unknown, zero and stale valuations. */
 const {test} = require('node:test');
 const H = require('./_finder.cjs');
 const {UI_LANGS} = require('./_i18n.cjs');
@@ -91,11 +89,7 @@ test('both cost columns fit together on phones, tablets and desktop in every UI 
   const {page, errors} = await fixture(null, {premises});
   try{
     await openMap(page); await turnOn(page);
-    // Linux reserves scrollbar space; exercise the same budget on platforms
-    // whose scrollbars otherwise overlay the page and the results panel.
     await page.addStyleTag({content:'html, .places {scrollbar-gutter:stable} ::-webkit-scrollbar{width:15px}'});
-    // macOS can still overlay the root scrollbar despite its stable gutter.
-    // Reserve the same 15px that Linux subtracts from the document viewport.
     await page.evaluate(() => {
       if(document.documentElement.clientWidth === innerWidth) document.documentElement.style.paddingRight = '15px';
     });
@@ -130,7 +124,6 @@ test('both cost columns fit together on phones, tablets and desktop in every UI 
         }
       }
     }
-    // A warehouse omits one of the ranked columns, but keeps both purchases.
     await page.evaluate(key => {
       D.premises.buildings.find(b => b.key === key).type = 'warehouse';
       cityMapPage.fs.cat = 'warehouse'; cityMapPage.fs.show = 'takeover'; cityMapPage.update();

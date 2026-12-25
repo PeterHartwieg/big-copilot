@@ -1,19 +1,3 @@
-"""Demand through multi-stage factory chains (issue #521), on synthetic
-fixtures only.
-
-A factory whose own lines make a product that a route from another of the
-company's factories also brings it shares what the shops past it draw with
-that route: Factory 1's beer goes through Factory 2, which makes beer too,
-and the shops sell 1,000 a day. The two make it between them, each judged on
-its share, never on all 1,000 each. The shares load every producer the same
-where nothing binds, whatever the sites' names or the order they are read
-in, so the lines are short together when the chain is. A binding route
-target throttles only the paths through it, and what reaches a site of the
-chain is shared between its senders as the split routes it. Expected splits
-come with the chain's walk where they matter, what each shop receives held
-to its need with the margin, so a recorded but infeasible answer cannot
-pass.
-"""
 import contextlib
 import io
 import itertools
@@ -58,8 +42,6 @@ def level(c, addr):
 
 
 def dem_walk(c, recipes=RECIPES):
-    """The chain's Demand walk on the lines as sized, {(site key, item):
-    node}: the last _supply_walk() a run makes."""
     seen, real = [], ba_dashboard._supply_walk
     ba_dashboard._supply_walk = lambda *a: seen.append(real(*a)) or seen[-1]
     try:
@@ -70,16 +52,11 @@ def dem_walk(c, recipes=RECIPES):
 
 
 def received(walk, addr, item=BEER):
-    """What a site has a day in the Demand walk: its own supply and what the
-    routes bring it."""
     node = walk[(site_key(addr), item)]
     return round(node["own"] + node["credit"])
 
 
 def short_of_its_need(walk, shop, sold_day, item=BEER):
-    """The part of what a shop sells with the margin that the Demand walk
-    does not bring it, unrounded (`covered` alone only holds it to its
-    sales); the walk itself settles to about a part in 10^6."""
     node = walk[(site_key(shop), item)]
     wanted = sold_day * (1 + SUPPLY_MARGIN)
     return (wanted - (node["own"] + node["credit"])) / wanted
@@ -93,9 +70,6 @@ def breweries(c, *addrs, order=None):
 
 
 def two_breweries(sold, *, f1_target=2000, via_depot=False, f2_makes=True, direct=0):
-    """Brewery 1's beer goes through Brewery 2 (through a depot first, with
-    `via_depot`) to a bar selling `sold` a day; one machine each, 720 a day.
-    With `direct`, Brewery 1 also tops up a shop of its own selling that."""
     c = Company()
     c.factory(F1, "Brewery 1")
     if f2_makes:
@@ -123,12 +97,9 @@ def two_breweries(sold, *, f1_target=2000, via_depot=False, f2_makes=True, direc
 
 
 class IssueChainTests(unittest.TestCase):
-    """The issue's shape: Factory 1 -> Factory 2 -> the shops."""
-
     def test_each_factory_is_judged_on_its_share_not_the_whole_shop_demand(self):
         c = two_breweries(1000)
         one, two = line(c, F1), line(c, F2)
-        # Before #521 Brewery 2 was asked all 1,000 and Brewery 1 another 696.
         self.assertEqual((one["soldDay"], two["soldDay"]), (500, 500))
         self.assertEqual((one["needDay"], two["needDay"]), (need(500), need(500)))
         for x in (one, two):
@@ -141,9 +112,6 @@ class IssueChainTests(unittest.TestCase):
                 self.assertAlmostEqual(line(c, F1)["soldDay"] + line(c, F2)["soldDay"], sold, delta=1)
 
     def test_the_issues_numbers_are_short_only_by_the_margin(self):
-        # The shops sell what the two make together (10,000 a week in the
-        # issue): neither is critical, both are short only the margin, as a
-        # single factory making exactly what its shops sell is.
         c = two_breweries(1440)
         for x in (line(c, F1), line(c, F2)):
             self.assertEqual(x["soldDay"], 720)
@@ -164,10 +132,6 @@ class IssueChainTests(unittest.TestCase):
             self.assertEqual(x["chain"], {"at": f2, "from": [f1], "makes": 1440, "need": need(2000)})
 
     def test_a_route_target_limits_what_the_feeder_takes(self):
-        # Brewery 1 tops Brewery 2 up to 100 a day, which brings 87 of a
-        # day's use with the margin: what is past it is Brewery 2's to make,
-        # and Brewery 2 is the one short. The route brings 100 a day of the
-        # chain's make, in the same units as the line's 720.
         c = two_breweries(1000, f1_target=100)
         one, two = line(c, F1), line(c, F2)
         brought = 100 / (1 + SUPPLY_MARGIN)
@@ -177,8 +141,6 @@ class IssueChainTests(unittest.TestCase):
         self.assertEqual(two["chain"]["makes"], 720 + 100)
 
     def test_a_target_that_carries_the_share_with_its_margin_is_enough(self):
-        # 1,250 sold splits 625 each; 625 with the margin is 719, which a
-        # route topping up to 720 carries and each line makes.
         c = two_breweries(1250, f1_target=720)
         self.assertEqual(sold(c, F1, F2), (625, 625))
         for addr in (F1, F2):
@@ -186,17 +148,12 @@ class IssueChainTests(unittest.TestCase):
         self.assertEqual(line(c, F2)["chain"]["makes"], 1440)
 
     def test_the_end_to_end_figures_follow_the_split(self):
-        # Each line's Demand hours and the water it eats follow its 500 a
-        # day: 575 with the margin on a 30-an-hour machine is 20 hours, and
-        # a line eats one water for three beer.
         c = two_breweries(1000)
         for addr in (F1, F2):
             with self.subTest(addr=addr):
                 self.assertEqual(line(c, addr)["needHours"]["dem"], 20)
                 self.assertEqual(c.fact(addr, WATER)["dem"]["use"], 167)
         walk = dem_walk(two_breweries(1000))
-        # The walk on those lines brings the bar its 1,150: Brewery 2's
-        # own 575 and Brewery 1's 575 through the route.
         self.assertEqual(received(walk, F2), need(1000))
         self.assertEqual(round(walk[(site_key(F2), BEER)]["credit"]), need(500))
         self.assertTrue(walk[(site_key(SHOP_A), BEER)]["covered"])
@@ -204,8 +161,6 @@ class IssueChainTests(unittest.TestCase):
 
 class OtherShapesTests(unittest.TestCase):
     def test_a_factory_that_only_passes_goods_on_is_not_counted(self):
-        # Brewery 2 makes no beer: it only passes Brewery 1's on, which is
-        # judged on all the bar sells, once.
         c = two_breweries(600, f2_makes=False)
         one = line(c, F1)
         self.assertEqual((one["soldDay"], one["needDay"]), (600, need(600)))
@@ -214,19 +169,12 @@ class OtherShapesTests(unittest.TestCase):
                              for s in c.supply["factories"]["sites"]))
 
     def test_a_feeder_that_also_sells_direct_shares_the_whole_load(self):
-        # Brewery 1 also tops up a shop selling 400 a day: 1,400 a day
-        # between two lines making 720 each is 700 each, so it sends
-        # Brewery 2 300 of the bar's 1,000.
         c = two_breweries(1000, direct=400)
         self.assertEqual(sold(c, F1, F2), (700, 700))
-        # 1,400 a day against 1,440 made: the chain keeps up, so neither is
-        # critical, and only the margin is short.
         for addr in (F1, F2):
             self.assertEqual(level(c, addr), "warn")
 
     def test_a_feeder_with_its_own_shop_and_room_for_the_rest_is_covered(self):
-        # 1,200 a day, 1,380 with the margin, against 1,440 made: 600 each
-        # (Brewery 1's shop 400 and 200 for Brewery 2), both covered.
         c = two_breweries(800, direct=400)
         self.assertEqual(sold(c, F1, F2), (600, 600))
         for addr in (F1, F2):
@@ -241,9 +189,6 @@ class OtherShapesTests(unittest.TestCase):
         self.assertEqual(line(c, F1)["chain"]["from"], [c.index(DEPOT)])
 
     def test_a_depot_hop_keeps_the_feeders_target(self):
-        # Brewery 1 tops the depot up to 100 a day: it brings 87 of a day's
-        # use with the margin, the same as a route of 100 straight into
-        # Brewery 2, and the shortage reads the same either way.
         for sold_day in (1000, 810):
             with self.subTest(sold=sold_day):
                 c = Company()
@@ -262,9 +207,6 @@ class OtherShapesTests(unittest.TestCase):
                 self.assertEqual((level(c, F1), level(c, F2)), ("ok", "critical"))
 
     def test_an_intermediate_made_in_two_places_is_split_once(self):
-        # The maltings send malt to Brewery 2, which makes malt as well and
-        # eats it for beer: the bar sells 900 beer a day, 300 malt a day.
-        # Each malt line (480 a day) is judged on half, not 300 each.
         c = Company()
         c.factory(F1, "Maltings", rid=MALT_RID)
         c.site(F2, "Brewery 2", kind="ba:businesstype_factory", machines=[RID, RID, MALT_RID])
@@ -281,8 +223,6 @@ class OtherShapesTests(unittest.TestCase):
         self.assertEqual(line(c, F2, BEER)["soldDay"], 900)
 
     def test_an_intermediate_passed_from_factory_to_factory(self):
-        # Two maltings in a row feed a brewery: the second makes malt too,
-        # so the brewery's 240 a day is shared by the two malt lines.
         c = Company()
         c.factory(F1, "Maltings 1", rid=MALT_RID)
         c.factory(F2, "Maltings 2", rid=MALT_RID)
@@ -301,9 +241,6 @@ class OtherShapesTests(unittest.TestCase):
 
 
 def fork(sold_a, sold_b, order=(F1, F2, F3)):
-    """Central (F1) tops up West (F2) and East (F3), which make beer too and
-    top up a bar each; one machine each. `order` is the order the sites are
-    added in."""
     c = Company()
     breweries(c, F1, F2, F3, order=order)
     for addr, shop, sold_day in ((F2, SHOP_A, sold_a), (F3, SHOP_B, sold_b)):
@@ -315,8 +252,6 @@ def fork(sold_a, sold_b, order=(F1, F2, F3)):
 
 
 class ForkTests(unittest.TestCase):
-    """One feeder topping up two factories that make the same product."""
-
     def test_the_load_is_shared_by_all_three_whatever_the_site_order(self):
         for sold_day, each, lvl in ((600, 400, "ok"), (700, 467, "ok"), (900, 600, "ok"), (1000, 667, "warn")):
             for order in ((F1, F2, F3), (F3, F2, F1), (F2, F1, F3)):
@@ -333,8 +268,6 @@ class ForkTests(unittest.TestCase):
         self.assertAlmostEqual(sum(first), 1300, delta=1)
 
     def test_each_meeting_factory_counts_its_part_of_the_feeder(self):
-        # Each bar draws 1,150 with the margin; East makes 720 and Central
-        # sends half its load there, half of its 720.
         c = run_with(fork(1000, 1000), RECIPES)
         east = line(c, F3)["chain"]
         self.assertEqual((east["at"], east["from"], east["makes"], east["need"]),
@@ -350,17 +283,10 @@ class ForkTests(unittest.TestCase):
         c = run_with(fork(900, 900), RECIPES)
         for addr in (F1, F2, F3):
             with self.subTest(addr=addr):
-                # 690 a day is 23 hours on a 30-an-hour machine.
                 self.assertEqual(line(c, addr)["needHours"]["dem"], 23)
                 self.assertEqual(c.fact(addr, WATER)["dem"]["use"], 200)
 
     def test_uneven_bars_each_get_their_need(self):
-        # The split has Central send East the most, or none to a factory
-        # whose own line covers its bar. The walk asks each route what the
-        # split routes it, its line bringing the rest; before, it asked
-        # Central for each factory's whole need by the targets, so West
-        # piled up what East's bar went without: 958 of 1,035 at 600 /
-        # 900, 721 of 805 at 700 / 250, 931 of 1,035 at 900 / 300.
         for sold_a, sold_b in ((600, 900), (700, 250), (900, 300), (1000, 300)):
             with self.subTest(sold=(sold_a, sold_b)):
                 c = fork(sold_a, sold_b)
@@ -372,16 +298,12 @@ class ForkTests(unittest.TestCase):
 
 
 def diamond(sold_day):
-    """Brewery 1 tops Brewery 2 up both through a depot and straight."""
     c = two_breweries(sold_day, via_depot=True)
     c.plan(F1, F2, BEER, 2000)
     return c
 
 
 class DiamondTests(unittest.TestCase):
-    """Two paths from one feeder into one meeting factory: its capacity is
-    counted once."""
-
     def test_the_feeder_is_counted_once(self):
         for sold_day, each, lvl in ((300, 150, "ok"), (1000, 500, "ok"), (1440, 720, "warn")):
             with self.subTest(sold=sold_day):
@@ -397,14 +319,6 @@ class DiamondTests(unittest.TestCase):
         self.assertTrue(walk[(site_key(SHOP_A), BEER)]["covered"])
 
     def test_an_uneven_diamond_adds_up_and_keeps_up(self):
-        # Brewery 1 (720) feeds Brewery 2 (1,440) and Brewery 3 (720), and
-        # Brewery 2 feeds Brewery 3, behind which a bar sells 2,000. The
-        # split loads all three at 2,000 / 2,880 and routes nothing from
-        # Brewery 1 into Brewery 2: Brewery 1 sends its 500 to Brewery 3,
-        # Brewery 2 its 1,000, and Brewery 3 makes the other 500. Brewery
-        # 3's routed draw is shared as the split routes it, never by the
-        # targets (750 each, which held Brewery 1 to 626 before), so each
-        # line reads the split's own figure.
         for order in ((F1, F2, F3), (F3, F2, F1)):
             with self.subTest(order=order):
                 c = uneven_diamond(order)
@@ -412,7 +326,6 @@ class DiamondTests(unittest.TestCase):
                 self.assertEqual(sold(c, F1, F2, F3), (500, 1000, 500))
                 for addr in (F1, F2, F3):
                     self.assertEqual(line(c, addr)["production"], {"status": "covered", "level": "ok"})
-                # 720 made there and 2,000 at most through the two routes.
                 self.assertEqual(line(c, F3)["chain"]["makes"], 2720)
                 self.assertEqual(received(walk, SHOP_A), need(2000))
 
@@ -466,8 +379,6 @@ class LongerChainTests(unittest.TestCase):
 
 class UnreadableTests(unittest.TestCase):
     def test_a_feeder_the_board_cannot_read_leaves_the_old_figure(self):
-        # Brewery 1 runs a recipe the board cannot name: its capacity is
-        # unknown, so Brewery 2 is judged on all the bar sells, as before.
         c = Company()
         c.factory(F1, "Brewery 1", rid="unknown-recipe")
         breweries(c, F2)
@@ -499,9 +410,6 @@ class SingleStageTests(unittest.TestCase):
 
 
 def grok_depot_on_one_path(order=(F1, F2, F3)):
-    """Brewery 1 tops Brewery 3 up straight, and Brewery 2 through a depot it
-    tops up to 80; Brewery 3 makes beer too and tops up a bar selling
-    1,000. `order` names the addresses of Breweries 1, 2 and 3."""
     one, two, three = order
     c = Company()
     breweries(c, one, two, three)
@@ -517,8 +425,6 @@ def grok_depot_on_one_path(order=(F1, F2, F3)):
 
 
 def target_into_a_meeting_factory(order=(F1, F2, F3)):
-    """Opus's p7: Brewery 1 tops Brewery 2 up to 400, Brewery 2 tops Brewery
-    3 up, and Brewery 3 a bar selling 1,500; all three make beer."""
     one, two, three = order
     c = Company()
     breweries(c, one, two, three)
@@ -531,9 +437,6 @@ def target_into_a_meeting_factory(order=(F1, F2, F3)):
 
 
 def shared_depot(feed, sold_a, sold_b=None, order=(F1, F2, F3)):
-    """Brewery 1 tops a depot up to `feed`; the depot tops up Breweries 2 and
-    3, which make beer too and top up a shop each selling `sold_a` and
-    `sold_b` (Astra's repro at 600 and 850, Opus's p1 at 400 and 750)."""
     one, two, three = order
     c = Company()
     breweries(c, one, two, three)
@@ -553,14 +456,7 @@ def covered(walk, addr, item=BEER):
 
 
 class BindingTargetTests(unittest.TestCase):
-    """Round 2's repros: a target that binds on one path, into a shared
-    depot, or into a factory that makes the product too, leaves the rest of
-    the chain to carry what it can."""
-
     def test_a_tight_depot_on_one_path_throttles_only_that_path(self):
-        # The depot passes 70 of Brewery 2's (80 less the margin); Brewery 1
-        # and Brewery 3 share the other 930. Before, the depot's slack
-        # capped every route into Brewery 3 (70 / 70 / 861, critical).
         c = grok_depot_on_one_path()
         walk = dem_walk(c)
         self.assertEqual(sold(c, F1, F2, F3), (465, 70, 465))
@@ -568,13 +464,9 @@ class BindingTargetTests(unittest.TestCase):
             self.assertEqual(level(c, addr), "ok")
         self.assertTrue(covered(walk, SHOP_A))
         self.assertEqual(received(walk, SHOP_A), need(1000))
-        # Brewery 3's line, Brewery 1's 720 and the depot's 80.
         self.assertEqual(line(c, F3)["chain"]["makes"], 720 + 720 + 80)
 
     def test_one_feeder_straight_and_through_a_tight_depot(self):
-        # Brewery 1 tops Brewery 2 up straight and through a depot it tops
-        # up to 100: the depot brings 87, the straight route the rest of
-        # Brewery 1's half. Before, 174 / 826 and Brewery 2 critical.
         c = Company()
         breweries(c, F1, F2)
         c.site(DEPOT, "Depot")
@@ -591,26 +483,17 @@ class BindingTargetTests(unittest.TestCase):
         self.assertTrue(covered(walk, SHOP_A))
 
     def test_a_target_into_a_factory_that_makes_it_too(self):
-        # Brewery 1 brings Brewery 2 at most 348 (400 less the margin), and
-        # Breweries 2 and 3 share the other 1,152: 576 each, 662 with the
-        # margin, all within 720. Before, 348 / 402 / 750 and Brewery 3
-        # critical.
         c = target_into_a_meeting_factory()
         walk = dem_walk(c)
         self.assertEqual(sold(c, F1, F2, F3), (348, 576, 576))
         for addr in (F1, F2, F3):
             self.assertEqual(level(c, addr), "ok")
         self.assertEqual(sum(sold(c, F1, F2, F3)), 1500)
-        # What the chain can carry, not what it routes now: 720 + 720 + 400.
         self.assertEqual(line(c, F3)["chain"]["makes"], 1840)
         self.assertEqual(line(c, F3)["chain"]["need"], need(1500))
         self.assertTrue(covered(walk, SHOP_A))
 
     def test_a_shared_depot_shares_its_room(self):
-        # Astra's repro: the depot passes 522 a day (600 less the margin),
-        # which goes half to each brewery behind it; each makes 589 of its
-        # shop's 850, 677.5 with the margin. Before, 522 / 522 / 657 with
-        # Brewery 3 short a machine.
         c = shared_depot(600, 850)
         walk = dem_walk(c)
         self.assertEqual(sold(c, F1, F2, F3), (522, 589, 589))
@@ -621,12 +504,9 @@ class BindingTargetTests(unittest.TestCase):
                 self.assertTrue(covered(walk, shop))
                 node = walk[(site_key(shop), BEER)]
                 self.assertAlmostEqual(node["own"] + node["credit"], 850 * (1 + SUPPLY_MARGIN), delta=0.5)
-        # Each counts its half of the depot's 600, never all of it.
         self.assertEqual(line(c, F2)["chain"]["makes"] + line(c, F3)["chain"]["makes"], 2 * 720 + 600)
 
     def test_a_shared_depot_never_favours_the_first_address(self):
-        # Opus's p1: before, the brewery whose address sorted first took
-        # all the depot's room (348 / 402 / 750).
         c = run_with(shared_depot(400, 750), RECIPES)
         self.assertEqual(sold(c, F1, F2, F3), (348, 576, 576))
         for addr in (F1, F2, F3):
@@ -639,9 +519,6 @@ class BindingTargetTests(unittest.TestCase):
 
 
 class SiteNameTests(unittest.TestCase):
-    """The split follows each site's place in the plans, never its address:
-    the same shapes with the addresses dealt out to the roles every way."""
-
     ADDRESSES = (F1, F2, F3)
 
     def assertFollowsTheRoles(self, build, sold_days):
@@ -657,9 +534,6 @@ class SiteNameTests(unittest.TestCase):
         self.assertFollowsTheRoles(target_into_a_meeting_factory, (348, 576, 576))
 
     def test_a_shared_depot_with_uneven_shops(self):
-        # Shops selling 1,200 and 300: Brewery 3 makes its 300 and routes
-        # nothing in; Brewery 1 gives Brewery 2 the depot's 522, and
-        # Brewery 2 makes the other 678.
         self.assertFollowsTheRoles(lambda order: shared_depot(600, 1200, 300, order), (522, 678, 300))
 
     def test_an_uneven_fork(self):
@@ -673,22 +547,14 @@ class SiteNameTests(unittest.TestCase):
                 c.plan(one, addr, BEER, 2000)
                 c.plan(addr, shop, BEER, 3000)
             return c
-        # 1,300 a day across three 720s, 433 each; East's shop takes only
-        # 300, so it routes nothing in and West takes the rest.
         self.assertFollowsTheRoles(build, (500, 500, 300))
 
 
 class ImportTests(unittest.TestCase):
-    """An import or wholesale delivery in the chain is a producer wherever it
-    comes in, and a line is judged only on what its machines make."""
-
     def setUp(self):
         self.shop_target = lambda c: [(a, b, p, 3000 if b == SHOP_A else t) for a, b, p, t in c.targets]
 
     def test_an_import_at_a_depot_between_the_factories(self):
-        # Astra's repro: 2,160 a day (720 imported at the depot) against
-        # 2,070 needed. Before this, the import vanished: 900 / 1,035
-        # needed and Brewery 2 a machine short.
         c = two_breweries(1800, via_depot=True)
         c.contract(DEPOT, BEER, 5040)
         c.targets = self.shop_target(c)
@@ -699,8 +565,6 @@ class ImportTests(unittest.TestCase):
         self.assertEqual(received(walk, SHOP_A), need(1800))
 
     def test_an_import_at_the_feeder_beside_its_line(self):
-        # Brewery 1 imports 720 a day beside its own line: its line is
-        # judged on its part, 600, not on all 1,200 it sends.
         c = two_breweries(1800)
         c.contract(F1, BEER, 5040)
         c.targets = self.shop_target(c)
@@ -711,9 +575,6 @@ class ImportTests(unittest.TestCase):
         self.assertEqual(line(c, F1)["chain"]["at"], c.index(F2))
 
     def test_an_import_at_the_meeting_factory(self):
-        # Brewery 2 imports 720 a day: the two lines and the import share
-        # the 1,800, 600 each, and what reaches Brewery 2 past its line is
-        # Brewery 1's and the import's half each, as the split routes it.
         c = two_breweries(1800)
         c.contract(F2, BEER, 5040)
         c.targets = self.shop_target(c)
@@ -731,7 +592,6 @@ class ImportTests(unittest.TestCase):
         self.assertEqual((level(c, F1), level(c, F2)), ("ok", "ok"))
 
     def test_a_factory_alone_with_an_import_keeps_the_old_figure(self):
-        # No chain: the line is asked all its shops sell, as on main.
         c = Company()
         breweries(c, F1)
         c.shop(SHOP_A, "Beer Bar")
@@ -745,10 +605,6 @@ class ImportTests(unittest.TestCase):
 
 class WideForkTests(unittest.TestCase):
     def test_twenty_factories_near_capacity_are_all_covered(self):
-        # Astra's repro: one feeder tops up twenty breweries, each with a
-        # shop selling 657; 13,140 across 21 lines is 625.7 each, 719.6
-        # with the margin, inside 720. Before, the passes ran out and
-        # eight read a machine short.
         c = Company()
         feeder = ("factory_feed", 1)
         factories = [(f"factory_{i:02}", 1) for i in range(20)]
@@ -774,9 +630,6 @@ LOOP_RECIPES = {
 
 class RecipeLoopTests(unittest.TestCase):
     def test_a_recipe_loop_keeps_the_old_figures_whatever_the_site_order(self):
-        # Beer eats malt and malt eats beer: what the lines draw depends on
-        # their own split, so neither is split, and both factories are
-        # asked all the bar sells, as before #521, in either order.
         runs = []
         for order in ((F1, F2), (F2, F1)):
             with self.subTest(order=order):
@@ -807,30 +660,20 @@ class RoundingTests(unittest.TestCase):
                 self.assertEqual(sum(sold(c, *addrs)), total)
 
     def test_equal_shares_keep_their_own_rounding(self):
-        # Three equal shares of 1,400 are 466.7 each: no one of them can be
-        # picked for 466 but by its name, so all three read 467.
         c = run_with(fork(700, 700), RECIPES)
         self.assertEqual(sold(c, F1, F2, F3), (467, 467, 467))
 
 
 class SmartDeliveryTests(unittest.TestCase):
-    """A Smart Delivery import tops its site up to its level, counting the
-    stock the routes into the site keep there: a level at or under their
-    target brings nothing (_import_drop()), in the split as in the walk."""
-
     def chain(self, where, amount, sold_day=1200, via_depot=True):
         c = two_breweries(sold_day, via_depot=via_depot)
         c.contract(where, BEER, amount, smart=True)
         c.targets = [(a, b, p, 3000 if b == SHOP_A else t) for a, b, p, t in c.targets]
         return c, dem_walk(c)
 
-    # Every route into the depot and Brewery 2 tops up to 2,000.
     PLACES = ((DEPOT, True), (F2, True), (F2, False))
 
     def test_a_level_at_or_under_the_routes_target_brings_nothing(self):
-        # Astra's repro (the depot at 1,400): before, the level counted as
-        # 200 a day in the split, Brewery 1 read 673 and a machine short,
-        # and the bar received 1,326 of its 1,380.
         for where, via in self.PLACES:
             for amount in (1400, 2000):
                 with self.subTest(where=where, via_depot=via, level=amount):
@@ -842,8 +685,6 @@ class SmartDeliveryTests(unittest.TestCase):
                     self.assertLessEqual(short_of_its_need(walk, SHOP_A, 1200), 1e-6)
 
     def test_a_level_past_the_routes_target_brings_the_difference(self):
-        # 5,040 against the routes' 2,000 brings 3,040 a week, 434 a day:
-        # the two lines and it share the 1,200, 461 a line.
         for where, via in self.PLACES:
             with self.subTest(where=where, via_depot=via):
                 c, walk = self.chain(where, 5040)
@@ -852,9 +693,6 @@ class SmartDeliveryTests(unittest.TestCase):
                 self.assertLessEqual(short_of_its_need(walk, SHOP_A, 1200), 1e-6)
 
     def test_a_chain_short_with_a_smart_import_is_short_on_both_lines(self):
-        # Opus's repro: 2,800 against 2,000 brings 114 a day, so 720 + 720
-        # + 114 against 1,725 needed. Before, Brewery 1 read critical,
-        # Brewery 2 fine and the tip 1,840.
         c, walk = self.chain(DEPOT, 2800, sold_day=1500)
         self.assertEqual(sold(c, F1, F2), (695, 695))
         self.assertEqual((level(c, F1), level(c, F2)), ("warn", "warn"))
@@ -864,10 +702,6 @@ class SmartDeliveryTests(unittest.TestCase):
 
 
 def three_meeting(order=(F1, F2, F3)):
-    """Astra's round-3 repro: Brewery 1 tops Brewery 2 up to 400 and Brewery
-    3 to 3,000, and Brewery 2 tops Brewery 3 up to 2,000; Breweries 2 and 3
-    each top up a shop, selling 800 and 1,000. `order` names the addresses
-    of Breweries 1, 2 and 3."""
     one, two, three = order
     c = Company()
     breweries(c, one, two, three)
@@ -882,11 +716,6 @@ def three_meeting(order=(F1, F2, F3)):
 
 
 def five_sites(sold_day, order=(F1, F2, F3, F4, F5)):
-    """Opus's p3: Brewery 1 (one machine) tops up Brewery 2 (two) and Brewery
-    5 (one); Brewery 2 tops up Brewery 3 (one) and Brewery 5; Breweries 3
-    and 5 top up Brewery 4 (three), which tops up a bar selling `sold_day`;
-    Brewery 3 also tops up a shop selling half that. `order` names the
-    addresses of Breweries 1 to 5."""
     f1, f2, f3, f4, f5 = order
     c = Company()
     for addr, machines in zip(order, (1, 2, 1, 3, 1)):
@@ -909,14 +738,7 @@ def five_sites(sold_day, order=(F1, F2, F3, F4, F5)):
 
 
 class SolvedRoutesTests(unittest.TestCase):
-    """What reaches a site of the chain is shared between its senders as the
-    split routes it, not by their targets, so each line is judged on the
-    split's own figure and no sender is asked past its room."""
-
     def test_a_meeting_factory_that_sends_on_reads_the_split(self):
-        # Before, Brewery 3's routed draw went 60 / 40 by the targets,
-        # Brewery 2 read 647 and a machine short, and the shops received
-        # 906.9 and 1,139.2 of 920 and 1,150.
         for order in itertools.permutations((F1, F2, F3)):
             with self.subTest(order=order):
                 c = three_meeting(order)
@@ -932,10 +754,6 @@ class SolvedRoutesTests(unittest.TestCase):
                         self.assertGreaterEqual(tip["makes"], tip["need"])
 
     def test_five_sites_with_two_senders_into_one_factory(self):
-        # The split loads every line at 4,500 / 5,760 (0.78) at 3,000 a
-        # day and 0.86 at 3,300, inside 720 with the margin. Before, Brewery
-        # 3 was asked half of Brewery 4's routed draw by the equal targets
-        # (629, 724 needed) and Breweries 2 and 3 read a machine short.
         for sold_day, each in ((3000, 562), (3300, 619)):
             with self.subTest(sold=sold_day):
                 c = five_sites(sold_day)
@@ -948,8 +766,6 @@ class SolvedRoutesTests(unittest.TestCase):
                     self.assertLessEqual(short_of_its_need(walk, shop, shop_sold), 1e-6)
 
     def test_the_shops_receive_their_need_with_the_margin(self):
-        # Where every line is covered, the walk on the lines as sized
-        # brings each shop its sales with the margin, not just its sales.
         shapes = ((fork(900, 900), ((SHOP_A, 900), (SHOP_B, 900))),
                   (shared_depot(600, 850), ((SHOP_A, 850), (SHOP_B, 850))),
                   (target_into_a_meeting_factory(), ((SHOP_A, 1500),)),
@@ -964,13 +780,7 @@ class SolvedRoutesTests(unittest.TestCase):
 
 
 class AddressTests(unittest.TestCase):
-    """Not a figure shown, a chain's tip included, follows the sites'
-    names."""
-
     def test_degenerate_routes_never_move_a_figure(self):
-        # Astra's repro: the split routes Brewery 1's output two ways at
-        # the same loads. Before, Brewery 2 read 674 or 675 needed by the
-        # addresses.
         seen = set()
         for role in itertools.permutations((("a", 1), ("b", 1), ("c", 1))):
             one, two, three = role
@@ -989,8 +799,6 @@ class AddressTests(unittest.TestCase):
         self.assertEqual(len(seen), 1)
 
     def test_five_sites_read_the_same_whatever_their_names(self):
-        # Opus's permutations: before, a sold or needed day moved by one in
-        # 23 of 120 address orders at 1,500 a day, and a tip's figure too.
         addresses = [("aa_road", 21), ("mm_road", 22), ("zz_road", 23), ("bb_road", 24), ("qq_road", 25)]
         orders = list(itertools.permutations(addresses))
         for sold_day in (1500, 3000, 4000):
@@ -1006,8 +814,6 @@ class AddressTests(unittest.TestCase):
                 self.assertEqual(len(seen), 1)
 
     def test_a_feeder_between_two_meeting_factories_names_the_tighter(self):
-        # At 4,000 a day Brewery 1 tops up Breweries 2 and 5, one hop each:
-        # its tip names the link with the least room, whichever sorts first.
         addresses = [("aa_road", 21), ("mm_road", 22), ("zz_road", 23), ("bb_road", 24), ("qq_road", 25)]
         named = set()
         for order in (tuple(addresses), tuple(reversed(addresses)), tuple(addresses[2:] + addresses[:2])):
@@ -1022,9 +828,6 @@ class AddressTests(unittest.TestCase):
 
 class ChainRoundingTests(unittest.TestCase):
     def test_two_chains_that_never_meet_round_apart(self):
-        # Grok's repro: two chains each selling 2.7 a day, one machine
-        # into four and one into thirteen. Alone they read 1 / 2 and 0 / 3;
-        # rounded as one group, the second read 0 / 2.
         a1, a2, b1, b2 = ("a_one", 31), ("a_two", 32), ("b_one", 33), ("b_two", 34)
         shop_a, shop_b = ("a_shop", 35), ("b_shop", 36)
 
@@ -1049,9 +852,6 @@ class ChainRoundingTests(unittest.TestCase):
 
 
     def test_the_tip_reads_a_half_the_same_whatever_the_addresses(self):
-        # Opus's round 6: Brewery 1's link needs 2,250 / 2 a day with the
-        # margin, 1147.5 in some address orders and 1147.4999999999998 in
-        # others, which read 1,148 and 1,147.
         pool = [("a_road", 1), ("b_road", 2), ("c_road", 3), ("d_road", 4), ("e_road", 5), ("f_road", 6)]
         seen = set()
         for addrs in itertools.permutations(pool, 4):
@@ -1071,8 +871,6 @@ class ChainRoundingTests(unittest.TestCase):
         self.assertEqual(seen, {(1148, 1148, 979, 979)})
 
     def test_a_share_a_hair_from_all_meets_nothing(self):
-        # A route carrying a billionth of a unit a day leaves Beta's own
-        # share at 0.999999999999: no link, as at 1.
         sizing = sizing_of(alpha_beta(F1, F2))
         alpha, beta = site_key(F1), site_key(F2)
         self.assertEqual([at for at, _via, _brings in sizing.merges(alpha, BEER)], [beta])
@@ -1084,8 +882,6 @@ class ChainRoundingTests(unittest.TestCase):
 
 
 class SolverTests(unittest.TestCase):
-    """_least_load_flow() and _max_flow() on their own."""
-
     def flow(self, draws, producers, routes, reach=None):
         return ba_dashboard._least_load_flow(draws, producers, routes, reach or {})
 
@@ -1109,8 +905,6 @@ class SolverTests(unittest.TestCase):
         self.assertAlmostEqual(made[1], 800, places=6)
 
     def test_a_cap_breaks_only_where_nothing_else_can_bring_it(self):
-        # The depot makes nothing and draws 500 past a cap of 100: the
-        # rest passes the cap, as the draw must be met.
         made, routed = self.flow({"a": 0.0, "d": 500.0}, [("a", 720)], [("a", "d", 100.0, 1.0)])
         self.assertAlmostEqual(made[0], 500, places=6)
         self.assertAlmostEqual(routed[0], 500, places=6)
@@ -1147,16 +941,12 @@ class SolverTests(unittest.TestCase):
         mf = ba_dashboard._max_flow
         self.assertEqual(mf({("s", "a"): 5, ("a", "t"): 3}, "s", "t"), 3)
         self.assertEqual(mf({("s", "a"): 5, ("a", "t"): 5, ("s", "b"): 2, ("b", "t"): 4}, "s", "t"), 7)
-        # A shared first hop counts once, whichever way it goes on.
         self.assertEqual(mf({("s", "a"): 6, ("a", "b"): 4, ("a", "t"): 3, ("b", "t"): 10}, "s", "t"), 6)
         self.assertEqual(mf({("s", "a"): math.inf, ("a", "t"): math.inf}, "s", "t"), math.inf)
         self.assertEqual(mf({("s", "a"): 5}, "s", "t"), 0)
 
 
 class FallbackTests(unittest.TestCase):
-    """Where the solve gives no settled answer, every line is asked all it
-    sends, as before #521, and stderr is told once."""
-
     def setUp(self):
         self.saved = ba_dashboard.LEAST_LOAD_STEPS, ba_dashboard._polished
         ba_dashboard._SAID_ONCE.clear()
@@ -1195,10 +985,6 @@ class FallbackTests(unittest.TestCase):
 
 
 def shared_bar(sold_day, roles=(F1, F2, F3), outside_target=3000):
-    """Astra's round-4 shape: Brewery 1 tops up Brewery 2 (at most 400 a
-    day), and Brewery 2 shares a bar with Brewery 3, which is no part of
-    the chain; one machine each, 720 a day. `roles` are the addresses of
-    Breweries 1, 2 and 3."""
     one, two, three = roles
     c = Company()
     breweries(c, *roles)
@@ -1211,7 +997,6 @@ def shared_bar(sold_day, roles=(F1, F2, F3), outside_target=3000):
 
 
 def sizing_of(c, recipes=RECIPES):
-    """The run's _DemandSizing, as the lines were sized on it."""
     made, real = [], ba_dashboard._DemandSizing
 
     class Spy(real):
@@ -1227,16 +1012,7 @@ def sizing_of(c, recipes=RECIPES):
 
 
 class SharedCustomerTests(unittest.TestCase):
-    """A shop the chain tops up beside a sender of its own outside it: where
-    that sender runs out of room, the shop draws the rest from the chain,
-    and the chain is sized on that, never on the plans' shares fixed before
-    the hold-down."""
-
     def test_the_chain_takes_what_the_other_sender_has_no_room_for(self):
-        # Before, the chain was sized on half the bar (750 at 1,500) while
-        # the hold-down asked it for 874: the lines read 348 / 468 / 626,
-        # 1,442 of 1,500 sold, every one covered, and the bar got 1,659 of
-        # the 1,725 it needs.
         for sold_day, figures, needs in ((1400, (348, 426, 626), (400, 490, 720)),
                                          (1500, (348, 526, 626), (400, 605, 720)),
                                          (1600, (348, 626, 626), (400, 720, 720))):
@@ -1250,8 +1026,6 @@ class SharedCustomerTests(unittest.TestCase):
                 self.assertLessEqual(short_of_its_need(walk, SHOP_A, sold_day), 1e-6)
 
     def test_past_what_they_can_bring_the_bar_reads_short_on_both_senders(self):
-        # 1,700 a day with the margin is 1,955; Brewery 1's route brings
-        # 400 and the two lines 720 each, 1,840 in all.
         c = shared_bar(1700)
         walk = dem_walk(c)
         self.assertEqual(sold(c, F1, F2, F3), (348, 676, 676))
@@ -1265,20 +1039,13 @@ class SharedCustomerTests(unittest.TestCase):
             c = shared_bar(1500, roles)
             walk = dem_walk(c)
             node = walk[(site_key(SHOP_A), BEER)]
-            # The walk settles to about a part in 10^6.
             seen.add((tuple((line(c, a)["soldDay"], line(c, a)["needDay"], level(c, a)) for a in roles),
                       round(node["own"] + node["credit"], 1)))
         self.assertEqual(seen, {(((348, 400, "ok"), (526, 605, "ok"), (626, 720, "ok")), 1725.0)})
 
 
 class GuardTests(unittest.TestCase):
-    """Rules no other shape reaches the edge of."""
-
     def test_a_route_into_a_site_with_lines_keeps_its_target_in_every_mode(self):
-        # Brewery 3 has room at the bar, so the hold-down asks Brewery 2 for
-        # less than the plans' shares (974, not 1,050). Read before any
-        # holding down, as levels() reads it, Brewery 2's routed part would
-        # be 375 a day, past the 400 target less the margin.
         c = shared_bar(1400, outside_target=1000)
         sizing = sizing_of(c)
         one, two = site_key(F1), site_key(F2)
@@ -1290,9 +1057,6 @@ class GuardTests(unittest.TestCase):
                 self.assertAlmostEqual(sizing.demand(one, BEER, held_down=held_down)[0], 400 / (1 + SUPPLY_MARGIN))
 
     def test_the_split_follows_no_last_place_of_the_solve(self):
-        # The solve's outputs carry noise in their last places that follows
-        # the order the sites sort in; rounded to a billionth, it moves no
-        # share, even on a chain selling 2.7 a day.
         real = ba_dashboard._least_load_flow
         shares = set()
         for sign in (1, -1):
@@ -1321,7 +1085,6 @@ class GuardTests(unittest.TestCase):
 
 
 def named_fork(west, east):
-    """fork(700, 700) with Breweries 2 and 3 named `west` and `east`."""
     c = fork(700, 700)
     for site in c.sites:
         site["name"] = {F2: west, F3: east}.get(site["addr"], site["name"])
@@ -1329,9 +1092,6 @@ def named_fork(west, east):
 
 
 class TipTieTests(unittest.TestCase):
-    """Where two links of a chain have the same room, or a link has several
-    senders, the tip goes by the business names, never the addresses."""
-
     def test_two_links_with_the_same_room_name_the_first_by_name(self):
         for west, east, named in (("Zeta Brewery", "Alpha Brewery", F3),
                                   ("Alpha Brewery", "Zeta Brewery", F2)):
@@ -1368,7 +1128,6 @@ class TipTieTests(unittest.TestCase):
 
 
 def quietly(c, recipes=RECIPES):
-    """dem_walk(c), and what stderr was told on the way."""
     ba_dashboard._SAID_ONCE.clear()
     err = io.StringIO()
     with contextlib.redirect_stderr(err):
@@ -1377,16 +1136,11 @@ def quietly(c, recipes=RECIPES):
 
 
 def brought(walk, shop, item=BEER):
-    """What the Demand walk brings a shop a day, unrounded, and its need
-    with the margin."""
     node = walk[(site_key(shop), item)]
     return node["own"] + node["credit"], node["need"]
 
 
 def alpha_beta(alpha, beta):
-    """Grok's round-5 repro: Alpha tops up Beta (3,000) and a bar (1,000),
-    Beta tops up the same bar (3,000), and the bar sells 1,500; one machine
-    each, 720 a day."""
     c = Company()
     c.factory(alpha, "Alpha")
     c.factory(beta, "Beta")
@@ -1402,10 +1156,6 @@ def alpha_beta(alpha, beta):
 
 
 def two_bars(roles=(F1, F2, F3)):
-    """Five breweries, three of them in use (`roles`, Breweries 1 to 3),
-    and two bars selling 1,500 and 1,200: a shape found by search that read
-    Grok's round-5 figures (880 / 892 / 928, all critical) before the fixed
-    point. It is not Grok's own graph, which is grok_five_breweries()."""
     one, two, three = roles
     c = Company()
     for i, a in enumerate(roles + tuple(a for a in (F1, F2, F3, F4, F5) if a not in roles)):
@@ -1423,9 +1173,6 @@ def two_bars(roles=(F1, F2, F3)):
 
 
 def shared_two_bars(roles=(F1, F2, F3)):
-    """Astra's round-5 repro: Brewery 1 tops up Brewery 2 (400), Brewery 2
-    tops up Brewery 3 (2,000), Brewery 3 tops up bar A (1,400 a day), and
-    all three top up bar B (750 a day)."""
     one, two, three = roles
     c = Company()
     breweries(c, *roles)
@@ -1439,9 +1186,6 @@ def shared_two_bars(roles=(F1, F2, F3)):
 
 
 def depot_past_the_chain(roles=(F1, F2, F3)):
-    """Astra's round-5 repro: Brewery 1 tops up Brewery 2 (2,000) and a depot
-    (4,000), the depot and Breweries 2 and 3 top up bar A (1,400 a day),
-    and Breweries 1 and 3 bar B (450 a day)."""
     one, two, three = roles
     c = Company()
     breweries(c, *roles)
@@ -1457,10 +1201,6 @@ def depot_past_the_chain(roles=(F1, F2, F3)):
 
 
 def second_chain_at_a_depots_shop():
-    """Opus's round-5 repro A: Brewery 1 tops up Brewery 2 (300), Brewery 2
-    a depot (3,000), and the depot Shop A (sells 1,350) and Shop B (900); a
-    second chain, Brewery 3 topping up Brewery 4 (2,000), also tops up Shop
-    A (1,000)."""
     c = Company()
     breweries(c, F1, F2, F3, F4)
     c.site(DEPOT, "Depot")
@@ -1476,9 +1216,6 @@ def second_chain_at_a_depots_shop():
 
 
 def depot_and_shop(depot=("dee_road", 12)):
-    """Opus's round-5 repro C: Brewery 1 (two machines) tops up Brewery 2
-    (2,000), Brewery 2 a depot and Shop B, Brewery 3 the depot, and the depot
-    Shop A (1,600 a day) and Shop B (800)."""
     c = Company()
     c.factory(F1, "Brewery 1", machines=2)
     c.factory(F2, "Brewery 2")
@@ -1498,11 +1235,6 @@ def depot_and_shop(depot=("dee_road", 12)):
 
 
 def drifting_pair():
-    """Two chains at a shared shop whose draws drift by the same step each
-    pass until a share binds (127 plain passes): Brewery 1 tops up Brewery 2
-    (600), Brewery 2 tops up Shop A (1,900 a day) and Shop B (1,250),
-    Brewery 3 tops up Brewery 4 (2,000) and Shop B (1,000), and Brewery 4
-    tops up Shop B (3,000)."""
     c = Company()
     breweries(c, F1, F2, F3, F4)
     for shop, sold_day in ((SHOP_A, 1900), (SHOP_B, 1250)):
@@ -1515,7 +1247,6 @@ def drifting_pair():
 
 
 def padded_drifting_pair(depots):
-    """Astra's round-7 boundary repro: neutral depots on F3's route to F4."""
     c = drifting_pair()
     c.targets.remove((F3, F4, BEER, 2000))
     prev = F3
@@ -1530,7 +1261,6 @@ def padded_drifting_pair(depots):
 
 
 def dense_five_breweries():
-    """Astra's round-7 minimal.json: F0 shares customers with the solved chain."""
     c = Company()
     factories = [("dense_brew", i) for i in range(5)]
     shops = [("dense_bar", i) for i in range(3)]
@@ -1624,12 +1354,9 @@ class UnsettledDemandTests(unittest.TestCase):
             self.assertTrue(fact["demandApproximate"])
             self.assertEqual((fact["st"], fact["why"], fact["setTo"]),
                              ("new", "demandApproximate", None))
-        # Demand staffing must not write a partial factory week or count its
-        # other workers as spare. Full-production planning is independent.
         plans = factory_rows(fallback, People())
         self.assertTrue(all(r.get("unavailable") == "demandApproximate" for r in plans["dem"]))
         self.assertTrue(all(not r.get("failed") for r in plans["cap"]))
-        # A real short schedule must not become a demand staffing finding.
         for site in fallback.supply["factories"]["sites"]:
             site["lines"][0]["gaps"] = [{"slot": 1, "hours": 140, "off": "Sunday"}]
         self.assertEqual(ba_dashboard._staff_notes(fallback.business_list,
@@ -1726,8 +1453,6 @@ class UnsettledDemandTests(unittest.TestCase):
         self.assertIn("did not settle in 300 passes", err)
         self.assertApproximate(c, addrs)
         self.assertEqual(sold(c, *addrs), (628, 1881, 1986, 626, 1879))
-        # The once-only stderr warning must not suppress the payload flag
-        # on a later save refresh with the same unsettled shape.
         again, addrs = dense_five_breweries()
         err = io.StringIO()
         with contextlib.redirect_stderr(err):
@@ -1802,11 +1527,6 @@ class UnsettledDemandTests(unittest.TestCase):
 
 
 def grok_five_breweries(roles=(F1, F2, F3, F4, F5)):
-    """Grok's round-5 graph: five breweries (`roles`, Breweries 0 to 4),
-    one machine each, and two bars selling 1,500 and 1,200. Brewery 0 tops
-    up Breweries 1 (900), 2 (3,000) and 4 (900) and bar A (2,000); Brewery 2
-    tops up Brewery 3 (3,000), Brewery 4 (80) and bar B (4,000); Brewery 3
-    tops up Brewery 4 (900), bar A (1,000) and bar B (3,000)."""
     f = roles
     c = Company()
     for i, a in enumerate(roles):
@@ -1828,11 +1548,6 @@ BARS = tuple(("bar_row", i + 1) for i in range(3))
 
 
 def seven_breweries():
-    """Astra's round-6 company: Breweries 0 to 6 with 3 / 3 / 3 / 3 / 9 / 9
-    / 6 machines, and bars A, B and C selling 1,500, 6,000 and 4,800 a day.
-    Brewery 0 tops up Breweries 1 (2,100) and 2 (12,000), Breweries 1 and 2
-    top up Brewery 3 (12,000 each), Brewery 3 tops up Brewery 5 (6,000),
-    and every brewery tops up some of the bars."""
     f, (bar_a, bar_b, bar_c) = SEVEN, BARS
     c = Company()
     for i, (a, machines) in enumerate(zip(f, (3, 3, 3, 3, 9, 9, 6))):
@@ -1851,10 +1566,6 @@ def seven_breweries():
 
 
 def four_breweries(roles=(F1, F2, F3, F4)):
-    """Astra's round-6 company with two stable fixed points: Breweries 1 to 4
-    with 3 / 3 / 2 / 6 machines; Brewery 1 tops up Breweries 2 (6,000) and
-    3 (900); Breweries 1, 2 and 3 top up bar A (5,100 a day, 9,000 each);
-    Breweries 1 and 4 top up bar B (1,500 a day, 3,000 each)."""
     one, two, three, four = roles
     c = Company()
     for i, (a, machines) in enumerate(zip(roles, (3, 3, 2, 6))):
@@ -1871,16 +1582,7 @@ def four_breweries(roles=(F1, F2, F3, F4)):
 
 
 class FixedPointTests(unittest.TestCase):
-    """The chain is solved again on its own hold-down's draws until the
-    draws it asks are the ones it was solved on, the lines read the solve's
-    outputs, and nothing moved since the last pass: never just because the
-    producers' outputs held, and each pass reads the sites past the chain
-    on its own split."""
-
     def test_alpha_and_beta_share_the_bar_evenly_whatever_the_addresses(self):
-        # Before, the outputs held at 750 / 750 while the draws still moved
-        # (251 against 1,249 at the stop, 62 against 1,438 settled), and the
-        # lines read 713 warn / 787 critical.
         seen = set()
         for alpha, beta in itertools.permutations((F1, F2, F3, F4), 2):
             c = alpha_beta(alpha, beta)
@@ -1889,12 +1591,9 @@ class FixedPointTests(unittest.TestCase):
             got, wanted = brought(walk, SHOP_A)
             seen.add((tuple((line(c, a)["soldDay"], line(c, a)["needDay"], level(c, a)) for a in (alpha, beta)),
                       round(got, 3), round(wanted, 3)))
-        # 1,500 a day is past what two lines make (1,440), so both are
-        # critical and the bar gets all they make, short of its 1,725.
         self.assertEqual(seen, {(((750, 862, "critical"), (750, 862, "critical")), 1440.0, 1725.0)})
 
     def test_three_breweries_at_two_bars_load_the_same(self):
-        # Before: 880 / 892 / 928.
         for roles in itertools.permutations((F1, F2, F3)):
             with self.subTest(roles=roles):
                 c = two_bars(roles)
@@ -1908,9 +1607,6 @@ class FixedPointTests(unittest.TestCase):
                 self.assertLess(b_got, b_need)
 
     def test_two_bars_short_only_by_the_margin_warn(self):
-        # Before, the stop took the outputs holding (716.7 each) while the
-        # draws moved: 725 / 710 / 715 with Brewery 1 critical, and bar B
-        # got 745.6 of the 750 it sells.
         for roles in itertools.permutations((F1, F2, F3)):
             with self.subTest(roles=roles):
                 c = shared_two_bars(roles)
@@ -1928,9 +1624,6 @@ class FixedPointTests(unittest.TestCase):
                 self.assertLess(b_got, b_need)
 
     def test_a_depot_past_the_chain_is_read_on_each_passs_split(self):
-        # Before, the depot's draw was read on the first pass's split for
-        # good: 605 / 619, and the chain's lines made 1,223.9 split by stale
-        # ratios.
         for roles in itertools.permutations((F1, F2, F3)):
             with self.subTest(roles=roles):
                 c = depot_past_the_chain(roles)
@@ -1947,8 +1640,6 @@ class FixedPointTests(unittest.TestCase):
         self.assertAlmostEqual(sum(loads), 1223.913043, delta=1e-5)
 
     def test_a_feeder_is_asked_what_its_route_brings(self):
-        # Before, Brewery 1 was asked 186 though its route brings 261 (300
-        # less the margin), Brewery 2 read critical, and Shop B got 859.3.
         c = second_chain_at_a_depots_shop()
         walk, err = quietly(c)
         self.assertEqual(err, "")
@@ -1963,9 +1654,6 @@ class FixedPointTests(unittest.TestCase):
         self.assertLess(a_got, a_need)
 
     def test_the_answer_follows_no_parity_of_the_pass_cap(self):
-        # Before, the draw swung between two values for all 50 passes, and
-        # the board showed whichever the cap's parity left: at 50, a false
-        # warning on Brewery 3 and both shops short.
         real = ba_dashboard.CHAIN_DRAW_PASSES
         for shape, passes in ((depot_and_shop, (20, 21)), (drifting_pair, (150, 151))):
             seen = set()
@@ -1991,7 +1679,6 @@ class FixedPointTests(unittest.TestCase):
             self.assertLessEqual(short_of_its_need(walk, shop, sold_day), 1e-6)
 
     def test_the_drifting_pair_settles_on_plain_passes(self):
-        # 126 plain passes, under the cap, and the same split far past it.
         def figures():
             c = drifting_pair()
             walk, err = quietly(c)
@@ -2010,10 +1697,6 @@ class FixedPointTests(unittest.TestCase):
         self.assertEqual(shipped[2], (1320.0, 1437.5))
 
     def test_seven_breweries_settle_whatever_the_cap(self):
-        # Astra's round 6: plain passes settle in 16. Stepping ahead
-        # jumped across a change in what binds every six
-        # passes and never settled, so the board showed whatever the cap
-        # left (1878 / 1856 / 1861 / 1871 / 802 at 50).
         real = ba_dashboard.CHAIN_DRAW_PASSES
         seen = set()
         for cap in (16, 17, 20, 50, 51, 300, 1000):
@@ -2036,10 +1719,6 @@ class FixedPointTests(unittest.TestCase):
             self.assertLessEqual(short_of_its_need(walk, shop, sold_day), 1e-6)
 
     def test_four_breweries_keep_the_split_plain_passes_reach(self):
-        # Astra's round 6: this company has a second stable fixed point
-        # (1963 / 1963 / 1337 / 1337) that stepping ahead landed on and no
-        # check can tell apart; plain passes reach this one, in every
-        # address order.
         seen = set()
         for roles in itertools.permutations((F1, F2, F3, F4)):
             c = four_breweries(roles)
@@ -2052,9 +1731,6 @@ class FixedPointTests(unittest.TestCase):
                                   (1165, 1339, "ok")), (5401.44, 1697.85))})
 
     def test_grok_five_breweries_whatever_the_addresses(self):
-        # Grok's round-5 graph: Breweries 0, 2 and 3 make all they can
-        # (720 a day each) and are critical, Breweries 1 and 4 are asked
-        # nothing, and the bars get what the three make, 2,160 in all.
         seen = set()
         for roles in itertools.permutations((F1, F2, F3, F4, F5)):
             c = grok_five_breweries(roles)
@@ -2085,8 +1761,6 @@ class FixedPointTests(unittest.TestCase):
                     self.assertAlmostEqual(brought(walk, SHOP_B)[0], 960, delta=1e-3)
 
     def test_a_line_asked_exactly_its_capacity_fits(self):
-        # Successive passes agree to 1e-7, which is no bound on the distance
-        # to the fixed point: an exact need of 720 can read 720.00005.
         self.assertEqual(ba_dashboard._line_use(1, 30, 720, 626, 720.00005 / 1.15)["production"]["level"], "ok")
         self.assertEqual(ba_dashboard._line_use(1, 30, 720, 626, 720.01 / 1.15)["production"]["level"], "warn")
         self.assertEqual(ba_dashboard._line_use(1, 30, 720, 720, 720.0001)["production"]["level"], "warn")

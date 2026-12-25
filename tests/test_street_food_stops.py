@@ -1,4 +1,3 @@
-"""Public map facts, not player saves; fixture coordinates are synthetic."""
 import json
 from pathlib import Path
 import unittest

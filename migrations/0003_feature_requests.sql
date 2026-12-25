@@ -1,4 +1,3 @@
--- Public feature requests retain text/history, never a submitter identity.
 CREATE TABLE feature_requests (
   id TEXT PRIMARY KEY,
   title TEXT NOT NULL,
@@ -20,7 +19,6 @@ CREATE TABLE feature_request_votes (
   PRIMARY KEY(request_id, voter_hash)
 ) WITHOUT ROWID;
 
--- One UPDATE is the operator transaction: union support and flatten aliases.
 CREATE TRIGGER feature_requests_restore_cap BEFORE UPDATE OF state ON feature_requests
 WHEN NEW.state = 'active' AND OLD.state != 'active'
 BEGIN
@@ -48,7 +46,6 @@ BEGIN
   DELETE FROM feature_request_votes WHERE request_id = NEW.id;
 END;
 
--- Closure age follows moderation, never the original submission date.
 CREATE TRIGGER feature_requests_state_age AFTER UPDATE OF state ON feature_requests
 WHEN NEW.state != OLD.state
 BEGIN

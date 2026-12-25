@@ -1,7 +1,3 @@
-// tests/_i18n.cjs, the helpers the other suites assert UI text with: English
-// from the catalogue, the RegExps built from it, and the payload's i18n wires.
-// A small made-up catalogue stands in for the extract, so no real wording is
-// pinned here; the last test checks the real extract loads.
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const h = require('./_i18n.cjs');

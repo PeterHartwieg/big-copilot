@@ -38,14 +38,7 @@ from ba_dashboard import (
 )
 from ba_save import Names, bundled_locale, load_locale, load_save
 
-# The command line, the save catalogue, the watch server and the game link: the
-# part of the board only a local run uses. `python ba_dashboard.py` runs main()
-# here. The Pyodide worker never fetches this file, so the browser neither
-# compiles it nor imports the HTTP and argument modules it needs.
-
-# ------------------------------------------------------- cli and watch server
 def newest_under(target: str) -> str:
-    """The most recently written save at or below `target`."""
     if os.path.isfile(target):
         return target
     folders = [target] + [
@@ -65,11 +58,6 @@ def newest_under(target: str) -> str:
 
 
 def read_save_meta(path: str) -> dict:
-    """The game's sidecar for a save: `<name>.hsg.meta`, a small JSON file.
-
-    It names the character and the game day without opening the save itself.
-    Missing or unreadable (very old saves have a different shape) gives {}.
-    """
     try:
         with open(path + ".meta", encoding="utf-8") as fh:
             meta = json.load(fh)
@@ -84,15 +72,8 @@ def read_save_meta(path: str) -> dict:
 
 
 def catalogue(root: str) -> list[dict]:
-    """Every save under `root`, grouped by character folder, newest first.
-
-    Each entry: folder (the character id the game generated), character (its
-    name, from the sidecars, else from a "New <name> Save Game" file, else the
-    folder), and saves: [{path, name, day, autosave, mtime}] newest first.
-    Groups are ordered by their newest save, so the ones being played lead.
-    """
     if os.path.isfile(root):
-        root = os.path.dirname(root) or "."  # a bare filename has no dirname
+        root = os.path.dirname(root) or "."
     folders = [root] + sorted(
         os.path.join(root, n)
         for n in os.listdir(root)
@@ -166,7 +147,6 @@ def default_root(lead: str = "") -> str:
         else "no save folder to look in: only the Windows one is found on its own"
     )
     raise SystemExit(
-        # ASCII only: a piped log under cp850 would show an em dash as an escape.
         f"{lead}there is {missing}. Pass the save folder or a .hsg file as the "
         "argument (the README has the Windows and macOS paths), or use "
         "bigcopilot.com, which reads saves in the browser."
@@ -174,25 +154,14 @@ def default_root(lead: str = "") -> str:
 
 
 def resolve_target(arg: str | None) -> str:
-    """Turn the positional argument into a file or folder to read.
-
-    A path that exists is taken as is. Anything else is a name: a save
-    (`Costy Co`, `Costy Co.hsg`) or a character; an exact match wins, then a
-    case-insensitive substring. A save name gives that file; a character name
-    gives its folder, so --watch follows the character's autosaves. Several
-    matches are listed and the run stops, so a guess never opens the wrong city.
-    """
     if not arg:
         return default_root()
     if os.path.exists(arg):
         return arg
-    root = default_root(f"{arg} does not exist, and ")  # a name needs the folder
+    root = default_root(f"{arg} does not exist, and ")
     want = arg.lower().removesuffix(".hsg")
     groups = catalogue(root)
     saves = [(g, s) for g in groups for s in g["saves"]]
-    # Four tiers, each tried on its own: a save named exactly so, a character
-    # named exactly so, then the same two as substrings. "Costy Co" is both a
-    # save and a character here; the save wins, and "Costy" finds the character.
     tiers = [
         [(f"{g['character']} - {s['name']}", s["path"]) for g, s in saves if s["name"].lower() == want],
         [(g["character"], g["folder"]) for g in groups if g["character"].lower() == want],
@@ -216,14 +185,7 @@ BELOW_NORMAL_PRIORITY_CLASS = 0x00004000
 
 
 def backfill_history(target: str, history_path: str, names: Names) -> int:
-    """Seed demand history from the other saves of the same character.
-
-    Older saves are real snapshots of the same city, so the trend line starts
-    populated instead of waiting a week for its first comparison. Only the folder
-    holding the newest save is read: every other folder is a different character,
-    and a different city.
-    """
-    folder = os.path.dirname(newest_under(target)) or "."  # a bare filename has none
+    folder = os.path.dirname(newest_under(target)) or "."
     saves = sorted(
         os.path.join(folder, n) for n in os.listdir(folder) if n.lower().endswith((".hsg", ".bcsave"))
     )
@@ -241,7 +203,6 @@ def backfill_history(target: str, history_path: str, names: Names) -> int:
 
 
 def yield_to_the_game() -> bool:
-    """Drop below normal priority so the game always gets the core first."""
     try:
         if sys.platform != "win32":
             os.nice(10)
@@ -251,8 +212,6 @@ def yield_to_the_game() -> bool:
         kernel32 = ctypes.windll.kernel32
         kernel32.SetPriorityClass.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
         kernel32.SetPriorityClass.restype = ctypes.c_int
-        # -1 is the pseudo-handle for the current process. It has to be passed
-        # as a real pointer-width value or the call fails with a bad handle.
         current_process = ctypes.c_void_p(-1)
         return bool(
             kernel32.SetPriorityClass(current_process, BELOW_NORMAL_PRIORITY_CLASS)
@@ -262,29 +221,18 @@ def yield_to_the_game() -> bool:
 
 
 class LinkUnavailable(Exception):
-    """The game link did not answer: the game is closed or between cities."""
+    pass
 
 
 class LinkMismatch(LinkUnavailable):
-    """The mod answered, but speaks a schema version this board does not know.
-
-    An outage like any other to the watch loop (docs/game-link-api.md, the
-    clients' loop, step 5): said once under the board it keeps, and over the
-    moment a health answer of this version arrives. A one-shot run stops on it.
-    """
+    pass
 
 
 def loopback_link(url: str) -> str:
-    """The mod's address with localhost and [::1] spelt 127.0.0.1.
-
-    The mod listens on http://127.0.0.1:<port>/ only, and its listener turns
-    away any other Host, so the other two names for this machine would read as
-    a game that is not there. Any other address is left as given.
-    """
     try:
         parts = urllib.parse.urlsplit(url)
         port = parts.port
-    except ValueError:  # a port that is no number: urllib says so on the call
+    except ValueError:
         return url
     if parts.hostname not in ("localhost", "::1"):
         return url
@@ -293,45 +241,26 @@ def loopback_link(url: str) -> str:
 
 
 class GameLink:
-    """The running game's save, served by the Big Copilot Link mod.
-
-    docs/game-link-api.md is the contract; this is the watcher's client of it.
-    urllib only, with 5-second timeouts: the link shares the machine with the
-    game, so a stalled call must never hold the watch loop. poll() downloads
-    a save only when /health shows a stamp this board has not built from, so
-    an idle game costs nothing.
-
-    LinkUnavailable is a normal answer, not a crash: the listener lives only
-    while a city is loaded, so the watch loop reports it once and carries on.
-    """
-
-    SCHEMA = 5  # the schema version this client speaks; see the contract
+    SCHEMA = 5
     TIMEOUT = 5
 
     def __init__(self, url: str, out_dir: str):
-        # --game takes a URL and nothing else; argparse would otherwise hand a
-        # save name typed after the flag to urllib, which raises ValueError.
         if not re.match(r"^https?://", url or ""):
             raise SystemExit(
                 f"--game takes the mod's address (default http://127.0.0.1:8322), "
                 f"not {url!r}; a save or character name does not combine with it"
             )
         self.url = loopback_link(url.rstrip("/"))
-        # No proxy, whatever HTTP_PROXY says: urllib would send even
-        # 127.0.0.1 through one, which fails, or hands a local intercepting
-        # proxy the player's whole save.
         self._opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
         self.path = os.path.join(out_dir, "game-link.hsg")
-        self.stamp = ""  # the stamp of the bytes last downloaded
+        self.stamp = ""
         self.character = ""
         self.company = ""
-        self.stale = False  # why wait_for_save() returned older bytes than it asked for, or False
-        self.not_ready = 0  # /health answers in a row that were no health object (any status)
+        self.stale = False
+        self.not_ready = 0
 
     def _call(self, route: str, method: str = "GET", headers: dict | None = None):
         try:
-            # Request() is what raises ValueError for an address urllib cannot
-            # use, so it belongs inside the try with the call.
             req = urllib.request.Request(
                 self.url + route, method=method, headers=headers or {}
             )
@@ -346,14 +275,6 @@ class GameLink:
             ) from exc
 
     def poll(self) -> str | None:
-        """The path of a freshly downloaded game-link.hsg, else None.
-
-        Keeps the last stamp it built from and sends it as If-None-Match, so
-        a game that has moved on costs one /health and nothing more.
-        Raises LinkUnavailable while the game is not there, and its
-        LinkMismatch while the mod speaks a schema version this board does not
-        know: the next poll asks again, so a mod put right is read as ever.
-        """
         status, _, body = self._call("/health")
         health = None
         if status == 200 and body:
@@ -362,14 +283,6 @@ class GameLink:
             except ValueError:
                 health = None
         if not isinstance(health, dict) or health.get("schemaVersion") is None:
-            # Answered, but not with health: a status other than 200 (the mod is
-            # there and not ready), or a 200 that is no health object, or one
-            # with no version in it (something else on that port for a moment).
-            # The next poll asks again; only a health object with a version says
-            # what it speaks. Ten in a row is an outage, said once by the watch
-            # loop and raised on every poll until a health answer, so it never
-            # looks over between two polls, and one stray answer never stops
-            # the watcher for good.
             self.not_ready += 1
             if self.not_ready >= 10:
                 raise LinkUnavailable(
@@ -389,7 +302,7 @@ class GameLink:
             return None
         headers = {"If-None-Match": f'"{self.stamp}"'} if self.stamp else {}
         status, res_headers, data = self._call("/save", headers=headers)
-        if status != 200:  # 503 no_save_yet, or a race the next poll settles
+        if status != 200:
             return None
         facts_enabled = "building-facts.v1" in health.get("features", [])
         if facts_enabled:
@@ -418,17 +331,6 @@ class GameLink:
         return self.path
 
     def wait_for_save(self, seconds: float = 45.0) -> str | None:
-        """Ask the mod for fresh bytes and poll until they arrive, or time out.
-
-        The one-shot build's way in: a refresh is requested, and poll() is
-        tried every second until it hands over a path. An accepted refresh
-        (202) is waited for: the bytes must carry a stamp newer than the one
-        the mod named, or the build would show the state before the request.
-        A refusal or a throttle is not an error here: this link has downloaded
-        nothing yet, so poll() takes whatever the mod already serves. Only a
-        mod with nothing to serve inside the deadline comes back None. A
-        LinkUnavailable from the refresh surfaces.
-        """
         self.stale = False
         status, body = self.refresh()
         superseded = body.get("stamp") if status == 202 else None
@@ -438,10 +340,6 @@ class GameLink:
             try:
                 got = self.poll()
             except LinkUnavailable as exc:
-                # The game went away mid-wait, or the port stopped answering as
-                # the mod. Bytes already downloaded in this call are still a
-                # board; only an empty-handed wait surfaces it. The reason is
-                # the exception's own, whichever it was.
                 if path is None:
                     raise
                 self.stale = str(exc)
@@ -451,26 +349,20 @@ class GameLink:
                 if superseded is None or self.stamp != superseded:
                     return path
             if time.monotonic() >= deadline:
-                # The requested refresh never landed; the bytes that did are
-                # still the game's state, only a little older. The caller says so.
                 self.stale = "the mod did not finish the refresh in time" if path is not None else False
                 return path
             time.sleep(1)
 
     def refresh(self) -> tuple[int, dict]:
-        """Ask the mod to serialize the game now; /refresh's status and body."""
         status, _, body = self._call("/refresh", method="POST")
         try:
             parsed = json.loads(body or b"{}")
         except ValueError:
             parsed = {}
-        # Some other local service on that port answers JSON that is no object.
         return status, parsed if isinstance(parsed, dict) else {}
 
 
 class Board:
-    """Holds the current dashboard, and rebuilds it when the save changes."""
-
     def __init__(self, target: str, out: str, link: GameLink | None = None, lang: str | None = None):
         self.target = target
         self.link = link
@@ -492,11 +384,10 @@ class Board:
         self._generation = 0
         self._fingerprint = None
         self.character = None
-        self.revision = 0  # bumps when the player names a line, so the page refetches
+        self.revision = 0
         self.build = threading.Lock()
 
     def name_line(self, rid: str, slug: str | None) -> None:
-        """A recipe the player named by hand; rebuild so the needs follow."""
         with self.build:
             history = History(self.history)
             history.named(self.character or "default", {rid: slug})
@@ -509,20 +400,11 @@ class Board:
             self._refresh(settle=False)
 
     def refresh(self, settle: bool = True) -> bool:
-        """Rebuild if a newer save has appeared. True if anything changed."""
         with self.build:
             return self._refresh(settle)
 
     def _refresh(self, settle: bool) -> bool:
         if self.link is not None:
-            # The link has no folder to scan: the mod says when its bytes have
-            # moved, and its stamp is the whole fingerprint. A cleared
-            # fingerprint (the player named a line) rebuilds from the bytes
-            # this link downloaded, since the mod has nothing newer to say. A
-            # fresh board has no fingerprint either, and no stamp: a
-            # game-link.hsg left by an earlier session is never its source.
-            # The rebuild after a name does not need the game: with the game
-            # closed, the downloaded bytes still carry the name to the board.
             try:
                 path = self.link.poll()
             except LinkUnavailable:
@@ -544,7 +426,6 @@ class Board:
             if mark == self._fingerprint:
                 return False
             if settle:
-                # The game may still be writing; only read once the file holds still.
                 time.sleep(0.75)
                 if (os.path.getmtime(path), os.path.getsize(path)) != mark[1:]:
                     return False
@@ -553,17 +434,12 @@ class Board:
             save = load_save(path)
             save.live_source = self.link is not None
             data = safe_extract(save, self.names, self.history)
-            # names= only for --lang: an English board renders as it always has.
             lang = {"names": self.lang_names} if self.lang_names else {}
             if self.lang_ui:
                 lang["ui"] = self.lang_ui
             live_page = render(data, live=True, **lang).encode("utf-8")
             static_page = render(data, **lang).encode("utf-8")
         except Exception as exc:
-            # Fingerprint it anyway. Without this a save that will not build is
-            # re-read every interval -- a 26 MB parse every few seconds, which
-            # is precisely the CPU the game is supposed to get. The next save
-            # the game writes clears the mark and we try again.
             with self.lock:
                 self._fingerprint = mark
                 self.error = f"{os.path.basename(path)}: {exc}"
@@ -587,10 +463,6 @@ class Board:
         return True
 
     def _publish_stamp(self) -> None:
-        """What the open page polls: the build it has, and why it is stuck.
-
-        Called with the lock already held.
-        """
         body = {"stamp": self._stamp}
         if self.error:
             body["error"] = self.error
@@ -600,12 +472,9 @@ class Board:
 class BoardHandler(http.server.BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     board: Board = None
-    NAME_MAX_BYTES = 16 * 1024  # a {rid, slug} is a few dozen bytes
+    NAME_MAX_BYTES = 16 * 1024
 
     def _this_host(self) -> bool:
-        """A request addressed to this server by a loopback name, and else
-        answered 403. The server listens on 127.0.0.1 only, but a web page on
-        a name that resolves here (DNS rebinding) would send its own Host."""
         port = self.server.server_address[1]
         host = (self.headers.get("Host") or "").strip().lower()
         if host in (f"127.0.0.1:{port}", f"localhost:{port}"):
@@ -617,16 +486,11 @@ class BoardHandler(http.server.BaseHTTPRequestHandler):
         if not self._this_host():
             return
         route = self.path.split("?")[0].rstrip("/") or "/"
-        # Explicit allowlist: the watch server exposes no arbitrary workspace
-        # files. The wiki's catalogue is the public one beside the page, never
-        # the extractor's own working copies.
         map_assets = {
             "/maps/locations.json": "application/json",
             "/maps/map-background.svg": "image/svg+xml",
             "/maps/floor-plans.json": "application/json",
         }
-        # The wiki's compact copy, made here from the committed catalogue: a
-        # checkout run without build_web.py has no web/wiki-data.min.json.
         if route == "/" + WIKI_SERVED:
             try:
                 with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "web",
@@ -675,16 +539,12 @@ class BoardHandler(http.server.BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_POST(self):
-        """The page naming a factory line by hand: {rid, slug}, slug null to clear."""
         if not self._this_host():
             return
         route = self.path.split("?")[0].rstrip("/")
         if route != "/name":
             self.send_error(404)
             return
-        # JSON only: a page elsewhere can send a form or text/plain POST
-        # without asking, but not this one, which needs a CORS preflight this
-        # server never answers. The body is never read past its cap.
         if self.headers.get_content_type() != "application/json":
             self.send_error(415)
             return
@@ -707,14 +567,14 @@ class BoardHandler(http.server.BaseHTTPRequestHandler):
             return
         try:
             self.board.name_line(rid, slug)
-        except Exception as exc:  # the board keeps serving the last build
+        except Exception as exc:
             print(f"  naming a line failed -- {exc}", flush=True)
         self.send_response(204)
         self.send_header("Content-Length", "0")
         self.end_headers()
 
     def log_message(self, *args):
-        pass  # the watcher prints what matters
+        pass
 
 
 def watch(
@@ -731,17 +591,11 @@ def watch(
     try:
         board.refresh(settle=False)
     except LinkUnavailable as exc:
-        # The game is not up yet, or the mod is off. The poll loop below
-        # keeps trying; the server has nothing to be sorry for.
         print(f"  {exc}", flush=True)
     except Exception as exc:
-        # A save that will not build is no reason to stop watching: the poll
-        # loop below tries again when the game writes the next one.
         print(f"  skipped the first build -- {board.error or exc}", flush=True)
         traceback.print_exc()
     if not board.html:
-        # Until a board builds, the page is the live shell with no numbers: it
-        # polls the stamp and draws the first board that does.
         board.html = render(None, live=True).encode("utf-8")
     BoardHandler.board = board
     server = http.server.ThreadingHTTPServer(("127.0.0.1", port), BoardHandler)
@@ -749,15 +603,11 @@ def watch(
 
     def poll():
         last_failure = None
-        link_down = ""  # what was last said about the link being out, while it is
+        link_down = ""
         while True:
             try:
                 moved = board.refresh()
             except LinkUnavailable as exc:
-                # Once per outage, not once per interval: the game is closed
-                # or between cities, or the mod speaks another schema version,
-                # and the board on screen is still good. Polling goes on, so a
-                # game that comes back, or a mod put right, is read again.
                 if str(exc) != link_down:
                     link_down = str(exc)
                     print(f"  {time.strftime('%H:%M:%S')}  {exc}", flush=True)
@@ -768,9 +618,6 @@ def watch(
                     f"{board.error or signature}",
                     flush=True,
                 )
-                # The traceback the first time each failure appears. A page of
-                # bare "skipped a rebuild: 'NetWorth'" says nothing about where
-                # it came from, and that is the only record there is.
                 if signature != last_failure:
                     last_failure = signature
                     traceback.print_exc()
@@ -816,8 +663,6 @@ def watch(
 
 
 def cli_names(lang: str | None, source: str | None, english: dict[str, str]) -> dict | None:
-    """--lang: the game names of one language, from the installed game, for
-    render(names=...). None for English or no --lang."""
     if not lang or lang == "en":
         return None
     if lang not in GAME_NAME_LANGS:
@@ -834,10 +679,6 @@ def cli_names(lang: str | None, source: str | None, english: dict[str, str]) -> 
 
 
 def cli_ui_table(lang: str | None) -> dict | None:
-    """--lang: Big Copilot's own text in that language, for render(ui=...),
-    from the table the site ships (web/i18n/<lang>.json, which
-    `python build_web.py` writes). None for English, or for a language with
-    no table or an empty one: the page's own words then stay English."""
     if not lang or lang == "en":
         return None
     path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web", "i18n", f"{lang}.json")
@@ -920,7 +761,7 @@ def main() -> None:
         if not args.save:
             root = default_root()
         elif os.path.exists(args.save):
-            root = args.save  # catalogue() takes the folder of a save file
+            root = args.save
         else:
             raise SystemExit(
                 f"{args.save} does not exist. --list takes the save folder or a save file."
@@ -931,8 +772,6 @@ def main() -> None:
     out = os.path.abspath(args.out)
     history = os.path.join(os.path.dirname(out) or ".", "market_history.json")
 
-    # The link needs no folder: the mod names the character and the day, so
-    # the positional argument and the save-folder search are beside the point.
     link = GameLink(args.game, os.path.dirname(out) or ".") if args.game else None
     target = None if link is not None else resolve_target(args.save)
     if link is not None and args.backfill:
@@ -941,8 +780,6 @@ def main() -> None:
             "combine with --game"
         )
 
-    # --watch has its own Board, which resolves the text itself, so a plain
-    # watch run does not parse en.json here only to leave it behind.
     if args.backfill or not args.watch:
         locale_source, locale = game_text()
         names = Names(locale)
@@ -985,7 +822,6 @@ def main() -> None:
         f"board checked on {VERIFIED_BUILD})"
     )
     if link is not None and link.stale:
-        # Two lines: the reason is a sentence of its own, sometimes a question.
         print(f"  {link.stale}", flush=True)
         print("  the board shows the state the mod last served", flush=True)
     worth = f"{k['netWorth']:>14,.0f}" if k["netWorth"] is not None else "   not reported"

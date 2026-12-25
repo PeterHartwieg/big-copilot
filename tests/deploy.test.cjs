@@ -1,6 +1,3 @@
-// tools/deploy.mjs with every command stubbed: nothing here fetches, builds or
-// reaches Cloudflare. It holds the restore: once the page is optimized, the
-// deploy assembles again whether wrangler succeeds or fails.
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -17,9 +14,6 @@ function fixture(t) {
   return root;
 }
 
-// Each call is recorded by a short label: the git subcommand, build_web.py's
-// flag, or "wrangler" with its arguments. Every command succeeds but the ones
-// `fail` names ('--check', 'wrangler', ...), which get that result instead.
 function fakeSpawn(calls, fail = {}) {
   return (command, args) => {
     if (args[0] === '-c') return {status: 0, stdout: 'python-test'};
@@ -97,7 +91,6 @@ test('Ctrl-C during the deploy cannot end the script before the restore', async 
     return {status: 0};
   };
   assert.equal(await deploy([], {root, env: {PYTHON: 'python-test'}, spawn, log: () => {}, optimize: async () => {}}), 1);
-  // A handler of its own while wrangler and the restore run; none left after.
   assert.deepEqual(seen, [['--assemble', before], ['wrangler', before + 1], ['--assemble', before + 1]]);
   assert.equal(process.listenerCount('SIGINT'), before);
 });

@@ -1,5 +1,3 @@
-// The deployment-only transform of the Python-assembled page. Source files and
-// standalone dashboard exports stay readable; only ignored web/ artifacts change.
 import {readFileSync, writeFileSync, realpathSync, mkdirSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {fileURLToPath} from 'node:url';
@@ -12,9 +10,6 @@ export function optimizePage(html) {
   return optimizeScripts(optimizeStyles(html));
 }
 
-// Plain <style> blocks through esbuild's CSS minifier: comments and
-// whitespace go, rules keep their order. No target, so nothing is lowered:
-// @container, :has(), color-mix() and light-dark() pass through as written.
 function optimizeStyles(html) {
   return html.replace(/<style>([\s\S]*?)<\/style>/g, (_tag, css) => {
     const result = transformSync(css, {loader: 'css', minify: true, charset: 'utf8', logLevel: 'silent'});
@@ -24,25 +19,18 @@ function optimizeStyles(html) {
       throw new Error('CSS the minifier would change: ' + result.warnings.map(w =>
         `${w.text} (line ${w.location?.line} of a <style> block: ${w.location?.lineText.trim()})`).join('; '));
     }
-    // A decoded escape must not close the element early; keep that block as written.
     if (/<\/style/i.test(result.code)) return _tag;
     return `<style>${result.code.trimEnd()}</style>`;
   });
 }
 
 function optimizeScripts(html) {
-  // render() emits plain classic script blocks. Leave external scripts and
-  // other script types alone. Do not wrap blocks or rename identifiers: they
-  // share the board's global scope and call each other's functions by name.
   return html.replace(/<script>([\s\S]*?)<\/script>/g, (_tag, code) => {
     const result = transformSync(code, {
       loader: 'js', platform: 'browser', target: 'es2022', charset: 'utf8',
       minifyWhitespace: true, minifySyntax: true, minifyIdentifiers: false,
       supported: {'inline-script': true},
     });
-    // HTML's script tokenizer treats <!-- followed by <script specially.
-    // Minification can decode the source's escaped '<' in strings. Retain
-    // that block's original escaping rather than introduce parser states.
     if (result.code.includes('<!--')) return _tag;
     return `<script>${result.code.trimEnd()}</script>`;
   });
@@ -51,7 +39,7 @@ function optimizeScripts(html) {
 export function optimizeWeb(root) {
   const file = path.join(root, 'web', 'index.html');
   const html = readFileSync(file, 'utf8');
-  const output = hostedPage(html); // Finish every transform before writing.
+  const output = hostedPage(html);
   for (const [url, bytes] of output.assets) {
     const target = path.join(root, 'web', url);
     mkdirSync(path.dirname(target), {recursive: true});
@@ -62,11 +50,6 @@ export function optimizeWeb(root) {
   return output;
 }
 
-// Only the largest board/model/map/wiki script and stylesheet leave the shell.
-// This runs after the existing optimizer, so names hash exact shipped bytes.
-// The classic script stays synchronous at the same position and global scope;
-// standalone render() and raw assembly remain embedded. The lower bound keeps
-// small test pages and future boot/release declarations in the shell.
 export function hostedPage(raw) {
   let html = optimizePage(raw);
   const assets = new Map();

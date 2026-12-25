@@ -1,5 +1,3 @@
-/* Embedded in the browser shell so the loaded release is the baseline even
- * when the first version check happens after another deployment. */
 (() => {
   const loaded = window.LEDGER_RELEASE;
   if (!loaded?.version || !/^https?:$/.test(location.protocol)) return;
@@ -23,7 +21,6 @@
   $('releaseReload').addEventListener('click', () => location.reload());
 
   async function check() {
-    // Coalesce focus/visibility events and avoid polling background tabs.
     if (document.hidden || navigator.onLine === false || checking || Date.now() - lastCheck < 15000) return;
     checking = true;
     lastCheck = Date.now();
@@ -59,7 +56,6 @@
       checking = false;
     }
   }
-  // A change of UI language: the one line this file wrote is written again.
   if (typeof ttOnChange === 'function') ttOnChange(() => {
     if (!banner.hidden) $('releaseMessage').textContent = tt('upd.available', 'Update available');
   });
@@ -70,8 +66,6 @@
   check();
 })();
 
-/* One-time news strip (#newsStrip in build_web.py). Its data-news-id names the
- * announcement: dismissing remembers that id, so a new id shows again. */
 (() => {
   const strip = document.getElementById('newsStrip');
   const id = strip?.dataset.newsId;

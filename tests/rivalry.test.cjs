@@ -21,8 +21,6 @@ function board(r = rivalry(), hidden = false, omit = false){
     setItem: (k, v) => storage.set(k, String(v)), removeItem: k => storage.delete(k)};
   const classes = new Set();
   element('kpis').classList = {toggle(k, on){ on ? classes.add(k) : classes.delete(k); }};
-  // Capture actual listeners on the created preferences sheet, while retaining
-  // the recording harness for all other boot-time DOM operations.
   const created = [];
   const wrappedDocument = new Proxy(document, {get(target, key){
     if(key === 'createElement') return () => {
@@ -42,8 +40,6 @@ function board(r = rivalry(), hidden = false, omit = false){
   assertPayloadShape(D, 'rivalry');
   const context = loadBoard({document: wrappedDocument, localStorage, __D: D});
   vm.runInContext('D = __D', context);
-  // Optional preference rows need textContent; absent rows are represented by
-  // empty text here so pxPrefsHtml can build the real rivalry preference.
   element('localeChip').textContent = '';
   element('localeReset').textContent = '';
   const goals = () => { context.drawGoals(); return element('secGoals').innerHTML; };
@@ -100,8 +96,6 @@ test('rival names are escaped as text and inside Overview tooltip attributes', (
   assert.ok(goals.includes('&lt;img src=x onerror=alert(1)&gt;'));
   assert.doesNotMatch(kpis, /<img\b/);
   const tips = [...kpis.matchAll(/data-tip="([^"]*)"/g)].map(m => m[1]);
-  // Attribute escaping must neutralize the opening bracket; a closing bracket
-  // is safe inside a quoted attribute whether escaped or left as text.
   assert.ok(tips.some(t => /&lt;img src=x onerror=alert\(1\)(?:>|&gt;)/.test(t)));
   assert.equal(kpis.replace(/data-tip="[^"]*"/g, '').includes('onerror=alert(1)'), false);
   const quoted = board(rivalry({rival: {number: 3, name: 'A "quoted" & <rival>'}}));
@@ -142,8 +136,6 @@ test('the preferences button toggles persistent visibility and refreshes both vi
   const event = {target: {closest: selector => selector === '[data-px-do]' ? button : null}};
   const click = vm.runInContext('pxSheet', b.context).listeners.get('click');
   assert.equal(typeof click, 'function');
-  // The test exercises the registered click handler, storage and draw calls.
-  // Reopening the sheet is a separate DOM focus/layout operation.
   vm.runInContext('pxOpen = () => {}; odReady = () => true;', b.context);
   assert.match(b.context.pxPrefsHtml(), new RegExp('data-px-do="rivalry">' + enRe('nav.px.rv.hide').source));
   click(event);

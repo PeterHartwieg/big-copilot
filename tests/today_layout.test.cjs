@@ -1,8 +1,3 @@
-// Today, found at a glance: the profit tile opens the daily result, heavy debt
-// is on the cash tile, the two count lines under the list, the Portfolio's
-// company costs, and a phone that never scrolls sideways. Install Playwright and
-// its Chromium browser to run; NODE_PATH may point at an existing Playwright
-// installation.
 const {test, before, after} = require('node:test');
 const assert = require('node:assert/strict');
 const {en, enRe} = require('./_i18n.cjs');
@@ -27,8 +22,6 @@ after(async () => { await browser?.close(); });
 
 const KEY = 'ba:street_secondavenue#10';
 
-/** Today drawn from a synthetic payload: four tiles, a list with a long
- *  sentence, one finding under the gate and three in a switched-off kind. */
 async function today(width, {debt = 0, profitSum7 = 70000} = {}) {
   const page = await browser.newPage({viewport: {width, height: 900}});
   await page.route('https://**', route => route.abort());
@@ -86,7 +79,6 @@ test('debt joins the cash tile only once it outweighs a week of profit', async (
   let page = await today(1440, {debt: 1890000, profitSum7: 70000});
   try {
     const cash = page.locator('#kpis .kpi').nth(2);
-    // The period the chip is measured over stays; the debt joins it.
     assert.match(await cash.innerText(), new RegExp(enRe('today.kpi.cash.none').source + ' · ' + enRe('today.kpi.cash.debt', {debt: 1890000}).source));
   } finally { await page.close(); }
   page = await today(390, {debt: 1890000, profitSum7: 70000});
@@ -110,7 +102,6 @@ test('below the gate and switched off are two lines, each with its own show', as
     await page.click('[data-td-toggle="off"]');
     assert.equal(await page.locator('[data-td-rows="off"] .find').count(), 2);
     assert.equal(await page.locator('[data-td-rows="below"] .find').count(), 0);
-    // The variant survives the headline cut.
     assert.match(await page.locator('#alerts .find .what').first().innerText(),
       /^Clothing \(Classic Expensive Female\)/);
   } finally { await page.close(); }
@@ -133,7 +124,6 @@ test('Payroll says what was booked yesterday, $0 included, once a day has finish
     assert.deepEqual(facts, [
       en('co.pay.tile.people') + '2 · ' + en('co.pay.tile.rate') + '$8,800 · ' + en('co.pay.tile.booked') + '$9,000',
       en('co.pay.tile.people') + '2 · ' + en('co.pay.tile.rate') + '$8,800 · ' + en('co.pay.tile.booked') + '$0',
-      // No finished day: there is no yesterday to have booked anything.
       en('co.pay.tile.people') + '2 · ' + en('co.pay.tile.rate') + '$8,800 · ' + en('co.pay.tile.booked') + '—' + en('co.pay.tile.booked.none'),
     ]);
   } finally { await page.close(); }
@@ -147,7 +137,6 @@ test('the Portfolio total meets Today\'s profit through the company costs', asyn
       t.innerHTML = `<tfoot>${outsideRows(10)}</tfoot>`;
       return [...t.querySelectorAll('tr')].map(tr => [...tr.cells].map(c => c.textContent.trim()).join('|'));
     });
-    // The last cell is the Payback column's, blank on the company rows.
     assert.deepEqual(rows, [en('co.outside.costs') + '|-$1,500||', en('co.outside.profit') + '|$10,000||']);
     const tip = await page.evaluate(() => {
       const t = document.createElement('table');
@@ -181,7 +170,6 @@ test('the Portfolio itemises real estate and salary income outside sites', async
     assert.doesNotMatch(result.tips[0], enRe('co.outside.other'));
     assert.equal(result.tips[1], en('co.outside.realestate.tip', {day: 29}));
     assert.equal(result.tips[2], en('co.outside.salary.tip', {day: 29}));
-    // Income can cancel the costs without hiding any of the itemised rows.
     assert.deepEqual((await read(1250, 250)).rows, [
       en('co.outside.costs') + '|-$1,500||',
       en('co.outside.realestate') + '|$1,250||',
@@ -195,9 +183,6 @@ test('the Portfolio shows what a site booked before its business opened, so the 
   const page = await today(1440);
   try {
     const result = await page.evaluate(() => {
-      // A lease that paid $132 rent yesterday and an earlier business that made
-      // $500 at another address, both under businesses set up today: their rows
-      // show none of it, the game's business profit does.
       const a = D.businesses[0];
       const b = {...a, key: a.key + '-2', name: a.name + ' Two', profit: 0};
       D.businesses.push(b);
@@ -225,7 +210,6 @@ test('the Portfolio shows what sites given up that day booked, so the rows add u
   const page = await today(1440);
   try {
     const result = await page.evaluate(() => {
-      // Two sites gone today, one that made money yesterday and one that did not.
       D.sitesGone = [{name: 'Old Gifts', profit: 900}, {name: '5 Pier', profit: -250}];
       const last = D.daily[D.daily.length - 1];
       last.business += 650; last.profit += 650;
@@ -249,15 +233,13 @@ test('the Portfolio shows what sites given up that day booked, so the rows add u
 test('at 390 px the Overview folds its figures into one line, pairs them when opened, stacks its tool panels and never scrolls sideways', async () => {
   const page = await today(390);
   try {
-    // The phone's company line comes first, so Needs attention is on the first screen;
-    // "All figures" opens the four tiles in place.
     const folded = await page.evaluate(() => ({
       line: getComputedStyle(document.getElementById('ovCtx')).display !== 'none' && document.getElementById('ovCtx').textContent,
       tiles: getComputedStyle(document.getElementById('kpis')).display,
     }));
-    assert.match(folded.line, new RegExp(enRe('today.ctx.profit').source + '.*' + enRe('today.ctx.cash').source + '.*' + enRe('today.ctx.all').source, 's'));  // the day is the masthead's clock, right above
+    assert.match(folded.line, new RegExp(enRe('today.ctx.profit').source + '.*' + enRe('today.ctx.cash').source + '.*' + enRe('today.ctx.all').source, 's'));
     assert.equal(folded.tiles, 'none', 'the tiles wait for All figures');
-    await page.evaluate(() => wireCards()); // the board wires it in renderAll(); this harness draws alone
+    await page.evaluate(() => wireCards());
     await page.click('#ovCtx .ov-kmore');
     assert.equal(await page.getAttribute('#ovCtx .ov-kmore', 'aria-expanded'), 'true');
     const m = await page.evaluate(() => {
@@ -293,7 +275,6 @@ test('at 390 px the Growth grid narrows its names, never its cells or the page',
       document.body.classList.add('has-board');
       const hoods = ['garmentdistrict', 'hellskitchen', 'industrycity', 'lowermanhattan',
                      'midtown', 'murrayhill', 'thehamptons'].map(id => `ba:neighborhood_${id}`);
-      // "100" and ten sellers in every cell: the widest a cell's contents get.
       const cells = () => hoods.map(hood => ({hood, demand: 100, count: 1, providers: 10, sell: 0, here: false}));
       D = {meta: {character: 'growth-fixture', day: 30}, market: {
         hoods, trendDays: 0, noOffices: [], rows: [], offices: [], hype: [], shortages: [], movers: [],
@@ -314,7 +295,6 @@ test('at 390 px the Growth grid narrows its names, never its cells or the page',
         scroll: document.documentElement.scrollWidth, width: document.documentElement.getBoundingClientRect().width,
         label: Math.round(box(document.querySelector('#market .r')).width),
         cell: Math.min(...cellEls.map(e => box(e).width)),
-        // Every seller's dot stays inside its own cell.
         dotsInside: cellEls.every(c => { const o = box(c), d = box(c.querySelector('.rv2'));
           return d.left >= o.left && d.right <= o.right; }),
         heads: heads.map(h => h.innerText.trim()),
@@ -328,12 +308,10 @@ test('at 390 px the Growth grid narrows its names, never its cells or the page',
     assert.ok(phone.label < 120, `the name column narrows (${phone.label}px)`);
     assert.ok(phone.cell >= 28, `a cell keeps room for "100" (${phone.cell}px)`);
     assert.ok(phone.dotsInside, 'the seller dots stay inside their cell');
-    // The board's two-letter pill heads each column; the full name is in its tip.
     assert.deepEqual(phone.heads, ['GD', 'HK', 'IC', 'LM', 'MT', 'MH', 'HA']);
     assert.deepEqual(phone.tips, ['Garment District', "Hell's Kitchen", 'Industry City',
                                   'Lower Manhattan', 'Midtown', 'Murray Hill', 'The Hamptons']);
     assert.ok(phone.nameWhole, 'a long type name wraps rather than losing its end');
-    // A desk keeps its 200px names and its spelt-out heads.
     await page.setViewportSize({width: 1440, height: 900});
     const desk = await draw();
     assert.equal(desk.label, 200);
@@ -342,10 +320,6 @@ test('at 390 px the Growth grid narrows its names, never its cells or the page',
   } finally { await page.close(); }
 });
 
-// --- Today with the other passes on it (site pages R9, search R10/R11, folds R15) ----
-
-/* Two products, each short at two suppliers, are not the same two suppliers:
-   each is its own chip, named by its product (#107). */
 test('a product short at several suppliers is a chip of its own, not folded with another', async () => {
   const page = await browser.newPage({viewport: {width: 1440, height: 900}});
   try {
@@ -362,13 +336,10 @@ test('a product short at several suppliers is a chip of its own, not folded with
       drawMovers();
       return [...document.querySelectorAll('#movers .wave.dn b')].map(b => b.textContent);
     });
-    // The pier's two products still fold into one chip: one place.
     assert.deepEqual(chips, ['Soda', 'Napkins', '1 Pier Road']);
   } finally { await page.close(); }
 });
 
-/* Next moves and the Ask the board row became All tools (docs/architecture.md, Pages):
-   the live Plan imports card is the Calculate import amounts row, by the same id. */
 test('at 390 px the count lines, the tool panels and a live import task share the Overview without overlap', async () => {
   const page = await today(390);
   try {
@@ -392,7 +363,6 @@ test('at 390 px the count lines, the tool panels and a live import task share th
     assert.ok(m.scroll <= m.width, 'no sideways scroll');
     assert.equal(m.lines, 2);
     assert.ok(m.askGone, 'the Ask the board row is folded into All tools; its questions stay in the search palette');
-    // Not a Msg: m.cardText is a plain string supplied by this layout fixture.
     assert.match(m.cardText, /^12 import settings/);
     assert.ok(m.cardInside);
   } finally { await page.close(); }
@@ -402,17 +372,14 @@ test("an Overstaffed hours row, one per site, opens its schedule from its senten
   const page = await today(1440);
   try {
     await page.evaluate(() => {
-      // Where the rows land is under test, not the site panel's draw.
       drawSite = () => {}; drawPortfolio = () => {}; drawChart = () => {};
     });
     await page.click('[data-td-toggle="off"]');
     const row = page.locator('[data-td-rows="off"] .find').first();
-    // The sentence is the finding: its week in Staffing › Schedules, the business picked.
     await row.locator('.what').click();
     assert.deepEqual(await page.evaluate(() => [location.hash, siteOpen, schedLit === D.businesses.find(b => b.name === D.minor.rows[1].site).key]),
       ['#staffing/schedules', false, true]);
     await page.evaluate(() => { showPage('today'); showSwitchedOff = true; drawAlerts(); });
-    // The name is the site's own page, with no finding.
     await page.locator('[data-td-rows="off"] .find').first().locator('a.ss-sl').click();
     assert.deepEqual(await page.evaluate(() => [location.hash, siteOpen, spArrived]), ['#site/secondavenue-10', true, null]);
   } finally { await page.close(); }
@@ -439,14 +406,12 @@ test('between the phone and the desk the tiles pair up before an amount would cl
 });
 
 test('large figures stay readable without overflowing on phones and desktops', async () => {
-  // A seven-figure amount first, then eleven and twelve characters.
   const AMOUNTS = ['$1,234,567', '$87,654,321', '-$1,234,567', '$123,456,789'];
   for (const width of [390, 1041, 1440]) {
     const page = await today(width);
     try {
       const m = await page.evaluate(AMOUNTS => {
         const vs = [...document.querySelectorAll('#kpis .kpi .v')];
-        // drawKpis() writes each figure's length for the stylesheet.
         const drawn = vs.every(v => +v.style.getPropertyValue('--n') === v.textContent.length);
         vs.forEach((v, i) => { v.textContent = AMOUNTS[i]; v.style.setProperty('--n', AMOUNTS[i].length); });
         return {
@@ -460,7 +425,6 @@ test('large figures stay readable without overflowing on phones and desktops', a
       assert.ok(m.drawn, `${width}: each figure carries its own length`);
       assert.deepEqual(m.spill, [], `${width}: every figure fits its tile`);
       assert.ok(m.scroll <= m.client, `${width}: no sideways scroll`);
-      // Only the longer figures give way, never below the one before them.
       assert.ok(m.sizes[3] <= m.sizes[1] && m.sizes[1] <= m.sizes[0], `${width}: ${m.sizes}`);
     } finally { await page.close(); }
   }

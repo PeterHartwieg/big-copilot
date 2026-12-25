@@ -1,10 +1,3 @@
-"""Amenity warnings: uniforms read off the roster, and demands a type never makes.
-
-The game caches which customer demands a building meets, but the uniform answer
-in there is a snapshot of whoever stood on the floor at one moment, and a demand
-the business type never makes is absent from the cache for good. Both are read
-here the way the game's own rules read them instead.
-"""
 import unittest
 
 from tests.i18n_check import MsgAsserts, list_items
@@ -24,12 +17,11 @@ LOCKER = "ba:itemname_uniformlocker"
 GUARD_POST = "ba:itemname_securityguardlocker"
 SERVICE = "ba:skill_customerservice"
 GUARD = "ba:skill_securityguard"
-LAWYER = "ba:skill_lawyer"          # first in OFFICE_SKILLS
-PROGRAMMER = "ba:skill_programmer"  # fourth
+LAWYER = "ba:skill_lawyer"
+PROGRAMMER = "ba:skill_programmer"
 STATION_SHIFT = 1
 CLEANING_SHIFT = 0
 
-# Eight stations with eight distinct skills, for the ordering test.
 EIGHT_STATIONS = [
     ("ba:itemname_securityguardlocker", "ba:skill_securityguard"),
     ("ba:itemname_cashregister", "ba:skill_customerservice"),
@@ -55,11 +47,6 @@ class AmenityAlertTests(MsgAsserts, unittest.TestCase):
         is_open=True,
         strand_shifts=False,
     ):
-        """A save, a building and its address, from furniture and a roster.
-
-        Each post is (skills, station item) and becomes one worker on one shift
-        at one station. ``demands`` defaults to every cached demand fulfilled.
-        """
         refs, instances = {}, []
         for slug in list(items) + [station for _, station in posts]:
             ref = len(refs)
@@ -96,7 +83,6 @@ class AmenityAlertTests(MsgAsserts, unittest.TestCase):
             "retailPrices": {"$items": []},
             "itemInstances": {"$items": instances},
             "cachedFulfilledCustomerDemands": {"$items": cached},
-            # uniforms=None stands for a save with no uniformsBySkill field at all.
             **({} if uniforms is None else
                {"uniformsBySkill": {"$items": [{"$k": s, "$v": "preset"}
                                                for s in uniforms]}}),
@@ -109,7 +95,6 @@ class AmenityAlertTests(MsgAsserts, unittest.TestCase):
         return save, building, (building["StreetName"], building["StreetNumber"])
 
     def warnings(self, group="uniform", trading=True, **options):
-        """Alerts of one group for the site those options describe."""
         save, building, addr = self.site(**options)
         latest = {addr: {"TotalSales": 1000, "TotalProfit": 500}} if trading else {}
         by_addr, _ = _staff(save, Names({}))
@@ -118,8 +103,6 @@ class AmenityAlertTests(MsgAsserts, unittest.TestCase):
                   "nextImportWeekday": None, "imports": []}
         result = _alerts([business], supply, [], [], [], [], [], 8, 1000000)
         return [a for a in result["lines"] if a["group"] == group]
-
-    # --- uniforms, read off the roster ---------------------------------
 
     def test_uncovered_role_is_named(self):
         warnings = self.warnings(
@@ -138,9 +121,6 @@ class AmenityAlertTests(MsgAsserts, unittest.TestCase):
         )
 
     def test_uncovered_roles_are_named_in_one_line_in_a_fixed_order(self):
-        # Set iteration follows the per-process hash seed, so without a sort
-        # these names reshuffle between runs and page loads. Eight roles make an
-        # accidental match vanishingly unlikely; checked over 40 seeds.
         posts = [((skill,), station) for station, skill in EIGHT_STATIONS]
         warnings = self.warnings(items=[LOCKER], posts=posts, uniforms=[])
         self.assertEqual(len(warnings), 1)
@@ -152,7 +132,6 @@ class AmenityAlertTests(MsgAsserts, unittest.TestCase):
         )
 
     def test_a_cached_fulfilled_uniform_demand_does_not_hide_a_gap(self):
-        # The game's snapshot says fine because its floor was empty at the time.
         warnings = self.warnings(
             items=[LOCKER], posts=[((GUARD,), GUARD_POST)], uniforms=[]
         )
@@ -182,9 +161,6 @@ class AmenityAlertTests(MsgAsserts, unittest.TestCase):
         )
 
     def test_a_worker_without_the_stations_skill_is_not_checked(self):
-        # No uniform is set at all, so reading the worker's own skills instead of
-        # the station's would report Customer Service here. The game reads the
-        # station's, finds nothing the worker holds, and asks for no uniform.
         self.assertEqual(
             self.warnings(items=[LOCKER], posts=[((SERVICE,), GUARD_POST)],
                           uniforms=[]),
@@ -192,8 +168,6 @@ class AmenityAlertTests(MsgAsserts, unittest.TestCase):
         )
 
     def test_the_station_decides_the_skill_not_the_worker(self):
-        # A coat check lists only Customer Service; a worker who holds that and
-        # Security Guard owes a Customer Service uniform, not a guard's.
         warnings = self.warnings(
             items=[LOCKER], posts=[((GUARD, SERVICE), "ba:itemname_coatcheckleft")],
             uniforms=[GUARD],
@@ -202,9 +176,6 @@ class AmenityAlertTests(MsgAsserts, unittest.TestCase):
         self.assertMsg(warnings[0]["text"], "f.uniform.gaps", roles="Customerservice")
 
     def test_the_first_station_skill_the_worker_holds_wins(self):
-        # A computer lists ten skills; the game takes the first the worker has
-        # and stops, so a worker holding both owes for Lawyer, not Programmer.
-        # Covering the later one is not enough.
         gaps = self.warnings(
             items=[LOCKER], posts=[((PROGRAMMER, LAWYER), "ba:itemname_desktopcomputer")],
             uniforms=[PROGRAMMER],
@@ -219,7 +190,6 @@ class AmenityAlertTests(MsgAsserts, unittest.TestCase):
         )
 
     def test_a_shift_left_behind_by_a_departed_worker_is_skipped(self):
-        # The shift still names an employeeId that is no longer on the roster.
         warnings = self.warnings(items=[LOCKER], posts=[((GUARD,), GUARD_POST)],
                                  uniforms=[], strand_shifts=True)
         self.assertEqual(warnings, [])
@@ -240,8 +210,6 @@ class AmenityAlertTests(MsgAsserts, unittest.TestCase):
     def test_a_site_with_no_staff_owes_no_uniforms(self):
         self.assertEqual(self.warnings(items=[LOCKER], uniforms=[]), [])
 
-    # --- the locker, which is how uniforms get set at all ---------------
-
     def test_missing_locker_stands_in_for_the_roles_behind_it(self):
         warnings = self.warnings(posts=[((GUARD,), GUARD_POST)], uniforms=[])
         self.assertEqual(len(warnings), 1)
@@ -258,8 +226,6 @@ class AmenityAlertTests(MsgAsserts, unittest.TestCase):
         warnings = self.warnings(items=[box])
         self.assertEqual(len(warnings), 1)
         self.assertMsg(warnings[0]["text"], "f.uniform.locker")
-
-    # --- demands a business type never makes ---------------------------
 
     def test_a_hairdressers_customers_never_ask_about_uniforms(self):
         for options in ({"uniforms": []}, {"items": [LOCKER], "uniforms": []}):
@@ -279,7 +245,6 @@ class AmenityAlertTests(MsgAsserts, unittest.TestCase):
                                   demands=missing),
                     [],
                 )
-                # and the demands they do make are still reported
                 sink = self.warnings(items=[LOCKER], group="sink", btype=btype,
                                      demands=missing)
                 self.assertEqual(len(sink), 1)
@@ -292,12 +257,7 @@ class AmenityAlertTests(MsgAsserts, unittest.TestCase):
         self.assertEqual(len(warnings), 1)
         self.assertMsg(warnings[0]["text"], "f.amenity.music")
 
-    # --- what an absent demand means -----------------------------------
-
     def test_an_empty_cache_means_every_demand_failed(self):
-        # The game caches only the demands it found fulfilled, so nothing cached
-        # is the fail-everything state. A shop too new to have been scored is
-        # held back by the not-trading gate, not by second-guessing the cache.
         for group, _text in AMENITY_DEMANDS.values():
             with self.subTest(group=group):
                 self.assertEqual(
@@ -305,13 +265,6 @@ class AmenityAlertTests(MsgAsserts, unittest.TestCase):
                 )
 
     def test_every_retail_type_was_checked_against_the_games_own_table(self):
-        """A retail type added later must not quietly default to asking for all.
-
-        DEMANDS_NOT_MADE was read from the businesstypes bundle for exactly the
-        types below. Adding one to RETAIL_TYPES without re-reading the bundle
-        would start warning about demands that type's customers never make,
-        which is the bug this whole file is about.
-        """
         checked = {
             "bookstore", "cinema", "clothingstore", "coffeeshop", "electronicsstore",
             "fastfoodrestaurant", "florist", "fruitandvegetablestore", "giftshop",
@@ -322,18 +275,9 @@ class AmenityAlertTests(MsgAsserts, unittest.TestCase):
         self.assertLessEqual(set(DEMANDS_NOT_MADE), RETAIL_TYPES)
 
     def test_the_station_table_holds_every_station_the_game_has(self):
-        # The 33 ItemData entries with a suitableSkills list at build 3680. A
-        # station missing from the table asks for no uniform, so a game that
-        # adds one should fail here rather than go quiet in the alert.
         self.assertEqual(len(STATION_SKILLS), 33)
 
     def test_only_the_desk_stations_list_more_than_one_skill(self):
-        """Order inside a station's list decides which uniform is owed.
-
-        The count above cannot see a reordering, and every station but the desks
-        lists a single skill — so pinning the desk list, and the fact that it is
-        the only multi-skill one, is what keeps the first-match rule honest.
-        """
         several = {skills for skills in STATION_SKILLS.values() if len(skills) > 1}
         self.assertEqual(several, {OFFICE_SKILLS})
         self.assertEqual(OFFICE_SKILLS, (
@@ -344,8 +288,6 @@ class AmenityAlertTests(MsgAsserts, unittest.TestCase):
         ))
 
     def test_the_line_uses_the_games_own_role_names(self):
-        # Names({}) falls back to title-casing the slug; a real locale is what
-        # players see, and it is the locale label that reaches the alert.
         locale = {GUARD: "Security Guard", SERVICE: "Customer Service"}
         save, building, addr = self.site(items=[LOCKER],
                                          posts=[((GUARD,), GUARD_POST)], uniforms=[])
@@ -357,8 +299,6 @@ class AmenityAlertTests(MsgAsserts, unittest.TestCase):
         self.assertEqual(business["uniformGaps"], ["Security Guard"])
 
     def test_the_skill_ids_ride_beside_the_names_in_the_same_order(self):
-        # A write sets uniforms by skill id, so the payload carries the ids too,
-        # sorted by id and parallel to the names.
         locale = {GUARD: "Security Guard", SERVICE: "Customer Service"}
         save, building, addr = self.site(items=[LOCKER],
                                          posts=[((SERVICE,), "ba:itemname_cashregister"),
@@ -372,8 +312,6 @@ class AmenityAlertTests(MsgAsserts, unittest.TestCase):
         self.assertEqual(business["uniformGapSkills"], sorted([GUARD, SERVICE]))
         self.assertEqual(business["uniformGaps"],
                          [locale[skill] for skill in business["uniformGapSkills"]])
-
-    # --- the checklist's readings of the same shifts --------------------
 
     def business(self, latest=None, history=(), opened=None, **options):
         save, building, addr = self.site(**options)
@@ -400,17 +338,13 @@ class AmenityAlertTests(MsgAsserts, unittest.TestCase):
     def test_sales_at_the_address_before_this_business_opened_are_not_its_own(self):
         sold = {"TotalSales": 420, "TotalProfit": 90}
         zero = {"TotalSales": 0, "TotalProfit": 0}
-        # The old tenant sold on days 2-4; this business opened on day 6.
         old_tenant = [(2, sold), (3, sold), (4, sold), (5, zero)]
         b = self.business(latest=zero, history=old_tenant + [(7, zero)], opened=6)
         self.assertFalse(b["hasTraded"])
         self.assertEqual(b["revenue"], 0)
-        # Its own opening day and after count.
         self.assertTrue(self.business(latest=zero, history=old_tenant + [(6, sold), (7, zero)], opened=6)["hasTraded"])
-        # The last statement is itself from before the opening: not this shop's takings.
         stale = self.business(latest=sold, history=[(4, sold)], opened=6)
         self.assertEqual((stale["revenue"], stale["hasTraded"]), (0, False))
-        # A statement on or after the opening day is.
         fresh = self.business(latest=sold, history=[(7, sold)], opened=6)
         self.assertEqual((fresh["revenue"], fresh["hasTraded"]), (420, True))
 
@@ -430,8 +364,6 @@ class AmenityAlertTests(MsgAsserts, unittest.TestCase):
         self.assertEqual(_stocked_products(save, building, furniture), set())
         save, building, _addr = self.site(items=[held("ba:itemname_storageshelf"), held("ba:itemname_shelf")])
         self.assertEqual(_stocked_products(save, building, furniture), {"ba:itemname_beer"})
-
-    # --- sites with no shop floor --------------------------------------
 
     def test_support_vacant_and_new_nontrading_sites_are_not_flagged(self):
         for options in ({"btype": "warehouse"}, {"btype": "factory"}, {"btype": "lawfirm"},

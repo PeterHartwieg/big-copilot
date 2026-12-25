@@ -1066,7 +1066,14 @@
      "absent": false,
      "daily": 144.0,
      "name": "Ana Silva",
-     "role": "Customer Service"
+     "role": "Customer Service",
+     "unmetDemands": [
+      {
+       "demand": "Free weekends",
+       "scope": "schedule",
+       "slug": "ba:jobdemand_freeweekends"
+      }
+     ]
     },
     {
      "absent": false,
@@ -3640,6 +3647,57 @@
    "ba:jobdemand_sofa": "site",
    "ba:jobdemand_standardfridge": "site",
    "ba:jobdemand_watercooler": "site"
+  },
+  "displayPeople": {
+   "EMPana": {
+    "skills": [
+     {
+      "level": 70,
+      "skill": "ba:skill_customerservice"
+     },
+     {
+      "level": 30,
+      "skill": "ba:skill_cleaning"
+     }
+    ],
+    "wage": 18.0
+   },
+   "EMPben": {
+    "skills": [
+     {
+      "level": 55,
+      "skill": "ba:skill_customerservice"
+     }
+    ],
+    "wage": 18.0
+   },
+   "EMPcy": {
+    "skills": [
+     {
+      "level": 60,
+      "skill": "ba:skill_cleaning"
+     }
+    ],
+    "wage": 14.0
+   },
+   "EMPdee": {
+    "skills": [
+     {
+      "level": 65,
+      "skill": "ba:skill_customerservice"
+     }
+    ],
+    "wage": 18.0
+   },
+   "EMPeli": {
+    "skills": [
+     {
+      "level": 50,
+      "skill": "ba:skill_factoryworker"
+     }
+    ],
+    "wage": 16.0
+   }
   },
   "people": {},
   "recruiting": {},

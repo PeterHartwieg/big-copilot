@@ -1,4 +1,3 @@
-"""Supply regressions for GitHub #17 and #18, using portable save fixtures."""
 import sys
 import unittest
 from tests.i18n_check import MsgAsserts
@@ -38,7 +37,6 @@ class ImportRoutesTests(MsgAsserts, unittest.TestCase):
               shop=False, made=False, second=False, shipped=0, made_units=500):
         save = SaveStub([[rid], [rid]] if second else [[rid]], hours=24)
         if shipped:
-            # Three completed rounds of water leaving the first factory.
             save.root["BuildingRegistrations"][0]["deliveryTransactions"] = [
                 {"dayOfDelivery": d, "deliveryItems": [{"itemName": WATER, "amountDelivered": -shipped}]}
                 for d in (7, 8, 9)]
@@ -53,7 +51,6 @@ class ImportRoutesTests(MsgAsserts, unittest.TestCase):
                 }],
             }]
         if second:
-            # A second factory topped up each morning from the first.
             save.root["logisticsManagerPlans"].append({
                 "targetAddress": ("factory", 0), "destinations": [{
                     "deliveryTargetAddress": ("factory", 1),
@@ -72,7 +69,6 @@ class ImportRoutesTests(MsgAsserts, unittest.TestCase):
             businesses[0]["lines"].append({"slug": BEER, "item": "Beer", "units": made_units,
                                            "rate": 0, "price": 5})
         if shop:
-            # A retail site with something selling, so _supply() builds a shop row.
             businesses.append({
                 "key": site_key(("shop", 2)), "name": "Bar", "code": "", "neighbourhood": "",
                 "type": "bar", "typeSlug": "bar", "status": "retail",
@@ -112,17 +108,11 @@ class ImportRoutesTests(MsgAsserts, unittest.TestCase):
                            contract(0, last=500, pier=4)], routed=True)
         row = next(r for r in data["supply"]["imports"] if r["s"] == 1)
         self.assertEqual(row["lastWeek"], 3000)
-        # The draw is the factory line's 240 a day down the plan, never last
-        # week's orders: those only say what was ordered.
         self.assertEqual((row["perDay"], row["basis"]), (240, "sales"))
         self.assertEqual((row["weekly"], row["orderFit"]), (3000, "ok"))
-        # The order is right; the 1,000 held does not reach Thursday's drop at
-        # a round of 240 a morning, which is a matter of stock, not of size.
         self.assertEqual((row["coverFit"], row["reason"]), ("short", "shortfall"))
 
     def test_a_supply_row_carries_the_slug_its_label_cannot_be_matched_on(self):
-        """A recipe's label for an input is not the depot line's label, so the
-        rows the site panel joins carry the slug the chain reconciles them on."""
         data = self.build([contract(1000, last=1000)], routed=True, shop=True)
         row = next(r for r in data["supply"]["imports"] if r["s"] == 1)
         self.assertEqual(row["slug"], WATER)
@@ -158,7 +148,6 @@ class ImportRoutesTests(MsgAsserts, unittest.TestCase):
     def test_factory_panel_holds_direct_import_against_the_machines_week(self):
         row = self.held(self.build([contract(2000, last=2000, destination=("factory", 0))]))
         self.assertEqual((row["cadence"], row["provision"], row["cycleNeed"]), ("weekly", 2000, 1680))
-        # Day 10 at noon, delivery on day 14: 3.5 days of 240 a day.
         self.assertEqual(row["need"], 840)
         self.assertEqual(row["fit"], "ok")
         self.assertFalse(row["made"])
@@ -186,8 +175,6 @@ class ImportRoutesTests(MsgAsserts, unittest.TestCase):
         return next(n for n in data["supply"]["graph"]["nodes"] if n["id"] == key)
 
     def test_factory_panel_does_not_borrow_the_depots_import_verdict(self):
-        """A factory topped up each morning is judged on its top-up; a short or
-        paused import at the depot behind it belongs to the depot."""
         for order in (contract(700), contract(9000, active=False)):
             with self.subTest(active=order["isActive"]):
                 data = self.build([order], routed=True, target=300)
@@ -196,8 +183,6 @@ class ImportRoutesTests(MsgAsserts, unittest.TestCase):
                 self.assertEqual(self.node(data)["short"], 0)
 
     def test_factory_panel_judges_the_daily_topup_itself(self):
-        """A top-up too small for a day is short whatever the depot's import is
-        doing, and beside an import to the factory that covers only part of it."""
         for orders in ([contract(9000, active=False)], [contract(700)],
                        [contract(840, destination=("factory", 0)), contract(900)]):
             with self.subTest(orders=orders):
@@ -208,8 +193,6 @@ class ImportRoutesTests(MsgAsserts, unittest.TestCase):
                 self.assertNotEqual(self.held(data)["st"], "noplan")
 
     def test_factory_panel_judges_a_covering_import_on_its_week_beside_a_route(self):
-        """As the factory view does: a fill-to target ships nothing while the
-        week's import holds, so the import is the refill that counts."""
         row = self.held(self.build([contract(2000, destination=("factory", 0))],
                                    routed=True, target=100))
         self.assertEqual((row["cadence"], row["provision"], row["fit"]), ("weekly", 2000, "ok"))
@@ -222,15 +205,10 @@ class ImportRoutesTests(MsgAsserts, unittest.TestCase):
 
     def test_factory_panel_counts_measured_onward_draw_once(self):
         order = [contract(2000, destination=("factory", 0))]
-        # What factory 2 eats, already in the plan: the week stays two factories long.
         self.assertEqual(self.held(self.build(order, second=True, shipped=240))["cycleNeed"], 3360)
-        # More in the delivery log than the plan knows of changes nothing: the
-        # week is what the plans ask, never what the log saw leave.
         self.assertEqual(self.held(self.build(order, second=True, shipped=500))["cycleNeed"], 3360)
 
     def test_factory_panel_leaves_an_imported_output_to_its_import(self):
-        """An output also imported is not "made here", even in its first week,
-        before any order history gives it a depot row."""
         for last in (700, 0):
             with self.subTest(last_week=last):
                 beer = {"importAddress": ("pier", 1), "isActive": True, "nextDeliveryDay": 14,
@@ -239,12 +217,10 @@ class ImportRoutesTests(MsgAsserts, unittest.TestCase):
                 row = self.held(self.build([beer], made=True), "Beer")
                 self.assertFalse(row["made"])
                 self.assertEqual((row["cadence"], row["provision"]), ("weekly", 100))
-        # First week, nothing on the floor yet: the order still shows.
         row = self.held(self.build([beer], made=True, made_units=0), "Beer")
         self.assertEqual((row["stock"], row["cadence"], row["provision"]), (0, "weekly", 100))
 
     def test_factory_panel_keeps_made_here_beside_a_dead_import_of_the_output(self):
-        """A paused or zeroed contract is no refill, whatever last week ordered."""
         for active, amount, last in ((False, 100, 0), (False, 100, 700), (True, 0, 700)):
             with self.subTest(active=active, amount=amount, last_week=last):
                 beer = {"importAddress": ("pier", 1), "isActive": active, "nextDeliveryDay": 14,
@@ -256,31 +232,25 @@ class ImportRoutesTests(MsgAsserts, unittest.TestCase):
                 self.assertFalse(row["low"])
 
     def test_factory_panel_takes_a_daily_route_as_a_floor_under_the_week(self):
-        """A holding short of the drop is not low while a route tops it up to a day."""
         order = contract(2000, destination=("factory", 0))
-        order["nextDeliveryDay"] = 17  # 6.5 days of 240 is 1560, over the 1000 held
+        order["nextDeliveryDay"] = 17
         routed = self.held(self.build([order], routed=True, target=300))
         self.assertEqual((routed["cadence"], routed["need"], routed["fit"]), ("weekly", 1560, "ok"))
         self.assertFalse(routed["low"])
         self.assertTrue(self.held(self.build([order]))["low"])
-        # Under a day, the route is no floor.
         self.assertTrue(self.held(self.build([order], routed=True, target=100))["low"])
 
     def test_factory_panel_sizes_the_floor_to_everything_drawn_here(self):
-        """A route covering this factory's day is no floor once it also tops up
-        another: the holding drains at both factories' rate."""
         order = contract(4000, destination=("factory", 0))
         order["nextDeliveryDay"] = 17
         row = self.held(self.build([order], routed=True, target=300, second=True))
-        # The order covers the week, but the 1,000 here and the 1,000 the depot
-        # can pass on do not reach the drop at 480 a day (issue #193): short.
         self.assertEqual((row["need"], row["cycleNeed"], row["fit"]), (3120, 3360, "short"))
         self.assertTrue(row["low"])
 
     def test_factory_panel_names_a_paused_direct_import(self):
         row = self.held(self.build([contract(2000, active=False, destination=("factory", 0))]))
         self.assertEqual((row["provision"], row["fit"], row["why"]), (0, "short", "paused"))
-        self.assertEqual(row["need"], 1680)  # nothing due, so a whole week
+        self.assertEqual(row["need"], 1680)
 
     def test_factory_panel_takes_a_drop_due_today_as_a_week_away(self):
         order = contract(2000, destination=("factory", 0))
@@ -289,8 +259,6 @@ class ImportRoutesTests(MsgAsserts, unittest.TestCase):
         self.assertEqual((row["need"], row["cycleNeed"]), (1680, 1680))
 
     def test_factory_panel_marks_a_direct_import_under_the_week_short(self):
-        # 24/7 sizing adds no margin, so a week within rounding is covered and
-        # one further under is short, not tight.
         row = self.held(self.build([contract(1675, destination=("factory", 0))]))
         self.assertEqual(row["fit"], "ok")
         row = self.held(self.build([contract(1600, destination=("factory", 0))]))
@@ -303,11 +271,10 @@ class ImportRoutesTests(MsgAsserts, unittest.TestCase):
         self.assertEqual((self.node(data)["short"], row["st"]), (1, "noplan"))
 
     def test_factory_panel_counts_the_factories_it_tops_up(self):
-        """An import to one factory that also feeds another has to cover both."""
         data = self.build([contract(2000, destination=("factory", 0))], second=True)
         row = self.held(data)
         self.assertEqual((row["cycleNeed"], row["provision"], row["fit"]), (3360, 2000, "short"))
-        self.assertEqual(row["need"], 1680)  # 3.5 days of 480
+        self.assertEqual(row["need"], 1680)
         self.assertEqual(self.node(data)["short"], 1)
 
     def test_new_contract_is_visible_in_goods_graph_without_a_delivery(self):
@@ -324,7 +291,6 @@ class ImportRoutesTests(MsgAsserts, unittest.TestCase):
         data = self.build([contract(0, last=1000)], routed=True)
         self.assertFalse(data["supply"]["imports"][0]["paused"])
         self.assertEqual(self.need(data)["importWeekly"], 0)
-        # The factory's own top-up is fine; the zero order is the depot's fact.
         self.assertEqual(self.need(data)["status"], "covered")
         depot = data["supply"]["facts"]["1"][WATER]
         self.assertEqual((depot["st"], depot["why"], depot["setTo"]), ("short", "order", 1680))
@@ -364,11 +330,9 @@ class ImportRoutesTests(MsgAsserts, unittest.TestCase):
             return real_supply(save, names, businesses, *args, **kwargs)
         early, late = contract(50), contract(1950, pier=2)
         early["nextDeliveryDay"], late["nextDeliveryDay"] = 11, 16
-        # The depot tops the factory up; its line draws 240 a day.
         with patch.object(fixtures, "_supply", supply):
             data = self.build([early, late], routed=True)
         row = next(r for r in data["supply"]["imports"] if r["s"] == 1)
-        # Counted in morning rounds, today's still to go: through day 16's.
         self.assertEqual(row["cover"], 7.0)
         self.assertEqual(row["stockCover"], 20)
         self.assertEqual(row["coverFit"], "ok")
@@ -430,8 +394,5 @@ class ImportRoutesTests(MsgAsserts, unittest.TestCase):
         self.assertEqual(row["orderFit"], "ok")
         self.assertEqual(row["coverFit"], "short")
         self.assertEqual(row["reason"], "shortfall")
-        # The depot is emptied a round at a time: day 10's round, not yet in
-        # the log, through day 16's, which leaves before the import lands,
-        # minus stock and the small day-11 drop.
         self.assertEqual(row["catchUp"], 7 * 240 - 240 - 50)
         self.assertEqual(row["coverageUntil"], 16)

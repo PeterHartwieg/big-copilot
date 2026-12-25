@@ -11,9 +11,7 @@ const geometry = JSON.parse(fs.readFileSync(path.join(root,'web/maps/locations.j
 const place = geometry.buildings.find(b=>b.key==='ba:street_fifthavenue#57');
 const other = geometry.buildings.find(b=>b.region==='industry-city' && b.path);
 const property = geometry.buildings.find(b=>b.key==='ba:street_harborstreet#5');
-const edge = geometry.buildings.find(b=>b.key==='ba:street_fifthavenue#1'); // far east side
-// The payload names a neighbourhood by the game's key; the exported map data by
-// its English name, which is the key's id with the spaces and marks put in.
+const edge = geometry.buildings.find(b=>b.key==='ba:street_fifthavenue#1');
 const hoodKey = name => `ba:neighborhood_${String(name).toLowerCase().replace(/[^a-z]/g, '')}`;
 let browser,server,url,html;
 before(async()=>{
@@ -50,7 +48,6 @@ async function ready(page,selector='#cityMapPage'){
   await page.waitForFunction(selector=>document.querySelector(selector+' .map-canvas')?.getAttribute('viewBox'),selector);
 }
 async function openPage(page){ await page.evaluate(()=>showPage('map')); await ready(page); }
-/* The plain map has no list, so a pick is the map's own select(). */
 async function pickRow(page,key,view='#cityMapPage'){
   await page.evaluate(({key,view})=>(view==='#cityMapPage'?cityMapPage:cityMapOverlay).select(key),{key,view});
   await page.locator(`${view} .site.in`).waitFor();
@@ -58,7 +55,6 @@ async function pickRow(page,key,view='#cityMapPage'){
 const matchKeys=page=>page.evaluate(()=>cityMapPage.matches.map(m=>m.key));
 const viewBox = async (page,view='#cityMapPage') =>
   (await page.locator(`${view} .map-canvas`).getAttribute('viewBox')).split(' ').map(Number);
-/* A screen point over bare map: no footprint, no chrome, no ball, no card. */
 async function emptySpot(page){
   return page.evaluate(()=>{
     const stage=document.querySelector('#cityMapPage [data-stage]').getBoundingClientRect();
@@ -73,8 +69,6 @@ async function emptySpot(page){
     return null;
   });
 }
-/* A screen point that hits the footprint itself (a path can be a union of
-   shapes whose bounding-box centre is bare map). */
 async function onPath(page,key){
   return page.evaluate(key=>{
     const path=document.querySelector(`#cityMapPage path[data-location="${key}"]`);
@@ -100,7 +94,6 @@ test('lazy map retains geometry through searches and shares the load with the lo
     await page.locator('#cityMapPage [data-control="search"]').fill('does not exist');
     assert.equal(await page.locator('#cityMapPage .srch .cnt').textContent(),'0');
     await page.locator('#cityMapPage [data-control="search"]').fill('Test');
-    // The footprints survive a search; only their classes are redrawn.
     assert.equal(await page.evaluate(()=>firstMapPath===document.querySelector('#cityMapPage .location')),true);
     await pickRow(page,place.key);
     assert.equal(await page.locator('#cityMapPage .location.fp.sel').getAttribute('data-location'),place.key);
@@ -142,7 +135,6 @@ test('map shortcut in a site row opens a focused dialog without opening the row;
     const button=page.locator('#reference .map-shortcut');await button.click();await ready(page,'#cityMapOverlay');
     assert.equal(await page.evaluate(()=>rowOpened),false);
     assert.equal(await page.evaluate(()=>location.hash),'');
-    // The camera glides onto the requested building; the card opens on arrival.
     await page.locator('#cityMapOverlay .site.in').waitFor();
     assert.equal(await page.locator('#cityMapOverlay [data-stage]').evaluate(e=>e.classList.contains('zoomed')),true);
     const vb=await viewBox(page,'#cityMapOverlay');
@@ -173,7 +165,6 @@ test('refresh changes the card, missing addresses stay escaped, and a character 
     assert.equal(await page.locator('#cityMapPage .srch .cnt').textContent(),'0');
     await page.locator('#cityMapPage .lay[data-l="all"]').click();
     assert.equal(await page.locator('#cityMapPage .srch .cnt').textContent(),'883');
-    // A new character closes an open shortcut dialog with the rest of the state.
     await page.evaluate(key=>openLocationMap(key),place.key);
     assert.equal(await page.locator('#locationMapDialog').evaluate(d=>d.open),true);
     await page.evaluate(()=>{D={...D,meta:{character:'map-c',day:2},businesses:[]};refreshCityMaps();});
@@ -206,7 +197,6 @@ test('dragging the map cannot select text or accidentally select a building',asy
     await page.mouse.move(start.x,start.y);
     const before=await page.locator('#cityMapPage .map-canvas').getAttribute('viewBox');
     await page.mouse.down();
-    // Each movement is less than a pixel; the total still constitutes a drag.
     await page.mouse.move(start.x+8,start.y+5,{steps:20});
     assert.equal(await stage.evaluate(e=>e.classList.contains('interacting')),true);
     await page.mouse.up();
@@ -225,10 +215,8 @@ test('the map head keeps five layer chips, a why mark, search with a count, and 
   try{
     await openPage(page);
     assert.equal(await page.locator('#cityMapPage .map-head .lay').count(),5);
-    // Each layer names itself beside its count, rather than behind the ?.
     assert.deepEqual(await page.$$eval('#cityMapPage .map-head .lay',ls=>ls.map(l=>l.innerText.replace(/\s+/g,' ').trim())),
       [en('map.layer.mine')+' 2',en('map.layer.own')+' 0',en('map.layer.home')+' 0',en('map.layer.fnd')+' 1',en('map.layer.all')+' 883']);
-    // What a chip is called out loud starts with the word printed on it.
     for(const name of [en('map.layer.mine')+' 2',en('map.layer.own')+' 0',en('map.layer.home')+' 0',en('map.layer.fnd')+' 1',en('map.layer.all')+' 883'])
       assert.equal(await page.locator('#cityMapPage .map-head').getByRole('button',{name,exact:true}).count(),1,name);
     assert.equal(await page.locator('#cityMapPage .map-head .why').count(),1);
@@ -254,7 +242,6 @@ test('layers add up and dim rather than remove',async()=>{
       D.ownedBuildings=[{key:prop.key,address:prop.address,purchaseDay:156,purchasePrice:18250000}];
       showPage('map');
     },property);await ready(page);
-    // The chip counters describe the layers, not the current list.
     assert.equal(await page.locator('#cityMapPage .lay[data-l="mine"] .n').textContent(),'2');
     assert.equal(await page.locator('#cityMapPage .lay[data-l="own"] .n').textContent(),'1');
     assert.equal(await page.locator('#cityMapPage .lay[data-l="fnd"] .n').textContent(),'1');
@@ -262,9 +249,7 @@ test('layers add up and dim rather than remove',async()=>{
     assert.equal(await page.locator('#cityMapPage .lay[data-l="all"].off').count(),1);
     assert.equal(await page.locator('#cityMapPage .lay[data-l="all"]').getAttribute('aria-pressed'),'false');
     assert.equal(await page.locator('#cityMapPage [data-stage].all').count(),0);
-    // Three rows: two businesses plus the owned property.
     assert.equal(await page.locator('#cityMapPage .srch .cnt').textContent(),'3');
-    // Switching mine off keeps the finding row and the owned row...
     await page.locator('#cityMapPage .lay[data-l="mine"]').click();
     assert.equal(await page.locator('#cityMapPage .lay[data-l="mine"].off').count(),1);
     assert.equal(await page.locator('#cityMapPage .lay[data-l="mine"]').getAttribute('aria-pressed'),'false');
@@ -273,19 +258,16 @@ test('layers add up and dim rather than remove',async()=>{
     assert.equal(kept.includes(place.key),true);
     assert.equal(kept.includes(property.key),true);
     assert.equal(kept.includes(other.key),false);
-    // ...and dims the orphaned footprint instead of deleting it.
     assert.equal(await page.locator('#cityMapPage .location.fp.mine').count(),2);
     assert.equal(await page.locator('#cityMapPage .location.fp.mine.dim').count(),1);
     assert.equal(await page.locator('#cityMapPage .location.fp.mine:not(.dim)').getAttribute('data-location'),place.key);
     assert.equal(await page.locator('#cityMapPage .location.fp.owned').count(),1);
-    // Every address: on top of the rest, so nothing stays dim.
     await page.locator('#cityMapPage .lay[data-l="all"]').click();
     assert.equal(await page.locator('#cityMapPage .lay[data-l="all"].off').count(),0);
     assert.equal(await page.locator('#cityMapPage .lay[data-l="all"]').getAttribute('aria-pressed'),'true');
     assert.equal(await page.locator('#cityMapPage [data-stage].all').count(),1);
     assert.equal(await page.locator('#cityMapPage .location.fp.dim').count(),0);
     assert.equal(await page.locator('#cityMapPage .srch .cnt').textContent(),'883');
-    // No list to fill: the plain map is the map, and the panel belongs to the finder.
     assert.equal(await page.locator('#cityMapPage .places').isVisible(),false);
     assert.equal(await page.locator('#cityMapPage [data-stage].panel').count(),0);
     assert.deepEqual(errors,[]);
@@ -299,21 +281,19 @@ test('search lights what it finds on the map itself, and Enter takes the first',
     await openPage(page);
     await search().fill('Test');
     assert.equal(await page.locator('#cityMapPage .srch .cnt').textContent(),'1');
-    // No list: the match is lit on the map and everything else is dimmed.
     assert.equal(await page.locator('#cityMapPage .location.fp.hot').count(),1);
     assert.equal(await page.locator('#cityMapPage .location.fp.hot').getAttribute('data-location'),place.key);
     assert.equal(await page.locator('#cityMapPage .location.fp.dim').count(),882);
     await search().press('Enter');
     await page.locator('#cityMapPage .site.in').waitFor();
     assert.equal(await page.locator('#cityMapPage .location.fp.sel').getAttribute('data-location'),place.key);
-    // A business is found by its neighbourhood's name, though it carries the key.
     await search().fill(place.hood);
     assert.equal(await page.locator('#cityMapPage .srch .cnt').textContent(),'1');
     assert.equal(await page.locator('#cityMapPage .location.fp.hot').getAttribute('data-location'),place.key);
     await search().fill('does not exist');
     assert.equal(await page.locator('#cityMapPage .srch .cnt').textContent(),'0');
     assert.equal(await page.locator('#cityMapPage .location.fp.hot').count(),0);
-    assert.equal(await page.locator('#cityMapPage .location.fp.dim').count(),882);  // the pick stays lit
+    assert.equal(await page.locator('#cityMapPage .location.fp.dim').count(),882);
     await search().fill('');
     assert.equal(await page.locator('#cityMapPage .srch .cnt').textContent(),'2');
     assert.equal(await page.locator('#cityMapPage .location.fp.hot').count(),0);
@@ -325,7 +305,6 @@ test('finding dots appear only when zoomed and the fnd switch clears them',async
   const {page,errors}=await fixture();
   try{
     await openPage(page);
-    // At the city view the dots exist but stay hidden.
     assert.equal(await page.locator('#cityMapPage .map-pips .pip.crit').count(),1);
     assert.equal(await page.locator('#cityMapPage .map-pips .pip.crit').evaluate(c=>getComputedStyle(c).display),'none');
     assert.notEqual(await page.locator('#cityMapPage .dlabel').first().evaluate(l=>getComputedStyle(l).opacity),'0');
@@ -335,7 +314,6 @@ test('finding dots appear only when zoomed and the fnd switch clears them',async
     const center=await page.locator('#cityMapPage .map-pips .pip.crit').evaluate(c=>({x:+c.getAttribute('cx'),y:+c.getAttribute('cy')}));
     assert.ok(Math.abs(center.x-(place.bounds[0]+place.bounds[2]/2))<.2);
     assert.ok(Math.abs(center.y-(place.bounds[1]+place.bounds[3]/2))<.2);
-    // Labels give way to the close view.
     assert.equal(await page.locator('#cityMapPage .dlabel').first().evaluate(l=>getComputedStyle(l).opacity),'0');
     await page.locator('#cityMapPage .lay[data-l="fnd"]').click();
     assert.equal(await page.locator('#cityMapPage .map-pips circle').count(),0);
@@ -357,7 +335,6 @@ test('a kind switched off leaves the Findings layer: its count, its pip and the 
     assert.equal(await page.locator('#cityMapPage .map-pips .pip').count(),1);
     await pickRow(page,other.key);
     assert.equal(await page.locator('#cityMapPage .site .finds2 .f').count(),0);
-    // Switched back on, the same findings colour the site again.
     await page.evaluate(()=>{ Object.assign(alertGroupPrefs,{hype:true}); refreshCityMaps(); });
     assert.equal(await page.locator('#cityMapPage .lay[data-l="fnd"] .n').textContent(),'2');
     assert.equal(await page.locator('#cityMapPage .map-pips .pip.crit').count(),2);
@@ -376,7 +353,7 @@ test('flipping a kind switch, or resetting them, redraws the Findings layer',asy
       refreshCityMaps(); wireKinds(); openKindsPanel();
     },other);
     const count=()=>page.locator('#cityMapPage .lay[data-l="fnd"] .n').textContent();
-    assert.equal(await count(),'1');  // Demand wave ending is off by default
+    assert.equal(await count(),'1');
     await page.locator('#alertPop .sw[data-kind="hype"]').click();
     assert.equal(await count(),'2');
     await page.locator('#alertPop [data-kinds-reset]').click();
@@ -408,7 +385,6 @@ test('the card opens beside the picked footprint, inside the stage, and closes f
       return c.right<=p.right-11||document.querySelector('#cityMapPage .site').classList.contains('flip');
     });
     assert.equal(clear,true);
-    // A second pick moves the card; it stays inside the stage.
     await pickRow(page,other.key);
     assert.equal(await card.locator('h3').innerText(),'Industrial shop');
     assert.equal(await card.evaluate(c=>c.classList.contains('flip')),false);
@@ -418,7 +394,6 @@ test('the card opens beside the picked footprint, inside the stage, and closes f
       return c.right<=p.right-11;
     });
     assert.equal(clear2,true);
-    // A footprint picked at the city view glides in like a shortcut; the card stays inside the stage.
     await page.locator('#cityMapPage .zoomer [data-action="reset"]').click();
     await page.waitForFunction(()=>{const s=document.querySelector('#cityMapPage [data-stage]');
       return !s.classList.contains('zoomed')&&!s.classList.contains('interacting')&&cityMapPage.goal===null;},null,{timeout:3000});
@@ -435,18 +410,15 @@ test('the card opens beside the picked footprint, inside the stage, and closes f
     });
     assert.equal(clear3,true);
     assert.equal(await card.locator('h3').innerText(),'Edge shop');
-    // The arrow opens the site page. (The section fades in, so read textContent.)
     await page.locator('#cityMapPage .site .go2').click();
     assert.equal(await page.locator('#secDetail').evaluate(s=>!s.hidden),true);
     assert.match(await page.locator('#sitePanel').textContent(),/Edge shop/);
     await page.evaluate(()=>showPage('map'));await ready(page);
-    // The x button closes.
     await pickRow(page,place.key);
     await page.locator('#cityMapPage .site .x').click();
     assert.equal(await card.evaluate(c=>c.hidden),true);
     assert.equal(await card.evaluate(c=>c.classList.contains('in')),false);
     assert.equal(await page.locator('#cityMapPage .location.fp.sel').count(),0);
-    // So does a still click on empty map.
     await pickRow(page,place.key);
     const spot=await emptySpot(page);
     assert.ok(spot,'no empty map point found');
@@ -468,7 +440,6 @@ test('selecting results and resetting the camera keep the count and the selectio
     await page.locator('#cityMapPage .zoomer [data-action="reset"]').click();
     await page.waitForFunction(()=>{const s=document.querySelector('#cityMapPage [data-stage]');
       return !s.classList.contains('zoomed')&&cityMapPage.goal===null;},null,{timeout:3000});
-    // Reset is the whole city; the list and the selection are untouched.
     assert.equal(await page.locator('#cityMapPage [data-stage].zoomed').count(),0);
     const wide=await viewBox(page);
     assert.ok(wide[2]>1600,`expected the whole city, got ${wide[2]}`);
@@ -484,10 +455,7 @@ test('the ball sits inside Central Park at every zoom',async()=>{
     await openPage(page);
     assert.equal(await page.locator('#cityMapPage .layer .ball').count(),1,'the map ball is drawn');
     assert.equal(await page.locator('#cityMapPage .layer .shadow').count(),1);
-    // The ball rect converted back to map units: it lives in the park and is
-    // exactly orb-size however close the camera is.
     const probe=async()=>{
-      // The camera moves synchronously, the ball repaints a frame later.
       await page.waitForFunction(()=>{
         const v=cityMapPage,b=document.querySelector('#cityMapPage .layer .ball').getBoundingClientRect();
         return Math.abs(b.width-170*v.scale())<=1;
@@ -518,12 +486,9 @@ test('clicking the ball swallows the masthead balls',async()=>{
   try{
     await openPage(page);
     assert.equal(await page.locator('#cityMapPage .layer .ball').count(),1,'the map ball is drawn');
-    // A bare board never boots, so the sphere is wired by hand, as elsewhere.
     await page.evaluate(()=>{ $('title').textContent='Big Copilot'; wireSphere(); });
     await page.waitForSelector('.orb.live');
     assert.equal(await page.evaluate(()=>typeof window.__consumeBalls),'function','the shelf offers its balls');
-    // The masthead ball finishes its entrance first; the hook refuses while it
-    // is busy, so wait until the sphere says every ball has settled.
     await page.waitForFunction(()=>window.__sphereIdle(),null,{polling:50});
     const before=await page.evaluate(()=>document.querySelector('#cityMapPage .layer .ball').getBoundingClientRect().width);
     await page.evaluate(()=>document.querySelector('#cityMapPage .layer .ball').click());
@@ -538,7 +503,6 @@ test('clicking the ball with nothing to swallow pays out coins',async()=>{
   try{
     await openPage(page);
     assert.equal(await page.locator('#cityMapPage .layer .ball').count(),1,'the map ball is drawn');
-    // No orb on the shelf and nothing that can be swallowed: the ball spins and pays out.
     await page.evaluate(()=>{document.querySelectorAll('.orb').forEach(o=>o.remove());delete window.__consumeBalls;});
     await page.evaluate(()=>document.querySelector('#cityMapPage .layer .ball').click());
     await page.waitForFunction(()=>document.querySelectorAll('body > .coin').length>0,null,{timeout:2000});
@@ -557,16 +521,13 @@ test('the shortcut dialog shows no head or panel, titles the place, and closes c
     assert.equal(await page.locator('#locationMapTitle').innerText(),'Industrial shop · 10 Eighth Avenue');
     await page.locator('#cityMapOverlay .site.in').waitFor();
     assert.equal(await page.locator('#cityMapOverlay .site h3').innerText(),'Industrial shop');
-    // The card's arrow opens the site page and takes the dialog with it.
     await page.locator('#cityMapOverlay .site .go2').click();
     assert.equal(await page.locator('#locationMapDialog').evaluate(d=>d.open),false);
     assert.equal(await page.locator('#secDetail').evaluate(s=>!s.hidden),true);
-    // Reopening retitles; the close button works.
     await page.evaluate(key=>openLocationMap(key),other.key);
     assert.equal(await page.locator('#locationMapTitle').innerText(),'Industrial shop · 10 Eighth Avenue');
     await page.locator('#closeLocationMap').click();
     assert.equal(await page.locator('#locationMapDialog').evaluate(d=>d.open),false);
-    // The close event tidies up a tick later.
     await page.waitForFunction(()=>!document.body.classList.contains('map-modal-open'),null,{timeout:2000});
     await page.keyboard.press('Escape');
     assert.equal(await page.locator('#locationMapDialog').evaluate(d=>d.open),false);
@@ -604,7 +565,6 @@ test('under reduced motion the pick lands without waiting',async()=>{
   try{
     await openPage(page);
     await page.evaluate(key=>cityMapPage.select(key),place.key);
-    // No glide: the card and the camera are in place by the next frame.
     await page.locator('#cityMapPage .site.in').waitFor({timeout:500});
     await page.waitForFunction(()=>document.querySelector('#cityMapPage [data-stage]').classList.contains('zoomed'),null,{timeout:1000});
     const view=await viewBox(page);
@@ -624,7 +584,6 @@ test('on a narrow screen the zoomer and the card stay inside the stage',async()=
       return rect(document.querySelector('#cityMapPage .zoomer'),document.querySelector('#cityMapPage [data-stage]'));
     });
     assert.equal(inside,true);
-    // The named layer chips wrap inside the page rather than widening it.
     assert.equal(await page.evaluate(()=>{
       const w=document.documentElement.clientWidth;
       return [...document.querySelectorAll('#cityMapPage .map-head .lay')].every(l=>l.getBoundingClientRect().right<=w+1)
@@ -637,7 +596,6 @@ test('on a narrow screen the zoomer and the card stay inside the stage',async()=
       const s=document.querySelector('#cityMapPage [data-stage]').getBoundingClientRect();
       return c.left>=s.left-1&&c.right<=s.right+1&&c.top>=s.top-1&&c.bottom<=s.bottom+1;
     }),true);
-    // The dialog keeps the narrow viewport too.
     await page.evaluate(key=>openLocationMap(key),place.key);await ready(page,'#cityMapOverlay');
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth),true);
     const fits=await page.evaluate(()=>{
@@ -665,7 +623,6 @@ test('finding map buttons remain visible beside long business names',async()=>{
     assert.ok(bounds.button.right<=bounds.parent.right && bounds.button.left>=bounds.parent.left);
     await button.click();await ready(page,'#cityMapOverlay');
     assert.equal(await page.locator('#cityMapOverlay .location.fp.sel').getAttribute('data-location'),place.key);
-    // The card speaks the name without the pill.
     await page.locator('#cityMapOverlay .site.in').waitFor();
     assert.equal(await page.locator('#cityMapOverlay .site h3').innerText(),'Z-Clothing Factory and Warehouse');
     assert.deepEqual(errors,[]);
@@ -675,7 +632,6 @@ test('finding map buttons remain visible beside long business names',async()=>{
 test('weekly rhythm tooltip keeps off-peak business references as plain text',async()=>{
   const {page,errors}=await fixture();
   try{
-    // The verdict rides on By weekday's series line now, the Daily result chart's third option.
     const tip=await page.evaluate(()=>{
       const b=D.businesses[0];D.businesses=Array.from({length:8},(_,i)=>({...b,key:b.key+'-'+i,name:'Shop '+i,rhythm:[],peakDay:i===7?'Tuesday':'Monday',swing:20}));
       const week=['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'].map((day,i)=>({day,short:day.slice(0,3),index:[106,101,95,105,116,87,82][i],n:4}));
@@ -695,7 +651,6 @@ test('owned vacant property is carded under its address rather than Vacant lease
         {key:'ba:street_harborstreet#5',address:'5 Harbor Street',purchaseDay:156,purchasePrice:18250000}];
       showPage('map');
     });await ready(page);
-    // Both owned rows are listed; the one without a business wears the owned tag.
     assert.equal(await page.locator('#cityMapPage .location.fp.owned').count(),1);
     assert.equal((await matchKeys(page)).includes(property.key),true);
     await pickRow(page,property.key);
@@ -703,7 +658,6 @@ test('owned vacant property is carded under its address rather than Vacant lease
     assert.match(await page.locator('#cityMapPage .site .sub').innerText(),enRe('map.card.owned.day', {d: 156}));
     assert.equal(await page.locator('#cityMapPage .site .go2').evaluate(g=>g.hidden),true);
     assert.match(await page.locator('#cityMapPage .site .nums').innerText(),/\$18\.3M/);
-    // A vacant business you own keeps its address too, never the lease name.
     await pickRow(page,place.key);
     assert.equal(await page.locator('#cityMapPage .site h3').innerText(),place.address);
     assert.doesNotMatch(await page.locator('#cityMapPage .site').innerText(),/Vacant lease/);
@@ -726,8 +680,6 @@ test('a rented home is its own layer: white footprint, counted, and a card with 
     assert.match(await card.locator('.sub').innerText(),enRe('map.card.home'));
     assert.equal(await card.locator('.nums .num').count(),1);
     assert.match(await card.locator('.nums').innerText(),/\$34/);
-    // "its page" is the only way into a flat's panel besides its name: it is
-    // in no picker. Both go to the flat's own address.
     assert.equal(await card.locator('.go2').isHidden(),false);
     assert.equal(await card.locator('.go2').innerText(),'its page');
     const address=await page.evaluate(k=>siteHref(k),home.key);
@@ -742,11 +694,9 @@ test('a rented home is its own layer: white footprint, counted, and a card with 
     assert.match(panel,new RegExp(home.address.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')));
     assert.deepEqual(await page.$$eval('#sitePanel .sp-hometiles .sstat .lab',ls=>ls.map(l=>l.textContent)),
       ['Rent / day','Size','Per m²']);
-    // $34 a day, and no week beside it (declutter BP17); the flat is in no picker and in no portfolio row.
     assert.match(panel,/\$34/);assert.doesNotMatch(panel,/\$238/);
     assert.equal(await page.locator('#sitePanel #sitePick').count(),0);
     await page.evaluate(()=>{closeSite();showPage('map');});await ready(page);
-    // The same arrow in the dialog map, which closes behind it.
     await page.evaluate(key=>openLocationMap(key),home.key);await ready(page,'#cityMapOverlay');
     await page.locator('#cityMapOverlay .site.in').waitFor();
     await page.locator('#cityMapOverlay .site .go2').click();
@@ -763,9 +713,6 @@ test('a rented home is its own layer: white footprint, counted, and a card with 
 });
 
 test("the home panel's map pin titles the dialog with the flat's address",async()=>{
-  // The head of a home carries the same map shortcut every site head does, so a
-  // home key reaches openLocationMap(), which used to name a business or an
-  // owned building and nothing else.
   const {page,errors}=await fixture();
   try{
     const home=geometry.buildings.find(b=>b.key==='ba:street_tenthstreet#2' && b.path) || geometry.buildings.find(b=>b.region==='mainland' && b.path && b.key!==place.key);
@@ -806,7 +753,6 @@ test('a refresh while the map is hidden waits for the page, and the ball rests o
     await openPage(page);
     await page.waitForFunction(()=>cityMapPage.ballLoop===cityMapPage.buildToken);
     await page.evaluate(()=>showPage('today'));
-    // The loop notices on its next frame that nothing shows it, and stops.
     await page.waitForFunction(()=>cityMapPage.ballLoop===null);
     const hidden=await page.evaluate(()=>{
       D={...D,businesses:[...D.businesses,{...D.businesses[0],key:'modded#98',name:'Later shop',address:'98 Later Street'}]};

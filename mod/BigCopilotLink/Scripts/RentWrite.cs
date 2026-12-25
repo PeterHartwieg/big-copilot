@@ -4,36 +4,15 @@ using UnityEngine;
 
 namespace BigCopilotLink
 {
-    /// <summary>
-    /// POST /write/rent (from 0.6.0): the rent price a m² of buildings the player owns
-    /// (docs/game-link-api.md, POST /write/rent). The game's own path, from build 3682 IL:
-    /// RealEstateSettings.SetRentManagementData takes m =
-    /// RealEstate.Building.GetBuildingDailyMarketRentPerSqm(), _minRent =
-    /// RoundToInt(m·0.8·100)/100, _maxRent = RoundToInt(m·1.2·100)/100; ApplyNewRent then
-    /// sets RealEstate.pendingPricePerSqm = _minRent + RoundToInt(slider·(max−min)·100)/100
-    /// and RealEstate.daysUntilUpdatingPricePerSqm = 7, and nothing else (no event, no
-    /// transaction; RealEstateHelper.UpdatePlayerRealEstate counts the days down and copies
-    /// the pending price into pricePerSqm when they reach 0). The mod sets those two fields
-    /// the same way, to the asked price clamped to [min, max] and rounded to the cent, which
-    /// is the value the slider would land on. It never writes pricePerSqm (that would skip
-    /// the seven days, which the game cannot). Hamptons villas are refused: OnEnable hides
-    /// rent management when Building.IsHamptonsHouse() (BuildingSize "ba:buildingsize_t"),
-    /// and UpdatePlayerRealEstate pays them nothing. A price equal to the pending one is
-    /// left alone, as ChangeNewRentValue leaves the Apply button off then
-    /// (interactable = value != pendingPricePerSqm), so its seven days are not restarted.
-    /// </summary>
     public static class RentWrite
     {
-        /// <summary>RealEstateSettings.ApplyNewRent's wait, in daily ticks.</summary>
         private const int WaitDays = 7;
 
-        /// <summary>Prices are compared to the cent: the game holds them as floats.</summary>
         private const double HalfCent = 0.005;
 
         public sealed class Request
         {
             public readonly List<Item> Items = new List<Item>();
-            /// <summary>body.expect.character and .company, as for uniforms; null: not checked.</summary>
             public string ExpectCharacter;
             public string ExpectCompany;
         }
@@ -46,7 +25,6 @@ namespace BigCopilotLink
             public double ExpectPending;
         }
 
-        /// <summary>What one write set: undo puts back each building where it still holds what the write left.</summary>
         public sealed class UndoState
         {
             public readonly List<Entry> Entries = new List<Entry>();
@@ -55,7 +33,7 @@ namespace BigCopilotLink
         public sealed class Entry
         {
             public WireAddress Address;
-            public float Price;        // pricePerSqm at the write, unchanged by it
+            public float Price;
             public float OldPending;
             public int OldDays;
             public float NewPending;
@@ -66,21 +44,17 @@ namespace BigCopilotLink
             public WireAddress Address;
             public Entities.RealEstate RealEstate;
             public string Error;
-            public bool KnownBuilding;   // the entry and its building were found: market figures are written
+            public bool KnownBuilding;
             public double Asked;
             public bool Clamped;
             public bool Set;
             public float Market, Min, Max;
-            // Before: what the game holds.
             public float BeforePrice, BeforePending;
             public int BeforeDays;
             public bool HasBefore;
-            // After: what the game will hold (a dry run: after an apply made now).
             public float AfterPending;
             public int AfterDays;
         }
-
-        // ---- HTTP thread -----------------------------------------------------------
 
         public static Request Parse(Dictionary<string, object> root)
         {
@@ -92,11 +66,8 @@ namespace BigCopilotLink
                 req.ExpectCharacter = JsonReader.Str(guard, "character", "body.expect", false);
                 req.ExpectCompany = JsonReader.Str(guard, "company", "body.expect", false);
             }
-            // One row per building: two rows for one would each plan against the state
-            // before either applied, and the undo would record the first row's price.
             var seen = new HashSet<string>(StringComparer.Ordinal);
             var items = JsonReader.Arr(JsonReader.Get(root, "items"), "body.items");
-            // An empty call would set nothing and still replace the last write's undo.
             if (items.Count == 0) throw new BadRequestException("body.items must name at least one building");
             for (var i = 0; i < items.Count; i++)
             {
@@ -123,15 +94,11 @@ namespace BigCopilotLink
             return !double.IsNaN(value) && !double.IsInfinity(value);
         }
 
-        // ---- main thread -----------------------------------------------------------
-
         public static WriteAnswer Run(WriteService ws, Request req, bool dryRun)
         {
             var game = SaveGameManager.Current;
             var rows = new List<Row>();
             var failed = false;
-            // Another save loaded since the page read the bytes: the address names another
-            // company's building, so none is touched. The same fields /health reports.
             var otherSave =
                 (req.ExpectCharacter != null && !string.Equals(req.ExpectCharacter, game.characterId ?? "", StringComparison.Ordinal)) ||
                 (req.ExpectCompany != null && !string.Equals(req.ExpectCompany, game.SaveGameName ?? "", StringComparison.Ordinal));
@@ -175,11 +142,9 @@ namespace BigCopilotLink
                     OldDays = row.BeforeDays,
                     NewPending = row.AfterPending
                 });
-                // RealEstateSettings.ApplyNewRent's two stores, and nothing else.
                 row.RealEstate.pendingPricePerSqm = row.AfterPending;
                 row.RealEstate.daysUntilUpdatingPricePerSqm = WaitDays;
             }
-            // The last write of the kind is what undo restores; one that set nothing leaves nothing.
             ws.RentUndo = undo.Entries.Count > 0 ? undo : null;
 
             string stamp;
@@ -213,15 +178,12 @@ namespace BigCopilotLink
                 row.RealEstate = FindRealEstate(entry.Address);
                 if (row.RealEstate == null)
                 {
-                    // Sold since: there is nothing left to put back.
                     row.Error = "changed";
                     changed = true;
                     continue;
                 }
                 ReadBefore(row);
                 ReadMarket(row);
-                // Exactly what the write left, and no daily tick since (the counter would
-                // be 6): the player's own change in BizMan, or a day passing, ends the undo.
                 if (Math.Abs(row.RealEstate.pendingPricePerSqm - entry.NewPending) >= HalfCent ||
                     row.RealEstate.daysUntilUpdatingPricePerSqm != WaitDays ||
                     Math.Abs(row.RealEstate.pricePerSqm - entry.Price) >= HalfCent)
@@ -255,11 +217,9 @@ namespace BigCopilotLink
             return Answer(rows, day, false, false, true, stamp);
         }
 
-        /// <summary>The item rules, in the contract's order; sets RealEstate, before and market on the way.</summary>
         private static string CheckItem(Row row, Item item)
         {
             var estate = FindRealEstate(row.Address);
-            // An entry whose address the city has no building at cannot be priced.
             if (estate == null || estate.Building == null) return "not_owned";
             row.RealEstate = estate;
             ReadBefore(row);
@@ -270,11 +230,6 @@ namespace BigCopilotLink
             return null;
         }
 
-        /// <summary>
-        /// Main thread. The player's real estate at an address, or null:
-        /// GameInstance.realEstate, matched as RealEstateSettings.OnEnable matches it (by
-        /// address), searched plainly so nothing is created.
-        /// </summary>
         private static Entities.RealEstate FindRealEstate(WireAddress address)
         {
             var game = SaveGameManager.Current;
@@ -295,12 +250,10 @@ namespace BigCopilotLink
             row.BeforePrice = e.pricePerSqm;
             row.BeforePending = e.pendingPricePerSqm;
             row.BeforeDays = e.daysUntilUpdatingPricePerSqm;
-            // A refused or unchanged row answers the building as it stands.
             row.AfterPending = e.pendingPricePerSqm;
             row.AfterDays = e.daysUntilUpdatingPricePerSqm;
         }
 
-        /// <summary>SetRentManagementData's figures: m, and the slider's ends in whole cents.</summary>
         private static void ReadMarket(Row row)
         {
             var building = row.RealEstate.Building;
@@ -311,17 +264,12 @@ namespace BigCopilotLink
             row.Max = Mathf.RoundToInt(row.Market * 1.2f * 100f) / 100f;
         }
 
-        /// <summary>
-        /// The price ApplyNewRent would store for the asked one: clamped to the slider and
-        /// rounded to the cent (min and max are whole cents, so this is min plus whole
-        /// cents, as the slider's arithmetic gives). Equal to the pending price: unchanged.
-        /// </summary>
         private static void Plan(Row row, double asked)
         {
             var clampedPrice = Mathf.Clamp((float)asked, row.Min, row.Max);
             row.Clamped = Math.Abs(clampedPrice - asked) >= HalfCent;
             var price = Mathf.RoundToInt(clampedPrice * 100f) / 100f;
-            if (Math.Abs(price - row.BeforePending) < HalfCent) return; // the Apply button stays off
+            if (Math.Abs(price - row.BeforePending) < HalfCent) return;
             row.Set = true;
             row.AfterPending = price;
             row.AfterDays = WaitDays;
@@ -366,7 +314,6 @@ namespace BigCopilotLink
                 }
                 else
                 {
-                    // Not the player's building (or another save's): nothing to say about it.
                     w.PropNull("before");
                     w.PropNull("pricePerSqm");
                     w.PropNull("pendingPricePerSqm");

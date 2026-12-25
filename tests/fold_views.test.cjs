@@ -1,10 +1,4 @@
 const {boardHtml} = require('./_page.cjs');
-// Fold the low-value views (UX audit R15): the Weekly rhythm section is the
-// Daily result chart's By weekday option, the difficulty is one chip with a
-// popover (masthead on a desktop, footer on a phone), and the weekday charts
-// name the series they read. Synthetic fixtures only.
-// Browser regressions: install Playwright and its Chromium browser to run.
-// NODE_PATH may point at an existing Playwright installation.
 const {test, before, after} = require('node:test');
 const assert = require('node:assert/strict');
 const {en, enRe} = require('./_i18n.cjs');
@@ -19,7 +13,6 @@ before(async () => {
 after(async () => { await browser?.close(); });
 
 const DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
-// A weekday profile as _weekday_profile() returns it, Monday first.
 const profile = (indexes, n = 4) => indexes.map((index, i) =>
   ({day: DAYS[i], short: DAYS[i].slice(0, 3), index, n}));
 const rule = (name, value, normal, lean, unit = '×') => ({name, value, normal, unit, lean, what: 'what it does'});
@@ -55,17 +48,13 @@ async function board({width = 1600, recent, houseRules = CUSTOM, difficulty, bus
   return {page, errors};
 }
 const tools = page => page.$$eval('#chartTools a', as => as.map(a => a.textContent));
-// The read-out line is a flex row, so its text is read whole rather than as laid out.
 const readout = page => page.locator('#dailyBox .fv-readout').evaluate(el => el.textContent.replace(/\s+/g, ' ').trim());
-
-// --- By weekday ----------------------------------------------------------------
 
 test('By weekday is offered only when a company series clears the weekly-cycle test', async () => {
   const none = await board({recent: {days: 28, revenue: null, profit: null, customers: null}});
   try {
     assert.deepEqual(await tools(none.page), [en('co.daily.tool.30'), en('co.daily.tool.all')]);
     assert.equal(await none.page.locator('#secRhythm').count(), 0, 'the Weekly rhythm section is gone');
-    // Pins the wording: the removed weekly-history notice must stay absent.
     assert.doesNotMatch(await none.page.locator('#pageCompany').innerText(), /Not enough history to separate/);
     assert.deepEqual(none.errors, []);
   } finally { await none.page.close(); }
@@ -75,29 +64,23 @@ test('By weekday is offered only when a company series clears the weekly-cycle t
   try {
     assert.deepEqual(await tools(some.page), [en('co.daily.tool.30'), en('co.daily.tool.all'), en('co.daily.tool.wd')]);
     await some.page.locator('#chartTools a[data-id="wd"]').click();
-    // Revenue first; the series that failed the test (customers) has no chip.
     assert.deepEqual(await some.page.$$eval('#dailyBox [data-week]', as => as.map(a => a.textContent.trim())),
       [en('co.wd.revenue'), en('co.wd.profit')]);
     assert.equal(await some.page.locator('#dailyBox [data-week].on').textContent(), en('co.wd.revenue'));
-    // The series line names what it reads: the company's revenue over its last four weeks.
     assert.equal((await some.page.locator('#dailyBox .fv-basis').innerText()).replace(/\s+/g, ' ').trim(),
       en('co.wd.revenue.what') + ' · ' + en('co.wd.scope.sites') + ' · ' + en('co.wd.weeks', {n: 4}));
     assert.equal(await readout(some.page), en('co.wd.peaks', {hi: en('day.5'), hiPts: '+16', lo: en('day.0'), loPts: '−18'}));
     assert.match(await some.page.locator('[data-view-ctl="businesses/results"] .why').getAttribute('data-tip'), enRe('co.wd.why', {n: 4}));
-    // One run of text: the read-out's flex gap does not split "Peaks Friday +16".
     assert.equal(await some.page.locator('#dailyBox .fv-readout > *').count(), 1);
-    // Day 73 is a Wednesday: its column is outlined, and the tooltip reads it.
     assert.equal(await some.page.locator('#dailyBox .wd.now').getAttribute('data-read'),
       en('co.wd.read', {day: en('day.3'), pct: '<b>95%</b>', n: 4}));
     assert.match(await some.page.locator('#dailyBox .fv-basis').getAttribute('data-tip'),
       new RegExp(enRe('co.wd.today', {day: en('day.3'), pct: '-5%'}).source + ' ' + enRe('co.wd.yesterday', {day: en('day.2'), pct: '+1%'}).source));
-    // A weekday reads out on the series line while it is pointed at.
     await some.page.locator('#dailyBox .wd').nth(4).hover();
     assert.equal(await readout(some.page), en('co.wd.read', {day: en('day.5'), pct: '116%', n: 4}));
     await some.page.locator('#dailyBox [data-week="profit"]').click();
     assert.equal((await some.page.locator('#dailyBox .fv-basis').innerText()).replace(/\s+/g, ' ').trim(),
       en('co.wd.profit.what') + ' · ' + en('co.wd.scope.sites') + ' · ' + en('co.wd.weeks', {n: 4}));
-    // Back to the days: the SVG chart, untouched.
     await some.page.locator('#chartTools a[data-id="30"]').click();
     assert.equal(await some.page.locator('#dailyBox svg').count(), 1);
     assert.deepEqual(some.errors, []);
@@ -147,15 +130,12 @@ test('Products names its peaks in units, with the weeks they come from', async (
     const th = page.locator('#secProducts th', {hasText: en('co.prod.col.peaks')});
     assert.equal(await th.textContent(), en('co.prod.col.peaks'));
     assert.match(await th.getAttribute('data-tip'), enRe('co.prod.col.peaks.tip.range', {range: en('co.prod.range', {lo: 2, hi: 3})}));
-    // Each cell reads its own product's weeks.
     assert.deepEqual(await page.locator('#secProducts td.pos').evaluateAll(tds => tds.map(td => td.dataset.tip)), [
       en('co.prod.peak.tip.weeks', {stores: en('co.prod.stores', {n: 7}), weeks: en('co.prod.weeks', {n: 2}), day: en('day.6'), n: 37}),
       en('co.prod.peak.tip.weeks', {stores: en('co.prod.stores', {n: 7}), weeks: en('co.prod.weeks', {n: 3}), day: en('day.0'), n: 20})]);
     assert.deepEqual(errors, []);
   } finally { await page.close(); }
 });
-
-// --- the difficulty chip ----------------------------------------------------------
 
 test('the difficulty chip sits on the build line on a desktop and opens its settings', async () => {
   const {page, errors} = await board({width: 1600});
@@ -172,23 +152,17 @@ test('the difficulty chip sits on the build line on a desktop and opens its sett
     assert.equal(await mast.getAttribute('aria-expanded'), 'true');
     assert.match(await pop.locator('h3').textContent(), new RegExp(enRe('nav.diff.pop.title', {name: en('nav.diff.custom')}).source + '\\s*' + enRe('nav.diff.harder', {n: 2}).source + '\\s*' + enRe('nav.diff.easier', {n: 1}).source));
     assert.match(await pop.locator('p').first().textContent(), new RegExp(enRe('nav.diff.lead.custom').source + ' ' + enRe('nav.diff.started', {w: '$0'}).source));
-    // The settings that moved, not the one left at Normal.
     assert.deepEqual(await pop.locator('.fv-rule .n').evaluateAll(ns => ns.map(n => n.firstChild.textContent)),
       ['Public prices', 'Export price', 'Tax rate']);
     assert.equal(await pop.locator('.fv-rule').nth(2).getAttribute('data-tip'),
       en('nav.diff.rule.easier', {what: 'What it does', normal: '5%'}));
-    // Right is harder: Export price is lower than Normal and still to the right of the tick.
     const knob = n => pop.locator('.fv-rule').nth(n).locator('.me').evaluate(el => parseFloat(el.style.left));
     assert.ok(await knob(1) > 50);
     assert.ok(await knob(2) < 50);
-    // Beside its chip, which is at the sidebar's foot: above it where there is
-    // no room under it, never over it, inside the window.
     const [chip, box] = await Promise.all([mast.boundingBox(), pop.boundingBox()]);
     const {height} = page.viewportSize();
     assert.ok((box.y > chip.y + chip.height - 1 || box.y + box.height < chip.y + 1) && box.x + box.width <= 1600 && box.y + box.height <= height,
       JSON.stringify({chip, box}));
-    // Focus goes into the dialog, and Esc brings it back to the chip with no
-    // tooltip left open over the closed popover.
     assert.equal(await page.evaluate(() => document.activeElement.id), 'fvDiffPop');
     await page.keyboard.press('Escape');
     assert.equal(await mast.getAttribute('aria-expanded'), 'false');
@@ -201,11 +175,8 @@ test('the difficulty chip sits on the build line on a desktop and opens its sett
   } finally { await page.close(); }
 });
 
-// Game save names are not capped; this one is 36 characters.
 const LONG = 'The Very Long Name Of A Company Save';
 const FLAGS = {locale: false, build: 3683};
-// The sidebar as drawn: every box in it, rounded to the pixel, a frame after
-// the name and the clock are written.
 const mastBoxes = (page, [save, flags]) => page.evaluate(async ([save, flags, FLAGS]) => {
   D.meta.save = save;
   if (flags) Object.assign(D.meta, FLAGS);
@@ -219,12 +190,9 @@ const mastBoxes = (page, [save, flags]) => page.evaluate(async ([save, flags, FL
 }, [save, flags, FLAGS]);
 
 const NORMAL = {label: 'Normal', slot: 2, harder: 0, easier: 0, startingMoney: 0, rules: []};
-// The search control, the head its balls rest on, the balls, and the clock,
-// top to bottom down the sidebar.
 const ballRoom = page => page.evaluate(() => {
   const r = el => el.getBoundingClientRect();
   return {control: r([ssField, ssFieldBtn].find(el => el.isConnected && el.getClientRects().length)), head: r(document.getElementById('sdHead')), side: r(document.getElementById('mast')),
-    // The rail shows its short clock instead.
     balls: [...document.querySelectorAll('.sd .orb.live:not(.nx-off)')].map(r),
     clock: r(document.getElementById(document.body.classList.contains('sd-rail') ? 'sdClk' : 'clock'))};
 });
@@ -236,16 +204,12 @@ test("at 1501 px and over the chip ends the clock's last line, inside the sideba
     try {
       const b = await mastBoxes(page, [save, flags]);
       assert.ok(b.scroll <= b.room, `${what} scrolls sideways`);
-      // The clock's content box stays inside the sidebar.
       const [ml, mt, mw, mh] = b.mast, [cl, ct, cw, ch] = b.clock;
       assert.ok(cl >= ml && ct >= mt && cl + cw <= ml + mw && ct + ch <= mt + mh, `${what}: clock ${b.clock} outside ${b.mast}`);
-      // In the clock's last line and no other, never a line of its own (the web
-      // build's live dot always adds a line, so no fixed count).
       const lines = await page.$$eval('#clock > small', ls => ls.map(l => l.querySelectorAll('.fv-diff').length));
       assert.deepEqual(lines, [...Array(lines.length - 1).fill(0), 1], what);
       assert.equal(await page.locator('#clock .fv-diff').isVisible(), true, what);
       assert.equal(await page.locator('#footDiff .fv-diff').isVisible(), false, what);
-      // The search field (or its icon) is above the clock.
       const room = await ballRoom(page);
       assert.ok(room.control.bottom <= room.clock.top, `${what}: search ${room.control.bottom} runs into the clock ${room.clock.top}`);
       assert.deepEqual(errors, []);
@@ -257,8 +221,6 @@ test("at 1500 px and under the sidebar is the board's own, and the chip is in th
   for (const width of [1500, 1440, 1301, 900, 540, 390]) for (const save of ['Fixture', LONG]) for (const flags of [false, true]) {
     const what = `${width} ${save.length} chars${flags ? ' with flags' : ''}`;
     const boxes = [];
-    // With the difficulty (chip in the markup, hidden) and with none at all,
-    // which is the masthead as it was before the chip.
     for (const houseRules of [CUSTOM, null]) {
       const {page, errors} = await board({width, houseRules});
       try {
@@ -281,8 +243,6 @@ test("the search control keeps out of the sphere's resting place, Normal or Cust
     try {
       await mastBoxes(page, [save, false]);
       const room = await ballRoom(page);
-      // The balls rest on the head's rule, inside the sidebar; the search
-      // control starts below that rule, and the clock below the control.
       for (const b of room.balls) {
         assert.ok(b.bottom <= room.head.bottom + 0.5 && b.right <= room.side.right, `${what}: a ball ${JSON.stringify(b)} leaves the head`);
         assert.ok(b.bottom <= room.control.top + 0.5, `${what}: a ball sits on the search control`);
@@ -295,7 +255,6 @@ test("the search control keeps out of the sphere's resting place, Normal or Cust
   }
 });
 
-// A long page, so the footer's chip is well out of the window near the top.
 const LONG_PAGE = {products: Array.from({length: 30}, (_, i) => ({item: `Line ${i}`, slug: `line${i}`, revenue: 1000, units: 50, week: 350,
   price: 20, stores: 7, peak: null, swing: 0, weeks: 0}))};
 const state = page => page.evaluate(() => ({
@@ -306,11 +265,6 @@ const state = page => page.evaluate(() => ({
   y: window.scrollY,
 }));
 
-// After a resize hides the focused chip: whether the browser has dropped focus
-// to the page before the resize handler runs is the engine's timing (Linux
-// Chromium often has not, Windows sometimes). If not, the handler sends it to
-// the chip the resize shows, `shown`, which must then be in the window. Either
-// way focus never stays on the hidden chip.
 async function droppedOrShown(page, s, shown) {
   assert.ok(['body', shown].includes(s.focus), `focus went to ${s.focus}`);
   if (s.focus === shown) {
@@ -322,8 +276,6 @@ async function droppedOrShown(page, s, shown) {
 }
 
 test('a resize that swaps the chip closes the popover; focus goes only where it can be seen', async () => {
-  // Desktop to narrow, near the top of a long page: the footer's chip is off
-  // screen, so focus leaves the popover for the page, and nothing scrolls.
   let {page, errors} = await board({width: 1600, ...LONG_PAGE});
   try {
     await page.evaluate(() => { showSub('company', 'products'); window.scrollTo(0, 400); });
@@ -335,7 +287,6 @@ test('a resize that swaps the chip closes the popover; focus goes only where it 
     assert.deepEqual(errors, []);
   } finally { await page.close(); }
 
-  // At the bottom of the page the footer's chip is in the window: focus goes to it.
   ({page, errors} = await board({width: 1600, ...LONG_PAGE}));
   try {
     await page.evaluate(() => { showSub('company', 'products'); window.scrollTo(0, document.body.scrollHeight); });
@@ -347,11 +298,6 @@ test('a resize that swaps the chip closes the popover; focus goes only where it 
     assert.deepEqual(errors, []);
   } finally { await page.close(); }
 
-  // Focus on the open popover's own chip, which the resize hides. Either the
-  // browser drops it to the page before the handler runs and it stays there,
-  // or the handler finds it still on the hidden chip and sends it to the
-  // footer's chip, which is in the window. The popover closes and nothing
-  // reads as open.
   ({page, errors} = await board({width: 1600, ...LONG_PAGE}));
   try {
     await page.evaluate(() => { showSub('company', 'products'); window.scrollTo(0, document.body.scrollHeight); });
@@ -361,9 +307,6 @@ test('a resize that swaps the chip closes the popover; focus goes only where it 
     assert.equal((await state(page)).focus, 'mast');
     await page.mouse.move(5, 600);
     await page.setViewportSize({width: 1280, height: 1000});
-    // The browser drops focus from the hidden chip at its next rendering step,
-    // which a loaded machine can reach after the popover has closed: wait for
-    // both, then say where focus went.
     await page.waitForFunction(() => !document.getElementById('fvDiffPop').classList.contains('on')
       && document.activeElement !== document.querySelector('#clock .fv-diff'), null, {timeout: 10000});
     const s = await state(page);
@@ -388,7 +331,6 @@ test('a resize that swaps the chip closes the popover; focus goes only where it 
     assert.deepEqual(errors, []);
   } finally { await page.close(); }
 
-  // Focus the reader put elsewhere while it was open stays there.
   ({page, errors} = await board({width: 1600}));
   try {
     await page.locator('#clock .fv-diff').click();
@@ -399,7 +341,6 @@ test('a resize that swaps the chip closes the popover; focus goes only where it 
     assert.deepEqual(errors, []);
   } finally { await page.close(); }
 
-  // Narrow to desktop: the masthead's chip is always in the window.
   ({page, errors} = await board({width: 390}));
   try {
     const foot = page.locator('#footDiff .fv-diff');
@@ -414,8 +355,6 @@ test('a resize that swaps the chip closes the popover; focus goes only where it 
   } finally { await page.close(); }
 });
 
-// What renderAll() does to the chips: ask which one has focus, redraw the
-// masthead and the footer (a save that has moved on), then drawDifficulty().
 const refresh = page => page.evaluate(() => {
   const had = fvChipFocus();
   D.meta.minute = (D.meta.minute + 1) % 60;
@@ -423,8 +362,6 @@ const refresh = page => page.evaluate(() => {
 });
 
 test('a live refresh gives focus back to the chip that had it, and to nothing else', async () => {
-  // The focused chip is replaced: its replacement gets focus, the popover
-  // stays open on it, and no tooltip opens.
   let {page, errors} = await board({width: 1600});
   try {
     const mast = page.locator('#clock .fv-diff');
@@ -440,7 +377,6 @@ test('a live refresh gives focus back to the chip that had it, and to nothing el
     assert.deepEqual(errors, []);
   } finally { await page.close(); }
 
-  // Focus elsewhere, or on the page itself, is left where it is.
   ({page, errors} = await board({width: 1600}));
   try {
     await page.evaluate(() => document.querySelector('#nav a').focus());
@@ -452,8 +388,6 @@ test('a live refresh gives focus back to the chip that had it, and to nothing el
     assert.deepEqual(errors, []);
   } finally { await page.close(); }
 
-  // Focus inside the open popover (where a click on the chip puts it): the
-  // refresh refills the popover and focus stays in it, still open on the new chip.
   ({page, errors} = await board({width: 1600}));
   try {
     await page.locator('#clock .fv-diff').click();
@@ -467,8 +401,6 @@ test('a live refresh gives focus back to the chip that had it, and to nothing el
 });
 
 test('renderAll() hands focus back to the chip it replaced', async () => {
-  // The board's own refresh, not the stand-in above: it must ask which chip
-  // has focus before drawMast() and drawFooter() replace the chips.
   const {page, errors} = await board({width: 1600});
   try {
     const mast = page.locator('#clock .fv-diff');
@@ -518,7 +450,6 @@ test('a preset says its name, Normal included, and lists what differs', async ()
   } finally { await hard.page.close(); }
   const old = await board({houseRules: null, difficulty: 'Hard'});
   try {
-    // A board built before the house rules still names the difficulty, with nothing to open.
     const plain = old.page.locator('#clock .fv-diff');
     assert.equal(await plain.textContent(), en('nav.diff.hard').toUpperCase());
     assert.equal(await plain.evaluate(el => el.tagName), 'SPAN');
@@ -529,7 +460,6 @@ test('a preset says its name, Normal included, and lists what differs', async ()
   const none = await board({houseRules: null});
   try {
     assert.equal(await none.page.locator('.fv-diff').count(), 0, 'with neither, no chip');
-    // And the empty footer slot takes no room (no flex gap beside the build).
     await none.page.setViewportSize({width: 390, height: 1000});
     assert.equal(await none.page.locator('#footDiff').evaluate(el => getComputedStyle(el).display), 'none');
   } finally { await none.page.close(); }
@@ -572,8 +502,6 @@ test('the site page names its own week', async () => {
   } finally { await page.close(); }
 });
 
-// --- with a site's own page open (R9) -------------------------------------------
-
 test("a site's page puts By weekday aside, the chip still opens over it, and #secRhythm lands on the chart", async () => {
   const {page, errors} = await board({recent: {days: 28, revenue: profile([106, 101, 95, 105, 116, 87, 82])}});
   try {
@@ -595,11 +523,9 @@ test("a site's page puts By weekday aside, the chip still opens over it, and #se
     assert.equal(await page.evaluate(() => location.hash), '#site/fifthavenue-1');
     assert.equal(await page.locator('#dailyBox .fv-wd').isVisible(), false, 'the company chart steps aside');
     assert.equal(await page.locator('#secDetail').isVisible(), true);
-    // The chip is the masthead's, over any page.
     await page.locator('#clock .fv-diff').click();
     assert.equal(await page.locator('#fvDiffPop').evaluate(el => el.classList.contains('on')), true);
     await page.keyboard.press('Escape');
-    // An old Weekly rhythm link takes the site's page down and lands on the chart, By weekday still chosen.
     await page.evaluate(() => { location.hash = '#secRhythm'; });
     await page.waitForFunction(() => !siteOpen);
     assert.deepEqual(await page.evaluate(() => [page, sub.company, chartWindow]), ['company', 'results', 'wd']);

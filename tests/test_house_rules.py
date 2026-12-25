@@ -1,12 +1,9 @@
-"""House rules: the difficulty a game is played on, and its settings against Normal."""
 import struct
 import unittest
 
 from ba_dashboard import _difficulty
 from ba_save import Save
 
-# The game's own presets at builds 3675 and 3680, from its DifficultySetting assets. A save
-# stores the multipliers as float32, so they come back as 0.550000011920929.
 PRESETS = {
     1: {"startingMoney": 15000, "taxPercentage": 2, "marketPriceMultiplier": 0.7,
         "employeeHourlySalaryMultiplier": 0.5, "bankInterestMultiplier": 0.7,
@@ -55,22 +52,19 @@ class HouseRulesTests(unittest.TestCase):
         h = rules_of(1)
         self.assertEqual(h["label"], "Easy")
         self.assertEqual(h["harder"], 0)
-        self.assertEqual(h["easier"], 8)  # public prices and bank interest match Normal
+        self.assertEqual(h["easier"], 8)
 
     def test_a_custom_game_is_custom_whatever_its_sliders_say(self):
         self.assertEqual(rules_of(0)["label"], "Custom")
         h = rules_of(0, taxPercentage=51, wholesaleUrgentFeeMultiplier=0.1)
         self.assertEqual((h["harder"], h["easier"]), (1, 1))
-        # Not a Msg: house-rule name is a plain str.
         tax = next(r for r in h["rules"] if r["name"] == "Tax rate")
         self.assertEqual((tax["value"], tax["normal"], tax["unit"]), (51, 5, "%"))
 
     def test_base_customer_promotion_uses_the_games_wording(self):
         rules = rules_of(3)["rules"]
-        # Pins the wording: this vocabulary regression requires the game's Base customer promotion label.
         self.assertNotIn("Base customers", [r["name"] for r in rules])
         rule = next(r for r in rules if r["name"] == "Base customer promotion")
-        # Not a Msg: house-rule what is a plain str.
         self.assertEqual(rule["what"], "base level of customers without traffic or marketing")
         self.assertEqual((rule["value"], rule["normal"], rule["lean"]), (0.5, 0.55, "harder"))
 
@@ -82,7 +76,6 @@ class HouseRulesTests(unittest.TestCase):
         h = _difficulty(Save({"gameVariables": old}, {}, "old.hsg"))
         self.assertEqual(h["label"], "Hard")
         names = [r["name"] for r in h["rules"]]
-        # An unset multiplier reads as 0; rival attacks at 0 are switched off.
         self.assertNotIn("Export price", names)
         self.assertIn("Rival attacks", names)
         self.assertEqual(h["harder"], 4)
@@ -90,15 +83,11 @@ class HouseRulesTests(unittest.TestCase):
 
     def test_a_zero_tax_rate_is_a_setting(self):
         h = rules_of(0, taxPercentage=0)
-        # Not a Msg: house-rule name is a plain str.
         tax = next(r for r in h["rules"] if r["name"] == "Tax rate")
         self.assertEqual(tax["lean"], "easier")
 
     def test_a_missing_or_unknown_slot_is_not_passed_off_as_custom(self):
-        # Not a Msg: difficulty label is a plain str.
         self.assertEqual(_difficulty(Save({}, {}, "empty.hsg"))["label"], "Unknown")
-        # A preset a later build adds still gets its settings compared with Normal.
         h = rules_of(4, taxPercentage=40)
-        # Not a Msg: difficulty label is a plain str.
         self.assertEqual(h["label"], "Unknown")
         self.assertEqual((h["harder"], h["easier"]), (1, 0))

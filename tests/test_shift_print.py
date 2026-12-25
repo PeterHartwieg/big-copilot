@@ -1,4 +1,3 @@
-"""The shift print: docs/game-link-api.md, "Shift print". The mod pins the same vector."""
 import os
 import tempfile
 import unittest
@@ -21,8 +20,6 @@ class ShiftPrint(unittest.TestCase):
         self.assertEqual(shift_print([]), "811c9dc5")
 
     def test_read_from_a_registration_with_the_save_leaving_defaults_out(self):
-        # Day 7 is Sunday (0); a cleaning shift's type 0 and a missing id are
-        # left out of the save and printed at their defaults.
         registration = {"scheduleDays": {"$items": [
             {"day": 8, "workShifts": {"$items": [
                 {"startingHour": 8, "endingHour": 20, "employeeId": EMPLOYEE,

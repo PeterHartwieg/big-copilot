@@ -1,5 +1,3 @@
-"""Run the shipped JavaScript order arithmetic under Node, with no browser deps:
-the whole board script, loaded by tests/_board.cjs."""
 import json
 import subprocess
 import unittest

@@ -1,10 +1,3 @@
-"""The finder's floor plans: web/maps/floor-plans.json against the building table.
-
-make_floor_plans.py writes the file from the installed game, so these checks
-read the committed result: every layout the table gives a finder kind has a
-plan, every plan is only rectangles inside its own box, and the file stays
-small enough to fetch on the first plan the finder shows.
-"""
 import ast
 import json
 import os
@@ -41,7 +34,6 @@ class FloorPlans(unittest.TestCase):
         self.assertEqual(build_web.floor_plan_gaps(), [])
 
     def test_venue_mesh_groups_do_not_turn_walls_into_doors_or_floors(self):
-        # Exercise the pure classifier without installing owner-only UnityPy/Pillow.
         tree = ast.parse((ROOT / "make_floor_plans.py").read_text(encoding="utf-8"))
         classify = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "_category")
         scope = {}
@@ -95,8 +87,6 @@ class FloorPlans(unittest.TestCase):
                         self.assertEqual(bays, 0)
 
     def test_a_page_opened_from_a_file_carries_the_plans(self):
-        # dashboard.html has nowhere to fetch from, so render() embeds the plans
-        # beside the map; the hosted and watched pages fetch them instead.
         from ba_dashboard import render
         page = render({"meta": {"save": "Fixture"}}, live=False)
         start = page.index("window.BIG_COPILOT_MAP=") + len("window.BIG_COPILOT_MAP=")

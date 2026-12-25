@@ -1,13 +1,3 @@
-// A name out of the save is text, wherever the board prints it. The company
-// of tests/save_fixtures.py is renamed by tests/hostile_names_fixture.py: a
-// shop, a depot, a factory, a rival's shop, a person, a uniform and a product
-// carry markup, an ampersand, "</script>" and "<!--<script". The page is the
-// local board, render(data), with the payload inlined, so the names also cross
-// the <script> the payload sits in. Every page, every view and each site's own
-// page is drawn; no name may grow an element or run a handler, and the names
-// read as typed. Synthetic only, never a real save.
-// Install Playwright and its Chromium browser to run; NODE_PATH may point at
-// an existing Playwright installation.
 const {test, before, after} = require('node:test');
 const assert = require('node:assert/strict');
 const {spawnSync} = require('node:child_process');
@@ -50,7 +40,6 @@ async function board(t, width = 1280){
   await page.goto('http://board.test/');
   return page;
 }
-// Anything a name grew, and whether a handler ran.
 const injected = page => page.evaluate(() => ({
   grown: [...document.querySelectorAll('bc-xss, img[src="x"], [onmouseover]')].map(el => {
     const host = el.closest('[id]');
@@ -80,7 +69,6 @@ test('every page, view and site page prints the names as text', async t => {
         [...document.querySelectorAll('.page')].find(el => !el.hidden).textContent);
     }
   }
-  // Supply with every row shown, and the Portfolio's chains unfolded.
   for (const v of ['changes', 'imports', 'deliveries', 'production', 'flow']) {
     await page.evaluate(v => { showPage('supply'); sbWhich = 'all'; sbMode.imports = sbMode.deliveries = sbMode.production = 'all';
       showSub('supply', v); drawSupplyView(v); wireAll(); }, v);
@@ -89,33 +77,24 @@ test('every page, view and site page prints the names as text', async t => {
   await page.evaluate(() => { showPage('company'); showSub('company', 'results'); });
   await page.$$eval('#secPortfolio tr.chain', rows => rows.forEach(r => r.click()));
   assert.deepEqual(await injected(page), clean, 'chains unfolded');
-  // Growth › Demand in each of its views.
   for (const v of ['types', 'mine', 'new']) {
     await page.evaluate(v => { showPage('growth'); showSub('growth', 'market'); marketView = v; showAllMarket = true; drawMarket(); }, v);
     assert.deepEqual(await injected(page), clean, `market ${v}`);
-    // The neighbourhood with no name in the game reads as its key, less the markup.
     assert.ok((await page.locator('#market').textContent()).toLowerCase().replace(/[^a-z]/g, '').includes('bcxssxy'), `market ${v} names the neighbourhood`);
     if (v === 'mine') assert.ok((await page.locator('#market').textContent()).includes(NAMES.PRODUCT), `market ${v} names the product`);
   }
   assert.ok((await page.locator('#movers').textContent()).toLowerCase().replace(/[^a-z]/g, '').includes('bcxssxy'), 'the demand wave names the neighbourhood');
-  // Plan a chain for the liquor store, with a machine on each line, so the
-  // ingredient table fills in.
   await page.evaluate(() => {
     showPage('growth'); showSub('growth', 'plan'); planType = 'ba:businesstype_liquorstore'; planCounts = {}; drawPlan();
   });
   await page.$$eval('#planBody a[data-d="1"]', links => links.forEach(a => a.click()));
   assert.deepEqual(await injected(page), clean, 'plan a chain');
-  // The planner names its lines and inputs from the game's recipe table, not
-  // the save, so the names here are the game's; the table is drawn all the same.
   assert.ok(await page.locator('#ingBody tr').count() >= 1, 'the ingredient table is drawn');
-  // The factory's line with a recipe the board cannot name: its picker.
   await page.evaluate(() => { showPage('supply'); sbMode.production = 'all'; showSub('supply', 'production'); drawSupplyView('production'); wireAll(); });
   assert.deepEqual(await injected(page), clean, 'factory lines');
   assert.ok(await page.locator('#secProduction select.linepick').count() >= 1, 'the picker is drawn');
-  // A factory's inputs are named from the recipe table; the depot's lines from the save.
   await page.evaluate(() => { sbMode.imports = 'all'; showSub('supply', 'imports'); drawSupplyView('imports'); wireAll(); });
   assert.ok((await page.locator('#secImports').textContent()).includes(NAMES.INGREDIENT), 'the depot line is named');
-  // Each site's own page: a shop, a second shop, the depot and the factory.
   const sites = await page.evaluate(() => D.businesses.filter(b => b.status !== 'home').map(b => b.key));
   const heads = [];
   for (const key of sites) {
@@ -125,10 +104,8 @@ test('every page, view and site page prints the names as text', async t => {
     seen[key] = await page.locator('#sitePanel').textContent();
   }
   for (const name of [NAMES.SHOP, NAMES.GIFTS, NAMES.DEPOT, NAMES.FACTORY])
-    // The heading's first line; the marks after the name (a finding count) wrap under it.
     assert.ok(heads.some(h => h.split('\n')[0].trim() === base(name)), `${base(name)} heads its page: ${heads.join(' | ')}`);
 
-  // The names read as typed where the fixed sinks print them.
   const has = (where, text) => assert.ok(seen[where].includes(text), `${where} shows ${text}`);
   has('today', base(NAMES.SHOP));
   has('company/products', NAMES.PRODUCT);
@@ -136,11 +113,8 @@ test('every page, view and site page prints the names as text', async t => {
   has('company/results', NAMES.DEPOT.split(' <img')[0]);
   has(sites[0], NAMES.PRODUCT);
   has(sites[0], NAMES.PERSON);
-  // Text made from a slug the game never wrote: the type and street lose their
-  // markup in Python, and the number keeps its digits.
   has(sites[1], 'Bc XssGiftshop');
   has(sites[1], '19 Broadway bc-xssstreet');
-  // The factory's hood tag, a player's "[...]" prefix, in the goods-flow boxes.
   assert.ok((await page.locator('#flow').textContent()).includes('<bc-xss>'), 'the flow box names the tag');
   assert.deepEqual(await injected(page), clean);
 });
@@ -152,7 +126,6 @@ test('the goods-flow chain on a phone prints the names as text, overview and eac
   assert.deepEqual(await injected(page), clean, 'the chain');
   const chain = () => page.locator('#flowChain').textContent();
   assert.ok((await chain()).includes('<bc-xss>'), 'the chain names the tag');
-  // Every group and the shops no pipe reaches, opened; then each site followed.
   for (const g of await page.$$eval('#flowChain [data-fc-group]', gs => gs.map(el => el.dataset.fcGroup))) {
     await page.evaluate(g => { flowOpenGroup = g; drawFlow(); }, g);
     assert.deepEqual(await injected(page), clean, `group ${g}`);

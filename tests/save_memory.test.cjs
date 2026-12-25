@@ -1,4 +1,3 @@
-// Portable encoding is needed only for explicit exports and report attachments.
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const {loadShell} = require('./_shell.cjs');
@@ -22,10 +21,6 @@ const {suiteBrowser, openPage, serveWeb} = require('./_page.cjs');
 const {createHash} = require('node:crypto');
 const browser = suiteBrowser();
 
-// health.build is never the save stamp. A reader that dies before parsing
-// reports the save as unknown. An extraction that fails with the bytes still
-// in hand asks the reader for the save's own stamp (held), which can differ
-// from the number an older mod put in health.build.
 for (const spec of [
   {failure: 'startup', label: 'an older mod', health: {build: 3682}, save: null, running: null},
   {failure: 'validation', label: 'an older mod and no recoverable stamp', health: {build: 3682}, save: null, running: null, held: null},
@@ -47,7 +42,6 @@ for (const spec of [
         constructor() {memoryFixture.worker = this;}
         postMessage(message) {
           memoryFixture.messages.push(message);
-          // A real reader is ready before an extraction can fail.
           if (message.kind === 'init') this.onmessage({data: {kind: 'progress', stage: 'ready'}});
           if (message.kind !== 'held') return;
           const built = memoryFixture.messages.find(m => m.kind === 'build');

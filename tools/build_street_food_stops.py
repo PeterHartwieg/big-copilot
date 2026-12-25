@@ -21,7 +21,6 @@ def catalogue(rows, source):
         if any(type(row.get(k)) not in (int, float) or not math.isfinite(row[k]) or abs(row[k]) > 1e6
                for k in ("x", "y", "z", "heading")):
             raise ValueError("Invalid stopping-place coordinates")
-        # Preserve native float coordinates; don't move a valid place by rounding.
         spot = {k: row[k] for k in ("kind", "key", "x", "y", "z", "heading")}
         identity = json.dumps([spot[k] for k in ("kind", "x", "z", "heading")], separators=(",", ":"))
         ident = hashlib.sha256(identity.encode()).hexdigest()[:16]

@@ -9,7 +9,6 @@ using BigCopilotLink;
 using UnityEditor;
 using UnityEngine;
 
-/// <summary>Run in an empty SDK with both mods compiled. No player save or gameplay writes.</summary>
 public static class BclStreetFoodTests
 {
     const BindingFlags Any = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance;
@@ -147,8 +146,6 @@ public static class BclStreetFoodTests
     static object FromJson(Type type, string json) => TypeNamed("Newtonsoft.Json.JsonConvert")
         .GetMethod("DeserializeObject", new[] { typeof(string), typeof(Type) }).Invoke(null, new object[] { json, type });
 
-    // Replace a bay stop with a remote stop already used on another weekday.
-    // Cached synthetic geometry avoids loading a city or probing real parking.
     static void ExerciseReturnCoverage(object instance, object vehicle, Type provider)
     {
         const string siteId = "bcl-test-bay";

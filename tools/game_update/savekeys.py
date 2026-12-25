@@ -32,7 +32,6 @@ from ba_save import load_save  # noqa: E402
 
 
 def pick(root: str, min_build: int, limit: int) -> list:
-    """(path, save) for the newest qualifying save of each character folder."""
     paths = sorted(glob.glob(os.path.join(root, "*", "*.hsg")),
                    key=os.path.getmtime, reverse=True)
     picked, seen = [], set()

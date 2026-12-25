@@ -1,11 +1,3 @@
-// Expansion › Rivals (docs/rival-intel-scope.md): the board's page over the
-// rivalIntel section. The CLI board of a committed snapshot company, with a
-// synthetic rivalIntel of two rivals put in its place, so the page is tested
-// on its own shape and not on what the extraction makes of a save: the
-// picker's order, the top product, your price beside its, a shop opening to
-// its products, the history filter, and the wait while the section is
-// worked out. Install Playwright and its Chromium browser to run; NODE_PATH
-// may point at an existing installation.
 'use strict';
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
@@ -58,8 +50,6 @@ const RIVAL_INTEL = {
   ],
 };
 
-/* The section is known to the board whether or not this checkout's Python
-   declares it yet; the page then reads it as any other. */
 const declare = `if(!OD_SECTIONS.rivalIntel) OD_SECTIONS.rivalIntel = {keys: ["rivalIntel"], needs: []};`;
 
 async function board(t){
@@ -128,7 +118,6 @@ test('shops are collapsed, and one opens to its own products', async t => {
   const inner = sites.nth(0).locator('.rv-t tbody tr');
   assert.equal(await inner.count(), 2);
   assert.equal(await inner.nth(0).locator('.rv-yours').innerText(), en('gr.rivals.price', {p: 4.75}));
-  // Kept open across a redraw.
   await page.evaluate(() => drawRivals());
   assert.equal(await page.locator('#secRivals .rv-site').nth(0).evaluate(d => d.open), true);
 });
@@ -203,7 +192,6 @@ test('a withheld company total and a shop the save cannot split say so, not that
   await sites.nth(1).locator('summary').click();
   await page.waitForFunction(() => document.querySelectorAll('#secRivals .rv-site')[1].querySelector('.rv-empty'));
   assert.equal(await sites.nth(1).locator('.rv-empty').innerText(), en('gr.rivals.unknownSplit'));
-  // The other shop still shows your price on its own rows.
   await sites.nth(0).locator('summary').click();
   await page.waitForFunction(() => document.querySelector('#secRivals .rv-site .rv-t'));
   assert.equal(await sites.nth(0).locator('.rv-yours').first().innerText(), en('gr.rivals.price', {p: 4.75}));

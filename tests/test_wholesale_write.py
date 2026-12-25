@@ -1,4 +1,3 @@
-"""Synthetic wholesale contract writes: live guards, quotes and undo."""
 import copy
 import os
 import tempfile
@@ -144,7 +143,7 @@ class WholesaleWrite(unittest.TestCase):
         self.save.root['Contacts'] = [{'streetName': SUPPLIER['street'], 'streetNumber': SUPPLIER['number']}]
         self.shop['itemInstances'] = []
         self.refuse('no_storage')
-        self.shop['itemInstances'] = [{'itemName': 'ba:itemname_palletshelf'}]  # a shelf, not business storage
+        self.shop['itemInstances'] = [{'itemName': 'ba:itemname_palletshelf'}]
         self.refuse('no_storage')
         self.shop['itemInstances'] = [{'itemName': 'ba:itemname_storageshelf'}]
         self.refuse('product_unavailable', self.body(items=[{'item': 'unknown', 'amount': 1}]))
@@ -167,12 +166,10 @@ class WholesaleWrite(unittest.TestCase):
         self.link.day += 1
         self.assertEqual(self.link.write('undo', {'kind': 'wholesale'})[0], 409)
         self.link.day -= 1
-        self.link.hour = 23  # undo may cancel an untouched order after the supplier closes
+        self.link.hour = 23
         self.assertEqual(self.link.write('undo', {'kind': 'wholesale'})[0], 200)
 
     def test_phase1_weekly_edit_changes_both_lines_in_place(self):
-        # The board's edit sends every current line. Dropping one is other_products;
-        # amount 0 is not a removal this Link accepts.
         self.shop["cachedAvailableProducts"] = [SODA, GIFT]
         self.link.wholesale_terms[KEY]["products"][GIFT] = {"price": 4, "cap": 1000}
         self.apply()

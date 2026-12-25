@@ -1,8 +1,3 @@
-"""Company-number fixes from the 25 Sep 2026 audit (issue #106), on synthetic
-fixtures only: a home with no statement yet, two shops with one name, the
-payload without `weekly`, the Products averages, story rival names, and a
-station held by someone's second skill.
-"""
 import os
 import tempfile
 import unittest
@@ -21,14 +16,12 @@ TABLE = {FLAT: {"s": FLAT[0], "n": FLAT[1], "h": "greenwichvillage", "t": "resid
 
 
 def flat_registration():
-    """A flat rented today: the game registers it with no business in it."""
     return {"StreetName": FLAT[0], "StreetNumber": FLAT[1], "RentedByPlayer": True,
             "RentPerDay": 34.0, "businessTypeName": "ba:businesstype_empty",
             "itemInstances": [], "scheduleDays": [], "orderHistory": [], "retailPrices": []}
 
 
 def extract_company(change, table=None, names=None):
-    """extract() over tests/es3_fixture.py's company after `change(root)`."""
     names = names or Names({})
     root = es3_fixture.link_company()
     change(root)
@@ -44,8 +37,6 @@ def extract_company(change, table=None, names=None):
 
 
 class NewHomeTests(MsgAsserts, unittest.TestCase):
-    """EX-1: a home rented today has no residential statement yet."""
-
     def test_a_residential_building_is_a_home_before_its_first_statement(self):
         save = Save({}, {}, "")
         with patch("ba_dashboard.load_buildings", return_value=TABLE):
@@ -62,8 +53,6 @@ class NewHomeTests(MsgAsserts, unittest.TestCase):
 
 
 class SameNameShopTests(unittest.TestCase):
-    """NEW-1: two staffed shops with one name are two rows, each its own count."""
-
     def test_two_shops_with_one_name_keep_their_own_staff_counts(self):
         def rename(root):
             root["BuildingRegistrations"][1]["BusinessName"] = root["BuildingRegistrations"][0]["BusinessName"]
@@ -74,8 +63,6 @@ class SameNameShopTests(unittest.TestCase):
 
 
 class WeeklyGoneTests(unittest.TestCase):
-    """TD-10: nothing read `weekly`, and a save without its fields still extracts."""
-
     def test_the_payload_has_no_weekly_and_needs_no_income_history(self):
         def drop(root):
             del root["playerWeeklyIncomeHistory"]
@@ -84,23 +71,19 @@ class WeeklyGoneTests(unittest.TestCase):
 
 
 class ProductsTests(unittest.TestCase):
-    """EX-6: the average price is revenue over the unrounded daily units."""
-
     def test_a_slow_line_prices_on_what_it_sells_not_on_a_rounded_zero(self):
         def line(revenue, rate):
             return {"slug": "ba:itemname_candle", "item": "Candle", "revenue": revenue, "rate": rate,
                     "soldPerDay": round(rate), "soldPerWeek": round(rate * 7), "units": 10}
         shops = [{"lines": [line(4.0, 0.4)]}, {"lines": [line(14.0, 1.4)]}]
         [product] = _products(shops)
-        self.assertEqual(product["price"], 10.0)  # 18 over 1.8, not 18 over 0 + 1
+        self.assertEqual(product["price"], 10.0)
         self.assertEqual(product["units"], 2)
         [alone] = _products(shops[:1])
         self.assertEqual((alone["price"], alone["units"]), (10.0, 0))
 
 
 class SlowSellerTests(unittest.TestCase):
-    """EX-6: one $100 sale in seven days is $100 a unit, not a rounded rate's."""
-
     def test_one_sale_a_week_prices_at_what_it_sold_for(self):
         from tests.test_supply_facts import ROSE, business
         orders = [{"dayNumber": d, "totalCustomers": 1 if d == 5 else 0,
@@ -109,15 +92,11 @@ class SlowSellerTests(unittest.TestCase):
         shop = business(orders, day=8)
         [product] = _products([shop])
         self.assertEqual((product["price"], product["revenue"], product["units"]), (100.0, 14.29, 0))
-        # Aggregation reads the private raw totals intact, including on retry.
-        # build_core(), covered by test_sections, removes them from the payload.
         self.assertTrue(all("_sold" in line and "_takings" in line for line in shop["lines"]))
         self.assertEqual(_products([shop]), [product])
 
 
 class RivalNameTests(unittest.TestCase):
-    """EX-9: a story rival is named by its fixed id, whatever keys it holds."""
-
     def test_the_fixed_table_wins_over_another_rivals_message_key(self):
         ingrid = next(k for k, v in SPECIAL_RIVAL_NAMES.items() if v == "Ingrid Schneider")
         save = Save({"specialRivalStates": {"$items": [
@@ -130,14 +109,11 @@ class RivalNameTests(unittest.TestCase):
 
 
 class SecondSkillTests(unittest.TestCase):
-    """ST-3: a station is held by anyone with its skill, not only their best."""
-
     def test_serves_reads_every_skill_held(self):
         self.assertTrue(_serves("retail", [LAWYER, SERVICE], SERVICE))
         self.assertFalse(_serves("retail", [LAWYER], SERVICE))
         self.assertTrue(_serves("retail", SERVICE, SERVICE))
         self.assertFalse(_serves("retail", None, None))
-        # An office goes by the top skill: a cleaner first is a cleaner.
         self.assertFalse(_serves("office", ["ba:skill_cleaning", LAWYER]))
         self.assertTrue(_serves("office", [LAWYER, "ba:skill_cleaning"]))
 
@@ -151,17 +127,14 @@ class SecondSkillTests(unittest.TestCase):
 
     def test_extract_counts_a_register_worked_by_a_second_skill(self):
         def cleaner_first(root):
-            # Ana's best skill is cleaning; she works the register on Mondays.
             ana = root["EmployeeInstances"][0]["characterData"]
             ana["skills"] = [{"name": "ba:skill_customerservice", "value": 30.0},
                              {"name": "ba:skill_cleaning", "value": 60.0}]
             root["BuildingRegistrations"][0]["orderHistory"] = [
                 {"dayNumber": d, "totalCustomers": 5, "hourReports": [{"hour": 10, "customers": 5}]}
                 for d in (22, 29)]
-            # The register carries its id, as the save's own furniture does.
             for holder in root["BuildingRegistrations"][0]["itemInstances"]:
                 holder["$v"]["id"] = holder["$k"]
-        # The register's F1 page, which names the skill it asks for.
         register = ("**Cash Register** is a special *employee station* that requires employees with"
                     " [Customer Service](skill-customerservice) skill. **Customer Capacity:** 20")
         data = extract_company(cleaner_first, names=Names({f"help_{REGISTER}_content": register}))

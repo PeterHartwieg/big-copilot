@@ -1,9 +1,3 @@
-// The daily chart's crosshair reads the day under the pointer (issue #79). The
-// chart draws into a fixed 1140-wide viewBox, centred at 1:1 in a wider box, so
-// on a wide screen the empty margins beside the plot must read no day, and a
-// pointer over a bar must read that bar's day. Synthetic fixtures only.
-// Browser regressions: install Playwright and its Chromium browser to run.
-// NODE_PATH may point at an existing Playwright installation.
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const {enRe} = require('./_i18n.cjs');
@@ -11,8 +5,6 @@ const {suiteBrowser, boardHtml, openPage} = require('./_page.cjs');
 
 const browser = suiteBrowser();
 
-// Forty days from day 30 unless told otherwise; the chart's default window
-// shows the last 30 (40 to 69).
 async function board(t, width, days = 40) {
   const {page} = await openPage(t, await browser(), {html: boardHtml(), url: 'https://chart.test/',
     viewport: {width, height: 1000}});
@@ -33,8 +25,6 @@ async function board(t, width, days = 40) {
   return page;
 }
 
-// The bars' centres on screen, from their own boxes, the svg's box, and where
-// viewBox x = 20 (the y axis labels, left of the first bar) lands on screen.
 const geometry = page => page.evaluate(() => {
   const svg = document.querySelector('#dailyBox svg');
   const axis = new DOMPoint(20, 130).matrixTransform(svg.getScreenCTM());
@@ -61,12 +51,10 @@ async function hoverMiss(page, x, y, last) {
 }
 
 test('a wide chart reads the bar under the pointer and nothing in its margins', async t => {
-  // Wide enough, beside the sidebar, for a chart box past 2200px.
   const page = await board(t, 2700);
   const g = await geometry(page);
   assert.ok(g.right - g.left > 2200, `the chart box is wide (${g.right - g.left}px)`);
   assert.equal(g.bars.length, 30);
-  // The plot is centred at 1:1, so there is a broad empty margin each side.
   assert.ok(g.bars[0].x - g.left > 500, 'the plot sits in the middle of the box');
 
   await hoverDay(page, g.bars[0], 40);
@@ -78,9 +66,7 @@ test('a wide chart reads the bar under the pointer and nothing in its margins', 
     await hoverDay(page, g.bars[15], 55);
     await hoverMiss(page, x, midY, 69);
   }
-  // Back on the plot, the crosshair returns.
   await hoverDay(page, g.bars[7], 47);
-  // Leaving the chart ends on the last day, as leaving through a margin does.
   await page.mouse.move(g.bars[7].x, g.top - 300);
   assert.match(await read(page), enRe('co.daily.readout', {day: 69}, {anchor: 'start'}));
 });
@@ -92,7 +78,6 @@ test('a narrow chart reads the bar under the pointer as before', async t => {
   await hoverDay(page, g.bars[0], 40);
   await hoverDay(page, g.bars[15], 55);
   await hoverDay(page, g.bars[29], 69);
-  // The crosshair sits on the bar it reads, in viewBox units.
   const xs = JSON.parse(await page.locator('#dailyBox .chartbox').getAttribute('data-xs'));
   assert.equal(await crosshairX(page), xs[29]);
   await hoverMiss(page, g.axisX, g.top + g.height / 2, 69);
@@ -110,8 +95,6 @@ test('a lone day reads only under its own bar', async t => {
   }
 });
 
-// A loss day hangs below the axis with a scale of its own: the y labels run
-// from below zero, and zero is still one of them (#107).
 test('the y axis labels the losses below zero as well', async (t) => {
   const page = await board(t, 1280);
   const labels = await page.evaluate(() => {
@@ -124,7 +107,6 @@ test('the y axis labels the losses below zero as well', async (t) => {
   assert.ok(labels.some(l => /^\$0$/.test(l)), JSON.stringify(labels));
 });
 
-// A small loss beside a big week still gets a line of its own below zero.
 test('a small loss still gets a label below zero', async (t) => {
   const page = await board(t, 1280);
   const labels = await page.evaluate(() => {

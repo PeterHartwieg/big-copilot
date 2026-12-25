@@ -35,11 +35,6 @@ namespace BigCopilotLink
         public void Prop(string key, double value) { WriteKey(key); WriteNumber(value); }
         public void PropNull(string key) { WriteKey(key); _sb.Append("null"); }
 
-        /// <summary>
-        /// A game float. Widening a float to double exposes its binary error
-        /// (0.1f becomes 0.10000000149011612), so round to four places first —
-        /// these are cash and clock values for a ticker, not accounting.
-        /// </summary>
         public void PropFloat(string key, float value)
         {
             WriteKey(key);
@@ -53,7 +48,6 @@ namespace BigCopilotLink
 
         public void Value(string value) { StartItem(); WriteString(value); }
 
-        /// <summary>Canonical object keys for pure companion fingerprints and bounded wire trees.</summary>
         internal void PropTree(string key, object value) { WriteKey(key); TreeValue(value); }
 
         internal void Tree(object value)

@@ -1,13 +1,3 @@
-"""Expansion › Open a store: the facts a plan is worked out from (_open_store(),
-docs/dashboard-reference.md, "Open a store").
-
-The rules are the game's own: what a type needs to open, one item per customer
-demand, tills and displays sized to the building's customer capacity, the
-interior score Midtown asks for, the neighbourhood demand a new seller moves,
-and the arrivals each open hour starts from. The fixtures are synthetic: small
-hand-made rule and price tables, and tests/save_fixtures.py's trading company
-for the payload end to end. Never a real save.
-"""
 import collections
 import copy
 import json
@@ -35,11 +25,6 @@ VENDOR = ["ba:street_fifthavenue#13"]
 
 
 def headquarters_payload():
-    """Synthetic company with offices to rent, also used by the browser tests.
-
-    The general snapshot company has no office buildings. Add two known map
-    addresses here without changing that fixture or any of its shop plans.
-    """
     original = ba_dashboard._premises
 
     def premises(*args, **kwargs):
@@ -62,8 +47,6 @@ def headquarters_payload():
         save_fixtures.write_data_save(path, save_fixtures.DAY + 7)
         return ba_dashboard.extract(load_save(path), Names(names), None)
 
-# A liquor store's rules, cut down: a point of sale by its type flag, baskets
-# by name, a stall per 100 m² at most two, and four customer demands.
 RULES = {
     "types": {SHOP: {
         "b": "retail", "c": 1,
@@ -76,14 +59,12 @@ RULES = {
     "furniture": {
         "ba:itemname_till": {"c": 20, "v": VENDOR},
         "ba:itemname_bigtill": {"c": 40, "v": VENDOR},
-        "ba:itemname_cinematill": {"c": 100, "v": VENDOR, "bt": ["cinema"]},  # made for cinemas only
-        # Tagged for the shop too, but the game lets it work in venues only, as
-        # the concession stand register ("Can only be used in Cinemas or Theaters").
+        "ba:itemname_cinematill": {"c": 100, "v": VENDOR, "bt": ["cinema"]},
         "ba:itemname_venuetill": {"c": 100, "v": VENDOR, "bt": ["liquorstore", "cinema"], "o": ["cinema", "theater"]},
         "ba:itemname_baskets": {"v": VENDOR},
         "ba:itemname_sink": {"v": VENDOR},
         "ba:itemname_speaker": {"v": VENDOR},
-        "ba:itemname_nobodysells": {"v": []},   # a speaker no store sells
+        "ba:itemname_nobodysells": {"v": []},
         "ba:itemname_toilet": {"v": VENDOR},
         "ba:itemname_stall": {"v": VENDOR, "x": ["privacy"]},
         "ba:itemname_fridge": {"c": 10, "h": ["ba:itemname_beer", "ba:itemname_sodacan"], "v": VENDOR},
@@ -116,7 +97,6 @@ class ExpansionDisplayTests(unittest.TestCase):
         self.assertEqual(beer["capacity"], 10)
         self.assertEqual(beer["lines"], [["ba:itemname_fridge", 1], ["ba:itemname_baskets", 1]])
         self.assertEqual(beer["extra"], [])
-        # A shared display is a separate alternative per product, not a free shared purchase.
         self.assertEqual(kits["ba:itemname_sodacan"][0], beer)
 
     def test_unavailable_restricted_and_service_displays_are_not_offered(self):
@@ -157,28 +137,20 @@ class OutfitTests(unittest.TestCase):
 
     def test_a_fully_outfitted_store_holds_what_it_needs_and_one_item_per_demand(self):
         got = lines_of(30, 225)
-        # Tills cover 30 customers an hour for the least: two small tills (1,800)
-        # over one big one (2,300); the cinema's cheaper till is not made for a
-        # liquor store. The first till is the requirement, the second capacity.
         self.assertEqual(got[("ba:itemname_till", "req")]["qty"], 1)
         self.assertEqual(got[("ba:itemname_till", "cap")]["qty"], 1)
         self.assertNotIn(("ba:itemname_cinematill", "req"), got)
         self.assertEqual(got[("ba:itemname_baskets", "req")]["qty"], 1)
-        # Sinks: one per 100 m², at most two.
         self.assertEqual(got[("ba:itemname_sink", "req")]["qty"], 2)
-        # Music from the cheapest speaker somebody sells; toilet and privacy
-        # from one stall, since a plain toilet beside it could fail privacy.
         self.assertEqual(got[("ba:itemname_speaker", "dem")]["why"], "music")
         self.assertNotIn(("ba:itemname_nobodysells", "dem"), got)
         self.assertEqual(got[("ba:itemname_stall", "dem")]["why"], "toilet+privacy")
         self.assertNotIn(("ba:itemname_toilet", "dem"), got)
-        # The interior score is walls and floors, never an item.
         self.assertFalse(any(line["why"] == "interiordesign" for line in got.values()))
 
     def test_displays_cover_the_building_capacity_for_every_product(self):
         got = lines_of(30, 225)
         fridge = got[("ba:itemname_fridge", "shelf")]
-        # Beer and soda share the fridge: three for each (10 an hour each).
         self.assertEqual(fridge["qty"], 6)
         self.assertEqual(fridge["why"], ["ba:itemname_beer", "ba:itemname_sodacan"])
         self.assertEqual(got[("ba:itemname_shelf", "shelf")]["qty"], 2)
@@ -186,8 +158,6 @@ class OutfitTests(unittest.TestCase):
     def test_the_players_own_shelving_is_copied_and_whatever_it_does_not_hold_is_added(self):
         got = lines_of(30, 225, copied=[("ba:itemname_shelf", 9, ["ba:itemname_whisky"])])
         self.assertEqual(got[("ba:itemname_shelf", "shelf")]["qty"], 9)
-        # The model sells beer and soda too: the copied shop has no fridge for
-        # them, so the fallback adds one per product as if nothing were copied.
         fridge = got[("ba:itemname_fridge", "shelf")]
         self.assertEqual((fridge["qty"], fridge["why"]), (6, ["ba:itemname_beer", "ba:itemname_sodacan"]))
 
@@ -201,7 +171,6 @@ class OutfitTests(unittest.TestCase):
         self.assertEqual(got[("ba:itemname_plinth", "shelf", "mount")], 6)
 
     def test_a_station_takes_the_cheapest_piece_of_each_placement_requirement(self):
-        # A computer needs a desk and a chair: one of each, not the cheapest of both.
         rules = json.loads(json.dumps(RULES))
         for till in ("ba:itemname_till", "ba:itemname_bigtill"):
             rules["furniture"][till]["m"] = [["ba:itemname_towel", "ba:itemname_chair"], ["ba:itemname_desk", "ba:itemname_bigdesk"]]
@@ -217,14 +186,13 @@ class OutfitTests(unittest.TestCase):
         rules = json.loads(json.dumps(RULES))
         for till in ("ba:itemname_till", "ba:itemname_bigtill"):
             rules["furniture"][till]["m"] = [["ba:itemname_towel", "ba:itemname_chair"]]
-        rules["furniture"]["ba:itemname_towel"] = {"v": ["ba:street_seventhavenue#5"]}   # a beach shop
-        rules["furniture"]["ba:itemname_chair"] = {"v": VENDOR}                          # the till's own store
+        rules["furniture"]["ba:itemname_towel"] = {"v": ["ba:street_seventhavenue#5"]}
+        rules["furniture"]["ba:itemname_chair"] = {"v": VENDOR}
         prices = {"items": {**PRICES["items"], "ba:itemname_towel": {"p": 10}, "ba:itemname_chair": {"p": 90}}}
         mounts = {l["item"] for l in outfit_lines(SHOP, rules, prices, 30, 225) if l["why"] == "mount"}
         self.assertEqual(mounts, {"ba:itemname_chair"})
 
     def test_an_item_for_a_customer_demand_is_any_the_stores_sell_whatever_its_catalogue_tags(self):
-        # The designer's type tags sort the catalogue; a nightclub's speaker plays in a liquor store.
         rules = json.loads(json.dumps(RULES))
         rules["furniture"]["ba:itemname_clubspeaker"] = {"v": VENDOR, "bt": ["nightclub"]}
         prices = {"items": {**PRICES["items"], "ba:itemname_clubspeaker": {"p": 40, "t": MUSIC}}}
@@ -232,8 +200,6 @@ class OutfitTests(unittest.TestCase):
         self.assertEqual(music, ["ba:itemname_clubspeaker"])
 
     def test_a_product_with_no_display_made_for_the_type_takes_any_that_works_in_it(self):
-        # Issue #497: every ice cream display is tagged for coffee shops and
-        # supermarkets, and a fast food restaurant sells ice cream all the same.
         rules = json.loads(json.dumps(RULES))
         rules["furniture"]["ba:itemname_shelf"]["bt"] = ["coffeeshop"]
         rules["furniture"]["ba:itemname_cheapshelf"] = {"c": 25, "h": ["ba:itemname_whisky"], "v": VENDOR, "bt": ["cinema"],
@@ -242,14 +208,11 @@ class OutfitTests(unittest.TestCase):
         got = {(l["item"], l["group"]): l for l in outfit_lines(SHOP, rules, prices, 30, 225)}
         self.assertEqual(got[("ba:itemname_shelf", "shelf")]["qty"], 2)
         self.assertEqual(got[("ba:itemname_shelf", "shelf")]["why"], ["ba:itemname_whisky"])
-        # Never one the game keeps out of the type, however cheap.
         self.assertNotIn(("ba:itemname_cheapshelf", "shelf"), got)
-        # An extra (weight under 1) is left to the optional items.
         rules["types"][SHOP]["i"] = [["ba:itemname_beer", 1], ["ba:itemname_whisky", 0.5], ["ba:itemname_sodacan", 0.85]]
         got = {(l["item"], l["group"]) for l in outfit_lines(SHOP, rules, prices, 30, 225)}
         self.assertNotIn(("ba:itemname_shelf", "shelf"), got)
         rules["types"][SHOP]["i"] = RULES["types"][SHOP]["i"]
-        # A display made for the type still wins over a cheaper one made for another.
         rules["furniture"]["ba:itemname_shelf"]["bt"] = ["liquorstore"]
         rules["furniture"]["ba:itemname_plainshelf"] = {"c": 25, "h": ["ba:itemname_whisky"], "v": VENDOR, "bt": ["florist"]}
         prices["items"]["ba:itemname_plainshelf"] = {"p": 5}
@@ -269,14 +232,11 @@ class OutfitTests(unittest.TestCase):
         prices = {"items": {"ba:itemname_screen": {"p": 2800}, "ba:itemname_seat": {"p": 250},
                             "ba:itemname_row": {"p": 800}, "ba:itemname_armchair": {"p": 100}}}
         lines = {(l["item"], l["group"]): l["qty"] for l in outfit_lines(cinema, rules, prices, 100, 2000)}
-        # Four screens for 100 an hour at 25 each; 25 seats each for the least:
-        # six rows of 4 and one single (5,050) beat seven rows (5,600).
         self.assertEqual(lines[("ba:itemname_screen", "req")] + lines[("ba:itemname_screen", "cap")], 4)
         self.assertEqual((lines[("ba:itemname_row", "cap")], lines[("ba:itemname_seat", "cap")]), (24, 4))
         self.assertNotIn(("ba:itemname_armchair", "cap"), lines)
 
     def test_each_venue_version_keeps_its_own_capacity(self):
-        # 15 Third Avenue is an S3; 4 Broadway Street an S1.
         self.assertEqual(ba_dashboard.plan_layout({"key": "ba:street_thirdavenue#15", "layout": None, "size": "S"}), "S3")
         self.assertEqual(ba_dashboard.plan_layout({"key": "ba:street_broadwaystreet#4", "layout": None, "size": "S"}), "S1")
         text = chr(10).join(["**Cinema**", "* **S1**: 2,000m / 150 customer capacity", "* **S3**: 2,000m / 100 customer capacity"])
@@ -292,21 +252,17 @@ class OutfitTests(unittest.TestCase):
         prices = {"items": {}}
         for name, (price, kind) in machines.items():
             item = f"ba:itemname_{name}"
-            rules["furniture"][item] = {"c": 2, "wt": kind, "v": [] if name == "bell" else VENDOR}  # nobody sells the kettlebell
+            rules["furniture"][item] = {"c": 2, "wt": kind, "v": [] if name == "bell" else VENDOR}
             prices["items"][item] = {"p": price, "t": 1048576}
         lines = outfit_lines(gym, rules, prices, 4, 225)
         kinds = {rules["furniture"][l["item"]]["wt"] for l in lines}
         self.assertEqual(len(kinds), 5)
-        # The requirement's two fitballs (4 customers an hour, 2 each), then the
-        # four cheapest other types; the mat trains what the ball does.
         self.assertEqual(sorted((l["item"], l["group"]) for l in lines if l["group"] == "dem"),
                          [("ba:itemname_bag", "dem"), ("ba:itemname_bar", "dem"), ("ba:itemname_barbell", "dem"),
                           ("ba:itemname_trampoline", "dem")])
 
 
 def optional_rules():
-    """The liquor store with what it may stand beside its outfit: a Cleaning
-    station, the security kit, and a gift it can additionally sell."""
     rules = copy.deepcopy(RULES)
     rules["types"][SHOP]["i"].append(["ba:itemname_cheapgift", 0.25])
     rules["types"][SHOP]["i"].append(["ba:itemname_cigar", 0.5])
@@ -317,9 +273,7 @@ def optional_rules():
         "ba:itemname_securityguardlocker": {"v": VENDOR, "bt": ["liquorstore"]},
         "ba:itemname_securitycamera": {"v": VENDOR, "bt": ["liquorstore"]},
         "ba:itemname_securitycameraroof": {"v": VENDOR, "bt": ["liquorstore"]},
-        # Filed under gift shops, yet it works anywhere: the shop takes it.
         "ba:itemname_giftpanel": {"c": 10, "h": ["ba:itemname_cheapgift"], "v": VENDOR, "bt": ["giftshop"]},
-        # Cheaper, but the game will not let it work in a liquor store.
         "ba:itemname_gifttable": {"c": 10, "h": ["ba:itemname_cheapgift"], "v": VENDOR, "no": ["liquorstore"]},
         "ba:itemname_humidor": {"c": 5, "h": ["ba:itemname_cigar"], "v": VENDOR, "bt": ["liquorstore"]},
     })
@@ -333,9 +287,6 @@ def optional_rules():
 
 
 class OptionalItemsTests(unittest.TestCase):
-    """Optional items (issue #441): outfit_optional() beside outfit_lines(),
-    which never lists them."""
-
     def optional(self, slug=SHOP, cap=30):
         rules, prices = optional_rules()
         lines = outfit_lines(slug, rules, prices, cap, 225)
@@ -345,7 +296,6 @@ class OptionalItemsTests(unittest.TestCase):
         rules, prices = optional_rules()
         lines, opt = self.optional()
         self.assertNotIn("opt", {line["group"] for line in lines})
-        # The extra product's humidor is typed for the shop, so the outfit shelves the cigar already.
         self.assertIn("ba:itemname_humidor", {line["item"] for line in lines})
 
     def test_a_cleaning_station_the_locker_and_the_cheapest_camera_where_the_type_takes_them(self):
@@ -368,8 +318,6 @@ class OptionalItemsTests(unittest.TestCase):
     def test_each_extra_no_shelf_holds_gets_its_cheapest_display_that_works_in_the_type(self):
         _lines, opt = self.optional()
         shelves = [(line["item"], line["qty"], line["why"]) for line in opt if isinstance(line["why"], list)]
-        # Not the cheaper gift table (it does not work here), and nothing for the
-        # cigar or the soda the outfit's own shelves already hold.
         self.assertEqual(shelves, [("ba:itemname_giftpanel", 1, ["ba:itemname_cheapgift"])])
 
     def test_the_payload_carries_optional_lines_and_their_total_beside_the_outfit(self):
@@ -455,15 +403,12 @@ class RequiredPlacedTests(unittest.TestCase):
 
 
 def produce_rules():
-    """RULES with apples on a pallet that need weighing, a scale on a cabinet,
-    and the shop's customers serving themselves."""
     rules = json.loads(json.dumps(RULES))
     rules["types"][SHOP]["ss"] = 1
     rules["types"][SHOP]["i"].append(["ba:itemname_apple", 0.7])
     rules["products"]["ba:itemname_apple"] = {"p": 3, "wg": 1}
     rules["furniture"].update({
         "ba:itemname_pallet": {"c": 40, "h": ["ba:itemname_apple"], "v": VENDOR},
-        # Made for fruit and vegetable stores only, yet it weighs in any shop.
         "ba:itemname_scale": {"c": 15, "x": ["scale"], "bt": ["fruitandvegetablestore"], "m": [["ba:itemname_cabinet"]], "v": VENDOR},
         "ba:itemname_cabinet": {"v": VENDOR},
     })
@@ -476,10 +421,6 @@ def produce_prices():
 
 
 class ProduceScaleTests(unittest.TestCase):
-    """Self-service customers weigh fruit and vegetables (Item.requiresWeighing)
-    and leave them without a scale: issue #423, a supermarket plan with fruit
-    pallets and no scale."""
-
     def lines(self, rules, copied=None):
         return [(l["item"], l["qty"], l["group"], l["why"]) for l in outfit_lines(SHOP, rules, produce_prices(), 30, 225, copied)]
 
@@ -500,18 +441,15 @@ class ProduceScaleTests(unittest.TestCase):
         del counter["types"][SHOP]["ss"]
         own = produce_rules()
         own["types"][SHOP]["rq"].append({"n": "scale", "i": ["ba:itemname_scale"]})
-        own["furniture"]["ba:itemname_scale"].pop("bt")   # a fruit and vegetable store's own
+        own["furniture"]["ba:itemname_scale"].pop("bt")
         for rules in (plain, counter):
             self.assertFalse(any(item == "ba:itemname_scale" for item, *_rest in self.lines(rules)))
-        # The type's own requirement sizes its scales to the building (30 an
-        # hour at 15 each); the produce rule adds none beside them.
         self.assertEqual([l for l in self.lines(own) if l[0] == "ba:itemname_scale"],
                          [("ba:itemname_scale", 1, "req", "scale"), ("ba:itemname_scale", 1, "cap", "scale")])
 
 
 class DemandTests(unittest.TestCase):
     def test_a_new_seller_moves_demand_down_a_step_past_the_room_the_price_leaves(self):
-        # ProductMarketHelper: dear goods leave room for fewer sellers.
         self.assertEqual(optimal_providers(55), 5)
         self.assertEqual(optimal_providers(799), 2)
         self.assertEqual(optimal_providers(3), 7)
@@ -530,7 +468,6 @@ class DecorTests(unittest.TestCase):
         self.assertEqual(route["floor"], "grass")
         self.assertEqual(route["wall"], "paint")
         self.assertEqual(route["cost"], route["floors"] * 5 + route["walls"] * 30)
-        # One slot fewer would not reach the score.
         spend = route["cost"] - 30 if route["walls"] else route["cost"] - 5
         slots = route["floors"] + route["walls"] - 1
         self.assertLess(math.floor((min(spend / 290, 100) + 100 * slots / 309) / 2), 50)
@@ -541,9 +478,6 @@ class DecorTests(unittest.TestCase):
 
 
 class InitialTests(unittest.TestCase):
-    """_plan_initial() is _initial_customers(), shared with the staffing
-    assistant's arrival ceiling."""
-
     def test_a_current_game_starts_from_the_building_capacity(self):
         self.assertEqual(_plan_initial(CAPPED_INITIAL_BUILD, "retail", 30, SHOP, 225, ["ba:itemname_beer"]), 30)
 
@@ -564,7 +498,6 @@ def coll(items):
 
 
 class FinanceTests(unittest.TestCase):
-    """_finance_facts(): the wealth and debts the banks weigh (LOANS.md)."""
     RULES = {"banks": {"VantanderBankSettings": {"r": 12, "y": 4, "x": 2000000},
                        "JensenCapitalSettings": {"r": 20, "y": 2, "x": 40000}},
              "vehicles": {"ba:vehicletype_vordv150": 44000}, "nonMotorVehicles": ["ba:vehicletype_handtruck"]}
@@ -582,7 +515,6 @@ class FinanceTests(unittest.TestCase):
             playerBoats=coll([{"type": 1}]),
             realEstate=coll([{"purchasePrice": 300000}]))
         self.assertEqual(f["wealth"], 10000 + 5520 + 44000 + 2_500_000 + 300000)
-        # The last seven days' average profit: 200 to 800.
         self.assertEqual(f["profit7"], 500)
         self.assertEqual(f["floor"], 0)
 
@@ -622,7 +554,6 @@ class FinanceTests(unittest.TestCase):
         self.assertEqual(incomplete["unknownVehicles"], ["future:unknown_vehicle"])
 
     def test_vehicle_generator_preserves_zero_wealth_names_regardless_of_purchase_price(self):
-        # Exercise the extractor without importing owner-only UnityPy into CI.
         import ast
         source = Path(HERE).parent.joinpath("make_store_rules.py").read_text(encoding="utf-8")
         function = next(node for node in ast.parse(source).body if isinstance(node, ast.FunctionDef) and node.name == "_vehicles")
@@ -644,7 +575,6 @@ class FinanceTests(unittest.TestCase):
                                    {"bankAddress": nowhere, "remainingAmount": 30}]))
         owed = {b["id"]: b["owed"] for b in f["banks"]}
         self.assertEqual(owed, {"VantanderBankSettings": 1000, "JensenCapitalSettings": 250})
-        # A loan at an address no bank has is owed all the same, overall.
         self.assertEqual(f["owed"], 1280)
 
     def test_the_tutorials_floor_holds_while_its_first_loan_is_asked_for(self):
@@ -655,7 +585,6 @@ class FinanceTests(unittest.TestCase):
 
 
 class MarketTests(unittest.TestCase):
-    """_store_market(): the lowest price a customer sees, from shops that stock the item."""
     RULES = {"products": {"ba:itemname_beer": {"p": 4, "w": 1, "r": 0.5, "d": 1}}}
 
     def market(self, *regs):
@@ -679,7 +608,6 @@ class MarketTests(unittest.TestCase):
         root = {"productMarketEntries": coll([entry]), "BuildingRegistrations": coll([])}
         got = ba_dashboard._store_market(Save(root, {}, "synthetic"), self.RULES, {"ba:itemname_beer"}, 1.0, 0)
         self.assertEqual(got["ba:itemname_beer"]["hoods"]["ba:neighborhood_midtown"], [0, 0, None, 33])
-        # A save without the field (older than MIN_BUILD) sends None.
         del entry["demandValues"]["$items"][0]["lastDaySold"]
         got = ba_dashboard._store_market(Save(root, {}, "synthetic"), self.RULES, {"ba:itemname_beer"}, 1.0, 0)
         self.assertIsNone(got["ba:itemname_beer"]["hoods"]["ba:neighborhood_midtown"][3])
@@ -688,13 +616,10 @@ class MarketTests(unittest.TestCase):
         got = self.market(self.shop(5, 3.0, stocks=False, mine=True), self.shop(9, 2.0, stocks=False, rival="r1"))
         hoods = got["ba:itemname_beer"]["hoods"]
         self.assertEqual(hoods["ba:neighborhood_midtown"][1:3], [0, 3.0])
-        # The rival in Lower Manhattan prices beer but holds none: no offer, no rival seller.
         self.assertNotIn("ba:neighborhood_lowermanhattan", hoods)
 
 
 class PayloadTests(unittest.TestCase):
-    """_open_store() end to end on the synthetic trading company."""
-
     @classmethod
     def setUpClass(cls):
         with tempfile.TemporaryDirectory() as tmp:
@@ -721,7 +646,6 @@ class PayloadTests(unittest.TestCase):
             self.assertEqual(sum(l[1] for l in outfit["lines"]), 15)
             for item, *_ in outfit["lines"]:
                 self.assertTrue(facts["items"][item]["v"])
-        # Offices still bill clients; entertainment venues still have no model.
         for slug, t in facts["types"].items():
             if slug in ba_dashboard.OFFICE_TYPES:
                 self.assertEqual(t["model"], "office")
@@ -771,7 +695,6 @@ class PayloadTests(unittest.TestCase):
 
     def test_every_business_reports_its_campaigns_and_station_shifts(self):
         for b in self.payload["businesses"]:
-            # The checklist reads the marketing write's own field.
             self.assertIsInstance(b["campaigns"], list, b["key"])
             self.assertTrue({c["type"] for c in b["campaigns"]} <= {t[0] for t in ba_dashboard.MARKETING_TYPES})
             self.assertIsInstance(b["stationShifts"], int, b["key"])
@@ -786,17 +709,13 @@ class PayloadTests(unittest.TestCase):
 
 
 class OutfitMemoTests(unittest.TestCase):
-    """_open_store() works each distinct outfit out once per invocation
-    (issue #310): one outfit_lines() call per (type, capacity, area, copied
-    shelving), whatever the number of buildings or layouts that share it."""
-
     def test_one_outfit_per_distinct_capacity_area_and_shelving_each_entry_its_own_lines(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = os.path.join(tmp, "memo.hsg")
             save_fixtures.write_data_save(path, save_fixtures.DAY)
             build = ba_dashboard.build_core(load_save(path), Names(save_fixtures.data_names()), None)
             ba_dashboard.section(build, "premises")
-        own = ba_dashboard.site_key(save_fixtures.LIQUOR)  # the player's liquor store, a C2
+        own = ba_dashboard.site_key(save_fixtures.LIQUOR)
         products = [p for p, _impact in ba_dashboard.load_store_rules()["types"][SHOP]["i"]]
         display = next(name for name, facts in ba_dashboard.load_store_rules()["furniture"].items()
                        if set(facts.get("h") or ()) & set(products))
@@ -805,9 +724,6 @@ class OutfitMemoTests(unittest.TestCase):
 
         def row(key, layout, cap, m2, status="vacant"):
             return {"key": key, "type": "retail", "layout": layout, "cap": cap, "m2": m2, "status": status}
-        # Two C2s with their own capacity and area per address (#282), the
-        # same numbers twice; a C1 with the C2 sample's numbers, which copies
-        # no shelving, since the player's liquor store is a C2.
         build.sections["premises"]["premises"]["buildings"] = [
             row(own, "C2", 30, 225, "mine"),
             row("ba:street_memo#1", "C2", 45, 300),
@@ -828,11 +744,10 @@ class OutfitMemoTests(unittest.TestCase):
         self.assertEqual(set(layouts), {"C2", "C1", "ba:street_memo#1", "ba:street_memo#2", "ba:street_memo#4"})
         self.assertEqual((layouts["C2"]["from"], layouts["C1"]["from"]), (own, None))
         self.assertNotEqual(layouts["C2"]["lines"], layouts["C1"]["lines"])
-        # The same outfit twice: equal lines, never the same objects.
         first, second = layouts["ba:street_memo#1"]["lines"], layouts["ba:street_memo#2"]["lines"]
         self.assertEqual(first, second)
         self.assertIsNot(first, second)
-        self.assertTrue(any(isinstance(line[3], list) for line in first))  # a display's products
+        self.assertTrue(any(isinstance(line[3], list) for line in first))
         before = copy.deepcopy(second)
         for line in first:
             line[1] += 1
@@ -842,10 +757,8 @@ class OutfitMemoTests(unittest.TestCase):
 
 
 class OwnShopCapTests(unittest.TestCase):
-    """_own_shops() reads a building's capacity by its layout (issue #159)."""
-
     def test_an_owned_s2_cinema_reads_125(self):
-        addr = ("ba:street_sixthstreet", 5)  # S2 in ba_buildings.json
+        addr = ("ba:street_sixthstreet", 5)
         key = ba_dashboard.site_key(addr)
         sale = {"itemName": "ba:itemname_cinematicket", "amountSold": 100}
         orders = [{"dayNumber": d, "itemSales": {"$items": [sale]}} for d in range(2, 12)]
@@ -861,9 +774,6 @@ class OwnShopCapTests(unittest.TestCase):
 
 
 class WorksInTests(unittest.TestCase):
-    """"Can only be used in ...": a piece the game will not let work in the
-    type is never planned, and does not meet an opening requirement here."""
-
     def test_the_rule_both_ways(self):
         venue = RULES["furniture"]["ba:itemname_venuetill"]
         self.assertTrue(ba_dashboard.works_in(venue, "cinema"))
@@ -874,7 +784,6 @@ class WorksInTests(unittest.TestCase):
         self.assertTrue(ba_dashboard.works_in(venue, ""), "a business of no known type is not judged")
 
     def test_never_planned_where_it_cannot_work(self):
-        # The cheapest till per customer by far, tagged for the shop: still not planned.
         for cap in (20, 100, 400):
             self.assertNotIn("ba:itemname_venuetill", {item for item, _group in lines_of(cap, 100)})
 
@@ -891,9 +800,6 @@ class WorksInTests(unittest.TestCase):
 
 
 class FactoryRulesTests(unittest.TestCase):
-    """The game facts Plan a factory sizes storage, wages and exports with
-    (issue #172), as make_store_rules.py reads them out of the bundles."""
-
     @classmethod
     def setUpClass(cls):
         path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "ba_store_rules.json")
@@ -911,8 +817,6 @@ class FactoryRulesTests(unittest.TestCase):
         self.assertNotIn("mo", fee)
 
     def test_every_recipe_output_and_ingredient_has_a_box_size_and_importer_cap(self):
-        # The recipes and the label match the board's resolve() uses for an
-        # ingredient the help links under another slug (rawtomato is tomato).
         root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         with open(os.path.join(root, "web", "py", "gametext.json"), encoding="utf-8") as fh:
             locale = json.load(fh)
@@ -947,7 +851,6 @@ class FactoryRulesTests(unittest.TestCase):
         self.assertEqual(skills["ba:skill_factoryworker"], 12)
         self.assertEqual(skills["ba:skill_deliverydriver"], 18)
         self.assertEqual(skills["ba:skill_purchasingagent"], 30)
-        # The planner's hand-kept tables agree with the game's own.
         self.assertEqual(skills["ba:skill_customerservice"], ba_dashboard.PLAN_WAGES["cashier"])
         self.assertEqual(skills["ba:skill_cleaning"], ba_dashboard.PLAN_WAGES["cleaner"])
         self.assertEqual(skills["ba:skill_securityguard"], ba_dashboard.PLAN_WAGES["guard"])
@@ -956,10 +859,6 @@ class FactoryRulesTests(unittest.TestCase):
 
 
 class GameValueDriftTests(unittest.TestCase):
-    """Game values kept by hand in ba_dashboard.py agree with their single
-    source (issue #347): the rules make_store_rules.py reads out of the game,
-    HOUSE_RULES' Normal column, and the constants openStore ships the board."""
-
     @classmethod
     def setUpClass(cls):
         path = os.path.join(os.path.dirname(HERE), "ba_store_rules.json")

@@ -1,4 +1,3 @@
-"""Synthetic exchange regressions: moving entries must update both weeks and indexes."""
 import copy
 import unittest
 from unittest.mock import patch
@@ -48,8 +47,6 @@ class ExchangeTest(unittest.TestCase):
                   row(None, 'y', 1), row(None, 'z', 2)]
         state = weeks(people, shifts)
         self.assertEqual(board._fill_by_exchange(shifts, people, state, set(state)), 2)
-        # After filling day 1, A must consider that new entry before the
-        # pre-existing day 5 entry when making room for day 2.
         self.assertEqual([s['employee'] for s in shifts], ['B', 'A', 'C', 'A'])
         self.assertEqual(state['A']['days'], {2, 5})
         self.assertEqual(state['C']['days'], {1})
@@ -63,16 +60,12 @@ class ExchangeTest(unittest.TestCase):
                   row(None, 'y', 1), row(None, 'z', 2)]
         state = weeks(people, shifts)
         self.assertEqual(board._fill_by_exchange(shifts, people, state, set(state)), 2)
-        # B receives day 0 after day 5 is already indexed. Giving
-        # day 0 to C is the first legal exchange by clock order.
         self.assertEqual([s['employee'] for s in shifts], ['C', 'B', 'A', 'B'])
         self.assertEqual(state['B']['days'], {2, 5})
         self.assertEqual(state['C']['days'], {0})
         self.assertEqual(state['D']['hours'], 0)
 
     def test_equal_clock_holes_keep_original_list_order(self):
-        # Only one of these interchangeable holes can be filled: A's old
-        # entry can move once, and B cannot take the newly filled role.
         people = [person('A', ['x', 'y']), person('B', ['x'])]
         first, second = row(None, 'y', 1), row(None, 'y', 1)
         shifts = [row('A', 'x', 0), first, second]
@@ -110,9 +103,6 @@ class ExchangeTest(unittest.TestCase):
                     self.assertEqual(may_take.call_count, first_calls)
 
     def test_many_swaps_do_not_reindex_every_unchanged_entry(self):
-        # Independent roles make twenty successful swaps deterministic. Counting
-        # shape calculations detects repeated full indexing without wall-clock
-        # thresholds, even on fast machines or under heavily loaded CI.
         count = 20
         people, shifts = [], []
         for i in range(count):

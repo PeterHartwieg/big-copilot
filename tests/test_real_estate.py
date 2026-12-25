@@ -1,11 +1,3 @@
-"""Real estate's extraction: owned buildings, buildings to buy and Before tax day.
-
-The save is tests/save_fixtures.py's trading company, whose bought buildings each
-tell one story (ESTATE there): the liquor store's own building repriced to 1.2 x
-market rent and emptying, one under market and filling, one at market and full
-(the move-out risk), one with the best price pending, and a Hamptons villa. The
-rules are research/real-estate-2026-10-12/rules.md, the game's own code.
-"""
 from __future__ import annotations
 
 import json
@@ -30,7 +22,6 @@ def load(tree: dict):
 
 
 def estate(tree: dict) -> tuple[dict, dict]:
-    """(the owned analysis, the realEstate payload) for a save tree."""
     save = load(tree)
     names = Names(F.data_names())
     mods = d.ba_mods.detect(save) if d.ba_mods else {}
@@ -39,8 +30,6 @@ def estate(tree: dict) -> tuple[dict, dict]:
 
 
 def best(rent: float) -> float:
-    """The highest cent the game sees under market rent (both in single
-    precision), worked out again."""
     cents = int(rent * 100) + 1
     while F._f32(cents / 100) >= rent:
         cents -= 1
@@ -77,14 +66,13 @@ class OwnedBuildings(unittest.TestCase):
         self.assertAlmostEqual(row["gain"], best(rent) * sqm - price * sqm * occ / 100, places=1)
         self.assertTrue(row["flag"])
         self.assertFalse(row["risk"])
-        self.assertTrue(row["rented"])  # the liquor store trades in it
+        self.assertTrue(row["rented"])
 
     def test_under_market_counts_only_the_cents(self):
-        # It fills by itself, so its fill is not a gain: only the cents to the best price.
         row = self.rows[key(F.OWN_UNDER)]
         sqm, rent = F.ESTATE[F.OWN_UNDER][:2]
         self.assertAlmostEqual(row["gain"], (best(rent) - 4.0) * sqm, places=1)
-        self.assertFalse(row["flag"])  # under 5% of what it earns now
+        self.assertFalse(row["flag"])
         self.assertEqual(row["fill"], int(5 * round((100 - row["occ"]) / (0.21 * 4.5) / 5)))
 
     def test_full_at_market_is_the_move_out_risk(self):
@@ -92,7 +80,7 @@ class OwnedBuildings(unittest.TestCase):
         self.assertEqual(row["occ"], 100)
         self.assertTrue(row["risk"])
         self.assertTrue(row["flag"])
-        self.assertLess(row["gain"], 0)  # a cent under market earns a little less, but keeps them
+        self.assertLess(row["gain"], 0)
         self.assertEqual(row["fill"], 0)
 
     def test_a_pending_best_price_counts_as_set(self):
@@ -104,14 +92,12 @@ class OwnedBuildings(unittest.TestCase):
     def test_payback_tax_and_purchase(self):
         row = self.rows[key(F.OWN_UNDER)]
         sqm, _rent, day, paid = F.ESTATE[F.OWN_UNDER]
-        tax = sqm * 1.0 * 0.55 * 3.5 / 60  # retail, Lower Manhattan, daysPerYear 60
+        tax = sqm * 1.0 * 0.55 * 3.5 / 60
         self.assertAlmostEqual(row["tax"], tax, places=2)
         self.assertEqual((row["paid"], row["bought"]), (paid, day))
         self.assertEqual(row["payback"], round(paid / (row["full"] - tax)))
 
     def test_never_repriced_is_at_market_exactly_as_the_game_sees_it(self):
-        # Bought, never repriced: the price is the market rent itself, in single
-        # precision, so the game's (m - price) / m is 0 and tenants may leave.
         row = self.rows[key(F.OWN_FULL)]
         rent = F.ESTATE[F.OWN_FULL][1]
         self.assertEqual(F._estate_day(F.OWN_FULL, F.DAY)[0], rent)
@@ -132,7 +118,7 @@ class OwnedBuildings(unittest.TestCase):
         liquor = self.rows[key(F.LIQUOR)]["hist"]
         for x, value in zip(days, liquor):
             if x < F.REPRICED:
-                self.assertIsNone(value, x)  # another price: the occupancy is not recoverable
+                self.assertIsNone(value, x)
             else:
                 self.assertEqual(value, F._estate_day(F.LIQUOR, x)[1])
 
@@ -146,15 +132,10 @@ class OwnedBuildings(unittest.TestCase):
 
 
 class MarketRent(unittest.TestCase):
-    """The game's market rent, worked out in single precision as it does."""
-
     def rent(self, street, number):
         return d._market_rent(d.load_buildings()[(street, number)])
 
     def test_a_market_rent_just_over_a_cent_keeps_that_cent(self):
-        # 1 Harbor Street (a Hamptons cinema) and 9 Fifth Avenue (a Garment
-        # District office) sit a hair over a whole cent: the game takes that
-        # cent as under market.
         harbor = self.rent("ba:street_harborstreet", 1)
         self.assertTrue(5.64 < harbor < 5.6401, harbor)
         self.assertEqual(d._best_price(harbor), 5.64)
@@ -165,16 +146,11 @@ class MarketRent(unittest.TestCase):
 
     def test_the_market_rent_itself_is_not_under_market(self):
         rent = self.rent("ba:street_twelfthstreet", 24)
-        # The price a building there kept from its purchase, as the game wrote it:
-        # single precision after every operation would be one unit in the last
-        # place higher, and read that price as under market.
         self.assertEqual(rent, 3.735072612762451)
         self.assertFalse(d._below_market(rent, rent))
         self.assertEqual(d._best_price(rent), 3.73)
 
     def test_under_is_the_games_own_comparison(self):
-        """`under` (the price that will hold is under market, so the building
-        fills) decides as the game does, not on the rounded market rent."""
         tree = F.data_company()
         estate_ = [e for e in tree["realEstate"]]
         harbor = self.rent("ba:street_harborstreet", 1)
@@ -187,13 +163,10 @@ class MarketRent(unittest.TestCase):
                         "pendingPricePerSqm": 0.0, "daysUntilUpdatingPricePerSqm": 0})
         tree["realEstate"] = estate_
         rows = {r["key"]: r for r in estate(tree)[1]["owned"]}
-        # The best price the board recommends, pending: under market, though
-        # the rounded market rent reads 5.64 too.
         h = rows["ba:street_harborstreet#1"]
         self.assertEqual((h["pending"], h["best"], round(harbor, 2)), (5.64, 5.64, 5.64))
         self.assertTrue(h["under"])
         self.assertGreater(h["fill"], 0)
-        # A price exactly at market rent: tenants may leave, it does not fill.
         self.assertFalse(rows["ba:street_twelfthstreet#24"]["under"])
 
     def test_the_fixture_formula_agrees(self):
@@ -216,7 +189,6 @@ class RentMultiplier(unittest.TestCase):
         for row in re_["owned"]:
             self.assertAlmostEqual(row["now"], 5 * plain[row["key"]]["now"], places=0)
             self.assertAlmostEqual(row["gain"], 5 * plain[row["key"]]["gain"], places=0)
-            # The history divides the multiplier back out.
             self.assertEqual(row["hist"], plain[row["key"]]["hist"])
         listing = next(b for b in re_["buy"] if b["key"] == key(F.SHOP_FOR_SALE))
         before = next(b for b in estate(F.data_company())[1]["buy"] if b["key"] == key(F.SHOP_FOR_SALE))
@@ -238,14 +210,14 @@ class BuyABuilding(unittest.TestCase):
         cls.rows = {b["key"]: b for b in cls.re["buy"]}
 
     def test_listings_and_the_buildings_rented_in(self):
-        rented = {key(a) for a in (F.GIFTS, F.HUB, F.BREWERY, F.HOME)}  # the liquor store's is owned
+        rented = {key(a) for a in (F.GIFTS, F.HUB, F.BREWERY, F.HOME)}
         listed = {key(a) for a in (F.FOR_SALE, F.SHOP_FOR_SALE, F.VILLA_FOR_SALE)}
         self.assertEqual(set(self.rows), rented | listed)
         self.assertNotIn(key(F.LIQUOR), self.rows)
 
     def test_a_listing_at_its_price_with_rent_at_the_best_price(self):
         row = self.rows[key(F.SHOP_FOR_SALE)]
-        rent = F._market_rent(1.0, 0.65, 48)  # retail, Garment District, traffic 48
+        rent = F._market_rent(1.0, 0.65, 48)
         self.assertEqual((row["price"], row["listed"], row["sqm"]), (6500, True, 775))
         self.assertAlmostEqual(row["income"], best(rent) * 775, places=1)
         self.assertEqual(row["payback"], round(6500 / (row["income"] - row["tax"])))
@@ -253,7 +225,7 @@ class BuyABuilding(unittest.TestCase):
 
     def test_a_building_rented_in_costs_a_percent_over_market_and_saves_its_rent(self):
         row = self.rows[key(F.GIFTS)]
-        value = 2961 * 20554 * 1.0 * 0.55 * (0.3 + 0.40)  # retail, Lower Manhattan, traffic 40
+        value = 2961 * 20554 * 1.0 * 0.55 * (0.3 + 0.40)
         self.assertAlmostEqual(row["price"], value * 1.01, delta=value * 1e-6)
         self.assertFalse(row["listed"])
         self.assertEqual(row["saves"], F.RENT[F.GIFTS])
@@ -267,7 +239,6 @@ class BuyABuilding(unittest.TestCase):
         self.assertFalse(self.rows[key(F.HOME)]["deductible"])
 
     def test_the_finder_listings_carry_the_same_payback(self):
-        # The gift shop's building listed as well: both lists count the rent it ends.
         tree = F.data_company()
         tree["buildingsForSale"].append({"address": address(*F.GIFTS), "buildingPrice": 23_000_000.0})
         save = load(tree)
@@ -285,18 +256,16 @@ class BuyABuilding(unittest.TestCase):
                          round(23_000_000 / (gifts["income"] + F.RENT[F.GIFTS] - gifts["tax"])))
 
 
-# Deductible listings for the shopping list, and one that is not.
 SHOP_LISTINGS = [
-    (("ba:street_fifthavenue", 2), 600_000),    # retail
-    (("ba:street_fifthavenue", 5), 390_000),    # office
-    (("ba:street_fifthavenue", 3), 450_000),    # warehouse
-    (("ba:street_fifthavenue", 27), 500_000),   # warehouse
-    (("ba:street_broadwaystreet", 2), 999_000),  # residential: never deducted
+    (("ba:street_fifthavenue", 2), 600_000),
+    (("ba:street_fifthavenue", 5), 390_000),
+    (("ba:street_fifthavenue", 3), 450_000),
+    (("ba:street_fifthavenue", 27), 500_000),
+    (("ba:street_broadwaystreet", 2), 999_000),
 ]
 
 
 def taxed(cash: float, sales_factor: float, day: int = F.DAY) -> dict:
-    """The fixture with more sales, listings to shop from and `cash`; its tax block."""
     tree = F.data_company(day)
     tree["Money"] = cash
     for summary in tree["financialSummaries"]:
@@ -307,7 +276,6 @@ def taxed(cash: float, sales_factor: float, day: int = F.DAY) -> dict:
 
 
 def period_sales(tree: dict) -> tuple[float, int]:
-    """(every sale the period's summaries hold, how many days they cover)."""
     gv = tree["gameVariables"]["daysPerYear"]
     tax_day = (tree["Day"] // gv + 1) * gv
     rows = [s for s in tree["financialSummaries"] if tax_day - gv + 1 <= s["dayNumber"] <= tax_day]
@@ -315,7 +283,6 @@ def period_sales(tree: dict) -> tuple[float, int]:
 
 
 def built(tree: dict):
-    """build_core() over a save tree: the core loads, whatever the day."""
     with tempfile.TemporaryDirectory() as tmp:
         path = os.path.join(tmp, "core.hsg")
         with open(path, "wb") as fh:
@@ -333,19 +300,13 @@ class BeforeTaxDay(unittest.TestCase):
         tree = F.data_company()
         tax = estate(tree)[1]["tax"]
         sales, held = period_sales(tree)
-        # The game keeps the period's summaries: every day the company traded
-        # (it opened on day 3, its first summary is day 4) up to yesterday.
         self.assertEqual(held, F.DAY - 1 - F.OPENED)
         self.assertEqual((tax["taxDay"], tax["left"], tax["rate"]), (60, 60 - F.DAY, 5.0))
-        # What the game will sum: the summaries so far, and their average day
-        # for each day still to come before tax day.
         self.assertAlmostEqual(tax["sales"], sales, places=1)
         self.assertAlmostEqual(tax["salesEnd"], sales + sales / held * (60 - F.DAY), places=1)
-        recurring = sum(F.RECURRING.values()) * F.DAY  # a day each midnight, days 1 to DAY
+        recurring = sum(F.RECURRING.values()) * F.DAY
         once = sum(F.ONCE.values())
         self.assertAlmostEqual(tax["deductions"], recurring + once, places=1)
-        # Running costs scale to the period's 60 midnights; the boat, the
-        # vehicle, the wholesale bill and the deposit count once.
         self.assertAlmostEqual(tax["deductionsEnd"], recurring * 60 / F.DAY + once, places=1)
         self.assertAlmostEqual(tax["baseEnd"], max(0, tax["salesEnd"] - tax["deductionsEnd"]), places=1)
 
@@ -356,8 +317,6 @@ class BeforeTaxDay(unittest.TestCase):
         self.assertFalse(d._recurring_deduction("9 7th Avenue"))
 
     def test_a_long_tax_year_sums_the_whole_year(self):
-        # daysPerYear 365 on day 200: the game keeps daysPerYear + 2 summaries,
-        # so the 196 days traded so far are all there and all taxed.
         tree = F.data_company(200, per_year=365)
         tax = estate(tree)[1]["tax"]
         sales, held = period_sales(tree)
@@ -368,8 +327,6 @@ class BeforeTaxDay(unittest.TestCase):
                                sum(F.RECURRING.values()) * 365 + sum(F.ONCE.values()), places=1)
 
     def test_tax_day_and_the_first_day_project_nothing(self):
-        # On tax day the new period began at today's midnight, after its costs:
-        # no day of it is over, so nothing is projected or assessed.
         for day, per_year in ((60, 60), (120, 60), (365, 365), (1, 60)):
             with self.subTest(day=day, per_year=per_year):
                 tree = F.data_company(day, per_year=per_year)
@@ -383,7 +340,6 @@ class BeforeTaxDay(unittest.TestCase):
                 if day % per_year == 0:
                     self.assertEqual(tax["salesEnd"], tax["sales"])
                     self.assertEqual(tax["deductionsEnd"], tax["deductions"])
-                    # The core loads with its whole count: the owned buildings, and no eve.
                     flagged = [r for r in re_["owned"] if r["flag"]]
                     self.assertEqual(built(tree).core["realEstateCounts"], {
                         "owned": 4, "flagged": len(flagged),
@@ -395,14 +351,11 @@ class BeforeTaxDay(unittest.TestCase):
             build = built(tree)
             self.assertEqual(build.core["realEstateCounts"],
                              {"owned": 0, "flagged": 0, "gain": 0.0, "taxEve": False})
-            # The page asks again, and there the failure shows.
             with self.assertRaisesRegex(RuntimeError, "odd save"):
                 d.section(build, "realEstate")
         self.assertEqual(len(d.section(build, "realEstate")["realEstate"]["owned"]), 4)
 
     def test_a_failed_tax_plan_keeps_the_owned_rows(self):
-        # Only the plan fails: the owned rows, their count and the multiplier the
-        # finder prices at stay; the page works the plan out again and says why.
         tree = F.data_company(59)
         with unittest.mock.patch.object(d, "_tax_shelter", side_effect=RuntimeError("odd plan")):
             build = built(tree)
@@ -414,8 +367,6 @@ class BeforeTaxDay(unittest.TestCase):
                 d.section(build, "realEstate")
 
     def test_the_average_day_starts_at_the_first_business(self):
-        # Summaries from before the first shop opened carry no business
-        # statement; they would only dilute the projection.
         tree = F.data_company()
         first = tree["financialSummaries"][0]["dayNumber"]
         tree["financialSummaries"][:0] = [
@@ -437,7 +388,7 @@ class BeforeTaxDay(unittest.TestCase):
         self.assertAlmostEqual(tax["saves"], 990_000 * 5 / 100, places=2)
 
     def test_base_bound(self):
-        tax = taxed(50_000_000, 5)  # a base under a million, cash far over it
+        tax = taxed(50_000_000, 5)
         self.assertTrue(tax["assessed"])
         self.assertLess(tax["baseEnd"], 1_000_000)
         self.assertEqual((tax["target"], tax["bound"]), (int(tax["baseEnd"]), "base"))
@@ -459,12 +410,9 @@ class BeforeTaxDay(unittest.TestCase):
                 fh.write(encode(tree))
             build = d.build_core(load_save(path), Names(F.data_names()))
         self.assertTrue(build.core["realEstateCounts"]["taxEve"])
-        # The section reuses the plan the core worked out.
         self.assertIs(d.section(build, "realEstate")["realEstate"]["tax"], build.shared["estate"]["tax"])
 
 def eve_build():
-    """build_core() on the last day before tax day, with sales over the threshold
-    and listings that fit the cash."""
     tree = F.data_company(59)
     tree["Money"] = 1_000_000
     for summary in tree["financialSummaries"]:
@@ -479,9 +427,6 @@ def eve_build():
 
 
 class Findings(unittest.TestCase):
-    """The rent finding (an opportunity, one grouped line) and the tax-eve
-    finding (a warning, the last day before tax day only)."""
-
     @classmethod
     def setUpClass(cls):
         with tempfile.TemporaryDirectory() as tmp:
@@ -525,7 +470,6 @@ class Findings(unittest.TestCase):
         params = a["i18n"]["text"][1]
         self.assertEqual((params["n"], params["spend"]), (len(tax["pick"]), tax["spend"]))
         self.assertAlmostEqual(params["saves"], tax["saves"], places=2)
-        # Time-boxed: never counted away under the materiality gate.
         self.assertIn(a, build.core["alerts"])
 
     def test_only_move_out_risks_carry_no_plus(self):

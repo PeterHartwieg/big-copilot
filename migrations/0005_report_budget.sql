@@ -1,0 +1,4 @@
+CREATE TABLE report_budget (
+  day TEXT PRIMARY KEY,
+  n INTEGER NOT NULL
+) WITHOUT ROWID;

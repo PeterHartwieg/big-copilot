@@ -1,5 +1,3 @@
-// Separate visitor-request identity allows exact duplicate vote unions. Curated
-// polls keep their existing, incompatible per-feature hashes and cannot merge.
 const PREFIX = 'request-';
 const ID = /^request-[a-f0-9]{64}$/;
 const PAGE_SIZE = 25;
@@ -67,7 +65,6 @@ export async function suggestRequest(db, body, hash, now, diagnostic = {}) {
     : {status: 503, body: {error: 'Request list full'}};
 }
 
-// Daily cleanup starts at 29 days so closed text is removed within 30 days.
 export const cleanupRequestText = (db, now) => db.prepare(`DELETE FROM feature_requests
   WHERE state IN ('hidden','retired','merged') AND state_changed_at <= ?1`).bind(now - 29 * 86400);
 

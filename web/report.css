@@ -1,8 +1,3 @@
-/* The bug report form (web/report.js). Hosted build only: web/app.js adds this
-   stylesheet the first time the form opens. Everything is prefixed br-; colours
-   and fonts come from the board's own tokens, and the buttons reuse .btn2. The
-   shape follows the vote dialog (web/community.css). */
-
 body:has(.br-dialog[open]){overflow:hidden}
 .br-dialog{width:min(560px,calc(100vw - 32px));max-width:none;max-height:calc(100dvh - 32px);padding:0;border:1px solid var(--rule);border-radius:14px;background:var(--ground);color:var(--ink);box-shadow:0 24px 80px #00000055;overflow:auto;overscroll-behavior:contain}
 .br-dialog::backdrop{background:#00000088;backdrop-filter:blur(5px)}

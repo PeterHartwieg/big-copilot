@@ -1,12 +1,3 @@
-"""browser_build() and browser_name(), called the way web/worker.js calls them.
-
-The worker writes the save, the player's optional en.json and the history on
-Pyodide's filesystem, then calls browser_build(save, LOCALE, HISTORY, NAMES)
-and hands the JSON string to the page. A name the player gives a factory line
-goes through browser_name(HISTORY, rid, slug), with slug None to clear it,
-and the worker rebuilds at once. The same calls run here on a temp folder over
-the synthetic ES3 saves. Synthetic only: never a real save.
-"""
 from __future__ import annotations
 
 import json
@@ -20,12 +11,11 @@ import ba_dashboard  # noqa: E402
 from tests import es3_fixture  # noqa: E402
 from tests import save_fixtures  # noqa: E402
 
-UNKNOWN_RID = "UNKNOWNrecipeAAAAAAAAA=="  # a recipe id no table names
+UNKNOWN_RID = "UNKNOWNrecipeAAAAAAAAA=="
 BEER = "ba:itemname_beer"
 
 
 def factory_lines(data: dict) -> tuple[list, list]:
-    """(named lines, unnamed lines) across every factory in a payload."""
     named, unnamed = [], []
     for site in data["supply"]["factories"]["sites"]:
         named += site["lines"]
@@ -36,13 +26,12 @@ def factory_lines(data: dict) -> tuple[list, list]:
 class BrowserBuild(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        # The worker's layout: /save/<name> for the save, /data/ for the rest.
         self.save_dir = os.path.join(self.tmp.name, "save")
         self.data_dir = os.path.join(self.tmp.name, "data")
         os.makedirs(self.save_dir)
         os.makedirs(self.data_dir)
         self.history = os.path.join(self.data_dir, "market_history.json")
-        self.locale = os.path.join(self.data_dir, "en.json")  # absent: no en.json of the player's
+        self.locale = os.path.join(self.data_dir, "en.json")
         self.names = os.path.join(self.data_dir, "gametext.json")
         with open(self.names, "w", encoding="utf-8") as fh:
             json.dump(save_fixtures.data_names(), fh)
@@ -65,7 +54,6 @@ class BrowserBuild(unittest.TestCase):
         return book[save_fixtures.CHARACTER].get("lineNames", {})
 
     def write_data_save(self, recipe: str | None = None) -> str:
-        """save_fixtures' company; `recipe` replaces the first machine's recipe id."""
         root = save_fixtures.data_company()
         if recipe:
             for site in root["BuildingRegistrations"]:
@@ -87,7 +75,6 @@ class BrowserBuild(unittest.TestCase):
             for key in spec["keys"]:
                 self.assertNotIn(key, data)
         self.assertEqual(data["meta"]["day"], 34)
-        # The link company has no characterId: its history files under "default".
         self.assertEqual(self.sidecar(), "default")
         self.assertTrue(os.path.exists(self.history))
 
@@ -95,7 +82,6 @@ class BrowserBuild(unittest.TestCase):
         data = self.build(self.write_data_save())
         self.assertEqual(self.sidecar(), save_fixtures.CHARACTER)
         self.assertEqual(data["supply"]["factories"]["character"], save_fixtures.CHARACTER)
-        # The shipped game text reached the payload: the brewery's line has its name.
         named, _ = factory_lines(data)
         self.assertIn("Beer", [line["item"] for line in named])
 
@@ -111,11 +97,9 @@ class BrowserBuild(unittest.TestCase):
         self.assertNotIn(UNKNOWN_RID, [line["rid"] for line in unnamed])
         mine = [line for line in named if line["rid"] == UNKNOWN_RID]
         self.assertEqual([(line["slug"], line["basis"]) for line in mine], [(BEER, "you")])
-        # The rebuild wrote the history again and kept the name in it.
         self.assertEqual(self.history_names(), {UNKNOWN_RID: BEER})
         self.assertEqual(self.sidecar(), save_fixtures.CHARACTER)
 
-        # The worker turns JavaScript's null into Python's None: that clears it.
         ba_dashboard.browser_name(self.history, UNKNOWN_RID, None)
         self.assertEqual(self.history_names(), {})
         _, unnamed = factory_lines(self.build(path))
@@ -136,8 +120,6 @@ class BrowserBuild(unittest.TestCase):
         self.assertIn("notes.hsg is not a Big Ambitions save", str(caught.exception))
 
     def test_a_bug_of_the_board_s_own_names_where_it_was_raised(self):
-        # The page shows only this sentence, and a player's screenshot is all
-        # a report carries: the exception and the line must both be in it.
         path = self.write_data_save()
         with (mock.patch.object(ba_dashboard, "History", side_effect=RuntimeError("boom")),
               self.assertRaises(ba_dashboard.SaveShapeError) as caught):

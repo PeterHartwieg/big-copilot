@@ -1,10 +1,3 @@
-// Run with: node --test tests/on_demand.test.cjs
-// The board's sections computed on demand (#238, docs/architecture.md,
-// "Sections"): a board from a source that computes sections arrives without
-// them; what is on screen asks for one through odNeed(), once a board; the
-// answer is merged into the English payload and localised into D, never taken
-// in as a new board; an answer for an older board is dropped; and a write or a
-// progress check never reads a section the board does not have yet.
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const vm = require('node:vm');
@@ -14,8 +7,6 @@ const {loadBoard, recordingDocument} = require('./_board.cjs');
 
 const GEN = Symbol.for('bigcopilot.build');
 
-/* A board whose LEDGER_SOURCE records what it is asked for and answers when
-   the test says. `core` is the payload the build sent. */
 function board(core = {}) {
   const asked = [];
   const source = {
@@ -26,15 +17,12 @@ function board(core = {}) {
       return new Promise((resolve, reject) => asked.push({name, gen, have: have && [...have], resolve, reject}));
     },
   };
-  // Everything else on window answers as the harness's stub does: with itself.
   const inert = new Proxy(function(){}, {
     get: (_, k) => k === Symbol.toPrimitive ? () => 0 : k === Symbol.iterator ? function*(){} : k === 'length' ? 0 : inert,
     apply: () => inert, construct: () => inert, set: () => true,
   });
   const window = new Proxy({}, {get: (_, k) => k === 'LEDGER_SOURCE' ? source : inert[k]});
   const {document} = recordingDocument();
-  // The redraw an arrival makes runs on the stub document and throws there;
-  // the board logs and carries on, as it would on the page.
   const quiet = Object.assign(Object.create(console), {error() {}});
   const context = loadBoard({document, window, console: quiet});
   const take = (raw, gen) => {
@@ -49,8 +37,6 @@ function board(core = {}) {
 }
 const tick = () => new Promise(resolve => setImmediate(resolve));
 
-/* Real finder filtering/restoration with only the map's drawing and camera
-   stubbed. The current retail question differs from the warehouse visit. */
 function finderBoard(){
   const b = board({meta: {character: 'A', save: 'A', day: 3}});
   const stored = new Map();
@@ -90,8 +76,6 @@ for(const newerBuild of [false, true]){
       b.run('finderPickRestore(cityMapPage, true, finderEntryState())');
       await failFinder(b, newerBuild);
       assert.equal(b.run('cityMapPage.fs.cat'), 'retail', 'waits before restoring');
-      // A redraw can write the latest question into history; restoration must
-      // still use the question and pick captured on arrival at this visit.
       b.context.history.state = {nxFs: {cat: 'retail', minM2: 0}, nxPick: 'retail'};
       if(recovery === 'Update'){
         b.take({meta: {character: 'A', save: 'A', day: 4}, names: {}, businesses: [],
@@ -186,7 +170,7 @@ test('held planner and finder actions are dropped on another company or source',
 
 test('a held action on an old board after source selection changes cannot belong to the new source', () => {
   const b = board();
-  b.source.identity = () => 2; // source changed, its board has not arrived yet
+  b.source.identity = () => 2;
   b.run(`globalThis.ran = 0; odThen('premises', () => ran++)`);
   assert.equal(b.run('odThens.length'), 0);
   assert.equal(b.asked.length, 0);
@@ -228,7 +212,6 @@ test('a section is asked for once a board, with its generation, and not by a hid
   assert.equal(b.run('odNeed("hiring")'), false);
   assert.equal(b.run('odNeed("hiring")'), false);
   assert.deepEqual(b.asked.map(a => [a.name, a.gen]), [['hiring', 5]]);
-  // Hiring needs the factory staffing: both are being worked out.
   assert.equal(b.run('odState("hiring")'), 'loading');
   assert.equal(b.run('odState("factoryStaffing")'), 'loading');
   assert.match(b.run('odWaitHtml("hiring")'), /class="od-wait" role="status"/);
@@ -249,16 +232,12 @@ test('an arriving section is merged into the English payload and the board, not 
   assert.equal(b.run('D[GN_SRC].candidates[0].id'), 'c1', 'kept in the English payload');
   assert.notEqual(b.run('D.candidates'), b.run('D[GN_SRC].candidates'), 'D holds a localised copy');
   assert.equal(b.run('boardSeq'), seq, 'no new board');
-  // A language switch localises from the English payload: the section stays.
   assert.equal(b.run('localiseNames(D).hiring.sites.length'), 0);
   assert.equal(b.run('odNeed("hiring")'), true);
   assert.equal(b.asked.length, 1);
 });
 
 test('a section asked for lists what the board holds of its chain, and a new board holds none (#327)', async () => {
-  // The core here carries staffing and office staffing, as a prefetch would
-  // have left them: asking for hiring says so, and the reply that leaves
-  // them out still makes hiring ready.
   const b = board();
   b.run('odNeed("hiring")');
   assert.deepEqual(b.asked[0].have, ['staffing', 'officeStaffing']);
@@ -273,16 +252,12 @@ test('a section asked for lists what the board holds of its chain, and a new boa
   assert.deepEqual(b.asked[1].have, []);
   b.asked[1].resolve({generation: 5, sections: {premises: {premises: {}}}});
   await tick();
-  // A language switch localises from the English payload, which keeps what
-  // the board holds, so it is still listed.
   b.run('D = localiseNames(D)');
   b.run('odNeed("openStore")');
   assert.deepEqual(b.asked[2].have, ['premises']);
   b.asked[2].resolve({generation: 5, sections: {openStore: {openStore: {}}}});
   await tick();
   assert.equal(b.run('odReady("openStore")'), true);
-  // A new board (another save, a live refresh, a worker restart) holds
-  // nothing of the old one's sections: it lists none it does not hold.
   b.take({meta: {day: 4}, names: {}, businesses: [], supply: {factories: {sites: []}}}, 6);
   b.run('odNeed("hiring")');
   b.run('odNeed("openStore")');
@@ -405,7 +380,6 @@ test('a stale refusal before the new board keeps the section loading and the hel
   await tick();
   assert.equal(b.run('odState("hiring")'), 'loading', 'not an error: the newer board asks again');
   assert.equal(b.run('odThens.length'), 1, 'held once, by its key');
-  // The newer board arrives and asks again; the held work runs once.
   b.take({meta: {day: 4}, names: {}, businesses: [], supply: {factories: {sites: []}}, staffing: [], officeStaffing: []}, 6);
   b.run('odThensAsk()');
   assert.deepEqual(b.asked.map(a => a.gen), [5, 6]);
@@ -413,7 +387,6 @@ test('a stale refusal before the new board keeps the section loading and the hel
     factoryStaffing: {factoryStaffing: {cap: [], dem: []}}, hiring: {hiring: {sites: []}, candidates: []}}});
   await tick();
   assert.equal(b.run('ran'), 1);
-  // Had the newer build failed instead, the source says so and it is an error.
   const c = board();
   c.run('odNeed("hiring")');
   c.asked[0].reject(Object.assign(new Error('stale'), {stale: true}));
@@ -424,8 +397,6 @@ test('a stale refusal before the new board keeps the section loading and the hel
 });
 
 test('after a read that failed, a section asked for is an error, and Try again stays one', async () => {
-  // The worker answers `gone` (web/app.js rejects it without `stale`): no
-  // newer board is coming to ask again.
   const b = board();
   b.run('markStale("Could not read the save")');
   b.run('odNeed("hiring")');
@@ -446,7 +417,6 @@ test('Staff needs without hiring says it is worked out, and closes the demand li
   assert.equal(b.run('hrPop'), null, 'the demand list is closed');
   assert.match(b.run('$("secStaff").innerHTML'), /class="od-wait" role="status"/);
   assert.deepEqual(b.asked.map(a => a.name), ['hiring']);
-  // Drawn again while hiring is still missing, the list stays shut.
   b.run('hrPop = {target: "", all: false}; hrPopDraw()');
   assert.equal(b.run('hrPop'), null);
 });
@@ -462,7 +432,6 @@ test('every row and route declares sections; Today asks only for shop plans and 
   assert.equal(b.run('Object.values(ROUTES).every(r => Array.isArray(r.needs))'), true);
   assert.equal(b.run('JSON.stringify(ROUTES.map.needs)'), '[]');
   assert.equal(b.run('JSON.stringify(ROUTES["expansion/finder"].needs)'), '["premises"]');
-  // Opening a view asks for what it declares.
   b.run('odWantView("staffing/needs")');
   assert.deepEqual(b.asked.map(a => a.name), ['hiring']);
 });
@@ -527,12 +496,9 @@ test('Staffing intent prefetches light planning stages without factory staffing 
   const b = board();
   b.run('delete D.staffing; delete D.officeStaffing; globalThis.document = {hidden: false}; odPrefetch("staffing/schedules"); odPrefetch("staffing/needs")');
   assert.deepEqual(b.asked.map(a => a.name), ['staffing', 'officeStaffing']);
-  // The second request counts on the first, still on its way (#474).
   assert.deepEqual(b.asked.map(a => a.have), [[], ['staffing']]);
 });
 
-/* Sections of one chain, keyed as SECTIONS keys them, for a reply that sends
-   what was asked less what it lists in `have` (browser_section()). */
 const STAFF_CHAIN = {
   staffing: {staffing: []},
   officeStaffing: {officeStaffing: []},
@@ -620,7 +586,6 @@ test('work held on a later section is dropped when an earlier one in its chain f
 
 test('a reply that leaves out what it alone was bringing makes that an error, not a wait (#474)', async () => {
   const b = schedulesBoard();
-  // Said in the reader's language, as every message on the board is.
   b.run('ttLang = "de"; ttTable = {"nav.od.notSent": "DE-not-sent"}');
   b.asked[0].resolve({generation: 6, sections: {}});
   await tick();
@@ -643,7 +608,6 @@ test('a stale-refused section is not counted on, and a new build starts afresh (
     ['officeStaffing', 7, ['staffing']],
     ['hiring', 7, ['staffing', 'officeStaffing']],
   ]);
-  // Board 6's late answer is dropped.
   b.asked[1].resolve(chainReply(b, b.asked[1]));
   await tick();
   assert.equal(b.run('odReady("officeStaffing")'), false);

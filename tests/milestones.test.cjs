@@ -1,15 +1,9 @@
-// Run with: node --test tests/milestones.test.cjs
-// The Milestones checklist and its running totals, and the difficulty that
-// used to sit under them: now one chip (the masthead's build line, the footer on
-// a phone) and a popover with every setting that differs from Normal.
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const {en, enRe} = require('./_i18n.cjs');
 const vm = require('node:vm');
 const {loadBoard, recordingDocument} = require('./_board.cjs');
 
-/* The whole board script (tests/_board.cjs), its elements recorded, with
-   the goals in D. */
 const board = (goals = {typesRun: 1, typesTotal: 3}) => {
   const {document, element} = recordingDocument();
   const context = loadBoard({document, __D: {goals, meta: {}}});
@@ -26,23 +20,16 @@ const rule = (name, value, normal, lean, unit = '×') =>
 test('Milestones is the career goals and the totals, with the buildings a total, not a goal', () => {
   const html = draw({typesRun: 5, typesTotal: 24, buildingsOwned: 0, buildingsTotal: 885, rivalsDefeated: 0,
     rivalsTotal: 4, goalsDone: 44, diplomas: 5, diplomasTotal: 5, goodsProduced: 321, taxesPaid: 0});
-  // The heading alone: no line under it saying what the goals are.
   assert.match(html, new RegExp("^<div class=\"sechead\"><h2>" + enRe('co.goals.title2').source + "<\\/h2><\\/div>"));
   assert.doesNotMatch(html, new RegExp(enRe('co.goals.tax.lab').source + "<\\/span><span class=\"v\">\\$0<\\/span><span class=\"sub\">"));
-  // Pins the wording: the obsolete building-ownership goal must stay absent.
   assert.doesNotMatch(html, /Every building owned|885/);
-  // Each goal with a total has its bar; the complete one is ticked; personal
-  // goals have no total and no bar.
   assert.match(html, new RegExp(enRe('co.goals.types').source + "<\\/span><span class=\"bz-mbar\" role=\"img\" aria-label=\"" + enRe('co.goals.of', {n: 5, total: 24}).source + "\"><i style=\"--v:20\\.8%\"><\\/i><\\/span><span class=\"c\">5 \\/ 24<\\/span>"));
   assert.match(html, new RegExp("class=\"mile bz-mile done\"><span class=\"box\">(?:<svg[^]*?<\\/svg>)?<\\/span><span class=\"bz-ml\">" + enRe('co.goals.diplomas').source));
   assert.match(html, new RegExp(enRe('co.goals.personal').source + "<\\/span><span class=\"bz-mbar none\"><\\/span><span class=\"c\">" + enRe('co.goals.done', {n: 44}).source));
-  // The running totals, as tiles.
   assert.match(html, new RegExp(enRe('co.goals.goods.lab').source + "<\\/span><span class=\"v\">321<\\/span>"));
   assert.match(html, new RegExp(enRe('co.goals.tax.lab').source + "<\\/span><span class=\"v\">\\$0<\\/span>"));
   assert.match(html, new RegExp(enRe('co.goals.buildings.lab').source + "<\\/span><span class=\"v\">0<\\/span>"));
   assert.match(draw({buildingsOwned: 1}), new RegExp(enRe('co.goals.buildings.lab').source + "<\\/span><span class=\"v\">1<\\/span>"));
-  // The difficulty is no longer here: no chips, no "playing on".
-  // Pins the wording: the retired difficulty sentence must stay absent from Milestones.
   assert.doesNotMatch(html, /class="rules"|playing on/);
 });
 
@@ -53,7 +40,6 @@ test('a custom game counts each direction that moved', () => {
   assert.match(chip({...h, easier: 1}), new RegExp((en('nav.diff.custom') + ' · ' + en('nav.diff.harder', {n: 10}) + ' · ' + en('nav.diff.easier', {n: 1})).toUpperCase()));
   assert.match(chip(h), new RegExp('data-tip="' + enRe('nav.diff.tip.vs', {what: en('nav.diff.what.custom'), vs: en('nav.diff.vs.harder', {n: 10})}).source + '"'));
   assert.match(chip({...h, harder: 1, easier: 2}), enRe('nav.diff.tip.vs', {what: en('nav.diff.what.custom'), vs: en('nav.diff.vs.both', {n: 1, e: 2})}));
-  // A real button that says what it opens.
   assert.match(chip(h), /^<button type="button" class="fv-diff" data-fv-at="mast" aria-expanded="false" aria-controls="fvDiffPop"/);
 });
 
@@ -85,7 +71,6 @@ test('right is always harder: a harder setting knobs right, an easier one left',
   const knobs = [...html.matchAll(/<span class="me( easy)?" style="left:(\d+)%"/g)].map(m => [!!m[1], +m[2]]);
   assert.equal(knobs.length, 2);
   assert.ok(knobs[0][1] > 50 && !knobs[0][0]);
-  // Rival attacks at 0 switches them off: the far easy end, not a division by zero.
   assert.deepEqual(knobs[1], [true, 4]);
 });
 

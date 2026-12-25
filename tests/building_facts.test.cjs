@@ -1,6 +1,5 @@
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
-// web/app.js run whole; exportSnapshot() is called through window.BigCopilotShell.
 const {loadShell} = require('./_shell.cjs');
 
 test('snapshot download preserves the entire package and refuses a superseded source', async () => {
@@ -10,8 +9,6 @@ test('snapshot download preserves the entire package and refuses a superseded so
     const downloads = [];
     let blob;
     const {shell, context} = loadShell({globals: {Blob}});
-    // What the page's own handler hands it: the board's save, the reader's
-    // copy, and whether that save is still the board's and the last one read.
     const page = {lastGood: file, lastFile: file};
     async function readerHeld() {
       if (scenario === 'changed-source') page.lastFile = {name: file.name};

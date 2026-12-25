@@ -1,9 +1,3 @@
-"""Bounded, versioned companion snapshots shared by the mod adapters.
-
-Providers own their fields and models. This module owns the transport checks:
-JSON limits, independent module failures, snapshot identity and live binding.
-It reads no files and runs unchanged in CPython and Pyodide.
-"""
 from __future__ import annotations
 
 import hashlib
@@ -77,7 +71,6 @@ def _bounded(value, depth=0):
     elif type(value) is int:
         integer(value, -MAX_INT)
     elif value is not None and type(value) is not bool:
-        # Public contracts use integer units or round-trip decimal strings.
         raise ValueError("Unsupported companion scalar")
 
 
@@ -92,7 +85,6 @@ def object_json(raw):
 
 
 def mod_data(save):
-    """A Save is one immutable capture; index its reporting records once."""
     if not hasattr(save, "_companion_mod_data"):
         save._companion_mod_data = {
             p["$k"]: save.deref(p.get("$v")) for p in save.items(save.root.get("modData"))
@@ -116,12 +108,6 @@ def _clock_matches(captured, root):
 
 
 def read(save, *, provider, key, marker, validators, required=(), evidence=()):
-    """Read one provider once, validating only known module versions.
-
-    Optional new modules don't make an older report globally unusable. Their
-    consumers still have to require the specific module they need. A live
-    capture never substitutes a retained on-save report after a capture fails.
-    """
     cache = getattr(save, "_companions", None)
     if cache is None:
         cache = save._companions = {}

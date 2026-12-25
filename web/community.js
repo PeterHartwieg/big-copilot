@@ -1,44 +1,13 @@
-/* Community presence and feature voting for the hosted site only.
- *
- * The local Python build never loads this file. The build adds it (and its
- * stylesheet) after app.js and the parent calls BigCopilotCommunity.start()
- * once enterBoard has placed the controls. The footer carries the vote card in
- * its own markup; this file only reveals it, which is what keeps it off the
- * CLI's dashboard.html. Until start(), or a click on that card, this file
- * makes no request at all. (web/i18n.js's ttLoadCommunity() is separate: for a
- * language other than English it asks for that language's community wording
- * on every load, and the privacy notice says so.)
- *
- * Presence: once the board is up (a save loaded or the wiki opened), one
- * heartbeat POSTs a random id to /api/community/presence and the response
- * schedules the next one. The id, the schedule and the last count live only
- * in this tab's memory: nothing
- * goes into browser storage (the privacy notice promises that, and a stored
- * id for a counter would need consent under § 25 TDDDG). So every tab counts
- * on its own, and a reload starts a new id while the old one ages out of the
- * ten-minute window. Scheduling runs on this tab's clock: the due time is the
- * local receipt of the response plus its nextHeartbeatIn delay, so server
- * clock skew and countedAt snapshot times never move the schedule. Missed
- * intervals after sleep are not replayed; the next due send happens once.
- *
- * Voting: a native <dialog> fetches the curated feature list only when opened
- * and POSTs one feature id per vote; the reply carries the fresh count, so
- * the list is never re-fetched after voting. Everything is rendered with
- * textContent; no untrusted HTML is ever built. Its backdrop, focus and
- * relabelling come from window.BigCopilotDialog in web/app.js, which the page
- * loads first; the bug report form (web/report.js) shares them.
- */
 (function () {
   "use strict";
 
   const API = "/api/community";
-  const ui = window.BigCopilotDialog;  // web/app.js
-  // Where earlier versions kept the presence id; init() removes it.
+  const ui = window.BigCopilotDialog;
   const LEGACY_STORE_KEY = "ba_community_state";
-  const MIN_DUE_MS = 1000, MAX_DUE_MS = 300000;  // the server's heartbeat window, respected locally
+  const MIN_DUE_MS = 1000, MAX_DUE_MS = 300000;
   const JITTER_MS = 5000;
-  const RETRY_MIN_MS = 60000, RETRY_MAX_MS = 900000;  // failed-fetch backoff, Retry-After honoured
-  const STALE_MS = 600000;  // a count older than this reads as unavailable
+  const RETRY_MIN_MS = 60000, RETRY_MAX_MS = 900000;
+  const STALE_MS = 600000;
 
   const clamp = (v, lo, hi) => Math.min(Math.max(v, lo), hi);
 
@@ -51,9 +20,7 @@
     return `${hex.slice(0,8)}-${hex.slice(8,12)}-${hex.slice(12,16)}-${hex.slice(16,20)}-${hex.slice(20)}`;
   }
 
-  /* --- this tab's heartbeat schedule ------------------------------------- */
-
-  const browserId = uuid();  // new on every page load, never stored
+  const browserId = uuid();
   const presence = {count: null, receivedAt: null, nextDue: 0, failures: 0};
   let started = false;
   let timer = null;
@@ -64,8 +31,6 @@
     timer = setTimeout(tick, clamp(delay, 0, 2147483647));
   }
 
-  /* Sends when due, otherwise waits for the due time. While a request is out
-     its response re-arms the timer, so a wake event cannot send a second one. */
   function tick() {
     if (!started || inFlight) return;
     const wait = presence.nextDue - Date.now();
@@ -118,9 +83,6 @@
     document.querySelectorAll("[data-vote-card]").forEach((card) => { card.hidden = !available; });
   }
 
-  // Its own flag, not presence.receivedAt: that one is cleared by every failure,
-  // so two dropped beats in a row would have read as "this copy has no API" on a
-  // site that had been answering all along.
   let everAnswered = false;
 
   function settle(ok, count, nextIn, retryAfterMs) {
@@ -129,16 +91,10 @@
       everAnswered = true;
       syncVoteCard(true);
       presence.count = count;
-      presence.receivedAt = now;  // display staleness runs on local receipt time
+      presence.receivedAt = now;
       presence.failures = 0;
-      // nextHeartbeatIn is a delay, not an epoch: due = receipt + delay.
       presence.nextDue = now + clamp(nextIn * 1000, MIN_DUE_MS, MAX_DUE_MS) + Math.random() * JITTER_MS;
     } else {
-      // Two failures, and nothing has ever answered: no API behind this copy.
-      // One failure is a blip, and the first beat goes out at enterBoard(), the
-      // busiest moment of the page; hiding on it would pull a card the reader
-      // can already see, for the whole minute the backoff waits. A copy that
-      // has answered before keeps its card through any number of failures.
       if (!everAnswered && presence.failures >= 1) syncVoteCard(false);
       presence.count = null;
       presence.receivedAt = null;
@@ -150,15 +106,8 @@
     paintOnline();
   }
 
-  /* --- the online indicator (the masthead's live status) ------------------ */
-
   let staleTimer = null;
 
-  /* The count takes over the em beside the green dot, where the source label
-     ("In browser") sits. The masthead is rebuilt on every render, so #live is
-     looked up on each paint, and drawMast() and markStale() call back in after
-     their own writes. A save-refresh warning (Stale, Not live) owns the line
-     while it stands: paintOnline returns and leaves it alone. */
   function paintOnline() {
     if (staleTimer) { clearTimeout(staleTimer); staleTimer = null; }
     const live = document.querySelector("#live");
@@ -171,29 +120,21 @@
       live.classList.remove("community-unavailable");
       em.textContent = tt("comm.online", "{n} online", {n: presence.count});
       live.title = tt("comm.online.tip", "Open dashboard tabs in the last {minutes} minutes. Approximate count; updates every five minutes.", {minutes: 10});
-      // One chained timeout flips the line when the count expires; the next
-      // heartbeat normally replaces it long before that.
       staleTimer = setTimeout(() => { staleTimer = null; paintOnline(); }, at + STALE_MS - Date.now() + 1000);
     } else {
-      // No count to show: the line says nothing (declutter S6).
       live.classList.add("community-unavailable");
       em.textContent = "";
       live.removeAttribute("title");
     }
   }
 
-  /* Focus, a page restore, the network coming back or the tab being seen
-     again all re-check the schedule: a due heartbeat sends, anything else
-     just re-arms the timer. */
   function onWake() { tick(); }
-
-  /* --- the voting dialog --------------------------------------------------- */
 
   let dialog = null, statusEl = null, cardsEl = null, moreEl = null;
   let nextAfter = null, suggestion = null;
   let rows = [];
-  let loadSeq = 0;   // bumped per open; a late reply from an older open is dropped
-  let modal = null;  // ui.modal(): backdrop, Escape and focus
+  let loadSeq = 0;
+  let modal = null;
   const voteBusy = new Set();
   const pendingVotes = new Set();
 
@@ -223,8 +164,6 @@
     statusEl.appendChild(retry);
   }
 
-  // The dialog's own words, written when it is built and again when the UI
-  // language changes.
   let dialogText = null;
   function labelDialog() {
     if (!dialogText) return;
@@ -315,7 +254,6 @@
     labelDialog();
     body.append(statusEl, cardsEl, moreEl, details, privacy);
     dialog.append(head, body);
-    // A backdrop click or Escape closes it; either close returns focus.
     modal = ui.modal(dialog);
     document.body.appendChild(dialog);
   }
@@ -326,7 +264,7 @@
     dialog.scrollTop = 0;
     if (typeof featureDiscovery !== "undefined") featureDiscovery.visit("community-voting");
     suggestion.details.open = !!suggestion.failure;
-    loadFeatures();  // every open is a fresh read
+    loadFeatures();
   }
 
   async function loadFeatures(more = false) {
@@ -340,7 +278,6 @@
     moreEl.disabled = true;
     let list, continuation = null;
     try {
-      // Reopening during a vote waits for its result before the on-open read.
       await Promise.allSettled([...pendingVotes]);
       if (seq !== loadSeq || !dialog.open) return;
       const res = await fetch(API + "/features" + (more ? "?after=" + encodeURIComponent(nextAfter) : ""), {cache: "no-store"});
@@ -412,7 +349,6 @@
       if (!res.ok) throw new Error("HTTP " + res.status);
       const data = await ui.json(res);
       const feature = parseFeature(data && data.feature);
-      // The reply carries the fresh count, so the whole list is not re-fetched.
       if (!feature || (feature.id !== featureId && !(featureId.startsWith("request-") && /^request-[a-f0-9]{64}$/.test(feature.id))))
         throw new Error("Invalid vote response");
       if (seq === loadSeq && dialog.open) {
@@ -477,26 +413,19 @@
     }
   }
 
-  /* --- entry points ---------------------------------------------------------- */
-
   function start() {
     if (started || !ui) return;
     started = true;
-    paintOnline();  // repaints the shared count into whatever masthead is up
+    paintOnline();
     if (typeof featureDiscovery !== "undefined") featureDiscovery.refresh();
-    tick();  // the first heartbeat of this page load
+    tick();
   }
 
   function init() {
-    // Without web/app.js's helper there is no dialog to open, so the vote card
-    // stays hidden rather than offer a button that does nothing.
     if (!ui) return;
-    // Earlier versions stored the presence id; drop it from returning browsers.
     try { localStorage.removeItem(LEGACY_STORE_KEY); } catch (e) {}
     syncVoteCard(true);
     buildDialog();
-    // Reuse the footer badges so returning visitors see the new suggestion entry
-    // without doubling a card's title badge or putting accent text on its filled CTA.
     document.querySelectorAll('[data-community-open]').forEach(button => {
       let badge = button.closest('[data-vote-card]')?.querySelector('[data-new-feature]') || button.querySelector('[data-new-feature]');
       if (!badge) {
@@ -507,8 +436,6 @@
         }
         badge = document.createElement('span'); badge.className = 'feature-new'; badge.textContent = 'New'; button.append(badge);
       }
-      // Static text may already be translated; keep its existing English snapshot.
-      // New nodes start in English before tApply captures and translates them.
       badge.dataset.newFeature = 'feature-requests';
       badge.dataset.tt = 'nav.new';
       if (typeof tApply === 'function') { tApply(button); tApply(badge); }
@@ -525,9 +452,6 @@
     if (typeof featureDiscovery !== "undefined") featureDiscovery.refresh();
     else document.querySelectorAll('[data-new-feature="feature-requests"]').forEach((badge) => { badge.hidden = false; });
     if (document.body.classList.contains("has-board")) start();
-    // A change of UI language: the dialog's words, the open list's buttons and
-    // the online line are written again.
-    // After the board's listener has set the number locale the count is written in.
     ui.relabel(() => {
       labelDialog();
       if (dialog && dialog.open) rows.forEach((row) => { if (!voteBusy.has(row.id)) paintRow(row); });

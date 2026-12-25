@@ -1,11 +1,3 @@
-"""The company's own costs, which no site's statement carries.
-
-The Portfolio adds up the sites; Today's Profit tile is the company's
-`totalProfit`. The gap between them is loan payments, health insurance, the
-player's homes and parking, less real estate income and the player's salary,
-and the daily row carries each so the Portfolio can say so. Synthetic numbers
-only.
-"""
 import os
 import tempfile
 import unittest
@@ -22,7 +14,6 @@ def summary(day=72, **over):
         "totalBusinessProfit": 100000.0,
         "totalLoanExpenses": -900.0,
         "totalHealthInsuranceExpenses": -450.5,
-        # The game books this one as a positive number.
         "totalResidentialExpenses": 100.0,
         "parkingFees": -50.0,
         "totalRealEstate": 2949.98,
@@ -63,18 +54,13 @@ class CompanyCostTests(unittest.TestCase):
 
 
 class SitesAddUpTests(unittest.TestCase):
-    """The Portfolio's sites, with what was booked before a business opened,
-    are the game's business profit (issue #430)."""
-
     def payload(self, opened_today=(), given_up=()):
         tree = F.data_company()
         for reg in tree["BuildingRegistrations"]:
             where = (reg["StreetName"], reg["StreetNumber"])
             if where in opened_today:
-                # The lease stood (and paid rent) yesterday; its business was set up today.
                 reg["creationDay"] = F.DAY
             if where in given_up:
-                # Traded yesterday, given up today: the registration stays, not rented.
                 reg["RentedByPlayer"] = False
         with tempfile.TemporaryDirectory() as tmp:
             path = os.path.join(tmp, "sites.hsg")
@@ -102,15 +88,12 @@ class SitesAddUpTests(unittest.TestCase):
         p = self.payload(opened_today=[F.GIFTS])
         gifts = next(b for b in p["businesses"] if b["key"] == f"{F.GIFTS[0]}#{F.GIFTS[1]}")
         booked = self.booked(p, F.GIFTS)
-        # Not this business's own takings (Open a store reads them)...
         self.assertEqual((gifts["profit"], gifts["revenue"]), (0, 0))
-        # ...but still the company's, so the footer can show it.
         self.assertAlmostEqual(gifts["profitBefore"], booked, places=2)
         self.assertNotEqual(booked, 0)
         self.assertAlmostEqual(self.total(p), p["daily"][-1]["business"], delta=0.05)
 
     def test_sites_given_up_today_keep_yesterdays_statement_in_the_footer(self):
-        # The gift shop made money yesterday; the import hub only paid rent.
         p = self.payload(given_up=[F.GIFTS, F.HUB])
         keys = {b["key"] for b in p["businesses"]}
         self.assertNotIn(f"{F.GIFTS[0]}#{F.GIFTS[1]}", keys)
@@ -120,7 +103,6 @@ class SitesAddUpTests(unittest.TestCase):
         self.assertEqual(sorted(g["profit"] for g in p["sitesGone"]), sorted([round(gifts, 2), round(hub, 2)]))
         regs = {(r["StreetName"], r["StreetNumber"]): r for r in F.data_company()["BuildingRegistrations"]}
         by_profit = {g["profit"]: g["name"] for g in p["sitesGone"]}
-        # The registration's own business name, not the address.
         self.assertEqual(by_profit[round(gifts, 2)], regs[F.GIFTS]["BusinessName"])
         self.assertEqual(by_profit[round(hub, 2)], regs[F.HUB]["BusinessName"])
         self.assertAlmostEqual(self.total(p), p["daily"][-1]["business"], delta=1)

@@ -1,5 +1,53 @@
 [
   {
+    "pr": 551,
+    "date": "2026-12-25",
+    "title": "Edit a purchase order without rebuilding it",
+    "summary": "Supply › Deliveries and Plans & contracts now have an Edit button on each wholesale and import contract. The form opens with the current amounts. With Big Copilot Link you can change them on an active weekly wholesale order or repeating import, compare old and new, then apply or undo. Without Link you can still read and copy the order. One-off, urgent and stopped orders can be read and copied but not changed, and removing a product or cancelling an order stays in BizMan."
+  },
+  {
+    "pr": 568,
+    "date": "2026-11-07",
+    "title": "See which current employees have unmet demands",
+    "summary": "In a site's Crew, current employees with unmet demands now have an orange outline. Hover or focus their chip to see what they ask for and why it is unmet, including company-wide health insurance. Hiring and scheduling stay the same."
+  },
+  {
+    "pr": 566,
+    "date": "2026-11-07",
+    "title": "Full cover 24/7 keeps one station open around the clock first",
+    "summary": "When you have fewer people than Full cover 24/7 needs, the plan now keeps one station of each kind staffed every hour of every day before it puts a second person on the same hours. The shop can stay open around the clock with the staff you have, and the people you hire later fill the other stations."
+  },
+  {
+    "pr": 565,
+    "date": "2026-11-07",
+    "title": "See who asks for something their site lacks",
+    "summary": "In Staff this site and Staff all sites, the note about unmet demands now names the people it counts. Opening their site marks them in orange and lists what they ask for and why, as Change picks does. They are still hired."
+  },
+  {
+    "pr": 562,
+    "date": "2026-11-02",
+    "title": "See existing staff in Staff all sites",
+    "summary": "Expanding a site in Staff all sites now lists the people already working there, including when only their hours change. Their planned days and weekly hours match the summary before you confirm."
+  },
+  {
+    "pr": 560,
+    "date": "2026-11-01",
+    "title": "Explain existing businesses with Economy Expansion",
+    "summary": "Results itemises Economy Expansion bills, Overview includes them in daily fixed costs, and Payback counts observed setup fees as investment. Office findings identify missing internet plans and technology demands, and default staffing follows active EE services. Figures follow EE code and await checks against a modded save."
+  },
+  {
+    "pr": 558,
+    "date": "2026-11-01",
+    "title": "Plan new locations with Economy Expansion",
+    "summary": "Detected Economy Expansion saves now adjust estimated rent, deposits and new-site running costs in the location finder, Open a store and Plan a factory. Per-character rent and utility preferences update estimates immediately. Office plans include internet and software for full capacity. Figures follow EE code and await checks against a modded save."
+  },
+  {
+    "pr": 552,
+    "date": "2026-11-01",
+    "title": "Big Copilot Link 0.8.3: host allowlist",
+    "summary": "Adds a host allowlist as defence in depth. On Windows/Mono, foreign host names already receive the runtime's 400 before the mod; 0.8.3 adds a 403 for a wrong port and other disallowed Host values that reach it. Use 127.0.0.1: localhost remains rejected by the runtime as in 0.8.2."
+  },
+  {
     "pr": 543,
     "date": "2026-10-28",
     "title": "Staff offices for every open hour",

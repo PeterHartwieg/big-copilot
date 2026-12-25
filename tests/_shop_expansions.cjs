@@ -1,4 +1,3 @@
-// Synthetic single-hour shop shared by arithmetic and browser scenarios.
 exports.fixture = () => ({
   facts: {
     game: {promo: 0.5, wages: 0.7, capInitial: true, delivery: 50,

@@ -1,9 +1,3 @@
-// keptRecord() and rememberedRecord() in template/board.js, the field tables
-// the remembered plans and filters are read back through, and the four
-// readers on stored records of every shape an earlier board wrote:
-// osLoad() (Open a store), ofLoad() (Plan a factory), sfLoad() (Street Food
-// routes) and loadFinder() in web/map.js. No browser: the board runs in a VM
-// (tests/_board.cjs) with a storage that answers from a Map.
 'use strict';
 
 const {test} = require('node:test');
@@ -15,8 +9,6 @@ const {loadBoard} = require('./_board.cjs');
 
 const ROOT = path.join(__dirname, '..');
 
-/* The board with web/map.js in it, a storage that answers from `store`, and a
-   save for the character Ann. */
 function board(){
   const store = new Map();
   const localStorage = {getItem: k => store.has(k) ? store.get(k) : null, setItem: (k, v) => store.set(k, String(v)),
@@ -28,8 +20,6 @@ function board(){
   const json = code => JSON.parse(run(`JSON.stringify(${code})`));
   return {store, run, json};
 }
-/* What one reader leaves after reading `stored` (a value to store as JSON, or
-   a string stored as it is). */
 function reads(b, {key, load, state}, stored){
   b.store.clear();
   if (stored !== undefined) b.store.set(b.run(key), typeof stored === 'string' ? stored : JSON.stringify(stored));
@@ -44,17 +34,13 @@ const FINDER = {key: '"ba_finder_v1:Ann"',
     sortKeys: CityMapView.prototype.sortKeys}; CityMapView.prototype.loadFinder.call(__finder)`,
   state: '({fs: __finder.fs, keys: Object.keys(__finder.fs)})'};
 
-// --- the helper ------------------------------------------------------------------------
-
 test('a closed record holds the table\'s fields in its order, each with its own fallback', () => {
   const {json} = board();
   const shape = '({b: KEEP.num(0), a: KEEP.str("none"), c: KEEP.oneOf(["x", "y"], "x"), gone: () => undefined})';
   assert.deepEqual(json(`keptRecord({a: "kept", b: "7", c: "y", d: "extra", gone: 1}, ${shape})`), {b: 0, a: 'kept', c: 'y'});
   assert.deepEqual(json(`Object.keys(keptRecord({a: "kept"}, ${shape}))`), ['b', 'a', 'c']);
-  // Not an object: an empty record, every field at its fallback.
   for (const raw of ['null', 'undefined', '5', '"text"', 'true'])
     assert.deepEqual(json(`keptRecord(${raw}, ${shape})`), {b: 0, a: 'none', c: 'x'}, raw);
-  // A rule sees the whole stored record too.
   assert.deepEqual(json('keptRecord({n: 2, m: 3}, {sum: (v, r) => r.n + r.m})'), {sum: 5});
 });
 
@@ -65,7 +51,6 @@ test('an open record keeps the base, then every stored field, then the table\'s'
   assert.deepEqual(got, {on: false, sort: 'm2', show: 'takeover', hoods: null, extra: 1});
   assert.deepEqual(Object.keys(got), ['on', 'sort', 'show', 'hoods', 'extra']);
   assert.deepEqual(json(`keptRecord(null, {show: v => v || "rent"}, ${base})`), {on: false, sort: 'score', show: 'rent', hoods: null});
-  // The base is copied, not changed.
   assert.equal(json(`(b => (keptRecord({sort: "m2"}, {}, b), b.sort))(${base})`), 'score');
 });
 
@@ -93,19 +78,15 @@ test('rememberedRecord() reads the key, and a record that will not parse reads a
   assert.deepEqual(b.json(`rememberedRecord("missing", ${shape})`), {n: 0});
 });
 
-// --- the readers, on what earlier boards stored ------------------------------------------
-
 const osPlan = {id: 'p1', type: 'ba:businesstype_giftshop', hood: 'ba:neighborhood_midtown', key: null, mode: 'firm',
   finance: {on: true, amount: 5000, bank: 'VantanderBankSettings'}, step: 'investment', made: 12, snap: null, opened: null, paid: false, sold: false};
 
 test('Open a store reads back a plan as it was stored, and older and broken plans as they always read', () => {
   const b = board();
   assert.deepEqual(reads(b, OS, {plans: [osPlan], current: 'p1'}), {plans: [osPlan], cur: 'p1', step: 'investment'});
-  // A plan kept before `sold` was: one whose store opened is a record, one still open is not.
   const {sold, ...noSold} = osPlan;
   assert.deepEqual(reads(b, OS, {plans: [{...noSold, opened: 20}, {...noSold, id: 'p2'}]}).plans.map(p => [p.id, p.sold]),
     [['p1', true], ['p2', false]]);
-  // Each field falls back on its own; a plan without a string id or type is dropped.
   const got = reads(b, OS, {plans: [{id: 'p1', type: 't', hood: 3, key: 4, mode: 'boss', finance: 'x', step: 'later',
     made: '9', snap: {inv: {fee: '12'}, curve: [1, 'a']}, opened: '5', paid: 1}, {id: 2, type: 't'}, null, 'p3'], current: 2});
   assert.deepEqual(got, {plans: [{id: 'p1', type: 't', hood: null, key: null, mode: null, finance: {on: false, amount: null, bank: null},
@@ -131,7 +112,6 @@ test('Plan a factory reads back a plan as it was stored, the first twelve, and e
   const many = reads(b, OF, {plans: Array.from({length: 15}, (_, i) => ({...ofPlan, id: `f${i}`})), current: 'f14'});
   assert.equal(many.plans.length, 12);
   assert.equal(many.cur, null, 'the current plan was past the twelfth');
-  // A fresh board for each: the planner's own type and counts outlast a read of the same character.
   for (const junk of [undefined, 'not json{', '5', {plans: {}}])
     assert.deepEqual(reads(board(), OF, junk), {plans: [], cur: null, step: 'what', planType: null, planTarget: null, planCounts: {}}, String(junk));
 });
@@ -141,13 +121,10 @@ test('a Street Food route reads back as stored, and an older or broken one as it
   const route = {id: 'r1', name: 'Morning run', vehicleId: null, kind: 'cart', weekday: 2,
     stops: [{id: 's1', name: 'Corner', x: 10, z: 20, open: 600, close: 720, key: 'ba:street_a#1'}], from: null};
   assert.deepEqual(reads(b, SF, {plans: [route], current: 'r1'}), {plans: [route], cur: 'r1'});
-  // Before a stop kept its building and a route its kind: no key, a cart; an
-  // unnamed route is called so, and with no current the first one is on screen.
   const old = reads(b, SF, {plans: [{id: 'r1', name: '', weekday: 2, vehicleId: 7,
     stops: [{id: 's1', name: 'Corner', x: 10, z: 20, open: 600, close: 720}]}]});
   assert.deepEqual(old, {plans: [{id: 'r1', name: b.json('tt("map.sf.plan.unnamed", "Untitled route")'), vehicleId: null, kind: 'cart',
     weekday: 2, stops: [{id: 's1', name: 'Corner', x: 10, z: 20, open: 600, close: 720, key: null}], from: null}], cur: 'r1'});
-  // The model drops a route it cannot read (a weekday past Sunday, a stop with no hours).
   assert.deepEqual(reads(b, SF, {plans: [{...route, weekday: 9}, {...route, id: 'r2', stops: [{id: 's1', x: 1, z: 2}]}, {...route, id: 'r3'}],
     current: 'r1'}).plans.map(p => p.id), ['r3']);
   assert.equal(reads(b, SF, {plans: Array.from({length: 25}, (_, i) => ({...route, id: `r${i}`}))}).plans.length, 20);
@@ -166,9 +143,7 @@ test('the finder\'s filters read back over the defaults, with the old switches a
   assert.deepEqual(kept.fs, {...defaults, cat: 'warehouse', show: 'sale', hoods: ['ba:neighborhood_midtown'], layouts: ['S1'],
     minM2: 50, sort: 'm2', sortPicked: false, saleSort: 'payback', on: false, extra: 'kept'}, 'm2 is a warehouse\'s own order: not a pick');
   assert.deepEqual(kept.keys, [...keys, 'extra']);
-  // Availability was two switches: `buy` opens the takeover list; the old keys go.
   assert.deepEqual(reads(b, FINDER, {buy: true, vac: true, sale: 1, dir: 'up'}).fs, {...defaults, show: 'takeover'});
-  // A sort kept before picks were: picked unless it is the category's own order; a kept pick stands.
   assert.equal(reads(b, FINDER, {sort: 'traffic'}).fs.sortPicked, true);
   assert.equal(reads(b, FINDER, {sort: 'score'}).fs.sortPicked, false);
   assert.equal(reads(b, FINDER, {sort: 'traffic', sortPicked: false}).fs.sortPicked, false);

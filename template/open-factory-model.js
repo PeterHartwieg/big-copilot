@@ -1,25 +1,18 @@
-/* Plan a factory calculation core. Python embeds this source after the store
-   model; Node imports it directly. No board, DOM, storage or translations.
-   OpenStoreModel supplies the same deterministic vendor grouping as stores. */
 const OpenFactoryModel = ((storeModel, economyModel, ownerModel) => {
   "use strict";
-  // Weekly imports, daily output deliveries, and the starter depot's shelves.
   const OF_RAW_DAYS = 7, OF_OUT_DAYS = 2, OF_DEPOT_SHELVES = 8;
   const storesFor = storeModel.create({}).stores;
 
-  /**
-   * Bind read-only facts from one payload. recipes is keyed by product slug;
-   * aliases map recipe ingredients to traded products; sources hold active
-   * import contracts. hours is production hours per day (24 on the board).
-   * investment/running take explicit counts, building, owned and current
-   * machine counts. investment additionally takes a selected depot building;
-   * running takes wantsDepot (HQ needs even when no depot is available yet).
-   * Methods never change their arguments. Missing kits/building yield a null
-   * investment; other missing facts retain the board's existing zero/fallbacks,
-   * except a game value a present table lacks (driverHours, hqHours, shelf.cc),
-   * which throws: Python ships each one, and the model keeps no copy of it.
-   */
-  function create({facts = {}, recipes = {}, aliases = {}, sources = {}, hours = 24} = {}){
+  function lines({rows = [], shops = 0, peak = 1, perShop = 0, hours = 24}){
+    return rows.filter(row => row.recipe).map(({slug, name, m, recipe, kit = [], perShop: own}) => {
+      const each = own ?? perShop, rate = recipe.out || 0;
+      return {slug, name, m, rate, made: m * rate * hours * 7, want: each * 7 * shops,
+        peakDay: each * peak * shops, avgDay: each * shops, shopPeak: each * peak,
+        station: recipe.workstation, ingredients: recipe.ingredients || [], kit};
+    });
+  }
+
+  function create({facts = {}, recipes = {}, aliases = {}, sources = {}, hours = 24, occupancy = null} = {}){
     const game = facts.game || {};
     const companion = facts.modEconomy, modded = !!(companion?.rlo || companion?.hart);
     const economy = modded && economyModel ? economyModel.create(companion) : null;
@@ -89,9 +82,6 @@ const OpenFactoryModel = ((storeModel, economyModel, ownerModel) => {
       }
       return combineCosts(rows);
     }
-    /* A value openFactory ships (_open_factory() in Python, its single source).
-       A table that is there without it is a payload bug, not a reason to guess;
-       no table at all is a plan with no facts, which counts nothing. */
     const need = (from, key, where) => {
       if(from == null) return 0;
       const v = from[key];
@@ -109,18 +99,14 @@ const OpenFactoryModel = ((storeModel, economyModel, ownerModel) => {
     const ofWholesale = slug => { const p = ofProd(slug); return unavailablePrices.has(slug) ? null : p ? (p.w || 0) * (p.i || 1) * (game.prices || 1) : 0; };
     const ofImportPrice = slug => (ofWholesale(slug) == null ? null : ofWholesale(slug) * ofDiscount());
     const ofExportPrice = slug => (ofWholesale(slug) == null ? null : ofWholesale(slug) * (game.export || 0));
-    // Recipes describe weekly consumption, not dates or totals of purchase bills.
     const wholesaleTimingUnknown = () => {
       if(prices.status !== "ready" || prices.data.livingExcludesWholesalePurchases !== false) return false;
       const {costFactorThousandths: factor, adjustmentQuiet: quiet} = prices.data;
       if(!Number.isSafeInteger(factor) || !Number.isSafeInteger(quiet)) return true;
       return factor !== 1000 && Math.abs(factor - 1000) >= quiet;
     };
-    /* The raw material one unit made eats, at import prices. */
     const ofRawUnit = slug => { const r = recipes[slug];
       return r && r.out ? (wholesaleTimingUnknown() || r.ingredients.some(i=>ofImportPrice(i.slug)==null) ? null : r.ingredients.reduce((s, i) => s + i.per * ofImportPrice(i.slug), 0) / r.out) : 0; };
-    /* SkillData.baseHourlyWage × (1 + 1.05^skill / 100) × the game's salary
-       multiplier, at skill 100, as the store flow plans its staff. */
     const baseHourly = skill => ((facts.skills || {})[`ba:skill_${skill}`] || 0) * storeModel.SKILL_100_WAGE * (game.wages || 0);
     const ofHourly = skill => {
       const base=baseHourly(skill);
@@ -128,10 +114,32 @@ const OpenFactoryModel = ((storeModel, economyModel, ownerModel) => {
       return company.status === "ready" && company.data.partStates?.staff !== "disabled"
         ? ownerModel.wage(base,company.data.newHireWageFactorThousandths) : base;
     };
-    /* What a line saves a week: the imports it replaces, less the raw material
-       its machines eat running flat out. The surplus is valued apart, as an export. */
     const ofSaves = l => known([ofImportPrice(l.slug),ofRawUnit(l.slug)]) ? Math.min(l.made, l.want) * ofImportPrice(l.slug) - l.made * ofRawUnit(l.slug) : null;
-    /* A week of raw material for these machines, per ingredient. */
+    function ofTotals({lines: planned, rows = [], shops = 0, perShop = 0, measuredOnly = false}){
+      const kit = new Map(), ingredients = new Map();
+      let machines = 0, made = 0, raw = 0, take = 0, surplus = 0, saves = 0, rawCost = 0;
+      const out = planned.map(l => {
+        const over = l.made - l.want, saved = l.want > 0 ? ofSaves(l) : null, unit = ofRawUnit(l.slug);
+        machines += l.m; made += l.made; take += l.want;
+        if(over > 0 && (!measuredOnly || l.want > 0)) surplus += over;
+        if(l.want > 0) saves = saves === null || saved === null ? null : saves + saved;
+        rawCost = rawCost === null || unit === null ? null : rawCost + l.made * unit;
+        if(l.m > 0) l.kit.forEach(k => kit.set(k, (kit.get(k) || 0) + l.m));
+        const uses = l.ingredients.map(i => ({name: i.item, week: l.made * (i.per / l.rate)}));
+        uses.forEach(({name, week}) => {
+          raw += week;
+          const row = ingredients.get(name) || {name, week: 0, by: []};
+          row.week += week;
+          if(!row.by.includes(l.name)) row.by.push(l.name);
+          ingredients.set(name, row);
+        });
+        return {...l, surplus: over, saves: saved, uses, covers: l.shopPeak ? l.made / 7 / l.shopPeak : null};
+      });
+      rows.filter(row => !row.recipe).forEach(row => { take += (row.perShop ?? perShop) * 7 * shops; });
+      return {lines: out, machines, made, raw, take, surplus, saves, rawCost,
+        kit: [...kit].sort((a, b) => b[1] - a[1]),
+        ingredients: [...ingredients.values()].sort((a, b) => b.week - a.week)};
+    }
     function ofRawWeek(counts){
       const out = {};
       Object.entries(counts).forEach(([slug, m]) => { const r = recipes[slug];
@@ -149,8 +157,6 @@ const OpenFactoryModel = ((storeModel, economyModel, ownerModel) => {
         if(r && m > 0) (kits[r.workstation] || []).forEach(([item]) => out.set(item, (out.get(item) || 0) + m)); });
       return out;
     }
-    /* Boxes for a week of each ingredient and two days of each product. A box
-       holds the item's own box size (Item.boxSize); an item with none is not counted. */
     function ofBoxes(counts){
       const box = slug => (ofProd(slug) || {}).bx || 0, need = new Map();
       const add = (slug, n) => need.set(slug, (need.get(slug) || 0) + n);
@@ -162,8 +168,6 @@ const OpenFactoryModel = ((storeModel, economyModel, ownerModel) => {
       need.forEach((n, slug) => { if(box(slug)) boxes += Math.ceil(n / box(slug)); });
       return boxes;
     }
-    /* Keep an empty warehouse or the depot already opened for this plan.
-       Otherwise choose an available warehouse nearby, then city-wide. */
     function selectDepot({building, buildings = [], rememberedKey = null}){
       const kept = rememberedKey && (!building || rememberedKey !== building.key)
         ? buildings.find(b => b.key === rememberedKey) : null;
@@ -179,8 +183,6 @@ const OpenFactoryModel = ((storeModel, economyModel, ownerModel) => {
       if(!F.kits) return null;
       if(!b) return null;
       const adds = owned ? Object.fromEntries(Object.entries(counts).map(([slug, m]) => [slug, Math.max(0, m - (now[slug] || 0))])) : counts;
-      /* A factory you run stores for every line it keeps after the change, its
-         other types' included, against the shelves standing there. */
       const shelf = F.shelf || {}, cc = need(F.shelf, "cc", "shelf"), boxes = ofBoxes(owned ? {...now, ...counts} : counts);
       const placed = owned ? (((F.sites || {})[b.key] || {}).shelves || 0) : 0;
       const shelves = cc ? Math.max(0, Math.ceil(boxes / cc) - placed) : 0;
@@ -240,24 +242,25 @@ const OpenFactoryModel = ((storeModel, economyModel, ownerModel) => {
       const agents = need && (hq.agents || 0) <= (hq.contracts || 0) ? 1 : 0;
       return {managers, agents};
     }
-    function ofRunning({counts, owned = false, current = {}, building = null, wantsDepot = false}, inv){
+    function ofRunning({counts, owned = false, current = {}, building = null, wantsDepot = false, runningCosts = null}, inv){
       if(facts.compatibility?.factoryRunning?.length && !modded) return null;
       const machines = Object.values(counts).reduce((n, m) => n + m, 0);
       const modCosts=modded ? (inv?.modCosts || modOperating({counts,building,owned,lines:inv?.out.lines || [...ofKit(owned ? Object.fromEntries(Object.entries(counts).map(([k,n])=>[k,Math.max(0,n-(current[k]||0))])) : counts)],depot:inv?.depot,wantsDepot})) : null;
       const finish = result => {
+        const ee=runningCosts ?? (!owned && occupancy ? [building || inv?.b, inv?.depot?.b].filter(Boolean)
+          .map(b=>economyModel.eeCosts({rules:occupancy,building:b})).filter(Boolean) : []);
+        const daily=Array.isArray(ee)?ee.reduce((sum,c)=>sum+c.daily,0):ee?.daily || 0;
+        if(daily){result.occupancyCosts={daily,entries:Array.isArray(ee)?ee:[ee]};result.total=sum([result.total,daily*7]);}
         if(!modded) return result;
         const incomplete=[...(facts.compatibility?.factoryRunning || []),...(modCosts?.reasons || [])];
         if(!wageKnown() && result.wages !== 0) incomplete.push("new-hire-wage-unavailable");
         if(result.raw === null) incomplete.push(wholesaleTimingUnknown() ? "wholesale-purchase-timing-unavailable" : "material-price-unavailable");
         if(prices.status === "ready" && prices.data.carriedDebtInSiteForecast === true) incomplete.push("company-carried-debt-unavailable");
         if(result.rent === null) incomplete.push("rent-adjustment-unavailable");
-        // CityDayFigures applies the city factor to native daily salary once.
-        // The Company ordinary-hourly quote already displays that factor;
-        // it is not the unadjusted salary transaction basis.
         const cityWages = result.wages === null ? null : rentCost(result.wages/7);
         if(cityWages === null) incomplete.push("wage-adjustment-unavailable");
         const wages=cityWages === null ? null : cityWages*7;
-        return {...result,wages,modCosts,incomplete:[...new Set(incomplete)],total:incomplete.length || modCosts?.dailyCents == null ? null : sum([result.raw,wages,result.rent,modCosts.dailyCents*7/100])};
+        return {...result,wages,modCosts,incomplete:[...new Set(incomplete)],total:incomplete.length || modCosts?.dailyCents == null ? null : sum([result.raw,wages,result.rent,modCosts.dailyCents*7/100,daily*7])};
       };
       if(owned){
         const now = Object.fromEntries(Object.keys(counts).map(slug => [slug, current[slug] || 0]));
@@ -273,7 +276,6 @@ const OpenFactoryModel = ((storeModel, economyModel, ownerModel) => {
       const rent = sum([rentCost(modded ? b?.rent ?? null : b?.rent || 0),rentCost(modded && inv?.depot ? (facts.sites?.[inv.depot.b.key] ? 0 : inv.depot.b.rent ?? null) : inv?.depot?.b.rent || 0)]);
       return finish({raw, wages: wageKnown() ? workers + driver + office : null, rent:rent==null?null:rent*7, workers, driver, hq: office, total: sum([raw, workers, driver, office, rent==null?null:rent*7])});
     }
-    /* The ingredients the plan's lines eat that no active import contract brings. */
     function ofIngredientsUncontracted(counts){
       const alias = aliases;
       return Object.keys(ofRawWeek(counts)).filter(slug => { const s = sources[alias[slug] || slug] || sources[slug]; return !(s && s.active); });
@@ -283,10 +285,10 @@ const OpenFactoryModel = ((storeModel, economyModel, ownerModel) => {
       importPrice: ofImportPrice, exportPrice: ofExportPrice, rawUnit: ofRawUnit,
       hourly: ofHourly, saves: ofSaves, rawWeek: ofRawWeek, rawCost: ofRawCost,
       kit: ofKit, boxes: ofBoxes, selectDepot, investment: ofInvestment,
-      hq: ofHq, running: ofRunning, uncontracted: ofIngredientsUncontracted,
+      hq: ofHq, running: ofRunning, totals: ofTotals, uncontracted: ofIngredientsUncontracted,
     };
   }
-  return {create};
+  return {create, lines};
 })(typeof module !== "undefined" && module.exports ? require("./open-store-model.js") : OpenStoreModel,
    typeof module !== "undefined" && module.exports ? require("./mod-economy-model.js") : (typeof ModEconomyModel !== "undefined" ? ModEconomyModel : null),
    typeof module !== "undefined" && module.exports ? require("./mod-demand-model.js") : (typeof ModDemandModel !== "undefined" ? ModDemandModel : null));

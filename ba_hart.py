@@ -1,8 +1,3 @@
-"""HART companion v1: provider-owned models and explicit effective state.
-
-No model is inferred from retained private mod records. This reader runs unchanged
-in the local CLI and Pyodide; transport and freshness belong to ba_companion.
-"""
 from __future__ import annotations
 
 import ba_companion as companion
@@ -62,7 +57,6 @@ def _strings(value):
 
 
 def _nested(value, validate):
-    # A malformed nested capability does not poison its siblings.
     try:
         value = _object(value)
         _constant(value, version=1)
@@ -136,7 +130,6 @@ def _held(data):
     out = []
     if not isinstance(data, list) or len(data) > companion.MAX_ROWS:
         raise ValueError("Invalid HART held records")
-    # Attempts are historical records, not unique course identities: retakes may repeat.
     for row in data:
         _object(row)
         course_id = _int(row["courseId"])
@@ -156,7 +149,6 @@ def _factory(data):
     _constant(education, provider="rlo", module="education", minimumVersion=1)
     courses, items = [], set()
     for row in _rows(data["courses"], lambda r: _int(r["courseId"])):
-        # Identity and mapping must be trustworthy to isolate an unsupported course.
         course_id, item_ids = _int(row["courseId"]), _strings(row["itemIds"])
         if items.intersection(item_ids):
             raise ValueError("Duplicate HART course mapping")
@@ -201,7 +193,6 @@ def _cafe(data):
 
 
 def _ambience(data):
-    # v1 intentionally has no usable score model until its owner publishes inputs.
     raise ValueError("HART ambience model inputs unavailable")
 
 
@@ -216,7 +207,6 @@ VALIDATORS = dict(zip(CAPABILITIES, (_runtime, _rent, _costs, _factory, _retail)
 
 
 def read(save):
-    """Read and normalize each module once per immutable Save."""
     return companion.read(save, provider="hart-mod-pack", key=KEY, marker=MARKER,
                           validators=VALIDATORS, required=CAPABILITIES,
                           evidence=("hartmodpack:", "hardmodepatch:"))

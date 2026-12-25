@@ -1,14 +1,3 @@
-// The catalogue of Big Copilot's own text (tools/i18n.py) and the German
-// under i18n/. What fails here fails for everybody, so only what is broken
-// fails: a key with two English defaults, a call site the catalogue cannot
-// read (a key or English that is not a literal, or holds ${}), a translation
-// whose placeholders are not ones its calls pass (or, where those cannot be
-// read, not the English's own), or whose plural forms do not match the English it was made
-// from, broken JSON, and a web/i18n/ table out of step with i18n/. A missing
-// or stale translation does not fail: the page falls back to English per key,
-// and `python tools/i18n.py status --complete` gates translation work. Orphans
-// fail `status --strict`, which tests/test_i18n_status.py runs.
-// docs/architecture.md, "UI text".
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const {spawnSync} = require('node:child_process');
@@ -25,7 +14,6 @@ function python(code, input){
     env: {...process.env, PYTHONIOENCODING: 'utf-8'}});
   return {status: out.status, stdout: out.stdout.toString('utf8'), stderr: out.stderr.toString('utf8')};
 }
-/* tools/i18n.py's reading of a snippet: its calls, or the error it raises. */
 function read(kind, source){
   const out = python(`
 import json, sys
@@ -45,7 +33,6 @@ const same = (a, b) => a.size === b.size && [...a].every(x => b.has(x));
 const within = (a, b) => [...a].every(x => b.has(x));
 
 let english, passed;
-/* extract --params: each key's param names, null where a call's cannot be read. */
 function PASSED(){
   if(!passed){
     const out = spawnSync(PY, [path.join('tools', 'i18n.py'), 'extract', '--params'], {cwd: ROOT, maxBuffer: 16 * 1024 * 1024});
@@ -98,7 +85,6 @@ test('one key with two English defaults fails, and so does a malformed key or sp
   assert.match(read('js_calls', 'tt("nav.x", "{n:%}")').error, /spec/);
   assert.match(read('js_calls', 'tt("nav.x", {one: "a"})').error, /one and other/);
   assert.match(read('js_calls', 'tt("nav.x", {other: "a"})').error, /one and other/);
-  // A plain string's "$" before a placeholder is a literal dollar, not ${}.
   assert.deepEqual(read('js_calls', 'tt("nav.x", "${w:,.0f}/day")').ok, [['nav.x', '${w:,.0f}/day']]);
 });
 
@@ -142,9 +128,6 @@ print(json.dumps([
   assert.match(fstring, /literal English/);
 });
 
-/* The one source whose keys are not literals at the call site: the Wiki
-   guides' labels, guideUi in tools/wiki_sample.json, which wikiCopy() looks
-   up as wiki.ui.<name> with the payload's English. */
 test("the Wiki guides' labels are keyed from guideUi, one wiki.ui key per entry, the entry its English", () => {
   const ui = JSON.parse(fs.readFileSync(path.join(ROOT, 'tools', 'wiki_sample.json'), 'utf8')).guideUi;
   assert.ok(Object.keys(ui).length > 10);
@@ -154,23 +137,15 @@ test("the Wiki guides' labels are keyed from guideUi, one wiki.ui key per entry,
   for(const [name, en] of Object.entries(ui)) if(en) assert.equal(cat[`wiki.ui.${name}`], en, name);
   assert.deepEqual(Object.keys(cat).filter(k => k.startsWith('wiki.ui.')).sort(),
     Object.keys(ui).filter(k => ui[k]).map(k => `wiki.ui.${k}`).sort());
-  // web/wiki.js builds exactly that key, through ttText() so no tt() call is left unreadable.
   const wiki = fs.readFileSync(path.join(ROOT, 'web', 'wiki.js'), 'utf8');
   assert.match(wiki, /ttText\(`wiki\.ui\.\$\{key\}`, given\)/);
 });
 
-/* The translations: flat JSON of strings, and every key that is translated
-   carries the placeholders and plural forms of the English it came from.
-   A language is a `<code>.json` with no dot in the code, so neither base.json
-   nor an old checkout's de.base.json or de.ai.json counts as one. */
 const LANGS = fs.readdirSync(path.join(ROOT, 'i18n'))
   .filter(n => /^[^.]+\.json$/.test(n) && n !== 'base.json')
   .map(n => n.slice(0, -5));
 const STORE = JSON.parse(fs.readFileSync(path.join(ROOT, 'i18n', 'base.json'), 'utf8'));
 const readTable = lang => JSON.parse(fs.readFileSync(path.join(ROOT, 'i18n', `${lang}.json`), 'utf8'));
-/* One language's base out of i18n/base.json, as load() in tools/i18n.py reads
-   it: {key: the English it was made from}, its own under `was`, else `en`
-   when `of` names it. */
 function baseOf(lang){
   const base = {};
   for(const [k, e] of Object.entries(STORE)){
@@ -194,24 +169,15 @@ test('i18n/ holds German, as flat JSON of strings beside one base of every langu
     const where = `base.json ${k}`;
     assert.ok(e && typeof e === 'object' && Object.keys(e).length, where);
     assert.ok(Object.keys(e).every(f => ['en', 'of', 'was', 'ai'].includes(f)), where);
-    // `en` comes with the languages made from it, and none of them is also under `was`.
     assert.equal(typeof e.en === 'string', Array.isArray(e.of) && e.of.length > 0, where);
     assert.ok(e.of === undefined || e.of.every(l => typeof l === 'string' && !(e.was && Object.hasOwn(e.was, l))), where);
     assert.ok(strings(e.was) && strings(e.ai), where);
   }
 });
 
-/* The rule the check applies, over a translation and its base. `passed` is
-   `extract --params`: where a key's calls pass params that can be read, a
-   translation may use any of them (a game name's token the English does not
-   print) and leave any out, keeping the English's spec for those it prints.
-   A plural form may use any placeholder of its family but has to keep only
-   those of its own English, its base: "Un {kind}" beside "{n} {kinds}". */
 function mismatches(lang, table, base, passed = {}){
   const cats = new Intl.PluralRules(lang).resolvedOptions().pluralCategories;
   const bad = [];
-  /* The base keys by group (the key without its plural suffix), built once:
-     filtering every base key for every table key is millions of replaces. */
   const baseGroups = new Map();
   for(const b of Object.keys(base)){
     const g = b.replace(SUFFIX, '');
@@ -240,9 +206,6 @@ function mismatches(lang, table, base, passed = {}){
       const used = new Set([...fields(v)].map(f => f.split(':')[0]));
       if(![...fields(v)].every(f => given.includes(f.split(':')[0]) && (!names.has(f.split(':')[0]) || printed.has(f))))
         bad.push(`${k}: placeholders its calls do not pass, or a spec unlike the English`);
-      /* Every English param is used, but a passed token param stands in for its
-         English word (X_name for X, station_name for stations), and a `one` or
-         `zero` form may leave out {n}. */
       const namesIt = (token, p) => token.endsWith('_name') && [p, p.endsWith('s') ? p.slice(0, -1) : p].includes(token.slice(0, -5));
       const dropped = [...own].filter(p => !used.has(p) && !(p === 'n' && m && ['one', 'zero'].includes(m[1]))
         && ![...used].some(t => !names.has(t) && namesIt(t, p)));
@@ -288,16 +251,12 @@ test('the check itself catches a wrong placeholder, a missing plural form and a 
   assert.equal(mismatches('de', {'f.m_other': '{n} Automaten'}, base).length, 1);
   assert.equal(mismatches('de', {'f.m_one': 'x', 'f.m_other': '{n} y', 'f.m_few': 'z'}, base).length, 1);
   assert.equal(mismatches('de', {'f.m_one': '{n} {k}', 'f.m_other': '{n} y'}, base).length, 1);
-  // A param the calls pass beside the English (a game name's token) may stand in
-  // for the English word; one they do not pass, or a changed spec, may not.
   const station = {'sp.py.x': 'another {station}', 'f.a': 'Lost {w:$}'};
   const given = {'sp.py.x': ['station', 'station_name'], 'f.a': ['w']};
   assert.deepEqual(mismatches('de', {'sp.py.x': 'noch eine Station: {station_name}'}, station, given), []);
   assert.ok(mismatches('de', {'sp.py.x': 'noch eine {foo}'}, station, given).length);
   assert.equal(mismatches('de', {'f.a': 'Verlust {w}'}, station, given).length, 1);
   assert.equal(mismatches('de', {'sp.py.x': 'noch eine Station: {station_name}'}, station).length, 1);
-  // Every English param is still used: only its token may replace it, and only
-  // a `one` or `zero` form may leave out {n}.
   const more = {'sp.py.s': '{stations}', 'sp.py.h_one': '{when} and {n} scattered hours',
     'sp.py.h_other': '{when} and {n} scattered hours', 'sp.py.l_one': '{n} shop', 'sp.py.l_other': '{n} shops'};
   const passes = {'sp.py.s': ['stations', 'station_name'], 'sp.py.h': ['when', 'n'], 'sp.py.l': ['n']};
@@ -307,13 +266,10 @@ test('the check itself catches a wrong placeholder, a missing plural form and a 
   assert.equal(mismatches('de', {'sp.py.h_one': '{n} verstreute Stunde', 'sp.py.h_other': '{n} verstreute Stunden'},
     more, passes).length, 2);
   assert.equal(mismatches('de', {'sp.py.s': 'Stationen'}, more, passes).length, 1);
-  // Polish: `one` may say "jeden sklep", but `few` and `many` still count.
   const pl = {'sp.py.l_one': 'jeden sklep', 'sp.py.l_few': '{n} sklepy', 'sp.py.l_many': '{n} sklepów', 'sp.py.l_other': '{n} sklepu'};
   assert.deepEqual(mismatches('pl', pl, more, passes), []);
   assert.equal(mismatches('pl', {...pl, 'sp.py.l_few': 'kilka sklepów'}, more, passes).length, 1);
   assert.equal(mismatches('pl', {...pl, 'sp.py.l_many': 'wiele sklepów'}, more, passes).length, 1);
-  // A plural form keeps its own English's words, not its siblings': "{n} {kind}"
-  // beside "{n} {kinds}" needs a kind in `one` and a kinds in `many` and `other`.
   const kinds = {'co.chain.kind_one': '{n} {kind}', 'co.chain.kind_many': '{n} {kinds}', 'co.chain.kind_other': '{n} {kinds}'};
   const kindsIt = {'co.chain.kind_one': 'Un {kind}', 'co.chain.kind_many': '{n} {kinds}', 'co.chain.kind_other': '{n} {kinds}'};
   const kindParams = {'co.chain.kind': ['n', 'kind', 'kinds', 'kind_name']};
@@ -324,7 +280,6 @@ test('the check itself catches a wrong placeholder, a missing plural form and a 
   }
   assert.equal(mismatches('it', {...kindsIt, 'co.chain.kind_one': 'Un articolo'}, kinds, kindParams).length, 1);
   assert.deepEqual(mismatches('it', {...kindsIt, 'co.chain.kind_other': '{n} × {kind_name}'}, kinds, kindParams), []);
-  // The build's fits() draws the same line.
   const out = python(`
 import json
 from tools import i18n
@@ -386,7 +341,6 @@ i18n.load = lambda lang, root=i18n.ROOT: (table, base)
 print(json.dumps([i18n.shipped("de", english), i18n.status("de", english)]))`);
   assert.equal(out.status, 0, out.stderr);
   const [shipped, status] = JSON.parse(out.stdout);
-  // f.a's English changed and f.d has none recorded: both show English until redone.
   assert.deepEqual(shipped, {'f.c': 'Frisch', 'f.m_one': 'ein Automat', 'f.m_other': '{n} Automaten'});
   assert.deepEqual(status.orphan, ['f.gone']);
   assert.deepEqual(status.mismatch.sort(), ['f.b', 'f.m_few']);
@@ -430,10 +384,8 @@ again = i18n.import_draft("de", {"f.c": "Frisch (v2)", "f.p_other": "{n} Palette
 print(json.dumps([got, after_import, after_review, files, again]))`);
   assert.equal(out.status, 0, out.stderr);
   const [got, drafted, reviewed, accepted, again] = JSON.parse(out.stdout);
-  // f.b is current and a person's: kept. f.c is stale: redrafted.
   assert.deepEqual(got.kept, ['f.b']);
   assert.deepEqual(got.taken, ['f.a', 'f.c', 'f.m_one', 'f.m_other']);
-  // f.q_one breaks a placeholder, so f.q_other goes with it: a plural comes whole.
   assert.deepEqual(Object.keys(got.refused).sort(), ['f.d', 'f.gone', 'f.m_many', 'f.p_other', 'f.q_one', 'f.q_other']);
   assert.match(got.refused['f.p_other'], /lacks the plural forms one/);
   assert.equal(drafted.table['f.b'], 'Niemand');
@@ -441,10 +393,8 @@ print(json.dumps([got, after_import, after_review, files, again]))`);
   assert.equal(drafted.base['f.m_one'], '{n} machine');
   assert.deepEqual(Object.keys(drafted.marks).sort(), got.taken);
   assert.equal(drafted.marks['f.a'], 'gpt-6-luna');
-  // Reviewing f.a drops its mark and nothing else.
   assert.deepEqual(Object.keys(reviewed.marks).sort(), got.taken.filter(k => k !== 'f.a'));
   assert.equal(reviewed.table['f.a'], 'Verlust {w:$}');
-  // accept dropped f.c's mark and those of f.m, whose English went; only the redrafted f.p_other is marked.
   assert.deepEqual(Object.keys(accepted.marks), ['f.p_other']);
   assert.deepEqual(again.kept, ['f.c']);
   assert.deepEqual(again.taken, ['f.p_other']);
@@ -469,10 +419,6 @@ i18n.load = lambda lang, root=i18n.ROOT: (table, dict(english))
 print(json.dumps([i18n.shipped("de", english, params=params), i18n.status("de", english, params)["mismatch"]]))`);
   assert.equal(out.status, 0, out.stderr);
   const [shipped, mismatch] = JSON.parse(out.stdout);
-  // x and s use a passed token for the English word and ship, and so does
-  // "ein Laden" for `one`; y names a param nobody passes; z's calls cannot be
-  // read, so it is held to the English's own placeholders; w drops the hours'
-  // count and o drops {n} from `other`.
   assert.deepEqual(shipped, {'sp.py.l_one': 'ein Laden', 'sp.py.l_other': '{n} Läden',
     'sp.py.o_one': 'ein Laden', 'sp.py.s': 'Stationen: {station_name}', 'sp.py.x': 'noch eine Station: {station_name}'});
   assert.deepEqual(mismatch.sort(), ['sp.py.o_other', 'sp.py.w', 'sp.py.y', 'sp.py.z']);

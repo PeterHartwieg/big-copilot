@@ -1,30 +1,3 @@
-/* The bug report form, for the hosted site only (docs/community-features.md, "Bug reports").
- *
- * web/app.js loads this file and web/report.css the first time the player
- * clicks Report a bug (the source strip after a failed read, the footer, or
- * Help & feedback on the board), and calls BigCopilotReport.open(context).
- * The local Python build never loads it.
- *
- * What is sent, and where, is decided here and checked again by the Worker
- * (POST /api/report in server/worker.mjs):
- *
- *   - the player's text, the site build (the loaded page's LEDGER_BUILD, never
- *     a fresh version.json), the game build, the browser family and the source
- *     kind go into a public GitHub issue;
- *   - with "Attach technical details" ticked, the issue also names the error's
- *     class and where it was raised (brErrorLine(), never its message), and the
- *     whole traceback and three settings (language, theme, platform) go to
- *     private storage; nothing else is read from browser storage;
- *   - with "Attach my save" ticked, the save's bytes as the page read them go
- *     to private storage. Save attachment starts ticked on every open;
- *     technical details start unticked. Nothing is sent until Send.
- *
- * Everything is rendered with textContent; the issue's address is shown only
- * when it is this repository's. Names declared here start br; the whole file is
- * one function, so it adds only window.BigCopilotReport to the page's scope.
- * The dialog's backdrop, focus and relabelling come from web/app.js's
- * window.BigCopilotDialog, shared with the vote dialog (brKit() keeps a copy).
- */
 (function () {
   "use strict";
 
@@ -32,12 +5,9 @@
   const BR_TEXT_MAX = 5000;
   const BR_TRACE_MAX = 100000;
   const BR_ERROR_MAX = 2000;
-  const BR_DETAILS_MAX = 250 * 1024;  // the Worker takes 256 KiB
-  const BR_THEME_KEY = "ba_dash_theme";  // the footer's Theme (template/board.html)
+  const BR_DETAILS_MAX = 250 * 1024;
+  const BR_THEME_KEY = "ba_dash_theme";
 
-  /* --- what is sent ---------------------------------------------------------- */
-
-  // The browser family, never the user agent string.
   function brBrowser(nav) {
     const ua = String((nav && nav.userAgent) || "");
     if (/\bEdg(?:e|A|iOS)?\//.test(ua)) return "edge";
@@ -55,9 +25,6 @@
     return "other";
   }
 
-  // The settings a report may carry: an allowlist of three, each a fixed word.
-  // The history, typed names, searches and the game link's approval are never
-  // read here.
   function brSettings(env) {
     let theme;
     try { theme = env.storage ? env.storage.getItem(BR_THEME_KEY) : null; } catch (e) { theme = null; }
@@ -69,17 +36,6 @@
     };
   }
 
-  /* The error line the issue shows is built, not copied. An error's message
-     can carry anything the save holds (a name a KeyError quotes, a type name
-     the parser read, the bytes around a fault, a piece of the payload, even
-     lines shaped like a traceback), and no mask kept up with all of it. So the
-     public line holds only what comes before any message text: the class and
-     the deepest frame of a Python traceback, read from its header and frame
-     block, which end where the exception's own line begins ("KeyError in
-     _staffing (ba_dashboard.py line 4120)"); or, for the page's own script,
-     the error object's name alone ("TypeError"), since a script's stack prints
-     the message first. The message goes only to private storage, with the
-     whole traceback. The Worker accepts nothing that does not have this shape. */
   const BR_PY_HEAD = "Traceback (most recent call last):";
   const BR_PY_FRAME = /^ {2}File "(?:[^"\n]*\/)?([A-Za-z_]\w{0,56}\.py)", line (\d{1,7}), in ([A-Za-z_]\w{0,79}|<(?:module|lambda|genexpr|listcomp|dictcomp|setcomp)>)$/;
   const BR_PY_CLASS = /^(?:[A-Za-z_]\w*\.)*([A-Z]\w{0,79})(?::|$)/;
@@ -88,7 +44,6 @@
     const lines = String(ctx.trace || "").split("\n");
     if (lines[0].trim() === BR_PY_HEAD) {
       let frame = null, i = 1;
-      // The frame block: the "File" lines and the indented source under them.
       for (; i < lines.length && /^\s/.test(lines[i]); i++) {
         const m = BR_PY_FRAME.exec(lines[i]);
         if (m) frame = m;
@@ -100,9 +55,6 @@
     return BR_NAME.test(String(ctx.errorName || "")) ? ctx.errorName : "";
   }
 
-  // The private details, held under the Worker's cap in bytes as sent: a
-  // message can repeat a long name read from the save, in any script. The
-  // traceback keeps its end, where the error is, and loses its start first.
   function brDetails(ctx, env) {
     const settings = brSettings(env);
     const error = String(ctx.error || "").slice(0, BR_ERROR_MAX);
@@ -119,18 +71,10 @@
   const brSiteBuild = (v) => (typeof v === "string" && /^[0-9a-f]{10}$/.test(v) ? v : "dev");
   const BR_SOURCES = ["folder", "file", "link", "none"];
 
-  /* The parts of one report, in the order they are sent: [name, value, file
-     name]. `choice` is what the form holds: the text, the two boxes, and the
-     save's bytes and game build once known. Nothing is attached unless its
-     box is ticked. */
   function brParts(ctx, choice, env) {
     const report = {
-      // The control characters the Worker would drop go here already: JSON
-      // writes each as six bytes, which could push the part past its cap.
       text: String(choice.text || "").replace(/\r\n?/g, "\n").replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, "").trim().slice(0, BR_TEXT_MAX),
       siteBuild: brSiteBuild(ctx.siteBuild),
-      // gameBuild is the save's stamp. runningBuild is the executable, and
-      // null when the mod did not send one (an older mod, or no link).
       gameBuild: brBuild(choice.gameBuild),
       runningBuild: brBuild(choice.runningBuild),
       browser: brBrowser(env.nav),
@@ -150,26 +94,18 @@
     return parts;
   }
 
-  /* --- the dialog ------------------------------------------------------------- */
-
   let brDialog = null;
   let brEls = null;
   let brCtx = null;
-  let brBytes = null;   // promise of the save's bytes, or null when none is held
-  let brGame = null;    // promise of the save's build
-  let brRunning = null; // promise of the running game's build
+  let brBytes = null;
+  let brGame = null;
+  let brRunning = null;
   let brKnown = {bytes: undefined, build: undefined, running: undefined};
-  let brSent = null;    // {number, url} once this open has filed its issue
+  let brSent = null;
   let brBusy = false;
   let brSeq = 0;
-  let brModal = null;   // brKit().modal(): backdrop, Escape and focus
+  let brModal = null;
 
-  /* The dialog scaffolding web/app.js shares as window.BigCopilotDialog, or
-     this file's own copy when it is missing. The copy must stay: a tab opened
-     before a deploy runs the old app.js, which has no helper, yet fetches this
-     file new (the stamped URL serves the current bytes). This form is the way
-     out when something fails, so it must open there too, not fall back to the
-     Discord link and lose the error it was opened for. */
   function brKit() {
     if (window.BigCopilotDialog) return window.BigCopilotDialog;
     return {
@@ -202,9 +138,6 @@
     return el;
   }
 
-  // The footer's Bugs and feedback link: the Discord support channel, the way
-  // out when the API cannot take a report. Read from the page, so this file
-  // names no other host.
   function brFeedbackHref() {
     const a = document.querySelector("a[data-sf-feedback]");
     return a ? a.getAttribute("href") : "";
@@ -212,8 +145,6 @@
 
   function brBuildDialog() {
     const dlg = brKit();
-    // brDialog is set only once the dialog is whole, so a failure part way
-    // through leaves the next open to build it again.
     const dialog = brEl("dialog", "br-dialog", {"aria-labelledby": "brTitle"});
     const form = brEl("form", "br-form", {novalidate: ""});
     const head = brEl("div", "br-head");
@@ -263,7 +194,6 @@
     form.addEventListener("submit", (event) => { event.preventDefault(); brSend(); });
     save.input.addEventListener("change", brPreview);
     details.input.addEventListener("change", brPreview);
-    // The backdrop waits for a send in flight, and so does Escape.
     brModal = dlg.modal(dialog, {held: () => brBusy, onClose: () => { if (!brBusy) brRelease(); }});
     dialog.addEventListener("cancel", (event) => { if (brBusy) event.preventDefault(); });
     brEls = {title, close, intro, err, errHead, errLine, label, text, pub, save, details, preview, previewHead, previewBody, status, privacy, cancel, send};
@@ -272,7 +202,6 @@
     brDialog = dialog;
   }
 
-  // The dialog's words, written when it opens and again on a change of language.
   function brLabel() {
     if (!brEls) return;
     const e = brEls;
@@ -297,7 +226,6 @@
   function brSaveHint() {
     const s = brEls.save;
     const ready = brKnown.bytes;
-    // Keep opt-out available while the reader prepares the default attachment.
     s.input.disabled = brBusy || !!brSent || ready === null;
     if (ready === null) s.input.checked = false;
     s.hint.textContent = ready === undefined ? tt("br.save.wait", "Getting the save ready…")
@@ -311,8 +239,6 @@
     : tt("br.src.none", "No save loaded");
   const brBrowserWords = {chrome: "Chrome", edge: "Edge", firefox: "Firefox", safari: "Safari"};
 
-  // The public build line, as the issue will show it. One sentence each,
-  // so a translation is never a fragment dropped into another sentence.
   function brBuildLine() {
     if (brKnown.build === undefined || brKnown.running === undefined) return tt("br.pv.build.wait", "Game build: reading…");
     const game = brKnown.running, save = brKnown.build;
@@ -322,7 +248,6 @@
     return tt("br.pv.build.both", "Game build: game {game}, save {save}", {game, save});
   }
 
-  // The public part, as the issue will show it (the text aside).
   function brPreview() {
     if (!brEls || !brCtx) return;
     const e = brEls;
@@ -349,8 +274,6 @@
       a.textContent = link.words;
       s.append(a);
     }
-    // On a short screen the status sits below the fold, under the sticky
-    // buttons: bring it into view (its scroll margin clears them).
     if (text && typeof s.scrollIntoView === "function") s.scrollIntoView({block: "nearest"});
   }
 
@@ -361,8 +284,6 @@
     e.details.input.disabled = on || !!brSent;
     e.send.disabled = on || !!brSent;
     e.send.hidden = !!brSent;
-    // A send in flight cannot be called back, so the form stays until it
-    // answers: the player then sees the issue it opened, or why not.
     e.cancel.disabled = on;
     e.close.disabled = on;
     brSaveHint();
@@ -387,8 +308,6 @@
     brLock(false);
     brModal.show(opener);
     e.text.focus();
-    // The save and its game build arrive on their own: the bytes are quick,
-    // the build may need the reader to parse the save again.
     brBytes = Promise.resolve(typeof brCtx.bytes === "function" ? brCtx.bytes() : null).catch(() => null);
     brGame = Promise.resolve(typeof brCtx.gameBuild === "function" ? brCtx.gameBuild() : brCtx.gameBuild).catch(() => null);
     brRunning = Promise.resolve(typeof brCtx.runningBuild === "function" ? brCtx.runningBuild() : brCtx.runningBuild).catch(() => null);
@@ -397,9 +316,6 @@
     brRunning.then((build) => { if (seq === brSeq) { brKnown.running = brBuild(build); brPreview(); } });
   }
 
-  // A closed form lets go of the save, the traceback and the pending lookups,
-  // so they live no longer than the page's own copy. A send in flight keeps
-  // its own snapshot and lets go when it ends.
   function brRelease() {
     brSeq++;
     brCtx = null;
@@ -410,11 +326,9 @@
   async function brSend() {
     if (brBusy || brSent) return;
     const e = brEls;
-    // What the Worker would keep: control characters go, as in brParts().
     const text = e.text.value.replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, "").trim();
     if (!text) { brStatus(tt("br.empty", "Describe what went wrong first."), {tone: "bad"}); e.text.focus({preventScroll: true}); return; }
     const seq = brSeq;
-    // What this send is, taken now, so nothing a later open holds can join it.
     const ctx = brCtx, saveOn = e.save.input.checked, detailsOn = e.details.input.checked;
     const bytesSoon = saveOn ? brBytes : null, buildSoon = brGame, runningSoon = brRunning;
     brLock(true);
@@ -428,8 +342,6 @@
       res = await fetch(BR_API, {method: "POST", body: form, cache: "no-store"});
     } catch (err) { res = null; }
     if (seq !== brSeq) return;
-    // Closed all the same (a browser lets a second Escape through): nobody is
-    // there to read the answer, so the form only lets go.
     if (!brDialog.open) { brLock(false); brRelease(); return; }
     let issue = null;
     if (res && res.status === 201) {
@@ -453,8 +365,6 @@
     else brStatus(tt("br.fail", "The report could not be sent."), away);
   }
 
-  // Only an issue of this repository is linked: anything else from the API is
-  // treated as a failure.
   function brIssue(raw) {
     if (!raw || !Number.isSafeInteger(raw.number) || raw.number < 1 || typeof raw.url !== "string") return null;
     let url;

@@ -1,21 +1,3 @@
-"""A gym overstaffed on three weekdays, as the site page and Today are given it.
-
-tests/site_panel.test.cjs checks that the site page's hours block tells the
-same week as the site's Today line: the same staff-hours, the same hours and
-the same wages. Both halves have to come out of the real Python, or the test
-only proves that two hand-written fixtures agree with each other. So the grid
-is tests/test_idle_week.py's gym, `_hour_findings()` is run over it and
-`_alerts()` over that, exactly as `extract()` does.
-
-Three trainers over two boards, 8-20 on Monday, Tuesday and Wednesday, ten
-customers an hour: two of them spare every hour, 24 staff-hours a day, 72 a
-week. The worst run is Monday's alone.
-
-`python -m tests.idle_week_fixture mixed` is a gym whose roster differs by day:
-two trainers on Monday and four on Tuesday, over four boards, so the week is two
-parts, one per headcount. `many` runs two, three and four trainers on Monday,
-Tuesday and Wednesday: three parts, of which the line names the biggest two.
-"""
 import json
 import sys
 

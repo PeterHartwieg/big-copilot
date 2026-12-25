@@ -33,7 +33,6 @@ test('combined mods share one flag with a sentence for each mod', () => {
   assert.match(tip, /This save holds 49 rival companies; the game has 19 \(Dynamic Rivals\)\./);
 });
 
-// tt() picks the plural form by the param n, so n is the days left.
 test('one remaining season day uses the singular', () => {
   const {text, tip} = flagParts({seasons: {...season, day: 14, left: 1}});
   assert.equal(text, 'MODDED: SUMMER DAY 14/15');
@@ -66,7 +65,6 @@ test('retail records distinguish unreadable, one and multiple buildings', () => 
 
 test('hostile rival values are escaped in both text and tooltip attribute', () => {
   const {text, tip, html} = flagParts({rivals: '<b>"x&'});
-  // A literal > is safe once < has been escaped; attr leaves it literal.
   assert.match(text, /&lt;b(?:>|&gt;)&quot;x&amp;/);
   assert.match(tip, /&lt;b(?:>|&gt;)&quot;x&amp;/);
   assert.doesNotMatch(html, /<b>|"x/);

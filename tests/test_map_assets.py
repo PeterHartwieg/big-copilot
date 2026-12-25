@@ -1,4 +1,3 @@
-"""Portable contracts for the published geometry and local map delivery."""
 import hashlib
 import json
 from pathlib import Path

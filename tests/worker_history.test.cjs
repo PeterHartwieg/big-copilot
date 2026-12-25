@@ -1,11 +1,3 @@
-// web/worker.js's side of the history and the game text (#109): the page's
-// history is taken on a build only (WB-3), "forget" drops the copy the worker
-// holds, and a remembered en.json is rewritten whenever its text changes, not
-// only when its length does (WB-4). And its sections (#238): computed only for
-// the build the worker holds, never writing the history, and answered stale
-// unrun once a newer build is asked for. Pyodide is stood in for by a
-// filesystem map and a runPython that does what browser_build/browser_name/
-// browser_section do to it.
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -14,7 +6,6 @@ const vm = require('node:vm');
 const {at} = require('./_slice.cjs');
 
 const source = fs.readFileSync(path.join(__dirname, '..', 'web', 'worker.js'), 'utf8');
-// Everything after Pyodide's boot: the file helpers and the message handler.
 const handler = source.slice(at(source, 'function writeText('));
 const names = ['SAVE_DIR', 'DATA_DIR', 'HISTORY', 'LOCALE', 'NAMES'].map((name) => {
   const line = source.split(/\r?\n/).find((l) => l.startsWith(`const ${name} =`));
@@ -35,8 +26,6 @@ function worker({failSection = false} = {}) {
       analyzePath(p) { return {exists: files.has(p)}; },
       utime() {},
     },
-    // browser_build keeps the history file; browser_name adds a name to the
-    // history on the filesystem, as History.named()/write() do.
     runPython(code) {
       const hist = '/data/market_history.json';
       calls.push(code);
@@ -53,7 +42,6 @@ function worker({failSection = false} = {}) {
         files.set(hist, JSON.stringify(book));
         return undefined;
       }
-      // A history that does not parse is set aside and none is written.
       if ((files.get(hist) || '').startsWith('{damaged')) {
         files.set(hist + '.bad', files.get(hist));
         files.delete(hist);
@@ -97,8 +85,6 @@ test('names asked for together each keep theirs', async () => {
   const w = worker();
   const before = JSON.stringify({names: []});
   await w.send(build(1, before));
-  // Two names in flight: the page used to send each its copy from before
-  // either, and the worker took each, so the second dropped the first.
   await Promise.all([
     w.send({kind: 'name', id: 2, rid: 'a', slug: 'beer', history: before}),
     w.send({kind: 'name', id: 3, rid: 'b', slug: 'wine', history: before}),
@@ -142,7 +128,6 @@ test('a damaged history set aside is dropped by the page, and the next build sta
   assert.equal(w.posted.at(-1).kind, 'built');
   assert.strictEqual(w.posted.at(-1).history, '', 'the page drops its damaged copy');
   assert.equal(w.files.has(HIST + '.bad'), false, 'said once: the set-aside copy is gone');
-  // A page that still resent it (another tab) recovers the same way.
   await w.send(build(2, '{damaged'));
   assert.strictEqual(w.posted.at(-1).history, '');
   await w.send(build(3, ''));
@@ -152,7 +137,7 @@ test('a damaged history set aside is dropped by the page, and the next build sta
 
 test('a build that leaves no history file for another reason hands back none', async () => {
   const w = worker();
-  await w.send(build(1, ''));  // nothing sent, nothing written (the stand-in writes no file)
+  await w.send(build(1, ''));
   assert.strictEqual(w.posted.at(-1).history, null, 'null: the page keeps what it has stored');
 });
 
@@ -193,8 +178,6 @@ test('a section of a build the worker no longer holds is answered stale, unrun',
 test('a section still waiting when a newer build is asked for is dropped', async () => {
   const w = worker();
   await w.send(build(1, ''));
-  // Asked together: the section for board 1 waits behind nothing but is
-  // overtaken by the build asked for after it.
   const section = w.send({kind: 'section', id: 2, name: 'factoryStaffing', gen: 1});
   const rebuild = w.send(build(3, ''));
   await Promise.all([section, rebuild]);
@@ -207,8 +190,6 @@ test('a section still waiting when a newer build is asked for is dropped', async
 test('a build delivered after a section has reached the front of the queue still goes first', async () => {
   const w = worker();
   await w.send(build(1, ''));
-  // The section is taken off the queue first; the build arrives as a task of
-  // its own a moment later, before the section has started Python.
   const section = w.send({kind: 'section', id: 2, name: 'hiring', gen: 1});
   for (let i = 0; i < 5; i++) await Promise.resolve();
   const rebuild = w.send(build(3, ''));
@@ -220,8 +201,6 @@ test('a build delivered after a section has reached the front of the queue still
 test('a build that fails leaves no build to ask sections of', async () => {
   const w = worker();
   await w.send(build(1, ''));
-  // The next build throws in Python: the worker holds nothing afterwards,
-  // not the board before it either (its save was let go first).
   await w.send({kind: 'build', id: 2, name: 'boom.hsg', bytes: new ArrayBuffer(4), mtime: 1, locale: '', history: ''});
   assert.equal(w.posted.at(-1).kind, 'failed');
   await w.send({kind: 'section', id: 3, name: 'hiring', gen: 1});
@@ -238,8 +217,6 @@ test('a section Python cannot work out fails like a build, with its last line', 
   assert.equal(reply.kind, 'failed');
   assert.equal(reply.id, 2);
   assert.equal(reply.error, 'the board hit a bug');
-  // The whole traceback rides along for a bug report, as a build's does; a
-  // section sends no save bytes (it was given none).
   assert.match(reply.trace, /SaveShapeError: the board hit a bug/);
   assert.equal(reply.bytes, null);
 });

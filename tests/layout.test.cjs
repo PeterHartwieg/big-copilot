@@ -1,6 +1,4 @@
 const {boardHtml} = require('./_page.cjs');
-// Browser regressions: install Playwright and its Chromium browser to run.
-// NODE_PATH may point at an existing Playwright installation.
 const {test, before, after} = require('node:test');
 const assert = require('node:assert/strict');
 const {enRe} = require('./_i18n.cjs');
@@ -16,7 +14,6 @@ after(async () => { await browser?.close(); });
 
 async function board(width) {
   const page = await browser.newPage({viewport: {width, height: 1100}});
-  // Keep layout deterministic and independent of the font CDN.
   await page.route('https://**', route => route.abort());
   await page.setContent(html, {waitUntil: 'load'});
   await page.evaluate(() => document.body.classList.add('has-board'));
@@ -60,7 +57,6 @@ test('table lines show their source and unresolved recipes offer a picker', asyn
     assert.equal(await page.locator('.linepick').count(), 1);
     assert.equal(await page.locator('.linepick').getAttribute('data-rid'), 'future-id');
     assert.match(await page.locator('#secProduction').innerText(), enRe('sb.line.table'));
-    // Pins the wording: obsolete recipe inference terminology must stay absent.
     assert.doesNotMatch(await page.locator('#secProduction').innerText(), /paired|earlier build|named from what they eat/);
     assert.equal(await page.locator('.unname').count(), 0);
   } finally {
@@ -80,7 +76,6 @@ test("a factory input's label counts all machines making the same product", asyn
       site.needs = [{item: 'Fabric', slug: 'fabric', lines: [site.lines[0].item], lineSlugs: [site.lines[0].slug],
         perDay: 1200, perWeek: 8400, target: 0, from: null, known: false,
         importWeekly: null, depotNeed: 0, depotStock: 0, status: 'noplan', level: 'critical'}];
-      // Python's verdict on the input: on no plan, with the top-up to set.
       D.supply.facts = {[site.s]: {fabric: {st: 'noplan', why: null, lvl: 'critical', role: 'input', cad: 'daily',
         use: 1200, need: 1380, have: 0, setTo: 1380, parts: {lines: 8400, sites: 0, route: 0}}}};
       sbStamp++; drawSupplyStrip(); drawProductionView();
@@ -106,14 +101,12 @@ test('factory metrics fit at desktop widths without crushing line names', async 
       });
       assert.ok(sizes.table <= sizes.container + 1, JSON.stringify(sizes));
       assert.ok(sizes.line >= 220, JSON.stringify(sizes));
-      // A column head never takes two lines (Peter's testing, A5).
       const wrapped = await page.evaluate(sel => [...document.querySelectorAll(`${sel} thead th`)].filter(th => {
         const r = document.createRange(); r.selectNodeContents(th);
         return new Set([...r.getClientRects()].filter(x => x.width > 1).map(x => Math.round(x.top))).size > 1;
       }).map(th => th.textContent.trim()), LINES);
       assert.deepEqual(wrapped, [], `${width}px`);
       assert.ok(sizes.rowHeight < 150, JSON.stringify(sizes));
-      // The page takes the window beside the sidebar.
       assert.ok(sizes.wrap >= width - sizes.side - 100, JSON.stringify(sizes));
     } finally { await page.close(); }
   }

@@ -10,7 +10,6 @@ using RealLifeOverhaul;
 using UnityEditor;
 using UnityEngine;
 
-/// <summary>Synthetic SDK check of the real RLO provider and Link capture, without player saves or save events.</summary>
 public static class BclRloTests
 {
     const BindingFlags Any = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance;
@@ -77,7 +76,6 @@ public static class BclRloTests
             gameType.GetField("Minute", Any).SetValue(instance, 31);
             Check(data["reallife:companion"] == frozen, "Later runtime changes cannot change captured JSON");
 
-            // The ordinary-save entry point writes the same contract without invoking a game save itself.
             typeof(CompanionGame).GetMethod("Save").Invoke(null, new[] { instance });
             Check(original["reallife:companion"].Contains("\"minute\":31"), "Ordinary saves capture the current clock");
             Check(!original.ContainsKey("bigcopilot:rlo-snapshot.v1"), "Link's marker is never written to ordinary game state");
@@ -149,7 +147,6 @@ public static class BclRloTests
 
 }
 
-// Mirrors Street Food's identity-sensitive API without installing or running that mod in the SDK.
 namespace FoodTrucks
 {
     public static class BigCopilotSnapshot

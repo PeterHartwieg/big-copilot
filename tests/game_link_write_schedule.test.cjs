@@ -1,6 +1,3 @@
-// The game link's writes: the schedule write, hires, uniforms from a business
-// page, the Changes page's bulk import and the rent write. Setup and helpers
-// are tests/_game_link_write.cjs.
 const {test} = require('node:test');
 const H = require('./_game_link_write.cjs');
 const {assert, en, enRe, textEn, textRe, ORIGIN, GIFTS, configure, applied, linked, holdSave, dialog, ready, supply, setTo, ANA, BEN, REGISTER, CLEAN, GIFTS_ADDRESS, withRosters, followPrints, dryRunOf, roster, HIRE, WRITES_WITH_HIRE, hireBody, sourceWrite, RENT_ITEM} = H;
@@ -12,7 +9,6 @@ test('schedule: the roster is written with only the people working here, and und
   await block.locator('[data-gw="schedule"]').click();
   await ready(page);
   await dialog(page).locator('.gw-plan', {hasText: en('sp.pick.demand')}).waitFor();
-  // Three figures now → after, the week as a pair of bars a day, the people as pills.
   assert.deepEqual(await dialog(page).locator('.gw-tile .v').allTextContents(),
     ['from 2 to 1', 'from 24 to 12', '1']);
   await dialog(page).getByText(textEn('sp.gw.add', {n:2, who:en('sp.add.both', {assign:'Dee Lund', hire:en('sp.add.hireone', {n:1, role:'Cleaning'})}), h:24})).waitFor();
@@ -27,19 +23,13 @@ test('schedule: the roster is written with only the people working here, and und
   await dialog(page).locator('[data-gw-b="apply"]').click();
   await dialog(page).getByText(en("sp.gw.sch.said", {"shop":"HART. Gifts","n":1,"was":2})).waitFor();
   await dialog(page).getByText(new RegExp(['sp.gw.sch.stillempty', 'sp.gw.sch.doneempty'].map(k => textRe(k, {h:24, n:2}).source).join('|'))).first().waitFor();
-  // The board has read the write: its print is the game's new one.
   await page.waitForFunction(({n, key}) => window.builds > n && D.businesses.find((b) => b.key === key).shiftPrint !== '9c98d93a',
     {n: builds, key: GIFTS});
-  // Recorded from the write's answer, and confirmed by the board read after it,
-  // which holds the week's new print.
   assert.deepEqual(await page.evaluate((key) => pgOfFamily('schedule').map((r) => [r.state, r.target.site, r.expect.print === D.businesses.find((b) => b.key === key).shiftPrint]), GIFTS),
     [['confirmed', GIFTS, true]]);
   const writes = await applied();
-  // Neither Dee's entry (not assigned here yet) nor the hire's goes to the game.
   assert.deepEqual(writes[0].body, {dryRun: false, address: GIFTS_ADDRESS, expect: '9c98d93a', openAllHours: false,
     days: [{d: 1, shifts: [{f: 8, t: 20, employeeId: BEN, itemInstanceId: REGISTER}]}]});
-  // Undone: Write again waits while the board shows the write's bytes (or older),
-  // and asks the game from the board read after the undo. That read is held here.
   const release = await holdSave(page);
   await dialog(page).locator('[data-gw-b="undo"]').click();
   await dialog(page).getByText(en("sp.gw.sch.undone", {"shop":"HART. Gifts"})).waitFor();
@@ -47,7 +37,6 @@ test('schedule: the roster is written with only the people working here, and und
   assert.equal(await again.isDisabled(), true);
   assert.equal(await again.getAttribute('title'), en("nav.dlg.rereading"));
   assert.deepEqual((await applied()).map((w) => w.kind), ['schedule', 'undo']);
-  // The undo takes the write's record back.
   assert.equal(await page.evaluate(() => pgOfFamily('schedule').length), 0);
   release();
   await page.waitForFunction(() => { const b = document.querySelector('dialog.gw-dlg .gw-foot [data-gw-b="again"]'); return b && !b.disabled; });
@@ -70,19 +59,16 @@ test('schedule: a board read that fails after an undo offers a refresh, and the 
   await dialog(page).locator('[data-gw-b="apply"]').click();
   await dialog(page).getByText(en("sp.gw.sch.said", {"shop":"HART. Gifts","n":1,"was":2})).waitFor();
   await page.waitForFunction((key) => D.businesses.find((b) => b.key === key).shiftPrint !== '9c98d93a', GIFTS);
-  // The save is not served after the undo: the board's follow read gives up.
   await page.route(`${H.mockUrl}/save`, (route) => route.fulfill({status: 500, json: {error: 'broken'},
     headers: {'Access-Control-Allow-Origin': ORIGIN}}));
   await dialog(page).locator('[data-gw-b="undo"]').click();
   await dialog(page).getByText(en("sp.gw.sch.undone", {"shop":"HART. Gifts"})).waitFor();
   await dialog(page).getByRole('button', {name: en('nav.dlg.refresh')}).waitFor({timeout: 20000});
   assert.equal(await dialog(page).locator('[data-gw-b="again"]').isDisabled(), true, 'never on stale bytes');
-  // Served again, a refresh brings the board up to date and the re-do on.
   await page.unroute(`${H.mockUrl}/save`);
   await dialog(page).getByRole('button', {name: en('nav.dlg.refresh')}).click();
   await page.waitForFunction(() => { const b = document.querySelector('dialog.gw-dlg .gw-foot [data-gw-b="again"]'); return b && !b.disabled; }, null, {timeout: 20000});
   assert.equal(await dialog(page).getByRole('button', {name: en('nav.dlg.refresh')}).count(), 0);
-  // The game changes between the undo and the re-do: the dry run says so, and the way on is a refresh.
   await page.route(`${H.mockUrl}/write/schedule`, (route) => route.fulfill({status: 200, headers: {'Access-Control-Allow-Origin': ORIGIN},
     json: {ok: false, kind: 'schedule', dryRun: true, business: 'HART. Gifts', siteError: 'changed', rows: [],
            before: {shifts: 2, print: 'x'}, after: {shifts: 1, print: 'y'}, removed: 2, added: 1, leftWithout: [], warnings: []}}));
@@ -94,8 +80,6 @@ test('schedule: a board read that fails after an undo offers a refresh, and the 
 
 test('schedule: Write again from a board that has not caught up with the undo: the game answers changed, nothing is written', async (t) => {
   const page = await linked(t, {approved: true, data: withRosters()});
-  // The board follows the write, but not its undo: every board built after
-  // the undo still shows the write's print.
   await followPrints(page, GIFTS, {undo: false});
   const block = await roster(page, GIFTS);
   await block.locator('[data-gw="schedule"]').click();
@@ -111,7 +95,6 @@ test('schedule: Write again from a board that has not caught up with the undo: t
   const reask = dryRunOf(page, 'schedule');
   await dialog(page).locator('[data-gw-b="again"]').click();
   assert.equal(JSON.parse((await reask).postData()).expect, stale);
-  // The game holds the undone week: the dry run answers changed, and the way on is a refresh.
   await ready(page);
   await dialog(page).getByRole('button', {name: en('nav.dlg.refresh')}).waitFor();
   assert.equal(await dialog(page).locator('[data-gw-b="apply"]').count(), 0);
@@ -130,7 +113,6 @@ test('schedule: a full-cover week undone and written again opens the hours again
   await dialog(page).locator('[data-gw-b="apply"]').click();
   await dialog(page).getByText(enRe("sp.gw.sch.said.open", {"shop":"HART. Gifts","n":2,"was":2}, {"anchor":"full"})).waitFor();
   assert.equal((await applied())[0].body.openAllHours, true);
-  // The board reads the write: the shop is open around the clock now.
   await page.waitForFunction((key) => D.staffing.find((r) => r.key === key).fullCover.openNow === true, GIFTS);
   await dialog(page).locator('[data-gw-b="undo"]').click();
   await dialog(page).locator('[data-gw-b="again"]').waitFor();
@@ -148,13 +130,10 @@ test('schedule: full cover opens every day 0 to 24, unless the player opts out',
   await open.waitFor();
   assert.equal(await open.getAttribute('aria-checked'), 'true');
   await dialog(page).locator('.gw-plan', {hasText: en('sp.pick.full')}).waitFor();
-  // The click flips the switch once: the Filter kinds switches' handler leaves
-  // it alone, so it shows and says what will be sent (#107).
   assert.deepEqual(await open.evaluate((el) => {
     el.click();
     return [el.classList.contains('on'), el.getAttribute('aria-checked')];
   }), [false, 'false']);
-  // The game is asked again, without the opening hours.
   await page.locator('dialog.gw-dlg[data-phase="ready"] [role="switch"][aria-checked="false"]').waitFor();
   await dialog(page).locator('[data-gw-b="apply"]').click();
   await dialog(page).getByText(enRe("sp.gw.sch.said", {"shop":"HART. Gifts","n":2,"was":2}, {"anchor":"full"})).waitFor();
@@ -196,7 +175,6 @@ test('schedule: a cover-only plan keeps the serving entries in the game', async 
   await block.locator('[data-gw="schedule"]').click();
   await dialog(page).locator('.gw-plan', {hasText: en("sp.gw.plan.cover")}).waitFor();
   await dialog(page).getByText(en("sp.gw.sch.kept", {"n":1})).waitFor();
-  // Entries: the one written and the one kept, against the two now.
   assert.equal(await dialog(page).locator('.gw-tile .v').first().textContent(), '2');
   await dialog(page).locator('[data-gw-b="apply"]').click();
   await dialog(page).getByText(enRe("sp.gw.sch.said", {"shop":"HART. Gifts","n":2,"was":2}, {"anchor":"start"})).waitFor();
@@ -207,7 +185,6 @@ test('schedule: a cover-only plan keeps the serving entries in the game', async 
 
 test('hire: a dry run and an apply through the page, which then reads the game again, and one undo', async (t) => {
   const page = await linked(t, {writes: WRITES_WITH_HIRE, approved: true});
-  // The board hears what the mod can do beyond its kinds.
   assert.deepEqual(await page.evaluate(() => window.LEDGER_SOURCE.link().features), ['hire.reschedule', 'hire.undo', 'rent.undo', 'wholesale.undo', 'streetFood.routes']);
   const dry = await sourceWrite(page, 'hire', hireBody(), true);
   assert.equal(dry.status, 200);
@@ -224,10 +201,7 @@ test('hire: a dry run and an apply through the page, which then reads the game a
   assert.equal(done.error, null);
   assert.equal(typeof done.body.stamp, 'string');
   assert.deepEqual((await applied()).map((w) => w.kind), ['hire']);
-  // The board follows the stamp the apply moved, as after any write.
   await page.waitForFunction((n) => window.builds > n, builds);
-  // Mod 0.4.0 (the mock's features by default): the whole call is undone,
-  // Ida and Oskar back among the candidates and Ben back at Gifts.
   const undo = await sourceWrite(page, 'undo', {kind: 'hire'}, false);
   assert.deepEqual([undo.status, undo.error, undo.body.kind, undo.body.undo], [200, null, 'hire', true]);
   assert.deepEqual(undo.body.hired.map((h) => h.candidateId).sort(), [HIRE.ida, HIRE.oskar].sort());
@@ -269,7 +243,7 @@ test('hire: a candidate gone since the bytes is skipped, and the rest applies', 
 test('hire: a refused row answers 409 with its scope, and nothing is written', async (t) => {
   const page = await linked(t, {writes: WRITES_WITH_HIRE, approved: true});
   const body = hireBody();
-  body.hires[0].expect.wage = 25;  // the game's wage moved on
+  body.hires[0].expect.wage = 25;
   const dry = await sourceWrite(page, 'hire', body, true);
   assert.equal(dry.body.ok, false);
   assert.deepEqual(dry.body.rows.filter((r) => r.scope === 'hire'), [{scope: 'hire', id: HIRE.ida, error: 'changed'}]);
@@ -278,14 +252,9 @@ test('hire: a refused row answers 409 with its scope, and nothing is written', a
   assert.deepEqual(await applied(), []);
 });
 
-/* Chunk 3, round 1 (Opus S3): the uniform write made from a business's own
-   page, through the real dialog: its progress stands beside the write there,
-   and on Standards; the board the game gives after the write, with the role
-   dressed, confirms it; an undo takes the record back. */
 test('uniforms from a business page: the progress stands beside the write, there and on Standards, and an undo takes it back', async (t) => {
   const page = await linked(t, {approved: true});
   await page.evaluate((k) => { openSite(k); }, GIFTS);
-  // The game's board after the write: the role has its uniform.
   await page.evaluate((k) => {
     const d = JSON.parse(window.baseData);
     const b = d.businesses.find((x) => x.key === k);
@@ -301,19 +270,14 @@ test('uniforms from a business page: the progress stands beside the write, there
   await page.waitForFunction((k) => (pgUniformState(k) || {}).state === 'confirmed', GIFTS);
   await page.locator('#sp-standards .sp-unipg').getByText(new RegExp(enRe('sb.st.confirmed.day').source.replace('.+?', '\\d+'))).waitFor();
   await page.evaluate(() => openRoute('businesses/standards'));
-  // Standards was only just shown: wait for its row to be laid out and read.
   await page.locator(`#secStandards tr[data-std-row="${GIFTS}"] .nx-st`).getByText(new RegExp(enRe('sb.st.confirmed.day').source.replace('.+?', '\\d+'))).waitFor();
-  // Undo, from the strip: the record goes.
   await page.locator('#gwToast').locator('[data-gw-undo]').click();
   await dialog(page).getByText(en("sp.gw.uni.undone", {"n":1})).waitFor();
   assert.equal(await page.evaluate((k) => pgUniformState(k), GIFTS), null);
 });
 
-/* Final review (astra2 LOW): Changes' bulk Apply follows the scope, as its
-   list and Copy do. */
 test('Changes: the bulk import Apply follows the scope; a scope with no import line has none', async (t) => {
   const page = await linked(t, {approved: true});
-  // A figure to write at the depot: one import line, and no shop holds any.
   await supply(page);
   await setTo(page, 'Paperbag', 4200);
   await page.evaluate(() => openRoute('supply/changes'));
@@ -348,12 +312,10 @@ test('rent: the link names the kind and its undo; a write carries the same-save 
   assert.equal(dry.body.ok, false);
   assert.deepEqual(dry.body.rows.map((r) => [r.address, r.error, r.set]), [[RENT_ITEM.address, 'not_owned', false]]);
   assert.deepEqual(sent, [{items: [RENT_ITEM], expect: {character: 'default', company: 'Link Co'}, dryRun: true}]);
-  // An apply is refused as the dry run said, and nothing is written.
   const apply = await sourceWrite(page, 'rent', {items: [RENT_ITEM]}, false);
   assert.equal(apply.status, 409);
   assert.equal(apply.error, 'refused');
   assert.equal((await applied()).length, 0);
-  // Nothing to undo yet.
   const undo = await sourceWrite(page, 'undo', {kind: 'rent'}, false);
   assert.deepEqual([undo.status, undo.error], [409, 'nothing_to_undo']);
 });

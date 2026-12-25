@@ -1,12 +1,3 @@
-// A live refresh shows the new numbers in place: when the save moves on and
-// the source hands the board a new payload through changed(), nothing on the
-// page fades, slides or drives in again. Entrances still play when the reader
-// causes an arrival: a page not visited yet, a site opened. The board is the
-// real page from render(), its payload the real extract() of the synthetic
-// company in tests/es3_fixture.py, and its source a stub that only keeps the
-// callbacks the board hands to watch(). Never a real save.
-// Install Playwright and its Chromium browser to run; NODE_PATH may point at
-// an existing Playwright installation.
 const {test, before, after} = require('node:test');
 const assert = require('node:assert/strict');
 const {en} = require('./_i18n.cjs');
@@ -20,14 +11,9 @@ const root = path.join(__dirname, '..');
 const PYTHON = process.env.PYTHON || 'python';
 const GIFTS = 'ba:street_secondavenue#10';
 const DEPOT = 'ba:street_pier#9';
-// The host page's source, as web/app.js hands one over: the board calls
-// watch() once at start-up, and every delivery after that is changed(data).
 const STUB = '<script>window.LEDGER_SOURCE = {label: "Live", data: async () => null, '
   + 'name: async () => null, watch(h){ window.calmWatch = h; }};</script>';
 
-// The same company a day on, as the game would have moved it: more cash, a
-// fourth hand at the second shop and a bigger import; and another company,
-// the same save under another name. Both through the real extract().
 const MOVED = `
 import json, os, sys
 sys.path.insert(0, 'tests')
@@ -70,8 +56,6 @@ before(async () => {
 });
 after(async () => { await browser?.close(); });
 
-// The board after its first delivery. The window is tall enough to hold a
-// page whole, so every block on it arrives at once rather than on scroll.
 async function board(t, {hash = "", saved = {}, shell = false, eager = false, instrument = false, data = payload} = {}) {
   const context = await browser.newContext({viewport: {width: 1280, height: 2400}});
   t.after(() => context.close());
@@ -103,13 +87,8 @@ async function board(t, {hash = "", saved = {}, shell = false, eager = false, in
   }, data);
   return page;
 }
-// What the source does when the save moves on: a fresh copy of the numbers.
 const deliver = (page, data = payload) => page.evaluate(p => window.calmWatch.changed(JSON.parse(p)), data);
 
-// Finite animations and transitions running on the page on screen, and the
-// blocks on it that have not arrived. Loops (a ping, a belt) are not
-// entrances; the masthead's Live dot is outside the page, and says "new" on
-// purpose.
 const MOTION = () => {
   const host = [...document.querySelectorAll('.page')].find(p => !p.hidden);
   const name = el => el.tagName.toLowerCase() + (el.id ? '#' + el.id : '')
@@ -123,18 +102,14 @@ const MOTION = () => {
   const waiting = [...host.querySelectorAll('.rv:not(.in)')].filter(el => el.getClientRects().length).map(name);
   return {moving, waiting};
 };
-// Read two frames on, when the browser has started whatever the step set off.
 const motion = page => page.evaluate(async M => {
   await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
   return new Function(`return (${M})()`)();
 }, MOTION.toString());
-// Every arrival on screen has played out.
 async function settle(page) {
   await page.waitForFunction(`(m => !m.moving.length && !m.waiting.length)((${MOTION})())`,
     null, {polling: 100, timeout: 8000});
 }
-// A refresh through changed(), read straight after it and again two frames
-// later, once the browser has given the element under the pointer its hover.
 async function refresh(page, probe) {
   return page.evaluate(async ([p, probe, MOTION]) => {
     const measure = new Function(`return (${MOTION})()`);
@@ -158,7 +133,6 @@ test('a refresh leaves Today, an open site and Supply standing as they were', as
   assert.deepEqual(today.now, still);
   assert.deepEqual(today.later, still);
 
-  // A shop's own page, under the pointer: its head, tiles and blocks.
   await page.evaluate(key => openSite(key, false), GIFTS);
   await settle(page);
   const box = await page.locator('#sitePanel .sitehead').boundingBox();
@@ -169,7 +143,6 @@ test('a refresh leaves Today, an open site and Supply standing as they were', as
   assert.deepEqual(shop.now, still);
   assert.deepEqual(shop.later, still);
 
-  // The depot's page too: its stock block is a panel of its own kind.
   await page.evaluate(key => openSite(key, false), DEPOT);
   await settle(page);
   const depot = await refresh(page, '#sitePanel .sitehead');
@@ -187,7 +160,6 @@ test('a refresh leaves Today, an open site and Supply standing as they were', as
 
 test('what a refresh redraws on a view out of sight is there on the way back', async t => {
   const page = await board(t);
-  // Staff needs has been seen: its hiring page arrived.
   await page.evaluate(() => { showPage('staffing'); showSub('staffing', 'needs'); });
   await settle(page);
   assert.ok(await page.locator('#secStaff .hs-head').count() > 0, 'the hiring page is drawn');
@@ -206,23 +178,16 @@ test('going somewhere new and opening a site still arrive', async t => {
   const page = await board(t);
   await settle(page);
   await deliver(page);
-  // A page not visited yet: its sections slide in.
   await page.evaluate(() => { showPage('supply'); showSub('supply', 'imports'); });
   const supply = await motion(page);
   assert.ok(supply.moving.some(m => /^opacity on section#secImports\.sec\.rv\.sb-view\.in$/.test(m)), supply.moving.join('\n'));
   await settle(page);
-  // A site opened: its head and blocks arrive, staggered.
   await page.evaluate(key => openSite(key, false), GIFTS);
   const shop = await motion(page);
   assert.ok(shop.moving.some(m => /^opacity on div\.sitehead\.rv\.in$/.test(m)), shop.moving.join('\n'));
   assert.ok(shop.moving.filter(m => /^opacity on /.test(m)).length > 2, shop.moving.join('\n'));
 });
 
-// --- a refresh draws the page on screen -------------------------------------
-
-// The page on screen, as the reader sees it once it is painted (a section
-// off screen has no text until then), and the same page after a full redraw
-// of the numbers it now has: the two must read the same.
 const onScreen = page => page.evaluate(async () => {
   await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
   const host = [...document.querySelectorAll('.page')].find(p => !p.hidden);
@@ -236,7 +201,6 @@ async function asRedrawn(page) {
 
 test('a refresh on Today draws Today; every other page waits for its visit and opens on the new numbers', async t => {
   const page = await board(t);
-  // Every view seen once, Staffing last on Staff needs and Supply on Shops.
   await page.evaluate(() => {
     for (const [p, v] of [['growth', 'market'], ['supply', 'imports'], ['supply', 'deliveries'], ['company', 'results'], ['staffing', 'needs']]) {
       showPage(p); showSub(p, v);
@@ -244,7 +208,6 @@ test('a refresh on Today draws Today; every other page waits for its visit and o
   });
   await page.click('#nav a[data-id="overview"]');
   await settle(page);
-  // Blocks of each page as they stand now, to tell a redraw from none.
   const mark = () => page.evaluate(() => {
     window.calmOld = {kpis: '#kpis > *', payroll: '#secStaff > *', portfolio: '#portfolio tbody',
       stock: '#secDeliveries > *', market: '#market > *'};
@@ -253,18 +216,14 @@ test('a refresh on Today draws Today; every other page waits for its visit and o
   const standing = () => page.evaluate(() =>
     Object.fromEntries(Object.entries(calmOld).map(([k, el]) => [k, !!el && el.isConnected])));
   await mark();
-  // The hiring page as drawn for the save before, marked to tell a redraw from none.
   const old = () => page.locator('#secStaff .hs-head[data-old]').count();
   await page.evaluate(() => { document.querySelector('#secStaff .hs-head').dataset.old = '1'; });
 
-  // (a) The refresh redraws Today and leaves the other pages' markup alone.
   await deliver(page, later);
   assert.match(await page.locator('#kpis').innerText(), /25,000/, 'Today has the new cash');
   assert.deepEqual(await standing(), {kpis: false, payroll: true, portfolio: true, stock: true, market: true});
   assert.equal(await old(), 1, 'Staff waits for its visit');
 
-  // (b) By the nav: Staffing opens on Staff needs, the view it was left on,
-  // drawn for the new numbers.
   await page.click('#nav a[data-id="staffing"]');
   assert.equal(await old(), 0, 'drawn again for the new numbers');
   assert.deepEqual(await motion(page), still, 'a view seen before comes back already arrived');
@@ -272,7 +231,6 @@ test('a refresh on Today draws Today; every other page waits for its visit and o
   assert.equal(shown, redrawn);
   await page.click('#nav a[data-id="overview"]');
 
-  // By a section link on Today: the profit tile opens Company > Results.
   await mark();
   await deliver(page);
   assert.equal((await standing()).portfolio, true);
@@ -282,7 +240,6 @@ test('a refresh on Today draws Today; every other page waits for its visit and o
   [shown, redrawn] = await asRedrawn(page);
   assert.equal(shown, redrawn);
 
-  // By Back: Supply was the page before Today.
   await page.click('#nav a[data-id="supply"]');
   await page.click('#nav a[data-id="overview"]');
   await mark();
@@ -294,7 +251,6 @@ test('a refresh on Today draws Today; every other page waits for its visit and o
   [shown, redrawn] = await asRedrawn(page);
   assert.equal(shown, redrawn);
 
-  // A site opened from a finding on Today: its page, and the portfolio under it.
   await page.click('#nav a[data-id="overview"]');
   await mark();
   await deliver(page);
@@ -304,7 +260,6 @@ test('a refresh on Today draws Today; every other page waits for its visit and o
   [shown, redrawn] = await asRedrawn(page);
   assert.equal(shown, redrawn);
 
-  // And Today itself, after a refresh made on Supply.
   await page.click('#nav a[data-id="supply"]');
   await mark();
   await deliver(page, later);
@@ -314,7 +269,6 @@ test('a refresh on Today draws Today; every other page waits for its visit and o
   [shown, redrawn] = await asRedrawn(page);
   assert.equal(shown, redrawn);
 
-  // (c) Another company is drawn whole, at once.
   await mark();
   await deliver(page, other);
   assert.deepEqual(await standing(), {kpis: false, payroll: false, portfolio: false, stock: false, market: false});
@@ -324,14 +278,12 @@ test('a view drawn on its visit is wired once', async t => {
   const page = await board(t);
   await page.evaluate(() => { showPage('company'); showSub('company', 'results'); showPage('today'); });
   await deliver(page, later);
-  // Drawn on the way in, after the boot and the refresh have each wired the board.
   await page.click('#nav a[data-id="businesses"]');
   const chain = page.locator('#portfolio tr.chain').first();
   await chain.click();
   assert.equal(await chain.evaluate(tr => tr.classList.contains('open')), true, 'one click opens the chain');
   await chain.click();
   assert.equal(await chain.evaluate(tr => tr.classList.contains('open')), false, 'and one closes it');
-  // Today, drawn on its visit: a severity counter hides its findings, once.
   await deliver(page);
   await page.click('#nav a[data-id="overview"]');
   const sev = page.locator('#alertHead .sev[data-kind]').first();
@@ -362,7 +314,6 @@ test('a draw that throws on the way in leaves the view out of date, not the read
   assert.equal(await stale(), true, 'the view is still out of date');
   assert.ok(messages.some(m => /payroll broke/.test(m)), messages.join('\n'));
   assert.equal(await old(), 1, 'the page still shows the save before');
-  // The view shows the save before; the Live dot says so.
   assert.deepEqual(await liveDot(page), {stale: true, says: en("nav.stale.word"), why: 'payroll broke'});
 
   await page.evaluate(() => { window.drawStaff = window.calmDraw; });
@@ -373,7 +324,6 @@ test('a draw that throws on the way in leaves the view out of date, not the read
   assert.deepEqual(await liveDot(page), {stale: false, says: '', why: ''});
 });
 
-// The masthead's Live dot: marked Stale or not, what it says, and why.
 const liveDot = page => page.evaluate(() => {
   const dot = document.querySelector('#live');
   return {stale: dot.classList.contains('stale'), says: dot.querySelector('em').textContent,
@@ -399,8 +349,6 @@ test('one row that throws on a view does not keep the others from drawing, and i
   assert.deepEqual(await due(), ['drawPortfolio']);
   assert.deepEqual(await liveDot(page), {stale: true, says: en("nav.stale.word"), why: 'portfolio broke'});
 
-  // A rebuild that fails meanwhile holds the dot on its own: the row drawing
-  // at last does not clear it, the source's next good read does.
   await page.evaluate(() => {
     window.calmWatch.stale('rebuild broke');
     window.drawPortfolio = window.calmDraw;
@@ -412,7 +360,6 @@ test('one row that throws on a view does not keep the others from drawing, and i
   await page.evaluate(() => window.calmWatch.stale(''));
   assert.deepEqual(await liveDot(page), {stale: false, says: '', why: ''});
 
-  // The next board clears a row's mark too; the row is tried again on its visit.
   await page.evaluate(() => {
     window.drawPortfolio = () => { throw new Error('portfolio broke'); };
     showSub('company', 'products');
@@ -436,7 +383,6 @@ test('a row that throws while the board is drawn leaves the rest drawn, wired an
     const spy = (name, key) => { const f = window[name]; window[name] = (...a) => { calmCalls[key]++; return f(...a); }; };
     spy('drawStaff', 'payroll'); spy('drawOptimizeStaffing', 'staffing'); spy('wireAll', 'wired');
   });
-  // Another company: every row is drawn, Today's findings first among them.
   await deliver(page, other);
   const calls = await page.evaluate(() => calmCalls);
   assert.equal(calls.payroll, 1, 'a page drawn after the row that threw');
@@ -448,7 +394,6 @@ test('a row that throws while the board is drawn leaves the rest drawn, wired an
   assert.deepEqual(await liveDot(page), {stale: true, says: en("nav.stale.word"), why: 'alerts broke'});
   assert.match(await page.locator('footer').first().textContent(), /\S/, 'the footer is drawn');
 
-  // Once it draws again, the next board clears the mark.
   await page.evaluate(() => { window.drawAlerts = window.calmDraw; });
   await deliver(page, later);
   assert.deepEqual(await liveDot(page), {stale: false, says: '', why: ''});
@@ -473,13 +418,12 @@ test('a row drawn on every page that threw is tried again on the next page opene
 
 test('a refresh keeps a Set to figure being typed, and the focus on its box', async t => {
   const page = await board(t);
-  // Every line shown: the depot's lines are all covered, so none would be by default.
   await page.evaluate(() => { showPage('supply'); showSub('supply', 'imports'); sbMode.imports = 'all'; drawSupplyView('imports'); wireAll(); });
   const typed = await page.evaluate(() => {
     const box = document.querySelector('#secImports input[data-imp]');
     if (!box) return null;
     box.focus();
-    box.value = '1234';  // typed, not committed: no change event yet
+    box.value = '1234';
     window.calmBox = box;
     return box.dataset.imp;
   });
@@ -490,7 +434,6 @@ test('a refresh keeps a Set to figure being typed, and the focus on its box', as
     return {id: el.dataset.imp ?? null, value: el.value, rebuilt: el !== window.calmBox && !window.calmBox.isConnected};
   });
   assert.deepEqual(now, {id: typed, value: '1234', rebuilt: true});
-  // Leaving the box keeps the figure, as it would have without the refresh.
   await page.evaluate(() => document.activeElement.blur());
   assert.equal(await page.evaluate(id => (impSetEdits().edits[id] || {}).value, typed), 1234);
   assert.match(await page.evaluate(() => localStorage.getItem(impSetEdits().key) || ''), /"value":1234/);
@@ -512,7 +455,6 @@ test('Enter keeps a Set to figure put back by a refresh', async t => {
   await deliver(page, later);
   await page.keyboard.press('Enter');
   assert.equal(await page.evaluate(id => (impSetEdits().edits[id] || {}).value, typed), 4321);
-  // Leaving the box after Enter commits nothing twice.
   await page.evaluate(() => new Promise(r => setTimeout(r)));
   await page.evaluate(() => document.activeElement && document.activeElement.blur());
   assert.equal(await page.evaluate(() => calmKept), 1, 'one commit');
@@ -550,8 +492,6 @@ test('a render keeps a Stale mark on the fresh dot, and a lost source replaces i
 test('a refresh settles the board, not an open dialog', async t => {
   const page = await board(t);
   await settle(page);
-  // A game-link write dialog on screen: the refresh repaints it through its
-  // gate (gwReadBack()), and the "ready again" nod it puts there plays.
   const nod = await page.evaluate(async p => {
     const dlg = document.createElement('dialog');
     dlg.className = 'gw-dlg';
@@ -573,8 +513,6 @@ test('a refresh with the search palette open does not make its lit row hop again
   const page = await board(t);
   await settle(page);
   await page.evaluate(() => ssOpen());
-  // The palette's own drop and the first row's hop, played out: a row is lit
-  // and neither animation still runs.
   await page.waitForFunction(() => ssPal.querySelectorAll('.ss-q2.on').length > 0
     && !document.getAnimations().some(a => ['ss-drop', 'ss-hop'].includes(a.animationName) && a.playState === 'running'),
   null, {polling: 50});
@@ -591,8 +529,6 @@ test('a refresh with the search palette open does not make its lit row hop again
 });
 
 
-// Instrument the real registry, rather than a stubbed render: no hidden view
-// may build markup before its first navigation, including remembered routes.
 for(const [hash, saved, view, shell] of [
   ["", {}, "today"], ["#map", {}, "map"], ["#wiki", {}, "wiki"],
   ["#wiki/guide-prices", {}, "wiki"], ["", {}, "wiki", true],
@@ -619,8 +555,6 @@ for(const [hash, saved, view, shell] of [
   assert.equal(state.view, view);
   assert.ok(state.calls.every(tag => !tag || tag.split(" ").includes(view)), JSON.stringify(state.calls));
   assert.equal(state.stale, true);
-  // Every subsequent first visit draws its rows on the current payload, and
-  // reads exactly as a full render of the same state would read.
   if(hash === "#map"){
     await page.evaluate(() => { ssOpen(); });
     assert.ok(await page.evaluate(() => ssIndex.some(row => row.g === "sites") && ssIndex.some(row => row.g === "kinds")),
@@ -633,12 +567,8 @@ for(const [hash, saved, view, shell] of [
         const [p, v] = id.split("/");
         showPage(p, false); if(v) showSub(p, v);
       }, id);
-      // The Street Food map starts only on this first visit. Compare the
-      // settled loading result (success or failure), not two sides of its promise.
       if(id === "mods/streetfood") await visit.evaluate(() => sfMapView && sfMapView.ready);
       const read = () => visit.evaluate(() => {
-        // Nested sections (including the mod gallery) also use content-visibility.
-        // Include their off-screen text on both sides of this render comparison.
         document.querySelectorAll('section').forEach(el => el.classList.add('measured'));
         return document.querySelector('.page:not([hidden])').innerText;
       });
@@ -653,9 +583,6 @@ for(const [hash, saved, view, shell] of [
 
 test('synthetic startup reports synchronous main-thread work and draw count', async t => {
   const data = JSON.parse(payload), originals = data.businesses.slice();
-  // The real synthetic fixture's business shape, expanded to 60 businesses.
-  // Preserve all its original supply/staff indexes; extra shops belong to
-  // independent chains and have no new private/game-derived fields.
   while(data.businesses.length < 60){
     const i = data.businesses.length, b = structuredClone(originals[i % originals.length]);
     b.key = `synthetic:${i}`; b.name = `Synthetic business ${i}`;

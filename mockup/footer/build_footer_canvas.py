@@ -1,7 +1,7 @@
 """Generates the Big Copilot footer canvas: project/*.dc.html and project/canvas.json.
 
-The canvas is published at https://claude.ai/artifact/1YVEPZP4CCjKKTxK1VBvAC; the porting
-plan is IMPLEMENTATION.md beside this file. Never hand-edit project/: change this and rerun.
+The canvas is published at https://claude.ai/artifact/1YVEPZP4CCjKKTxK1VBvAC. Never hand-edit
+project/: change this and rerun.
 """
 import json
 from pathlib import Path

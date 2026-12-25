@@ -1,10 +1,3 @@
-"""One supply verdict per fact (R8), on synthetic fixtures only.
-
-Python is the only verdict engine: every (site, item) held, needed or planned
-carries one fact in supply.facts, with one status word, the figures behind it
-in 24/7 sizing, and under `dem` only what Demand sizing changes. The findings
-on Today read the same facts.
-"""
 import json
 import os
 import unittest
@@ -31,8 +24,6 @@ FACT_KEYS = {"st", "why", "lvl", "role", "cad", "use", "need", "have", "setTo", 
 BASE_KEYS = {"st", "why", "lvl", "role", "cad", "use", "need", "have", "setTo", "imp"}
 
 
-# --- a shop's own trading days -----------------------------------------------
-
 def sale_day(day, customers, sold):
     return {"dayNumber": day, "totalCustomers": customers,
             "itemSales": {"$items": [{"itemName": ROSE, "amountSold": sold, "totalPrice": sold}]
@@ -56,8 +47,6 @@ def business(orders, day, opened=1):
     return _business(save, Names({}), shop_record(orders, opened), ADDR, {}, [], {ADDR: []}, day)
 
 
-# --- a company: sites, stock, plans, imports and a delivery log ---------------
-
 class Stub:
     def __init__(self, root):
         self.root = root
@@ -79,9 +68,6 @@ def tx(day, items):
 
 
 class Company:
-    """A synthetic company for _supply(): each site an address, its stock and
-    sales, the plans between them, the imports and the delivery log."""
-
     def __init__(self, day=20, hour=12):
         self.day, self.hour = day, hour
         self.sites, self.lines, self.log = [], {}, {}
@@ -118,7 +104,6 @@ class Company:
         self.contracts.append(order)
 
     def wholesale(self, dest, slug, amount, *, due=None, repeating=True, enabled=True):
-        """A wholesale store's delivery contract to a shop (DeliveryContracts)."""
         self.deliveries.append({
             "enabled": enabled, "isUrgentOrder": False, "repeatingOrder": repeating,
             "nextDeliveryDay": due if due is not None else self.day + 3,
@@ -127,7 +112,6 @@ class Company:
                        "amountOrderedThisWeek": 0}]})
 
     def ship(self, day, source, dest, items):
-        """One shipment, logged at both ends; a shop keeps no log."""
         self.log.setdefault(source, []).append(tx(day, {i: -a for i, a in items.items()}))
         if dest is not None and dest not in {s["addr"] for s in self.sites if s["status"] == "retail"}:
             self.log.setdefault(dest, []).append(tx(day, dict(items)))
@@ -204,7 +188,6 @@ SHOP_A, SHOP_B, GYM = ("main_street", 4), ("high_street", 5), ("park_road", 6)
 
 
 def shelf_company(target=None, units=500, rate=100, trade_days=30, stock_at_hub=1000):
-    """A hub, and a shop it tops up with soda."""
     c = Company()
     c.site(HUB, "Import Hub")
     c.shop(SHOP_A, "Soda Shop", trade_days=trade_days)
@@ -215,14 +198,8 @@ def shelf_company(target=None, units=500, rate=100, trade_days=30, stock_at_hub=
     return c
 
 
-# --- tests ---------------------------------------------------------------------
-
 class RetiredLineTests(unittest.TestCase):
-    """A line is retired where the game's own list of what customers can buy
-    there (cachedAvailableProducts) leaves it out (issue #493)."""
-
     def lines(self, offered, sold=("ba:itemname_paperbag",), selling=ROSE, stocked=(), sold_until=20):
-        # Twenty days of roses; `selling` sells too up to `sold_until`.
         record = shop_record([sale_day(d, 40, 20) for d in range(2, 21)])
         for entry in record["orderHistory"]["$items"]:
             if entry["dayNumber"] <= sold_until and selling != ROSE:
@@ -231,7 +208,6 @@ class RetiredLineTests(unittest.TestCase):
             {"$v": {"itemName": "ba:itemname_shelf", "cargoInstances": {"$items": [{"itemName": slug, "amount": 40}]}}}
             for slug in stocked]}
         record["cachedAvailableProducts"] = {"$items": list(offered)}
-        # Beer keeps a price from the shop's old type; nothing stocks or sells it.
         extra = [{"itemName": BEER, "price": 3}] + [{"itemName": slug, "price": 0} for slug in sold]
         record["retailPrices"]["$items"] += extra
         save = Save({"EmployeeInstances": {"$items": []}}, {}, "")
@@ -247,14 +223,11 @@ class RetiredLineTests(unittest.TestCase):
         self.assertNotIn("retired", self.lines([ROSE])["ba:itemname_paperbag"])
 
     def test_old_sales_of_a_product_the_type_could_sell_are_still_retired(self):
-        # Soda sold before the conversion; the florist could sell soda with a
-        # fridge, but the game does not list it, so its old sales are no shelf.
         soda = "ba:itemname_sodacan"
         lines = self.lines([ROSE], sold=(soda,), selling=soda, stocked=(soda,))
         self.assertTrue(lines[soda].get("retired"))
 
     def test_stock_that_sold_weeks_ago_stays_retired_once_the_week_has_passed(self):
-        # The soda last sold on day 5, outside the week the rates read.
         soda = "ba:itemname_sodacan"
         lines = self.lines([ROSE], sold=(soda,), selling=soda, stocked=(soda,), sold_until=5)
         self.assertEqual(lines[soda]["rate"], 0)
@@ -265,11 +238,7 @@ class RetiredLineTests(unittest.TestCase):
 
 
 class TradingDayTests(unittest.TestCase):
-    """A shelf's rate is read over trading days: after the opening day, with
-    somebody through the door."""
-
     def week(self):
-        # Opened on day 1 (a partial day), shut on days 2 and 3, then 225 a day.
         return ([sale_day(1, 5, 50), sale_day(2, 0, 0), sale_day(3, 0, 0)]
                 + [sale_day(d, 40, 225) for d in range(4, 8)])
 
@@ -281,11 +250,8 @@ class TradingDayTests(unittest.TestCase):
         self.assertEqual(b["tradeDays"], 4)
 
     def test_a_week_is_the_trading_days_of_the_days_open(self):
-        # Opened on day 1 and first traded on day 4, on day 8: four days at 225
-        # since it first traded, so its week is seven of them.
         b = business(self.week(), day=8)
         self.assertEqual(next(l for l in b["lines"] if l["slug"] == ROSE)["weekSold"], 1575)
-        # A shop a month old trading on Saturdays and Sundays only: two days' worth.
         weekends = [sale_day(d, 30 if d % 7 in (6, 0) else 0, 100 if d % 7 in (6, 0) else 0)
                     for d in range(2, 30)]
         b = business(weekends, day=30)
@@ -295,19 +261,15 @@ class TradingDayTests(unittest.TestCase):
         b = business(self.week()[:6], day=6)
         line = next(l for l in b["lines"] if l["slug"] == ROSE)
         self.assertEqual(line["soldDays"], [[4, 225], [5, 225]])
-        # A week old, the line carries no days: nothing is extrapolated.
         self.assertNotIn("soldDays", next(l for l in business(self.week(), day=8)["lines"]))
 
     def test_the_coming_week_is_read_off_a_straight_line(self):
-        # 100, 150, 200 on days 4-6: on day 7 the coming week centres on day 10.
         self.assertEqual(_coming_week([[4, 100], [5, 150], [6, 200]], 7), 400)
         self.assertIsNone(_coming_week([[4, 100]], 7))
         self.assertEqual(_coming_week([[4, 300], [5, 100]], 7), 0)
 
 
 class StatusTableTests(unittest.TestCase):
-    """The first row of the table that matches is the fact's one word."""
-
     def test_each_row(self):
         for probe, expected in (
             ({"made": True, "short": ["order"]}, ("made", None, "ok")),
@@ -329,8 +291,6 @@ class StatusTableTests(unittest.TestCase):
 
 
 class ShelfTests(unittest.TestCase):
-    """A shelf's daily top-up against its busiest day, plus the margin."""
-
     def verdict(self, **options):
         c = shelf_company(**options)
         c.run()
@@ -341,7 +301,6 @@ class ShelfTests(unittest.TestCase):
         self.assertEqual((fact["st"], fact["why"], fact["lvl"]), ("tight", "target", "warn"))
         self.assertEqual((fact["role"], fact["cad"], fact["use"], fact["need"], fact["have"]),
                          ("shelf", "daily", 100, 115, 100))
-        # 115, rounded up to the ten.
         self.assertEqual(fact["setTo"], 120)
         self.assertFalse([f for f in c.findings() if f["siteKey"] == site_key(SHOP_A)])
 
@@ -357,8 +316,6 @@ class ShelfTests(unittest.TestCase):
         self.assertFalse([f for f in c.findings() if f["siteKey"] == site_key(SHOP_A)])
 
     def test_a_shelf_on_no_plan_asks_for_one(self):
-        # The hub holds too little to count as stock no plan sends on, so the
-        # shelf says it itself.
         c, fact = self.verdict(units=150, stock_at_hub=900)
         self.assertEqual((fact["st"], fact["why"], fact["lvl"], fact["setTo"]),
                          ("noplan", "target", "warn", 120))
@@ -366,8 +323,6 @@ class ShelfTests(unittest.TestCase):
         self.assertEqual(finding["group"], "unplanned")
 
     def test_a_product_the_shop_no_longer_sells_is_no_shelf(self):
-        # Issue #493: a shop taken over and changed to another type keeps the
-        # old type's stock and last week of sales, but has no shelf to fill.
         c = shelf_company(units=150, stock_at_hub=900)
         c.lines[SHOP_A][SODA]["retired"] = True
         c.run()
@@ -376,15 +331,12 @@ class ShelfTests(unittest.TestCase):
         self.assertFalse([f for f in c.findings() if f["siteKey"] == site_key(SHOP_A)])
 
     def test_a_plan_left_topping_up_a_retired_product_asks_nothing_upstream(self):
-        # The old stock is gone and the plan still stands: the hub needs none.
         c = shelf_company(target=200, units=0, rate=0, stock_at_hub=100)
         c.lines[SHOP_A][SODA]["retired"] = True
         c.run()
         self.assertEqual((c.fact(HUB, SODA)["use"], c.fact(HUB, SODA)["need"]), (0, 0))
 
     def test_stock_a_converted_shop_cannot_sell_is_not_idle_nor_sent_on(self):
-        # A shop holding old-type soda beside one that sells soda on no plan:
-        # the old stock is no idle row and no source (via) for the other.
         c = shelf_company(units=150, stock_at_hub=900)
         c.shop(SHOP_B, "Converted Shop")
         c.hold(SHOP_B, SODA, 1500, retired=True)
@@ -404,8 +356,6 @@ class ShelfTests(unittest.TestCase):
         self.assertEqual((fact["st"], fact["why"], fact["lvl"]), ("new", "young", "info"))
 
     def test_a_new_shop_whose_top_up_is_already_below_its_sales_is_told(self):
-        # Three trading days at 100 a day against a 50 top-up: short already,
-        # whatever its age, with the figure to set.
         c, fact = self.verdict(target=50, trade_days=3)
         self.assertEqual((fact["st"], fact["why"], fact["lvl"], fact["setTo"]),
                          ("short", "target", "critical", 120))
@@ -414,10 +364,6 @@ class ShelfTests(unittest.TestCase):
 
 
 class WholesaleTests(MsgAsserts, unittest.TestCase):
-    """A shelf a wholesale store delivers each week (DeliveryContracts) is on
-    a plan: its order is judged against a week of sales, plus the margin, and
-    its stock against the days to the drop, as an import is."""
-
     def gym(self, amount, units=500, rate=100, **options):
         c = Company()
         c.site(HUB, "Import Hub")
@@ -432,7 +378,6 @@ class WholesaleTests(MsgAsserts, unittest.TestCase):
         c, fact = self.gym(900)
         self.assertEqual((fact["st"], fact["why"], fact["role"], fact["cad"]),
                          ("covered", None, "shelf", "weekly"))
-        # A week's figures: 700 sold a week, 805 with the margin, 900 ordered.
         self.assertEqual((fact["use"], fact["need"], fact["have"], fact["setTo"]), (700, 805, 900, None))
         self.assertFalse([f for f in c.findings() if f["siteKey"] == site_key(GYM)])
         row = next(r for r in c.supply["shops"] if r["s"] == c.index(GYM))
@@ -445,18 +390,14 @@ class WholesaleTests(MsgAsserts, unittest.TestCase):
 
     def test_an_order_under_a_week_of_sales_is_short_and_a_finding(self):
         c, fact = self.gym(600)
-        # The stock reaches the drop, so the order under the week warns.
         self.assertEqual((fact["st"], fact["why"], fact["lvl"]), ("short", "order", "warn"))
         [finding] = [f for f in c.findings() if f["siteKey"] == site_key(GYM)]
         self.assertEqual(finding["group"], "wholesale")
         self.assertMsg(finding["text"], "f.wholesale.order", item="Soda", have=600, use=700)
 
     def test_stock_that_runs_out_before_the_drop_is_short(self):
-        # 150 left, 100 a day, the delivery two and a half days off.
         c, fact = self.gym(900, units=150)
         self.assertEqual((fact["st"], fact["why"]), ("short", "shortfall"))
-        # The contract covers the week: nothing to set, 100 to bring in by
-        # hand before Tuesday's delivery.
         self.assertEqual((fact["setTo"], fact["catchUp"], fact["day"]), (None, 100, "Tuesday"))
         [finding] = [f for f in c.findings() if f["siteKey"] == site_key(GYM)]
         self.assertMsg(finding["text"], "f.wholesale.shortfall", day=msg_param("f.wholesale.day", d=2))
@@ -489,8 +430,6 @@ class WholesaleTests(MsgAsserts, unittest.TestCase):
 
 
 def two_shop_company(contracts):
-    """A hub imports soda and tops up two shops, each selling 100 a day and
-    topped up to 120: the hub's week is what the shelves sell."""
     c = Company()
     c.site(HUB, "Import Hub")
     c.shop(SHOP_A, "Soda Shop")
@@ -506,13 +445,9 @@ def two_shop_company(contracts):
 
 
 class ChainMarginTests(unittest.TestCase):
-    """The margin is added once, over the chain, and never per hop."""
-
     def test_the_hub_sizes_the_shelves_sales_plus_the_margin_once(self):
         c = two_shop_company([(1500, {})])
         fact = c.fact(HUB, SODA)
-        # The shelves need 115 a day each with their margin; the hub's week is
-        # their sales, 1,400, plus the margin once: 1,610, not 1,400 x 1.15 x 1.15.
         self.assertEqual((fact["use"], fact["need"]), (1400, round(1400 * (1 + SUPPLY_MARGIN))))
         self.assertEqual(fact["parts"], {"lines": 0, "sites": 1400, "route": 0})
         self.assertEqual((fact["st"], fact["why"], fact["setTo"]), ("tight", "order", 1610))
@@ -527,23 +462,18 @@ class ChainMarginTests(unittest.TestCase):
     def test_a_plain_order_half_again_past_the_need_could_be_lowered(self):
         fact = two_shop_company([(3000, {})]).fact(HUB, SODA)
         self.assertEqual((fact["st"], fact["setTo"], fact["lower"]), ("covered", None, 1610))
-        # A Smart Delivery level only holds stock, so it is never told to lower.
         fact = two_shop_company([(3000, {"smart": True})]).fact(HUB, SODA)
         self.assertNotIn("lower", fact)
 
     def test_a_smart_delivery_level_is_found_by_replaying_the_pass(self):
-        # A plain 500 delivered first counts toward the level: the level is the
-        # week itself, 1,610, not 1,610 - 500.
         fact = two_shop_company([(500, {}), (1000, {"smart": True, "pier": 2})]).fact(HUB, SODA)
         self.assertEqual((fact["st"], fact["have"], fact["setTo"]), ("short", 1000, 1610))
-        # A plain 500 delivered after it comes on top: the level needs 1,110.
         fact = two_shop_company([(1000, {"smart": True}), (500, {"pier": 2})]).fact(HUB, SODA)
         self.assertEqual((fact["st"], fact["setTo"]), ("tight", 1110))
 
 
 class FindingsFollowFactsTests(unittest.TestCase):
     def company(self):
-        """A shelf tight, a shelf covered, a hub short, a paused import."""
         c = Company()
         c.site(HUB, "Import Hub")
         c.site(DISTRIB, "Distrib")
@@ -579,9 +509,6 @@ class FindingsFollowFactsTests(unittest.TestCase):
 
 
 class IdleRuleTests(MsgAsserts, unittest.TestCase):
-    """The ten cases of the idle-stock investigation (research/ux-audit-2026-09-24,
-    section 6): stock is judged against what really draws on it."""
-
     def idle(self, c, addr, slug):
         return [r for r in c.supply["idle"] if r["s"] == c.index(addr) and r["slug"] == slug]
 
@@ -619,7 +546,6 @@ class IdleRuleTests(MsgAsserts, unittest.TestCase):
         self.assertEqual(finding["group"], "notrouted")
         self.assertMsg(finding["text"], "f.notrouted.one.sells.held", site="Import Hub", stock=3000,
                        item="Soda", who="Gym", per=120, days=msg_param("f.notrouted.days", n=10))
-        # The gym's own no-plan finding gives way to it, and nothing is dead.
         self.assertEqual(self.found(c, GYM), [])
         self.assertFalse([f for f in c.findings() if f["group"] == "dead"])
 
@@ -636,7 +562,7 @@ class IdleRuleTests(MsgAsserts, unittest.TestCase):
             with self.subTest(day=day):
                 c = Company(day=day)
                 c.site(HUB, "Import Hub")
-                c.factory(FACTORY, "Factory", machines=12)  # 2,880 water a day
+                c.factory(FACTORY, "Factory", machines=12)
                 c.hold(HUB, WATER, 400)
                 c.hold(FACTORY, WATER, 20000)
                 c.plan(HUB, FACTORY, WATER, 21600)
@@ -666,8 +592,6 @@ class IdleRuleTests(MsgAsserts, unittest.TestCase):
         return c
 
     def test_6_a_new_shop_is_read_at_its_trading_day_rate(self):
-        # 4,455 is 2.8 weeks at 225 a trading day; at the calendar rate the
-        # zero days and the half opening day make of it, 4.7.
         c = self.shop(4455, 4500)
         self.assertEqual(self.idle(c, SHOP_A, SODA), [])
         self.assertEqual(self.found(c, SHOP_A), [])
@@ -681,7 +605,7 @@ class IdleRuleTests(MsgAsserts, unittest.TestCase):
     def smart_hub(self, weeks):
         c = Company()
         c.site(HUB, "Import Hub")
-        c.factory(FACTORY, "Factory")  # 240 water a day, 1,680 a week
+        c.factory(FACTORY, "Factory")
         level = round(weeks * 1680)
         c.hold(HUB, WATER, level)
         c.hold(FACTORY, WATER, 200)
@@ -703,29 +627,21 @@ class IdleRuleTests(MsgAsserts, unittest.TestCase):
         self.assertEqual((self.idle(c, HUB, WATER), self.found(c, HUB)), ([], []))
 
     def test_9_a_weekend_shop_is_judged_on_the_days_it_trades(self):
-        # 100 a day on Saturday and Sunday: its week is the 200 its two
-        # trading days sell, not seven days at its trading-day rate, so 1,000
-        # is five weeks of it. The shelf sits at its target: the target holds it.
         c = self.shop(1000, 1000, trade=100, calendar=29, trade_days=30, weekSold=200)
         [row] = self.idle(c, SHOP_A, SODA)
         self.assertEqual((row["why"], row["weeks"]), ("targetHigh", 5.0))
         self.assertEqual([f["group"] for f in self.found(c, SHOP_A)], ["target"])
 
     def test_11_a_top_up_target_too_high_carries_the_lower_target_to_type(self):
-        # 225 a day, a round every morning: the busiest day plus the margin,
-        # 259, rounded up to 260. Marked as a lowering change, not tight.
         c = self.shop(6300, 28 * 225)
         fact = c.fact(SHOP_A, SODA)
         self.assertEqual((fact["st"], fact["why"], fact["setTo"], fact.get("lowers")),
                          ("idle", "targetHigh", 260, True))
         self.assertNotIn("dem", fact)
         self.assertEqual(c.fact(SHOP_A, SODA, "dem")["setTo"], 260)
-        # Still one Today finding, the target's; the figure does not make it a raise.
         self.assertEqual([f["group"] for f in self.found(c, SHOP_A)], ["target"])
 
     def test_12_the_lower_target_covers_the_days_to_the_next_round(self):
-        # The hub's rounds leave on three weekdays, the longest gap three
-        # days: three busiest days plus the margin, 776.25, rounded up to 780.
         c = Company(day=20)
         c.site(HUB, "Import Hub")
         c.shop(SHOP_A, "Soda Shop")
@@ -750,11 +666,11 @@ class IdleRuleTests(MsgAsserts, unittest.TestCase):
         c.site(DISTRIB, "Distrib")
         c.shop(GYM, "Gym")
         c.shop(SHOP_A, "Soda Shop")
-        c.hold(HUB, SODA, 3000)                   # not routed: the gym sells it
+        c.hold(HUB, SODA, 3000)
         c.hold(GYM, SODA, 1200, 120)
-        c.hold(DISTRIB, WATER, 5000)              # not moving
-        c.hold(SHOP_A, BEER, 6300, 225)           # a top-up target too high
-        c.hold(DISTRIB, BEER, 100)                # something for the top-up to send
+        c.hold(DISTRIB, WATER, 5000)
+        c.hold(SHOP_A, BEER, 6300, 225)
+        c.hold(DISTRIB, BEER, 100)
         c.plan(DISTRIB, SHOP_A, BEER, 6300)
         c.run()
         idle = {(c.business_list[int(s)]["key"], slug)
@@ -769,9 +685,6 @@ class IdleRuleTests(MsgAsserts, unittest.TestCase):
 
 
 def beer_chain(import_amount=1700, opened_b=0, sold_b=100, sold_days_b=None, target=300):
-    """The hub imports water for a factory (one machine: 240 water a day into
-    720 beer), which tops up a depot that tops up two shops selling beer, 200
-    and `sold_b` a day. Shop B opened on `opened_b`."""
     c = Company()
     c.site(HUB, "Import Hub")
     c.factory(FACTORY, "Brewery")
@@ -796,18 +709,11 @@ def beer_chain(import_amount=1700, opened_b=0, sold_b=100, sold_days_b=None, tar
 
 
 class DemandSizingTests(unittest.TestCase):
-    """24/7 sizes a factory line at capacity with no margin; Demand at what
-    the ends draw of its product, plus the margin once, never past capacity.
-    A fact carries under `dem` only what Demand sizing changes."""
-
     def test_the_factory_input_is_sized_on_the_shops_in_demand_mode(self):
         c = beer_chain()
         fact = c.fact(FACTORY, WATER)
-        # 24/7: the machine's 240 a day, no margin; the top-up of 300 covers it.
         self.assertEqual((fact["st"], fact["use"], fact["need"], fact["have"]),
                          ("covered", 240, 240, 300))
-        # Demand: the shops sell 300 beer a day of the 720 the line could make,
-        # so it eats 100 water, 115 with the margin, added once.
         self.assertEqual(fact["dem"], {"use": 100, "need": 115})
         dem = c.fact(FACTORY, WATER, "dem")
         self.assertEqual((dem["st"], dem["use"], dem["need"], dem["have"]), ("covered", 100, 115, 300))
@@ -819,7 +725,6 @@ class DemandSizingTests(unittest.TestCase):
         self.assertEqual(cap["parts"], {"lines": 1680, "sites": 0, "route": 0})
         self.assertEqual((dem["st"], dem["use"], dem["need"], dem["setTo"]), ("covered", 700, 805, None))
         self.assertEqual(dem["parts"], {"lines": 700, "sites": 0, "route": 0})
-        # The finding follows the mode.
         cap_found = [f for f in c.findings("cap") if f["siteKey"] == site_key(HUB)]
         self.assertEqual([f["group"] for f in cap_found], ["feed"])
         self.assertFalse([f for f in c.findings("dem") if f["siteKey"] == site_key(HUB)])
@@ -831,11 +736,8 @@ class DemandSizingTests(unittest.TestCase):
                 self.assertNotIn("dem", c.fact(addr, slug))
 
     def test_a_shop_open_four_days_is_extrapolated_and_named(self):
-        # Opened on day 16, selling 50, 75 and 100 on days 17 to 19: the coming
-        # week centres on day 23, where the line reads 200 a day.
         c = beer_chain(opened_b=16, sold_b=75, sold_days_b=[[17, 50], [18, 75], [19, 100]])
         dem = c.fact(FACTORY, WATER, "dem")
-        # 200 + 200 = 400 beer a day of 720: 133 water, 153 with the margin.
         self.assertEqual((dem["use"], dem["need"]), (133, 153))
         self.assertEqual(dem["ramp"], [c.index(SHOP_B)])
         self.assertEqual(c.fact(HUB, WATER, "dem")["ramp"], [c.index(SHOP_B)])
@@ -852,15 +754,11 @@ class DemandSizingTests(unittest.TestCase):
         c.lines[SHOP_A][BEER]["rate"] = 2000
         c.run()
         fact = c.fact(FACTORY, WATER)
-        # The shops want more than the line can make: both modes read 240.
         self.assertNotIn("dem", fact)
         self.assertEqual((fact["use"], fact["need"]), (240, 240))
 
 
 class ExtractTests(unittest.TestCase):
-    """What extract() sends: the facts, the margin and the rounding, and the
-    findings twice, the second time with factory lines sized on demand."""
-
     def test_the_payload_carries_the_facts_and_both_passes_of_findings(self):
         import tempfile
         from tests import es3_fixture
@@ -883,7 +781,7 @@ class ExtractTests(unittest.TestCase):
         json.dumps(data)
 
     def test_tight_is_never_a_finding_in_either_mode(self):
-        c = beer_chain(import_amount=1700, target=105)  # Demand: 105 against 100, 115 with the margin
+        c = beer_chain(import_amount=1700, target=105)
         seen = 0
         for mode in ("cap", "dem"):
             tight = {(c.business_list[int(s)]["key"], slug)
@@ -896,11 +794,7 @@ class ExtractTests(unittest.TestCase):
 
 
 class RoundOneFixTests(MsgAsserts, unittest.TestCase):
-    """Review round 1: the fixes each on a company of its own."""
-
     def mill(self, own=1000):
-        """The Hub imports 800 a week and tops the Mill up to 300; the Mill
-        imports `own` a week itself and eats 1,680 a week."""
         c = Company()
         c.site(HUB, "Import Hub")
         c.factory(FACTORY, "Mill")
@@ -918,12 +812,8 @@ class RoundOneFixTests(MsgAsserts, unittest.TestCase):
     def test_m1_a_factory_input_with_its_own_import_keeps_that_contract(self):
         c = self.mill()
         fact = c.fact(FACTORY, WATER)
-        # One daily word for the input, and its own contract judged beside it.
         self.assertEqual((fact["role"], fact["cad"], fact["imp"]), ("input", "daily", True))
         own = fact["import"]
-        # The route comes first (round 12, factory first): the Hub sends all
-        # 800 it imports, and the Mill's own contract brings the rest of the
-        # 1,680, 880 of its 1,000.
         self.assertEqual((own["cad"], own["have"], own["use"]), ("weekly", 1000, 880))
         self.assertEqual(own["st"], "covered")
         self.assertEqual(set(own) - FACT_KEYS, set())
@@ -942,13 +832,10 @@ class RoundOneFixTests(MsgAsserts, unittest.TestCase):
         for d in range(13, 20):
             c.ship(d, HUB, FACTORY, {WATER: 100})
         c.run()
-        # A top-up of 200 for a line that eats 240: short without the contract.
         self.assertEqual(c.fact(FACTORY, WATER)["st"], "short")
         own = c.fact(FACTORY, WATER)["import"]
         self.assertEqual((own["st"], own["why"], own["lvl"], own["have"]), ("paused", "order", "critical", 1000))
-        # A paused contract brings nothing: the Hub carries the Mill's whole week.
         self.assertEqual((c.fact(HUB, WATER)["st"], c.fact(HUB, WATER)["use"]), ("short", 1680))
-        # One finding, with the input, naming both ways out.
         [feed] = [f for f in c.findings() if f["siteKey"] == site_key(FACTORY) and f["group"] == "feed"]
         self.assertMsg(feed["text"], "f.feed.target.raise.resume", item="Water", target=200, n=20,
                        per=240, site="Mill", **{"set": 240})
@@ -968,11 +855,10 @@ class RoundOneFixTests(MsgAsserts, unittest.TestCase):
         c.contract(HUB, SODA, 2000, smart=True)
         for d in range(13, 20):
             c.ship(d, HUB, FACTORY, {WATER: 240})
-        c.ship(16, HUB, FACTORY, {SODA: 2000})  # the target's first fill
+        c.ship(16, HUB, FACTORY, {SODA: 2000})
         c.run()
         hub = c.fact(HUB, SODA)
         self.assertEqual((hub["st"], hub["why"], hub["use"]), ("idle", "notMoving", 0))
-        # Before the import has no draw to walk for it: Idle stock holds it.
         self.assertFalse([r for r in c.supply["imports"] if r["slug"] == SODA])
         self.assertTrue([r for r in c.supply["idle"] if r["slug"] == SODA and r["s"] == c.index(HUB)])
 
@@ -991,21 +877,16 @@ class RoundOneFixTests(MsgAsserts, unittest.TestCase):
         self.assertEqual((c.fact(GYM, SODA)["st"], c.fact(GYM, SODA)["lvl"]), ("short", "critical"))
 
     def test_s4_a_new_fact_carries_no_figure_to_set(self):
-        # A 110 top-up covers the 100 a day, not the margin: tight on an old
-        # shop, but a shop three trading days old is new, and asks nothing.
         c = shelf_company(target=110, trade_days=3)
         c.run()
         fact = c.fact(SHOP_A, SODA)
         self.assertEqual((fact["st"], fact["setTo"]), ("new", None))
-        # Its top-up already below what it sells is short, young or not.
         c = shelf_company(target=50, trade_days=3)
         c.run()
         fact = c.fact(SHOP_A, SODA)
         self.assertEqual((fact["st"], fact["setTo"]), ("short", 120))
 
     def starved(self, earlier):
-        """A brewery fed 60 a day on days 16-19 of a 240 a day line; `earlier`
-        is a day before the window it was fed on, or None."""
         c = Company()
         c.site(HUB, "Import Hub")
         c.factory(FACTORY, "Brewery")
@@ -1016,7 +897,7 @@ class RoundOneFixTests(MsgAsserts, unittest.TestCase):
         c.plan(HUB, FACTORY, WATER, 300)
         c.plan(FACTORY, DISTRIB, BEER, 400)
         c.contract(HUB, WATER, 1700)
-        c.ship(11, FACTORY, DISTRIB, {BEER: 100})  # the log reaches back past the window
+        c.ship(11, FACTORY, DISTRIB, {BEER: 100})
         if earlier is not None:
             c.ship(earlier, HUB, FACTORY, {WATER: 240})
         for d in range(16, 20):
@@ -1026,7 +907,6 @@ class RoundOneFixTests(MsgAsserts, unittest.TestCase):
 
     def test_s5_a_first_fill_is_the_first_the_whole_log_names_the_item(self):
         self.assertEqual((self.starved(None)["st"], self.starved(None)["why"]), ("new", "firstFill"))
-        # Fed on day 8, before the window: starved now, not new.
         self.assertNotEqual(self.starved(8)["st"], "new")
 
     def test_s6_a_week_of_a_weekend_shop_is_two_trading_days(self):
@@ -1039,9 +919,6 @@ class RoundOneFixTests(MsgAsserts, unittest.TestCase):
         self.assertEqual((fact["use"], fact["st"]), (200, "covered"))
 
     def depot_fed(self, target):
-        """Distrib, topped up from the Hub to `target`, sends a shop selling
-        100 a day its soda; the Hub imports 5,000 a week, so the route is
-        limited by its target alone. No delivery log is needed."""
         c = Company()
         c.site(HUB, "Import Hub")
         c.site(DISTRIB, "Distrib")
@@ -1056,9 +933,6 @@ class RoundOneFixTests(MsgAsserts, unittest.TestCase):
         return c.fact(DISTRIB, SODA)
 
     def test_n3_a_depot_whose_sender_only_holds_stock_asks_for_an_import(self):
-        """The Hub holds 5,000 and nothing brings it any: a holding runs out,
-        so the route is no standing supply, and Distrib's inbound falls short
-        of the 700 a week it sends on."""
         c = Company()
         c.site(HUB, "Import Hub")
         c.site(DISTRIB, "Distrib")
@@ -1072,8 +946,6 @@ class RoundOneFixTests(MsgAsserts, unittest.TestCase):
         fact = c.fact(DISTRIB, SODA)
         self.assertEqual((fact["st"], fact["why"], fact["cad"], fact["use"], fact["need"], fact["setTo"]),
                          ("noplan", "order", "weekly", 700, 805, 810))
-        # 5,300 held between them is weeks of it: still a finding, a warning
-        # saying how long it lasts and naming the Hub's route.
         self.assertEqual((fact["lvl"], fact["lasts"], fact["passes"]), ("warn", 53.0, c.index(HUB)))
 
     def test_n3_a_depot_only_a_route_feeds_is_judged_on_its_top_up(self):
@@ -1090,11 +962,7 @@ class RoundOneFixTests(MsgAsserts, unittest.TestCase):
 
 
 class RoundTwoFixTests(MsgAsserts, unittest.TestCase):
-    """Review round 2: the fixes each on a company of its own."""
-
     def test_a_new_sites_first_fill_is_no_draw_at_the_depot_behind_it(self):
-        # The Hub tops a brewery that opened on day 16 up with 2,000, then
-        # 240 a day; the brewery's log starts on the fill.
         c = Company()
         c.site(HUB, "Import Hub")
         c.factory(FACTORY, "Brewery")
@@ -1111,13 +979,10 @@ class RoundTwoFixTests(MsgAsserts, unittest.TestCase):
         self.assertEqual(row["perDay"], 240)
         self.assertNotEqual(c.fact(HUB, WATER)["st"], "short")
         self.assertFalse([f for f in c.findings() if f["siteKey"] == site_key(HUB)])
-        # The brewery's own input is on its first fill, by the same rule.
         self.assertEqual((c.fact(FACTORY, WATER)["st"], c.fact(FACTORY, WATER)["why"]), ("new", "firstFill"))
 
     def test_a_depot_only_a_route_feeds_carries_its_day_and_a_figure_to_set(self):
         short = RoundOneFixTests().depot_fed(80)
-        # A day's figures: its busiest day's draw of 100, 115 with the margin,
-        # against the 80 the top-up holds, and the top-up to set.
         self.assertEqual((short["cad"], short["use"], short["need"], short["have"], short["setTo"]),
                          ("daily", 100, 115, 80, 120))
         self.assertNotIn("parts", short)
@@ -1145,8 +1010,6 @@ class RoundTwoFixTests(MsgAsserts, unittest.TestCase):
                     self.assertMsg(notes[0]["text"], "f.topup", **{"set": 120})
 
     def test_stock_a_factory_holds_that_a_depots_plans_need_is_not_routed(self):
-        # The factory is topped up with soda nothing there uses; the Distrib
-        # sends soda to a shop but nothing brings the Distrib any.
         c = Company()
         c.site(HUB, "Import Hub")
         c.factory(FACTORY, "Brewery")
@@ -1177,16 +1040,11 @@ class RoundTwoFixTests(MsgAsserts, unittest.TestCase):
         [note] = [f for f in c.findings() if f["siteKey"] == site_key(FACTORY)
                   and f["group"] in ("notrouted", "dead")]
         self.assertMsg(note["text"], "f.dead.route")
-        # Pins the wording: unused top-ups must not advise removing stock.
         self.assertNotIn("remove", plain(note["text"]))
 
 
 class RoundThreeFixTests(MsgAsserts, unittest.TestCase):
-    """Review round 3: the fixes each on a company of its own."""
-
     def test_a_depot_a_wholesale_store_feeds_is_fed_so_nothing_is_not_routed_to_it(self):
-        # Distrib gets 1,000 soda a week wholesale and sends it to a shop; the
-        # Brewery holds 2,000 soda nothing uses.
         c = Company()
         c.site(HUB, "Import Hub")
         c.factory(FACTORY, "Brewery")
@@ -1206,8 +1064,6 @@ class RoundThreeFixTests(MsgAsserts, unittest.TestCase):
         self.assertFalse([f for f in c.findings() if f["group"] == "notrouted"])
 
     def test_a_paused_own_import_never_makes_a_topped_up_input_direct(self):
-        # The Mill's own contract, paused at 2,000, would cover the week; the
-        # Hub's top-up of 300 is what brings it.
         c = Company()
         c.site(HUB, "Import Hub")
         c.factory(FACTORY, "Mill")
@@ -1223,7 +1079,6 @@ class RoundThreeFixTests(MsgAsserts, unittest.TestCase):
         fact = c.fact(FACTORY, WATER)
         self.assertEqual((fact["role"], fact["cad"], fact["have"], fact["st"]), ("input", "daily", 300, "covered"))
         own = fact["import"]
-        # The top-up covers the line: paused on purpose, most likely; no finding.
         self.assertEqual((own["st"], own["why"], own["lvl"], own["have"], own["from"]),
                          ("paused", "topup", "info", 2000, c.index(HUB)))
         need = next(n for s in c.supply["factories"]["sites"] for n in s["needs"] if n["slug"] == WATER)
@@ -1232,8 +1087,6 @@ class RoundThreeFixTests(MsgAsserts, unittest.TestCase):
         self.assertFalse([f for f in c.findings() if f["group"] == "paused"])
 
     def test_a_depot_a_wholesale_store_feeds_is_judged_on_its_contract(self):
-        # Distrib gets 1,000 water a week wholesale and tops the brewery up
-        # to 300; the brewery eats 1,680 a week.
         def run(amount):
             c = Company()
             c.factory(FACTORY, "Brewery")
@@ -1252,7 +1105,6 @@ class RoundThreeFixTests(MsgAsserts, unittest.TestCase):
         self.assertFalse([m for f in c.findings() for m in msgs(f["text"])
                           if m.key in ("f.import.noplan", "f.import.noplan.route", "f.import.noplan.sites",
                                        "f.import.noplan.sites.route", "f.depot.noplan.route")])
-        # Said from the fact, on the depot's page by way of its factory lines.
         [note] = [f for f in c.findings() if f["siteKey"] == site_key(DISTRIB)]
         self.assertEqual(note["group"], "wholesale")
         self.assertMsg(note["text"], "f.depot.wholesale.raise", item="Water", have=1000, use=1680,
@@ -1260,9 +1112,6 @@ class RoundThreeFixTests(MsgAsserts, unittest.TestCase):
         self.assertEqual(run(2000).fact(DISTRIB, WATER)["st"], "covered")
 
     def wholesale_distrib(self, amount, top_up=None):
-        """Distrib gets `amount` soda a week wholesale and sends a shop
-        selling 100 a day its soda; `top_up`, the Hub's route to it, tops it
-        up to that target each morning from the Hub's own weekly import."""
         c = Company()
         c.site(HUB, "Import Hub")
         c.site(DISTRIB, "Distrib")
@@ -1288,18 +1137,12 @@ class RoundThreeFixTests(MsgAsserts, unittest.TestCase):
                        **{"set": 810})
 
     def test_a_wholesale_depot_topped_up_as_well_is_judged_on_its_contract_with_the_top_up_on_it(self):
-        # A route topping Distrib up to 20 a day brings 140 of the 700 a week
-        # used: the contract answers for the other 560, 665 with the margin
-        # on the shops' week.
         fact = self.wholesale_distrib(400, top_up=20).fact(DISTRIB, SODA)
         self.assertEqual((fact["cad"], fact["have"], fact["use"], fact["need"], fact["st"]),
                          ("weekly", 400, 560, 665, "short"))
         self.assertEqual(self.wholesale_distrib(600, top_up=20).fact(DISTRIB, SODA)["st"], "tight")
         self.assertEqual(self.wholesale_distrib(700, top_up=20).fact(DISTRIB, SODA)["st"], "covered")
-        # A route whose target can bring what the contract leaves covers it:
-        # the morning round tops up whatever the week's delivery did not.
         self.assertEqual(self.wholesale_distrib(200, top_up=200).fact(DISTRIB, SODA)["st"], "covered")
-        # Short beside the route: the route's week is named.
         c = self.wholesale_distrib(200, top_up=20)
         [note] = [f for f in c.findings() if f["siteKey"] == site_key(DISTRIB)]
         self.assertEqual(note["group"], "wholesale")
@@ -1312,11 +1155,7 @@ class RoundThreeFixTests(MsgAsserts, unittest.TestCase):
 
 
 class RoundSixFixTests(MsgAsserts, unittest.TestCase):
-    """Review round 6."""
-
     def test_a_paused_own_import_beside_a_line_waiting_on_another_input_is_quiet(self):
-        # The beer recipe here needs soda too, which nothing brings: the line
-        # stands still for want of it, whatever the water does.
         recipes = {BEER: {**RECIPES[BEER], "ingredients": RECIPES[BEER]["ingredients"] + [
             {"slug": SODA, "item": "Soda", "per": 5}]}}
         c = Company()
@@ -1343,8 +1182,6 @@ class RoundSixFixTests(MsgAsserts, unittest.TestCase):
                           if m.key.endswith(".resume")])
 
     def test_the_paused_own_import_is_named_in_the_sizing_where_the_top_up_falls_short(self):
-        # In 24/7 the 200 top-up is short of the 240 a day the line eats; the
-        # row carries ownPaused, and Demand's copy says the same where it holds.
         c = Company()
         c.site(HUB, "Import Hub")
         c.factory(FACTORY, "Mill")
@@ -1357,8 +1194,6 @@ class RoundSixFixTests(MsgAsserts, unittest.TestCase):
         c.run()
         need = next(n for s in c.supply["factories"]["sites"] for n in s["needs"] if n["slug"] == WATER)
         self.assertTrue(need["ownPaused"])
-        # With no shop behind the line, Demand sizes it as 24/7 does: the same
-        # critical paused contract, so the row carries no Demand copy at all.
         dem = _supply_fact(c.supply["facts"], c.index(FACTORY), WATER, "dem")
         self.assertEqual((dem["st"], dem["import"]["st"], dem["import"]["lvl"]), ("short", "paused", "critical"))
         self.assertNotIn("dem", need)
@@ -1376,8 +1211,6 @@ class RoundSixFixTests(MsgAsserts, unittest.TestCase):
                        day=msg_param("f.wholesale.day", d=2), **{"set": 810})
 
     def test_a_wholesale_shop_reads_out_the_delivery_that_runs_out_first(self):
-        # Three shelves on wholesale at one gym: two orders short of the week
-        # whose stock reaches the drop (warn), one that runs out before it.
         c = Company()
         c.shop(GYM, "Gym")
         for slug, units, amount in ((SODA, 500, 600), (WATER, 500, 500), (BEER, 150, 900)):
@@ -1391,10 +1224,7 @@ class RoundSixFixTests(MsgAsserts, unittest.TestCase):
 
 
 class RoundTenFixTests(unittest.TestCase):
-    """Review round 10: a wholesale order short of the week that also runs dry."""
-
     def gym(self, units, trade_days=30):
-        # 1,200 a week against the 1,232 the gym sells (176 a day), due Monday.
         c = Company()
         c.shop(GYM, "Gym", trade_days=trade_days)
         c.hold(GYM, SODA, units, 176)
@@ -1404,13 +1234,10 @@ class RoundTenFixTests(unittest.TestCase):
 
     def test_short_of_the_week_and_dry_before_monday_carries_both_figures(self):
         fact = self.gym(100)
-        # 1.5 days of 176 to Monday's drop: 264, 164 more than the 100 held.
         self.assertEqual((fact["st"], fact["why"], fact["lvl"], fact["day"]), ("short", "shortfall", "critical", "Monday"))
         self.assertEqual((fact["setTo"], fact["catchUp"]), (1420, 164))
 
     def test_a_new_shop_carries_no_figure_to_bring_in(self):
-        # A 1,500 contract and stock that reaches Monday's drop, on a shop
-        # three trading days old: nothing to say yet.
         c = Company()
         c.shop(GYM, "Gym", trade_days=3)
         c.hold(GYM, SODA, 1000, 176)
@@ -1436,11 +1263,6 @@ class StableOrderTests(unittest.TestCase):
 
 
 class FixtureKeyTests(unittest.TestCase):
-    """The board's fixture (tests/fixtures/r8_supply.json) holds the board to
-    what Python sends: the same keys, the same units and the same reasons."""
-
-    # Every (status word, reason) _supply_status() can send, and the fields the
-    # rows Python sends always carry (a row may carry more).
     WHYS = {
         "made": {None}, "paused": {"order", "topup"}, "noplan": {"target", "order", "source", "priced", "upstream"},
         "new": {"young", "firstFill"}, "short": {"order", "shortfall", "target", "dry"},
@@ -1451,7 +1273,6 @@ class FixtureKeyTests(unittest.TestCase):
     OPTIONAL = {
         "needs": {"dem", "ownPaused"}, "idle": {"unfed", "routedFrom", "importLevel", "smart", "dem"},
         "shops": {"wholesale", "wholesaleDay"},
-        # R13's line hours: accepted whether or not the fixture carries them yet.
         "lines": {"hoursNow", "thinDay", "needHours", "demBasis", "running", "status", "why", "level",
                   "dem"},
     }
@@ -1485,12 +1306,10 @@ class FixtureKeyTests(unittest.TestCase):
                         self.assertLessEqual(set(fact), FACT_KEYS)
                         self.assertLessEqual(set(base.get("dem", {})), FACT_KEYS - {"dem"})
                         self.assertIn(fact["why"], self.WHYS[fact["st"]])
-                        # A week's figures carry the week's split; a day's none.
                         weekly = fact["cad"] == "weekly"
                         self.assertEqual("parts" in base, weekly)
                         if fact["role"] == "output":
                             self.assertEqual((fact["use"], fact["need"], fact["setTo"]), (0, 0, None))
-                        # A figure to lower is a shelf's too-high top-up, and below it.
                         if fact.get("lowers"):
                             self.assertEqual((fact["st"], fact["why"], fact["role"], fact["cad"]),
                                              ("idle", "targetHigh", "shelf", "daily"))
@@ -1512,8 +1331,6 @@ class FixtureKeyTests(unittest.TestCase):
         self.assertEqual(set(fixture["alertsDemand"]), {"lines", "minor"})
         theirs = self.rows(fixture["supply"])
         for kind in theirs:
-            # A key with a leading underscore is Python's own (a line's _posts,
-            # for the factory roster) and leaves before the payload does.
             sent = [{k: v for k, v in row.items() if not k.startswith("_")}
                     for supply in mine for row in self.rows(supply)[kind]]
             self.assertTrue(sent, kind)
@@ -1525,7 +1342,6 @@ class FixtureKeyTests(unittest.TestCase):
                     self.assertLessEqual(always, set(row))
                     self.assertLessEqual(set(row), always | optional)
 
-    # What a factoryStaffing row carries (_factory_staffing()), and a line of it.
     STAFFING_ROW = {"key", "s", "name", "lines", "headcount", "wageDay", "delta"}
     STAFFING_LINE = {"slug", "item", "machines", "hoursNow", "hours", "from", "to", "cuts"}
 
@@ -1549,8 +1365,6 @@ class FixtureKeyTests(unittest.TestCase):
 
 
 class IssuedTicketTests(unittest.TestCase):
-    """Issue #159: a cinema's ticket is issued at the kiosk, never stocked."""
-
     def cinema(self):
         c = Company()
         c.site(HUB, "Import Hub")
@@ -1563,8 +1377,6 @@ class IssuedTicketTests(unittest.TestCase):
         return c
 
     def test_the_flow_node_holds_the_concessions_and_not_the_ticket(self):
-        # The flow panel read the ticket as "0 on hand, needs 1,300, refill
-        # brings 0", a stocked line with no plan.
         c = self.cinema()
         node = next(n for n in c.supply["graph"]["nodes"] if n["id"] == site_key(SHOP_A))
         self.assertEqual([i["slug"] for i in node["items"]], ["ba:itemname_popcorn"])
@@ -1575,10 +1387,6 @@ class IssuedTicketTests(unittest.TestCase):
         self.assertFalse([f for f in c.findings() if "ticket" in json.dumps(f).lower()])
 
     def test_a_theatres_concessions_are_stock_like_any_shops(self):
-        """Issue #159: a theatre's main line is its ticket, but its martini and
-        cheese platter are bought in and run out. Nothing in supply reads the
-        business type to drop them: the plan, the shelf row and the flow node
-        all carry them, the ticket none of these."""
         c = Company()
         c.site(HUB, "Import Hub")
         c.site(SHOP_A, "Playhouse", status="retail", kind="ba:businesstype_theater")

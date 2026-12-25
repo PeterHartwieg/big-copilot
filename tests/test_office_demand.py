@@ -1,4 +1,3 @@
-"""Office demand plans use synthetic customer history and preserve other duties."""
 import json
 import tempfile
 import unittest
@@ -11,7 +10,6 @@ from tests.test_staff_hire import COMPUTER, LAW, LAWYER, STREET, lawyer, office_
 
 def plan(customers=1, staffed=4, history=True, missing=(), closed=False, support=False, door=50, days=14, closed_day=None,
          computers=4):
-    # `customers` is one count for every report, or a function of the day number.
     count = customers if callable(customers) else (lambda day: customers)
     opens = [[] if closed else [[8, 16]] for _ in range(7)]
     employees = [lawyer(f'l{i}') for i in range(staffed)]
@@ -46,9 +44,6 @@ def plan(customers=1, staffed=4, history=True, missing=(), closed=False, support
 
 class OfficeDemandTests(unittest.TestCase):
     def test_two_readings_well_under_todays_staffing_cut_to_them_plus_one(self):
-        # 1 an hour in both of the latest weeks under today's 4: three under,
-        # past what the plan's own one-computer steps can explain, so the plan
-        # is the higher reading plus one spare computer.
         row, _, _ = plan()
         self.assertTrue(row['demandBased'])
         self.assertEqual(row['need'][LAWYER][1][10], 2)
@@ -59,17 +54,14 @@ class OfficeDemandTests(unittest.TestCase):
         self.assertEqual(row['need'][LAWYER][1][10], 11)
 
     def test_one_under_todays_staffing_never_cuts(self):
-        # 10 under today's 11 may be the week before the plan's own step up.
         row, _, _ = plan(customers=10, staffed=11, computers=24)
         self.assertEqual(row['need'][LAWYER][1][10], 11)
 
     def test_only_one_of_the_two_readings_low_keeps_todays_staffing(self):
-        # The older week read 10, the latest 19, under today's 20: no cut.
         row, _, _ = plan(customers=lambda day: 19 if day > 7 else 10, staffed=20, computers=24)
         self.assertEqual(row['need'][LAWYER][1][10], 20)
 
     def test_a_single_report_never_cuts(self):
-        # Only the latest week filed a report for this weekday: no cut.
         _, save, business = plan(customers=10, staffed=20, computers=24)
         reg = save.items(save.root['BuildingRegistrations'])[0]
         for day in save.items(reg['orderHistory']):
@@ -83,11 +75,8 @@ class OfficeDemandTests(unittest.TestCase):
         self.assertEqual(row['need'][LAWYER][2][10], 11)
 
     def test_a_large_office_never_cuts_its_own_step_up(self):
-        # From 20 computers a reading one under is full (95%) and grew the
-        # hour; 19 and 19 under today's 21 must not cut it back to 20.
         row, _, _ = plan(customers=19, staffed=21, computers=24)
         self.assertEqual(row['need'][LAWYER][1][10], 21)
-        # 38 at 41: full at 38, 39 and 40, so the plan settles at 41.
         row, _, _ = plan(customers=38, staffed=41, computers=50)
         self.assertEqual(row['need'][LAWYER][1][10], 41)
         row, _, _ = plan(customers=38, staffed=40, computers=50)
@@ -99,8 +88,6 @@ class OfficeDemandTests(unittest.TestCase):
         self.assertEqual(row['need'][LAWYER][1][10], 21)
 
     def test_a_computer_just_added_is_not_planned_away(self):
-        # Two weeks of 2 an hour, then a third computer staffed: 2 is under 95%
-        # of 3, but the reports came from two computers, so the third stays.
         row, _, _ = plan(customers=2, staffed=3)
         self.assertEqual(row['need'][LAWYER][1][10], 3)
 
@@ -120,13 +107,9 @@ class OfficeDemandTests(unittest.TestCase):
         self.assertEqual(row['need'][LAWYER][1][10], 2)
 
     def test_building_capacity_below_todays_staffing_bounds_the_floor(self):
-        # Three computers staffed in a building that takes two customers an
-        # hour: the floor is today's staffing up to the building capacity.
         row, _, _ = plan(customers=1, staffed=3, door=2)
         self.assertEqual(row['basis'][LAWYER][1][10], 'measured')
         self.assertEqual(row['need'][LAWYER][1][10], 2)
-        # The same floor for an hour with no report: on a weekend, where the
-        # office default staffs two, four staffed for three customers keep three.
         row, _, _ = plan(customers=1, staffed=4, door=3, missing=(12,))
         self.assertEqual(row['basis'][LAWYER][6][12], 'office')
         self.assertEqual(row['need'][LAWYER][6][12], 3)
@@ -159,9 +142,6 @@ class OfficeDemandTests(unittest.TestCase):
         self.assertEqual(row['need'][LAWYER][1][10], 4)
 
     def test_staffed_hour_with_no_report_is_no_reading_once_data_is_complete(self):
-        # Unlike a shop's, an hour with no report on file is not a measured
-        # zero: the office may only now be staffed then (its hours extended,
-        # or the office default applied), so it keeps the default or today's.
         row, _, _ = plan(customers=2, staffed=3, missing=(12, 13, 14, 15))
         self.assertEqual(row['basis'][LAWYER][1][12], 'office')
         self.assertEqual(row['need'][LAWYER][1][12], 4)
@@ -175,7 +155,6 @@ class OfficeDemandTests(unittest.TestCase):
         self.assertEqual(row['need'][LAWYER][0][10], 4)
 
     def test_unstaffed_hour_keeps_the_default_rather_than_measured_zero(self):
-        # Nobody at a computer files no customers; that zero is not demand.
         _, save, business = plan(customers=1, staffed=4)
         reg = save.items(save.root['BuildingRegistrations'])[0]
         for scheduled in save.items(reg['scheduleDays']):
@@ -192,9 +171,6 @@ class OfficeDemandTests(unittest.TestCase):
         self.assertEqual(row['basis'][LAWYER][1][9], 'measured')
 
     def test_every_hour_staff_limited_never_plans_the_old_headcount(self):
-        # Office customers are the professionals at a computer, one for one,
-        # so a fully used hour says nothing of the demand above it: the shop's
-        # censored estimate adds a computer there rather than keeping the week.
         row, _, _ = plan(customers=2, staffed=2)
         cells = [(wd, h) for wd in range(7) for h in range(8, 16)]
         self.assertTrue(all(row['basis'][LAWYER][wd][h] == 'censored' for wd, h in cells))
@@ -219,8 +195,6 @@ class CountsOnlyTests(unittest.TestCase):
         self.assertEqual(office['open'], ALL_DAY_OPEN)
 
     def test_an_office_gets_no_hour_findings(self):
-        # 1 an hour under 4 computers would be overstaffed hours on today's
-        # staffing; an office's reports cannot say what was on, so none.
         _, save, business = plan(customers=1, staffed=4)
         _, staff = _staff(save, Names({}))
         grids = _hourly(save, save.items(save.root['BuildingRegistrations']), [business], {}, {COMPUTER},
@@ -268,10 +242,6 @@ class RetainedDutyTests(unittest.TestCase):
             for hour in save.items(day['hourReports']):
                 hour['customers'] = int(day['dayNumber'] % 7 not in (0, 6) and hour['hour'] < 12)
         row = self.rerun(save, business)
-        # The second computer 08-12 waits on a hire, so the lawyer keeps the
-        # 08-16 they work now rather than moving to 08-12 and leaving 12-16
-        # empty until the hire comes (issue #446): 40 professional hours and
-        # the 10 retained ones are their 50, and nobody is cut.
         self.assertEqual(sum(s['t']-s['f'] for s in row['shifts'] if s['p'] is not None), 40)
         self.assertEqual(row['shortHours'], [])
         self.assertEqual(row['_hire']['fewer'], [])

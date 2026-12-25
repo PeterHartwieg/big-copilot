@@ -1,14 +1,3 @@
-// Expansion › Open a store (docs/dashboard-reference.md, "Open a store"): the four
-// steps a plan walks -- what, where, the investment, break even -- the Demand
-// cell's way in, the plans kept per character, and the financing panel. Step 5,
-// the checklist until opening, is tests/open_store_checklist.test.cjs; step 6,
-// after opening, is tests/open_store_opened.test.cjs. The board is the CLI page
-// rendered from the synthetic day-47 payload snapshot
-// (tests/fixtures/payload_snapshot/, never a real save; setup in
-// tests/_open_store.cjs). Its one rival shop in Midtown (9 Broadway Street, an
-// M1) is the building a plan picks; the test frees it first, as the save has no
-// empty shop. Install Playwright and its Chromium browser to run; NODE_PATH may
-// point at an existing installation.
 const {test} = require('node:test');
 const H = require('./_open_store.cjs');
 const {assert, en, textEn, textRe, LIQ, MID, SITE, board, steps, strip, money, planned, opened, FULL, OPENED} = H;
@@ -57,7 +46,6 @@ test('headquarters finds offices and prices a default outfit and weekly rent wit
   await page.evaluate(() => { osPlansFor = null; osLoad(); drawOpenStore(); });
   assert.equal(await page.evaluate(() => osPlan().type), H.HQ);
   assert.equal(await page.evaluate(() => osStep), 'breakeven');
-  // A missing rent is unknown, never a promise of free headquarters.
   await page.evaluate(() => { osBuilding(osPlan().key).rent = null; drawOpenStore(); });
   assert.match(await page.locator('#osBody').innerText(), /Rent is unavailable/);
   assert.doesNotMatch(await page.locator('#osBody').innerText(), /\$0\/week/);
@@ -113,18 +101,14 @@ test('the view is Expansion\'s, New until opened, and starts on What with its si
   await page.waitForFunction(() => route === 'expansion/open');
   assert.equal(await page.locator('#localNav a[data-route="expansion/open"] .feature-new').isVisible(), false);
   assert.equal(await page.locator('#secOpen').isVisible(), true);
-  // The steps and the plan picker stand beside the view's tabs.
   assert.equal(await page.locator('#viewCtl #osCtl').count(), 1);
   assert.deepEqual(await steps(page), [['what', 'on', false], ['where', '', true], ['investment', '', true],
     ['breakeven', '', true], ['opening', '', true], ['open', '', true]]);
-  // From demand: the neighbourhoods with the most demand where the player has no such shop yet.
   const rows = await page.$$eval('#osBody .os-dl tbody tr', trs => trs.map(tr => tr.innerText.replace(/\s+/g, ' ')));
   assert.ok(rows.length >= 3);
   const scores = await page.$$eval('#osBody .os-dl .sc', cs => cs.map(c => +c.textContent));
   assert.deepEqual(scores, scores.slice().sort((a, b) => b - a), 'strongest demand first');
-  // Midtown's liquor store is the player's own, so Midtown is not offered for it.
   assert.ok(!rows.some(r => /Liquor Store .*Midtown/.test(r)), rows.join(' | '));
-  // Or a type: every shop the rules know, offices apart; the count is how many the player runs.
   assert.match(await page.locator('#osBody .os-type', {hasText: 'Liquor Store'}).innerText(), /Liquor Store\s*1/);
   assert.equal(await page.locator('#osBody .os-h').count(), 0, 'no plans yet');
 });
@@ -141,11 +125,9 @@ test('a Demand cell\'s Open a store here starts a plan for its type and neighbou
   const s = await strip(page);
   assert.match(s[0], new RegExp('Liquor Store ' + textRe('gr.os.strip.demand', {hood: 'Midtown', n: 68}).source));
   assert.match(s[1], textRe('gr.os.strip.nowhere', {}, {}));
-  // The finder is fixed to the plan's type, Midtown only, and lists the building.
   await page.locator('#osFinderMap .place.fr').first().waitFor();
   assert.equal(await page.locator('#osFinderMap .fplan-type').textContent(), 'Liquor Store');
   assert.deepEqual(await page.$$eval('#osFinderMap .place.fr', r => r.map(x => x.dataset.pick)), [SITE]);
-  // The way back is Demand.
   assert.match(await page.locator('#arrive').innerText(), textRe('gr.arrive.cell', {type: 'Liquor Store', hood: 'Midtown'}, {}));
 });
 
@@ -154,19 +136,16 @@ test('Plan here opens the investment: one table by reason for the firm, a list b
   await planned(page);
   const inv = await page.evaluate(() => osInvestment(osPlan(), osBuilding(osPlan().key)));
   const b = await page.evaluate(site => premises().buildings.find(x => x.key === site), SITE);
-  // The firm charges 586 a square metre, every item at its default price, and the deposit.
   assert.equal(inv.fee, 586 * b.m2);
   assert.equal(inv.firm, inv.furniture + inv.fee + b.deposit);
   const groups = await page.$$eval('#osBody .os-inv tr.grp td', tds => tds.map(td => td.firstChild.textContent.trim()));
   assert.deepEqual(groups.filter(g => g !== en('gr.os.grp.dem') && g !== en('gr.os.grp.cap')),
     [en('gr.os.inv.firm'), en('gr.os.grp.shelf'), en('gr.os.inv.deposit')]);
   assert.ok(groups.includes(en('gr.os.grp.dem')), 'a liquor store asks for music, uniforms and a toilet');
-  // Midtown asks for an interior score: the firm lays the walls and floors free.
   assert.match(await page.locator('#osBody .os-inv td.free').locator('xpath=..').innerText(), textRe('gr.os.inv.walls.met', {hood: 'Midtown', n: 50}, {}));
   assert.equal(money(await page.locator('#osBody .os-inv tfoot td').last().textContent()), Math.round(inv.firm));
   assert.equal(money((await strip(page))[2]), Math.round(inv.firm));
   assert.deepEqual((await steps(page)).map(s => s[1]), ['done', 'done', 'on', '', '', '']);
-  // Self-installation: the items by store, a delivery each, the walls and floors Midtown asks for, the deposit.
   await page.locator('#osBody [data-os-mode="self"]').click();
   const cards = page.locator('#osBody .os-store');
   assert.ok(await cards.count() >= 3);
@@ -174,7 +153,6 @@ test('Plan here opens the investment: one table by reason for the firm, a list b
   assert.equal(money(await page.locator('#osBody .os-total b').textContent()), Math.round(inv.self));
   assert.equal(inv.self, inv.furniture + inv.delivery + inv.decor + b.deposit);
   assert.match((await strip(page))[2], textRe('gr.os.strip.self', {}, {}));
-  // The choice is the plan's, and the portfolio's too (paybackMode()).
   assert.equal(await page.evaluate(() => [osPlan().mode, paybackMode()].join()), 'self,self');
 });
 
@@ -184,13 +162,11 @@ test('Include optional items: off by default and as before; on, its group counts
   const now = () => page.evaluate(() => { const p = osPlan(), b = osBuilding(p.key); return {inv: osInvestment(p, b), out: osOutfit(p, b)}; });
   const off = await now();
   const opt = off.out.opt;
-  // A liquor store takes a Cleaning station and can be robbed: the locker and a camera.
   assert.deepEqual(opt.filter(l => !Array.isArray(l[3])).map(l => [l[0], l[3]]), [['ba:itemname_cleaningstation', 'cleaning'],
     ['ba:itemname_securityguardlocker', 'security'], ['ba:itemname_securitycamera', 'security']]);
   assert.equal(off.out.lines.some(l => l[2] === 'opt'), false);
   assert.equal(await page.locator('#osBody [data-os-opt]').isChecked(), false);
   assert.equal(await page.locator('#osBody .os-inv tr.grp', {hasText: en('gr.os.grp.opt')}).count(), 0);
-  // The caption names the kinds this store gets: a liquor store all three.
   assert.equal(await page.locator('#osBody .os-optbar .quiet').innerText(), en('gr.os.opt.adds',
     {items: [en('gr.os.opt.kind.cleaning'), en('gr.os.opt.kind.security'), en('gr.os.opt.kind.also')].join(', ')}));
   assert.deepEqual(await page.evaluate(() => osOptKinds([['x', 1, 'opt', 'cleaning']])), [en('gr.os.opt.kind.cleaning')]);
@@ -206,18 +182,15 @@ test('Include optional items: off by default and as before; on, its group counts
   assert.equal(money(await page.locator('#osBody .os-inv tfoot td').last().textContent()), Math.round(on.inv.firm));
   assert.match(await page.locator('#osBody .os-optbar').innerText(), textRe('gr.os.opt.on', {}, {}));
   assert.equal(await page.evaluate(() => localStorage.getItem('ba_dash_os_optional')), '1');
-  // Self-installation buys them too, each tagged optional.
   await page.locator('#osBody [data-os-mode="self"]').click();
   assert.equal(money(await page.locator('#osBody .os-total b').textContent()), Math.round(on.inv.self));
   assert.equal(on.inv.self, off.inv.self + off.out.optFurniture + on.inv.delivery - off.inv.delivery);
   assert.equal(await page.locator('#osBody .os-store .os-tag.opt').count(), opt.length);
-  // The break even counts them, and says so.
   await page.locator('#osCtl [data-os-step="breakeven"]').click();
   await page.waitForFunction(() => osStep === 'breakeven');
   assert.ok((await page.locator('#osBody .os-note').allInnerTexts()).includes(en('gr.os.be.opt')));
   assert.equal(await page.evaluate(() => { const p = osPlan(); return osEstimate(p, osBuilding(p.key)).inv.self; }), on.inv.self);
 
-  // Kept across a reload, and off again is the list as it was.
   await page.reload({waitUntil: 'load'});
   await page.waitForFunction(() => typeof hasData === 'function' && hasData());
   assert.equal(await page.evaluate(() => osOptional()), true);
@@ -245,7 +218,6 @@ test('the plan\'s kept figures follow the optional switch until the store opens,
   await page.waitForFunction(() => osOptional() === false);
   assert.equal(await firm(), off);
   assert.equal(await days(), offDays);
-  // On when the store opens: that figure is kept, whatever the switch says later.
   await page.locator('#osBody [data-os-opt]').check();
   await page.waitForFunction(() => osOptional() === true);
   await opened(page, {opened: OPENED}, FULL);
@@ -269,18 +241,14 @@ test('Break even shows both install modes from the game\'s rules, a range, tax, 
   assert.equal(await page.locator('#osBody svg.os-chart').count(), 1);
   const notes = await page.locator('#osBody .os-note').allInnerTexts();
   assert.match(notes[0], textRe('gr.os.be.mid', {}, {anchor: 'full'}));
-  // The range behind the single figure is on hover.
   assert.match(await page.locator('#osBody .os-note .os-rng').first().getAttribute('data-tip'), /^\$[\d,]+–\$[\d,]+$/);
   assert.match(notes[1], textRe('gr.os.be.tax', {n: 5}, {anchor: 'full'}));
-  // After tax is the shown figure (the range's middle) less the tax, not the top of the range.
   const taxed = await page.evaluate(() => { const plan = osPlan(), est = osEstimate(plan, osBuilding(plan.key));
     return fmt(est.profit * OS_MID * (1 - osFacts().game.tax / 100)); });
   assert.equal(notes[1], textEn('gr.os.be.tax', {n: 5, w: taxed}));
   assert.equal(await page.locator('#osBody .os-ownc h3').innerText(), en('gr.os.own.title', {n: 1}));
-  // The player's own liquor store against the same rules, as a line and its own card.
   assert.ok(notes.some(n => textRe('gr.os.be.own', {n: 1}, {}).test(n)), notes.join('\n'));
   assert.equal(await page.locator('#osBody .os-ownc .os-site').count(), 1);
-  // Financing: off until asked for; then the amount moves only the figures.
   assert.match(await page.locator('#osFin').innerText(), textRe('gr.os.fin.off', {}, {}));
   await page.locator('#osFin [data-os-fin-on]').check();
   const facts = page.locator('#osFinFacts > div');
@@ -289,7 +257,6 @@ test('Break even shows both install modes from the game\'s rules, a range, tax, 
   await page.waitForFunction(() => osPlan().finance.amount === 20000);
   const loan = await page.evaluate(() => { const bank = osFacts().finance.banks.find(b => b.id === 'VantanderBankSettings');
     return osLoan(20000, bank); });
-  // Flat interest, floor(20,000 x 12% x 0.7 / 100 / 60) = 28 a day; 83 repaid over 241 days.
   assert.deepEqual([loan.interest, loan.repay, loan.days], [28, 83, 241]);
   assert.match(await facts.nth(1).innerText(), new RegExp("\\$111[\\s\\S]*" + textRe('gr.os.fin.daily.sub', {r: '$83', i: '$28'}).source));
   assert.match(await facts.nth(2).innerText(), new RegExp([textRe('gr.os.fin.interest.early', {n: 241}).source, textRe('gr.os.fin.interest.term', {n: 241}).source].join('|')));
@@ -307,10 +274,8 @@ test('plans are kept per character: a reload opens the plan where it was left, a
   await page.evaluate(() => openRoute('expansion/open'));
   await page.waitForFunction(() => osStep === 'breakeven');
   assert.match(await page.locator('#osCtl select[data-os-plan] option:checked').textContent(), /Liquor Store · 9 Broadway Street/);
-  // Another character's board has its own plans.
   const stored = await page.evaluate(() => Object.keys(localStorage).filter(k => k.startsWith('ba_open_store_v1:')));
   assert.deepEqual(stored, [`ba_open_store_v1:${await page.evaluate(() => D.meta.character)}`]);
-  // New plan: What again, with the plan in Your plans; deleting it empties the list.
   await page.locator('#osCtl select[data-os-plan]').selectOption('');
   await page.waitForFunction(() => osStep === 'what');
   assert.equal(await page.locator('#osBody .os-plan').count(), 1);
@@ -329,8 +294,6 @@ test('an office is planned by the office rules: fee-hours from its capacity, its
       hoods: {'ba:neighborhood_midtown': [0, 0, null]}};
     return osModel('ba:businesstype_lawfirm', {hood: 'ba:neighborhood_midtown', cap: 50, m2: 660, layout: 'K1', traffic: 0, rent: 0}, {sat: 100});
   });
-  // Every hour brings more clients than the 50 computers: the day shift bills
-  // 50 an hour, the 3 around the clock bill the rest.
   assert.equal(m.office, true);
   assert.equal(m.customers, (14 * 50 + 10 * 3) * 5 / 7 + (14 * 25 + 10 * 3) * 2 / 7);
   assert.equal(m.cogs, 0);

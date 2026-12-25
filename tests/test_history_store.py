@@ -1,10 +1,3 @@
-"""The history file on both doors: what survives a bad read, a cut write and an older save.
-
-#109: EX-3 (a history that cannot be read is never overwritten, and a write
-is never half done), EX-2 (a save older than the newest on record reads its
-own days, not a later save's) and WB-2 (the browser's copy stays small enough
-for localStorage).
-"""
 from __future__ import annotations
 
 import json
@@ -37,7 +30,6 @@ class Tmp(unittest.TestCase):
             return fh.read()
 
     def seeded(self) -> str:
-        """A history with two characters on record; its text."""
         history = History(self.path)
         for day in range(1, 61):
             history.demand("alice", day, snapshot(day))
@@ -96,16 +88,14 @@ class UnreadableHistory(Tmp):
                 self.assertEqual(saved[name][key], value)
 
     def test_an_unparseable_file_is_kept_aside_and_not_overwritten(self):
-        self.put('{"characters": {"alice": {"days": {"1": ')  # cut off mid-write
+        self.put('{"characters": {"alice": {"days": {"1": ')
         history = History(self.path)
         self.assertEqual(history.book, {})
         history.demand("alice", 2, snapshot(2))
         history.ledger("alice", 2, {"cash": 1, "profit": 0})
         self.assertFalse(history.write())
-        # This run wrote nothing: the damaged text is kept, as .bad, for a look.
         self.assertFalse(os.path.exists(self.path))
         self.assertEqual(self.read(self.path + ".bad"), '{"characters": {"alice": {"days": {"1": ')
-        # The next run starts a fresh record and writes it.
         fresh = History(self.path)
         fresh.demand("alice", 3, snapshot(3))
         fresh.write()
@@ -149,7 +139,6 @@ class UnreadableHistory(Tmp):
             self.assertFalse(history.write(), "a failed write says so")
         self.assertEqual(self.read(), before)
         self.assertEqual(sorted(os.listdir(self.tmp.name)), ["market_history.json"], "no temp file left behind")
-        # And a whole write still lands.
         self.assertTrue(history.write())
         self.assertIn("61", json.loads(self.read())["characters"]["alice"]["days"])
 
@@ -185,7 +174,6 @@ class ConcurrentCharacters(Tmp):
         self.assertEqual(sorted(map(int, saved.book["carol"]["days"])), list(range(47, 61)))
         self.assertEqual(sorted(map(int, saved.book["alice"]["days"])),
                          list(range(27, 41)) + list(range(47, 61)))
-        # An evicted character can become recent again in another build.
         other = History(self.path)
         other.demand("bob", 6, snapshot(6))
         other.write()
@@ -229,7 +217,6 @@ class OlderSave(Tmp):
             history.ledger("c", day, {"cash": day * 1000, "profit": 0})
         run = history.ledger("c", 44, {"cash": 44000, "profit": 0})
         self.assertEqual([e["day"] for e in run], [40, 44])
-        # The later day is kept for when that save is opened again.
         self.assertEqual([e["day"] for e in history.ledger("c", 47, {"cash": 47000, "profit": 0})], [40, 44, 47])
 
     def test_cash_flow_on_an_older_save_ends_on_its_own_day(self):
@@ -249,12 +236,9 @@ class OlderSave(Tmp):
         self.assertEqual([e["day"] for e in run], [30])
         history.demand("c", 30, snapshot(30))
         self.assertIn("30", history.book["c"]["days"])
-        # The later save's days are all still there for when it is opened again.
         self.assertEqual(len(history.book["c"]["ledger"]), 61)
 
     def test_stepping_back_to_an_older_save_stays_bounded(self):
-        # A record longer than any one save would leave, laid in directly:
-        # days 1 to 299, as stepping back through older saves used to pile up.
         history = History(None)
         record = history._for("c")
         record["days"] = {str(d): snapshot(d) for d in range(1, 300)}
@@ -298,8 +282,6 @@ class BrowserBound(Tmp):
                 mock.patch.object(ba_dashboard, "safe_build", return_value=ba_dashboard.Build(save, None)):
             ba_dashboard.browser_build("x.hsg", "", self.path, None)
         book = json.loads(self.read())["characters"]
-        # The character just built is the most recent; the eight kept are the
-        # last seven before it and it.
         self.assertEqual(list(book), ["old4", "old5", "old6", "old7", "old8", "old9", "now", "old3"])
         self.assertEqual(sorted(book["now"]["days"], key=int), [str(d) for d in range(47, 61)])
         self.assertEqual(len(book["now"]["ledger"]), 60, "the cash record keeps its sixty days")
@@ -310,7 +292,6 @@ class BrowserBound(Tmp):
     def test_a_damaged_browser_history_is_set_aside_and_nothing_written(self):
         self.put('{"characters": {"x"')
         save = mock.Mock(root={"characterId": "c"})
-        # build_core() loads the history first, as the real one does.
         with mock.patch.object(ba_dashboard, "load_save", return_value=save), \
                 mock.patch.object(ba_dashboard, "safe_build",
                                   side_effect=lambda s, n, h, g: (History(h).write(), ba_dashboard.Build(s, n))[1]):

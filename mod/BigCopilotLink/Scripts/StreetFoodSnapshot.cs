@@ -4,7 +4,6 @@ using System.Reflection;
 
 namespace BigCopilotLink
 {
-    /// <summary>Optional Street Food integration; all calls run on the main thread.</summary>
     public static class StreetFoodSnapshot
     {
         private const string StateKey = "foodtrucks:state";
@@ -40,7 +39,6 @@ namespace BigCopilotLink
             return false;
         }
 
-        /// <summary>Read the live instance and write only Street Food keys into the private snapshot.</summary>
         public static void CaptureInto(GameInstance instance, IDictionary<string, string> destination)
         {
             string state = null;
@@ -64,7 +62,6 @@ namespace BigCopilotLink
                 ? "{\"status\":\"unavailable\"}" : (facts ?? "{\"status\":\"fresh\"}");
         }
 
-        /// <summary>Fail closed when an installed mod cannot report current crew ownership.</summary>
         public static bool Reserved(GameInstance instance, string employeeId)
         {
             var provider = Provider();

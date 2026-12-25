@@ -1,4 +1,3 @@
-"""The shared Wiki stays usable in local watch and exported dashboards."""
 import json
 from pathlib import Path
 import threading
@@ -27,7 +26,6 @@ class WikiAssets(unittest.TestCase):
         thread.start()
         try:
             base = f'http://127.0.0.1:{server.server_port}'
-            # the compact copy the page fetches, made from the committed catalogue
             with urllib.request.urlopen(base + '/' + WIKI_SERVED + '?v=test') as response:
                 self.assertEqual(response.headers['Content-Type'], 'application/json')
                 body = response.read().decode('utf-8')
@@ -46,11 +44,9 @@ class WikiAssets(unittest.TestCase):
             thread.join()
 
     def test_export_embeds_reference_data_and_web_build_fetches_it(self):
-        # A save is not necessary to inspect the embedded reference catalogue.
         exported = render(None, live=False)
         self.assertTrue('window.BIG_COPILOT_WIKI=' in exported, 'Export lacks embedded Wiki data')
         self.assertTrue('businesstypes-giftshop' in exported, 'Export lacks the Gift Shop page')
-        # embedded without the committed file's indentation
         committed = (ROOT / 'web/wiki-data.json').read_text(encoding='utf-8')
         self.assertIn('window.BIG_COPILOT_WIKI=' + script_json(compact_wiki(committed)) + ';', exported)
         hosted = render(None, live=True)

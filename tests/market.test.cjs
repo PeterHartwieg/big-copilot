@@ -1,7 +1,3 @@
-// Market demand grid: every business type ranked on the average demand of its
-// primary products, with office agencies as their own band under the shops.
-// Install Playwright and its Chromium browser to run; NODE_PATH may point at an
-// existing Playwright installation.
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const {en, enRe} = require('./_i18n.cjs');
@@ -22,7 +18,6 @@ async function grid() {
       hoods, trendDays: 0, noOffices: ['ba:neighborhood_industrycity'], rows: [
         {item: 'Lawyer Fee (Hourly)', slug: 'ba:itemname_hourlylawyerfee', sell: true, make: false, office: true,
           cells: [{hood: hoods[0], demand: 33, providers: 2, sell: true}, null, {hood: hoods[2], demand: 66, providers: 1}]}],
-      // Python ranks rows by their best neighbourhood; the fixture is in that order.
       types: [
         {type: 'Cinema', slug: 'ba:businesstype_cinema', products: 1, mine: false, peak: 90,
           cells: [shopCell(hoods[0], 40, 1, 1), shopCell(hoods[1], 90, 1, 0), shopCell(hoods[2], 64, 1, 3)]},
@@ -53,21 +48,14 @@ test('a type cell is the average demand of its range, and a one-product type rea
   const page = await grid();
   try {
     assert.deepEqual(await rowNames(page), ['Cinema', 'Supermarket', 'Travel Agency', 'Law Firm']);
-    // The default ranking is no sentence under the heading (declutter E1).
-    // Pins the wording: the obsolete ranking summary stays absent.
     assert.doesNotMatch(await page.locator('#marketNote').innerText(), /Ranked by/);
     assert.equal((await cell(page, 1, 2).innerText()).trim(), '64');
     assert.match(await cell(page, 1, 2).getAttribute('data-tip'),
       new RegExp(enRe("gr.fact.avgAll", {d: 64, n: 3}).source + ", " + enRe("gr.fact.sellersAvg", {n: 1}).source + "$"));
     const texts = await page.$$eval('#market .cell', cs => cs.map(c => c.textContent + ' ' + c.dataset.tip).join('\n'));
-    // Pins the wording: demand and seller vocabulary must not misdescribe the figures.
     assert.doesNotMatch(texts, /\d\/\d|strong demand/, 'no product count against the 60 line anywhere');
-    // Pins the wording: demand and seller vocabulary must not misdescribe the figures.
     assert.doesNotMatch(texts, /rival seller/, 'the seller count includes the player, so nobody is called a rival');
-    // Pins the wording: demand and seller vocabulary must not misdescribe the figures.
     assert.doesNotMatch(await page.locator('#marketWhy').getAttribute('data-tip'), /strong demand|rival seller/);
-    // The only cinema in Midtown being yours is one seller, not one rival; a
-    // range with a product missing here says the average is over what is left.
     await page.evaluate(() => {
       Object.assign(D.market.types[0].cells[2], {here: true, providers: 1});
       D.market.types[1].cells[0].count = 2;
@@ -79,7 +67,6 @@ test('a type cell is the average demand of its range, and a one-product type rea
       new RegExp(enRe("gr.fact.avgSome", {d: 55, count: 2, n: 3}).source + ", " + enRe("gr.fact.sellersAvg", {n: 2}).source + "$"));
     assert.equal((await cell(page, 0, 1).innerText()).trim(), '90');
     assert.match(await cell(page, 0, 1).getAttribute('data-tip'), enRe("gr.fact.oneProduct", {d: 90}));
-    // The row ends on the way to the type's setup guide in the Wiki.
     assert.match(await page.locator('#market .r[data-r="0"] small').innerText(), new RegExp("^" + enRe("gr.type.products", {n: 1}).source + " · " + enRe("gr.guide2").source + " ›$"));
   } finally { await page.close(); }
 });
@@ -105,16 +92,12 @@ test('offices follow the shop types as a band of their own, read from their fee'
 test('sorting by a neighbourhood orders each band by demand, the emptier market first among equals', async () => {
   const page = await grid();
   try {
-    // Midtown: Cinema and Supermarket both read 64; the supermarket has one rival, the cinema three.
     await page.locator('#market .h[data-hood="ba:neighborhood_midtown"]').click();
     assert.deepEqual(await rowNames(page), ['Supermarket', 'Cinema', 'Law Firm', 'Travel Agency']);
-    // The lit header shows the sort, its arrow and its tip; the note keeps only the way back (declutter E1).
     const head = page.locator('#market .h[data-hood="ba:neighborhood_midtown"]');
     assert.equal(await head.locator('.mk-dir').textContent(), '↓');
     assert.equal(await head.getAttribute('data-tip'), en("gr.note.sortHigh", {hood: "Midtown"}));
     assert.equal((await page.locator('#marketNote').innerText()).trim(), en("gr.note.usual"));
-    // A second click reverses the whole order, ties included: the least
-    // inviting cell (equal demand, more sellers) leads.
     await page.locator('#market .h[data-hood="ba:neighborhood_midtown"]').click();
     assert.deepEqual(await rowNames(page), ['Cinema', 'Supermarket', 'Travel Agency', 'Law Firm']);
     await page.locator('#market .h[data-hood="ba:neighborhood_hellskitchen"]').click();
@@ -132,12 +115,10 @@ test('a shop row carries its own way into Plan a chain; an office row has none, 
       D.market.rows.push({item: 'Apple', slug: 'ba:itemname_apple', sell: true, make: false, office: false,
         cells: [{hood: 'ba:neighborhood_midtown', demand: 50, providers: 1, sell: true}, null, null]});
       drawMarket();
-      window.drawPlan = () => { window.planned = planType; };   // the plan page itself is not under test
+      window.drawPlan = () => { window.planned = planType; };
     });
-    // Plan a factory is the next tab, with its own type picker: no row links it (declutter E2).
     assert.equal(await page.locator('#market .mk-plan').count(), 0);
     assert.equal(await page.locator('#market .r[data-r="0"] small').innerText(), en("gr.type.products", {n: 1}) + " · " + en("gr.guide2") + " ›");
-    // Nothing is drawn under the grid.
     assert.equal(await page.locator('#cellDetail').count(), 0);
     await page.evaluate(() => { marketView = 'mine'; drawMarket(); });
     assert.equal(await page.locator('#market .mk-plan').count(), 0);

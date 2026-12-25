@@ -1,8 +1,8 @@
-"""Staff demands: the game's own met/unmet rules, and the findings they raise."""
 import unittest
 
-from ba_dashboard import plain, JOB_DEMANDS, _alerts, _business, _cleanliness, _job_demands
+from ba_dashboard import plain, JOB_DEMANDS, _alerts, _business, _cleanliness, _job_demands, build_core
 from ba_save import Names, Save
+from tests.es3_fixture import link_company
 from tests.i18n_check import MsgAsserts, list_items, msg_param
 
 from build_web import ships  # noqa: E402
@@ -75,7 +75,6 @@ def evaluate(employees, reg=None, plans=(), happiness=100):
 
 
 def unmet(demand, **kw):
-    """The slugs left unmet for one employee holding one demand."""
     emp_fields = kw.pop("employee", {})
     b = evaluate([employee([demand], **emp_fields)], **kw)
     return [d["slug"] for d in b["staffDemands"]]
@@ -102,9 +101,7 @@ class ScheduleRuleTests(unittest.TestCase):
         mornings = "ba:jobdemand_nomornings"
         self.assertEqual(unmet(mornings, reg=building(shifts=[shift(1, 10, 18)])), [])
         self.assertEqual(unmet(mornings, reg=building(shifts=[shift(1, 9, 17)])), [mornings])
-        # A day the building is closed does not count.
         self.assertEqual(unmet(mornings, reg=building(shifts=[shift(6, 8, 12)], open_days=(1,))), [])
-        # Somebody else's shift is not this employee's.
         self.assertEqual(unmet(mornings, reg=building(shifts=[shift(1, 8, 12, eid="e2")])), [])
 
     def test_no_nights_covers_both_sides_of_midnight(self):
@@ -181,13 +178,67 @@ class EnvironmentRuleTests(unittest.TestCase):
         score = lambda dirt: _cleanliness(Save({}, {}, ""), building(dirt=dirt))
         self.assertEqual(score([]), 100.0)
         self.assertEqual(score([4, 4, 4]), 100.0, "dirt under 5 is not visible")
-        # visible 60/4 = 15, all 60/4 = 15: 100 - 15 - 15.
         self.assertEqual(score([30, 30, 0, 0]), 70.0)
         self.assertEqual(score([100, 100]), 0.0)
 
 
+class CrewDemandTests(unittest.TestCase):
+    def test_current_crew_failures_follow_employee_ids_and_their_own_hr_plans(self):
+        silver = "ba:jobdemand_silverhealthinsurance"
+        cooler = "ba:jobdemand_watercooler"
+        root = link_company()
+        root["BuildingRegistrations"] = {"$items": [building()]}
+        staff = [
+            employee([silver, cooler, silver], eid="a", name="Same name", assignedHrManagerPlanId="bronze"),
+            employee([silver], eid="b", name="Same name", assignedHrManagerPlanId="silver"),
+            employee([cooler], eid="c", name="Building asker"),
+            employee([silver, cooler], eid="idle", name="Idle", assignedWeeklyHours=0),
+            employee(["ba:jobdemand_fulltime", "ba:jobdemand_unknown"], eid="ok", name="Content"),
+            employee([], eid="hr", name="HR", assignedAddress=None),
+        ]
+        root["EmployeeInstances"] = {"$items": staff}
+        root["hrManagerPlans"] = {"$items": [
+            {"id": plan, "assignedEmployeeId": "hr", "healthInsurancePlan": {"planType": tier}}
+            for plan, tier in [("bronze", 0), ("silver", 1)]
+        ]}
+        save = Save(root, {}, __file__)
+        names = Names({**LABELS, silver: "Silver Health Insurance", cooler: "Water Cooler"})
+        b = build_core(save, names).core["businesses"][0]
+        same = [p for p in b["people"] if p["name"] == "Same name"]
+        self.assertEqual(same[0]["unmetDemands"], [
+            {"slug": silver, "demand": "Silver Health Insurance", "scope": "company"},
+            {"slug": cooler, "demand": "Water Cooler", "scope": "site"},
+        ])
+        self.assertNotIn("unmetDemands", same[1])
+        by_name = {p["name"]: p for p in b["people"]}
+        self.assertEqual(by_name["Building asker"]["unmetDemands"], [same[0]["unmetDemands"][1]])
+        for name in ["Content", "Idle"]:
+            self.assertNotIn("unmetDemands", by_name[name])
+        self.assertEqual({d["slug"]: d["count"] for d in b["staffDemands"]}, {silver: 1, cooler: 2})
+        self.assertEqual((b["staffLackingAny"], b["staffLackingCompany"], b["staffIdle"]), (2, 1, ["idle"]))
+
+    def test_per_person_reasons_keep_worked_over_and_station_failures_separate(self):
+        full, pad = "ba:jobdemand_fulltime", "ba:jobdemand_hasmousepad"
+        root = link_company()
+        root["BuildingRegistrations"] = {"$items": [building()]}
+        root["EmployeeInstances"] = {"$items": [
+            employee([full, pad], eid="over", workedHoursThisWeek=51),
+            employee([full], eid="short", assignedWeeklyHours=20),
+            employee([full, pad], eid="met", assignedWorkStationItems={"$items": ["ba:itemname_mousepad"]}),
+        ]}
+        save = Save(root, {}, "")
+        b = {"key": KEY}
+        unmet_by_id = _job_demands(save, Names(LABELS), [b])
+        self.assertEqual(unmet_by_id["over"], [
+            {"slug": full, "demand": "Full-time", "scope": "schedule",
+             "workedOver": {"count": 1, "max": 50, "unit": "hours"}},
+            {"slug": pad, "demand": "Mouse Pad", "scope": "station"},
+        ])
+        self.assertEqual(unmet_by_id["short"], [{"slug": full, "demand": "Full-time", "scope": "schedule"}])
+        self.assertNotIn("met", unmet_by_id)
+
+
 def items(text):
-    """A f.jobdemand line's demands, in order: (demand, count, the key of its why)."""
     return [(plain(i.p["demand"]), i.p["n"], i.p["why"].key) for i in list_items(text.p["demands"])]
 
 
@@ -225,10 +276,6 @@ class JobDemandFindingTests(MsgAsserts, unittest.TestCase):
         self.assertEqual(line["level"], "warn")
 
     def test_somebody_with_no_hours_holds_no_demand_here(self):
-        """Peter, 30 September 2026: staff given no hours are a chance to cut
-        the headcount, not a warning. A full-time cashier and a mouse-pad
-        lawyer with no hours raise no finding and count as idle; the one who
-        works still does."""
         idle = [employee(["ba:jobdemand_fulltime", "ba:jobdemand_goldhealthinsurance"], eid="a",
                          assignedWeeklyHours=0, assignedWeeklyDays={"$items": []},
                          hasSendQuitWarning=True),
@@ -304,7 +351,6 @@ class JobDemandFindingTests(MsgAsserts, unittest.TestCase):
         staff = [employee(["ba:jobdemand_goldhealthinsurance", "ba:jobdemand_peacefulworkenvironment"])]
         [line] = self.alerts(evaluate(staff, happiness=10))
         self.assertEqual((line["group"], line["site"], line["siteKey"]), ("companydemand", "Company", None))
-        # The insurance form of the line names the HR manager's plan.
         text = self.assertMsg(line["text"], "f.companydemand.insurance", n=1)
         self.assertEqual([(plain(i.p["demand"]), i.p["n"]) for i in list_items(text.p["demands"])],
                          [("Gold Health Insurance", 1), ("Happy boss", 1)])
@@ -329,7 +375,7 @@ class JobDemandFindingTests(MsgAsserts, unittest.TestCase):
 
     def test_a_site_not_trading_yet_still_reports_its_staff(self):
         b = evaluate([employee(["ba:jobdemand_hasmousepad", "ba:jobdemand_goldhealthinsurance"])])
-        b.update(revenue=0, opened=7)  # opened yesterday, nothing booked: a silent site
+        b.update(revenue=0, opened=7)
         supply = {"graph": {"links": []}, "shops": [], "idle": [], "nextImportWeekday": None, "imports": []}
         result = _alerts([b], supply, [], [], [], [], [], 8, 1000000)
         groups = sorted(a["group"] for a in result["lines"] + result["minor"]["rows"])
@@ -348,7 +394,7 @@ class JobDemandFindingTests(MsgAsserts, unittest.TestCase):
     def test_every_demand_the_game_ships_has_a_known_kind_and_priority(self):
         kinds = {"hours", "days", "daysoff", "noshift", "nocleaning", "desk", "building",
                  "insurance", "happiness", "clean"}
-        self.assertEqual(len(JOB_DEMANDS), 35)  # the 35 JobDemand assets at build 3680
+        self.assertEqual(len(JOB_DEMANDS), 35)
         for slug, (kind, _setting, priority) in JOB_DEMANDS.items():
             self.assertIn(kind, kinds, slug)
             self.assertIn(priority, (0, 1, 2), slug)

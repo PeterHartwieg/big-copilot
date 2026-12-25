@@ -1,11 +1,3 @@
-// Numbers read the same whatever the reader's browser speaks. The board formats
-// every number through num(), in the UI's number locale (en-US for English),
-// so a German browser never shows "1.234 units" beside "$1,234". Two checks:
-// the source holds no bare toLocaleString() (it follows the browser), and the
-// real board, drawn in a de-DE browser for the synthetic company in
-// tests/es3_fixture.py, never calls one on any page and groups with commas.
-// Install Playwright and its Chromium browser to run; NODE_PATH may point at
-// an existing Playwright installation.
 const {test, before, after} = require('node:test');
 const assert = require('node:assert/strict');
 const {spawnSync} = require('node:child_process');
@@ -20,15 +12,11 @@ const root = path.join(__dirname, '..');
 const PYTHON = process.env.PYTHON || 'python';
 const read = file => fs.readFileSync(path.join(root, file), 'utf8');
 
-// The board script is template/board.js, with template/board-staff.js and
-// template/board-write.js spliced into it; map.js and wiki.js run inside it,
-// and template/board.html holds the page's smaller scripts.
 const SOURCES = [['template/board.js', read('template/board.js'), 1], ['template/board-staff.js', read('template/board-staff.js'), 1],
   ['template/board-write.js', read('template/board-write.js'), 1],
   ['template/board.html', read('template/board.html'), 1],
   ['web/map.js', read('web/map.js'), 1],
   ['web/wiki.js', read('web/wiki.js'), 1], ['web/i18n.js', read('web/i18n.js'), 1]];
-// The one call that names the locale is num()'s own; every other call is bare.
 const IN_LOCALE = /\.toLocaleString\(NUM_LOCALE\b/g;
 const BARE = /\.toLocaleString\((?!NUM_LOCALE\b)/;
 
@@ -39,17 +27,12 @@ test('no bare toLocaleString() in the board script, map.js, wiki.js or i18n.js: 
     'one call formats in NUM_LOCALE: num()');
   const bare = lines.filter(line => BARE.test(line));
   assert.deepEqual(bare, [], 'format through num(), not toLocaleString()');
-  // num() is that call: it formats in the UI's number locale, whatever the browser's.
   const board = loadBoard();
   assert.equal(vm.runInContext('num(1234.5)', board), '1,234.5');
   vm.runInContext('NUM_LOCALE = "de-DE"', board);
   assert.equal(vm.runInContext('num(1234.5)', board), '1.234,5');
 });
 
-// Money and figures written outside num() and tt() keep the dot whatever the
-// language (issue #306): compact money, the margin, the spend per visit, the
-// shelf prices and the hire's MB. compact() writes what it always wrote in
-// English, and the UI's decimal comma in German.
 test('compact() follows the UI number locale and writes the old English unchanged', () => {
   const board = loadBoard();
   const old = n => {
@@ -69,8 +52,6 @@ test('compact() follows the UI number locale and writes the old English unchange
 });
 
 test('no money on the board is written with a bare toFixed()', () => {
-  // "$" + x.toFixed(2) keeps the dot in German; it goes through
-  // tt("…", "${x:.2f}") instead. (CSS widths still use toFixed(), rightly.)
   const src = read('template/board.js') + read('template/board-staff.js') + read('template/board-write.js');
   assert.deepEqual(src.split('\n').filter(line => /\$\$\{[^}]*\.toFixed\(/.test(line)), []);
   assert.doesNotMatch(src, /margin\.toFixed\(/, 'the margin goes through tt("…", "{x:.1f}%")');
@@ -95,8 +76,6 @@ before(async () => {
 });
 after(async () => { await browser?.close(); });
 
-// A number formatted with no locale follows the browser: record where, and
-// fail the call, so the page shows the error as well as the test.
 const TRAP = () => {
   const own = Number.prototype.toLocaleString;
   window.bareCalls = [];
@@ -123,9 +102,6 @@ test('a de-DE browser gets en-US numbers on every page and site of the board', a
   await page.goto('https://numbers.test/', {waitUntil: 'load'});
   assert.equal(await page.evaluate(() => window.germanDefault), '1.234', 'the browser really is German');
 
-  // Every page and view, then every site's own page; the text of each as the
-  // reader sees it once painted. A step that throws is kept, not fatal, so the
-  // report names the bare calls.
   const {text, sites, failed} = await page.evaluate(async () => {
     document.body.classList.add('has-board');
     document.querySelectorAll('section').forEach(s => s.classList.add('measured'));

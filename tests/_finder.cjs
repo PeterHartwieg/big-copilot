@@ -1,8 +1,3 @@
-/* Shared setup for the finder suites (tests/finder*.test.cjs, not finder_plan):
-   the synthetic premises payload, the served board, the browser and the page
-   helpers. Each suite that requires it gets its own server and browser. Not a
-   test file itself: the leading underscore keeps it out of the tests/*.test.cjs
-   glob. */
 const {before, after} = require('node:test');
 const assert = require('node:assert/strict');
 const {en, enRe} = require('./_i18n.cjs');
@@ -15,53 +10,37 @@ const {boardHtml, launch, abortExternal, collectErrors} = require('./_page.cjs')
 const root = path.join(__dirname, '..');
 const geometry = JSON.parse(fs.readFileSync(path.join(root, 'web/maps/locations.json')));
 const at = key => geometry.buildings.find(b => b.key === key);
-/* Two neighbourhoods with geometry, so a pick has a footprint to glide to. */
 const HK = ['ba:street_broadwaystreet#1', 'ba:street_broadwaystreet#2', 'ba:street_firstavenue#1', 'ba:street_firstavenue#10', 'ba:street_firstavenue#11', 'ba:street_firstavenue#12'];
 const MT = ['ba:street_broadwaystreet#10', 'ba:street_broadwaystreet#11', 'ba:street_broadwaystreet#13', 'ba:street_broadwaystreet#3', 'ba:street_broadwaystreet#4', 'ba:street_broadwaystreet#5', 'ba:street_broadwaystreet#6'];
 const CLOTHES = 'ba:businesstype_clothingstore', COFFEE = 'ba:businesstype_coffeeshop', LAW = 'ba:businesstype_lawfirm';
 const THEATER = 'ba:businesstype_theater';
 const CINEMA_AT = 'ba:street_thirdavenue#15';
-/* A business name is the player's or a rival's own text, so one of them is markup. */
 const HOSTILE = '<img src=x onerror=window.__x=1>';
 const HK_NAME = "Hell's Kitchen";
-/* The payload names a neighbourhood by the game's key; the exported map data
-   by its English name, which is the key's id with the spaces and marks put in. */
 const hoodKey = name => `ba:neighborhood_${name.toLowerCase().replace(/[^a-z]/g, '')}`;
 const HK_HOOD = hoodKey(HK_NAME), MT_HOOD = hoodKey('Midtown');
 
-/* The deposit is what signing costs on the day; it follows the rent unless a
-   row names its own, and a building with no rent estimate has none either. */
 const site = (key, over) => {
   const b = {key, address: at(key).address, hood: hoodKey(at(key).hood), type: 'retail',
     size: 'C', m2: 225, traffic: 50, cap: 30, rent: 100, status: 'vacant', occupant: null, ...over};
   return {deposit: b.rent == null ? null : b.rent * 6, ...b};
 };
-/* Six buildings: three vacant shops, a rival coffee shop worth buying out, a
-   rival clothing store that only exists to be counted, a flat and an office. */
 const PREMISES = {
   buildings: [
-    site(HK[0], {traffic: 60, rent: 140, owner: 'city'}),                                    // score 46 on clothing 77
-    site(MT[0], {traffic: 50, m2: 285, cap: 40, rent: 300}),                  // score 45 on coffee 90
-    site(MT[1], {traffic: 20, m2: 120, cap: 15, rent: 60}),                   // score 18
+    site(HK[0], {traffic: 60, rent: 140, owner: 'city'}),
+    site(MT[0], {traffic: 50, m2: 285, cap: 40, rent: 300}),
+    site(MT[1], {traffic: 20, m2: 120, cap: 15, rent: 60}),
     site(HK[1], {traffic: 80, rent: 180, takeoverPrice: 375000, status: 'rival', owner: 'rival', ownerRival: 7, occupantRival: 3,
-      occupant: {name: 'Bean There', type: 'Coffee Shop', typeSlug: COFFEE}}), // score 62 on clothing 77
-    // Company 9 has opened a business, so the save knows what it is called.
+      occupant: {name: 'Bean There', type: 'Coffee Shop', typeSlug: COFFEE}}),
     site(HK[2], {takeoverPrice: 125000, status: 'rival', owner: 'rival', ownerRival: 9, occupantRival: 9,
       occupant: {name: HOSTILE, type: 'Clothing Store', typeSlug: CLOTHES}}),
     site(HK[3], {type: 'residential', size: 'B', m2: 90, cap: null, rent: null, status: 'unavailable'}),
-    // A bank is occupied by the game itself: never to rent, never to take over.
     site(MT[4], {traffic: 95, status: 'service', owner: 'city',
       occupant: {name: 'First City Bank', type: 'Bank', typeSlug: 'ba:businesstype_bank'}}),
-    site(HK[4], {type: 'office', size: 'J', m2: 180, cap: 10, rent: 90, traffic: 45}), // score 27 on law 60
-    // Two theaters, each reading its own layout's number (an R1 200, an R3
-    // 150; issue #159), and Midtown has no theater reading at all, so that row
-    // can never be scored.
+    site(HK[4], {type: 'office', size: 'J', m2: 180, cap: 10, rent: 90, traffic: 45}),
     site(HK[5], {type: 'theater', size: 'R', m2: 1200, cap: 200, rent: 900, traffic: 64}),
     site(MT[3], {type: 'theater', size: 'R', m2: 1200, cap: 150, rent: null, traffic: 70}),
-    // A cinema reads its own layout's number, never a range (15 Third Avenue, S3).
     site(CINEMA_AT, {type: 'cinema', size: 'S', m2: 1200, cap: 100, rent: 800, traffic: 55}),
-    // One of yours, in a building you bought.
-    // A hospital: occupied, named, and never available whoever asks.
     site(MT[6], {type: 'special', size: 'M', m2: 2000, cap: null, rent: null, traffic: 40,
       status: 'unavailable', owner: 'city',
       occupant: {name: 'St Jude Hospital', type: 'Hospital', typeSlug: 'ba:businesstype_hospital'}}),
@@ -70,7 +49,6 @@ const PREMISES = {
   ],
   forSale: [
     {key: MT[2], address: at(MT[2]).address, hood: MT_HOOD, type: 'retail', size: 'M', m2: 1000, price: 4200000, payback: 1778},
-    // A tower on a mature save runs past a billion.
     {key: MT[3], address: at(MT[3]).address, hood: MT_HOOD, type: 'theater', size: 'R', m2: 1200, price: 5584228352, payback: 1826},
     {key: HK[0], address: at(HK[0]).address, hood: HK_HOOD, type: 'retail', size: 'C', m2: 225, price: 750000, payback: null},
   ],
@@ -118,7 +96,6 @@ before(async () => {
 });
 after(async () => { await browser?.close(); await new Promise(resolve => server?.close(resolve)); });
 
-/* A board with the premises payload and nothing the finder does not read. */
 async function fixture(context, {premises = PREMISES, character = 'finder-a'} = {}){
   const page = await (context || browser).newPage({viewport: {width: 1440, height: 1000}});
   const errors = collectErrors(page);
@@ -157,9 +134,6 @@ async function saveAs(page, name){
   await page.locator(`${saved} [data-f="name"]`).press('Enter');
 }
 
-/* Enough vacant shops in Hell's Kitchen that the preset's list still scrolls.
-   On a wide map the list is the scroller; on a narrow one it is the whole
-   panel, with the filters above the results. */
 async function scrolledFinderToGrowthCell(width, scroller){
   const extra = geometry.buildings.filter(b => b.hood === HK_NAME && b.path && !HK.includes(b.key))
     .slice(0, 30).map(b => site(b.key, {traffic: 30}));
@@ -175,7 +149,6 @@ async function scrolledFinderToGrowthCell(width, scroller){
     await page.locator(`#market .cell[data-slug="${CLOTHES}"][data-hood="${HK_HOOD}"]`).click();
     await page.locator('#demCellPop [data-dem-go="find"]').click();
     await page.waitForFunction(() => document.activeElement?.matches('#cityMapPage .place.fr'));
-    // The panel's scroll comes to rest: the same for three frames in a row.
     await page.evaluate(() => { window.panelRest = null; });
     await page.waitForFunction(sel => {
       const y = document.querySelector(sel).scrollTop, mark = window.panelRest;
@@ -196,9 +169,6 @@ async function scrolledFinderToGrowthCell(width, scroller){
   } finally { await page.close(); }
 }
 
-/* Floor plans (issue #70): the game's own layout for each building. The plans
-   are the committed web/maps/floor-plans.json; the rows name their layout, the
-   Layout filter lists by it, and a picked building shows its plan in its card. */
 const PLANNED = {...PREMISES, buildings: PREMISES.buildings.map(b =>
   b.key === HK[0] ? {...b, layout: 'C1'} : b.key === HK[1] ? {...b, layout: 'C2'}
   : b.key === MT[0] ? {...b, layout: 'D2', size: 'D'} : b.key === HK[4] ? {...b, layout: 'J1'}

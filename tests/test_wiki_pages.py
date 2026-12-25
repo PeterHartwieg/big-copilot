@@ -1,9 +1,3 @@
-"""The static wiki pages (tools/wiki_pages.py): every entry has one, slugs are
-the payload's ids, links land, the output is stable, and --check notices drift.
-
-Runs over the committed web/wiki-data.json, which is build output rather than a
-save, plus small synthetic payloads for the markdown rules.
-"""
 from pathlib import Path
 import html
 import json
@@ -18,14 +12,12 @@ from tools import wiki_pages
 
 ROOT = Path(__file__).resolve().parents[1]
 WEB = ROOT / "web"
-# Read the way the build reads it, each guide with its shared tables put back.
 DATA = wiki_pages.load(WEB)
 FILES = wiki_pages.build(DATA)
 HTML = {rel: body for rel, body in FILES.items() if rel.endswith(".html")}
 
 
 def site_path(rel: str) -> str:
-    """'wiki/x/index.html' -> '/wiki/x/'."""
     return "/" + rel[: -len("index.html")]
 
 
@@ -80,12 +72,10 @@ class ExpectedPages(unittest.TestCase):
         table = body[body.index("<h2>What it sells</h2>"):]
         self.assertNotIn("Secondary", table)
         self.assertIn("<td>Additional</td>", table)
-        # Sold by importers and made from a recipe: both are listed.
         self.assertRegex(table, r"Novel</a></th><td>Primary</td><td>[^<]*</td><td>[^<]*Own production</td>")
         self.assertLess(table.index("Youth Novel"), table.index("Flower (Cheap)"))
 
     def test_suppliers_are_named_not_keyed(self):
-        # A guide lists its suppliers by site key; the table names them.
         for rel, body in HTML.items():
             self.assertNotIn("ba:street_", body, rel)
         raw = json.loads((WEB / "wiki-data.json").read_text(encoding="utf-8"))
@@ -113,7 +103,6 @@ class ExpectedPages(unittest.TestCase):
 class Links(unittest.TestCase):
     def test_no_internal_link_points_at_a_missing_page(self):
         pages = {site_path(rel) for rel in HTML}
-        # Pages outside the generator that the header and footer link to.
         others = {"/": WEB / "index.html", "/impressum": WEB / "impressum.html",
                   "/privacy": WEB / "privacy.html", "/fonts/fonts.css": WEB / "fonts/fonts.css"}
         furniture = {p["id"] for p in DATA["pages"] if p["categoryId"] == wiki_pages.FURNITURE}
@@ -157,8 +146,6 @@ class NoScriptsNoThirdParties(unittest.TestCase):
     def test_pages_run_no_script_and_fetch_only_from_this_site(self):
         for rel, body in HTML.items():
             with self.subTest(rel=rel):
-                # The one <script> allowed is a JSON-LD data block, which no
-                # browser executes; anything else would break the privacy notice.
                 self.assertEqual(body.lower().count("<script"), len(LD.findall(body)))
                 self.assertLessEqual(len(LD.findall(body)), 1)
                 self.assertNotRegex(body, r"""\bsrc=["'](https?:)?//""")
@@ -229,11 +216,6 @@ class Markdown(unittest.TestCase):
 
 
 def js_blocks(bodies: list[str]) -> list[list[tuple]]:
-    """`wikiBlocks` from web/wiki.js, run in node over `bodies`, as Python's tuples.
-
-    The slice runs from `wikiIsLabel` to `wikiBody`: the label rule and the
-    block parser, which use nothing else from the board.
-    """
     source = (WEB / "wiki.js").read_text(encoding="utf-8")
     start, end = "function wikiIsLabel(", "function wikiBody("
     for anchor in (start, end):
@@ -257,10 +239,6 @@ process.stdin.on("end", () => {
 
 
 class ParserParity(unittest.TestCase):
-    """The static pages and the in-board reader parse help text with their own
-    copies of one rule set (`markdown_blocks`/`is_label` here, `wikiBlocks`/
-    `wikiIsLabel` in web/wiki.js). These tests hold the two to each other."""
-
     def assertSameBlocks(self, bodies):
         js = js_blocks(bodies)
         self.assertEqual(len(js), len(bodies))
@@ -280,11 +258,11 @@ class ParserParity(unittest.TestCase):
         self.assertSameBlocks([
             "",
             "**Needs**:\n* one\n- two\n• three\n‣ four\n\nLine one\r\nline two",
-            "x" * 63 + ":",                 # a label at the limit
+            "x" * 63 + ":",
             "x" * 64 + ":",
-            "x" * 65 + ":",                 # one over: a paragraph
-            "**" + "y" * 64 + "**:",        # bold marks do not count
-            "Ends here.:",                  # a sentence is never a label
+            "x" * 65 + ":",
+            "**" + "y" * 64 + "**:",
+            "Ends here.:",
             "Wait!:",
             "No colon",
             "  * indented bullet\n*not a bullet\n-",
@@ -341,7 +319,6 @@ class ShareAndStructuredData(unittest.TestCase):
         self.assertEqual(article["headline"], "Bookstore")
         self.assertEqual(article["inLanguage"], "en")
         self.assertEqual(article["dateModified"], DATA["provenance"]["sourceDate"])
-        # A hand-written topic is not dated by the game's help.
         topic = ld_graph(HTML["wiki/topic/how-rent-works/index.html"])
         self.assertEqual([n["@type"] for n in topic], ["BreadcrumbList", "Article"])
         self.assertNotIn("dateModified", topic[1])

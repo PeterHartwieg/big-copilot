@@ -5,7 +5,6 @@ const vm = require('node:vm');
 const {loadBoard} = require('./_board.cjs');
 const source = fs.readFileSync(require('node:path').join(__dirname, '../web/i18n.js'), 'utf8');
 const rule = {allowed:['n:'], required:[['n:']], maxLength:2000};
-/* web/i18n.js as the hosted site fills it in: the site, with an Italian catalogue. */
 const hostedI18n = text => text.replace('/*__TT_SITE__*/false','/*__TT_SITE__*/true').replace('/*__TT_CATALOGUES__*/null','{"it":"catalogue"}');
 function load(hosted=true, fetch=async () => {throw Error('offline');}){
   const ctx = vm.createContext({console, Intl, URLSearchParams, setTimeout, clearTimeout, fetch});
@@ -83,12 +82,9 @@ test('the actual picker cancels pending Italian overlay when its empty bundle fa
     if(url.startsWith('/translations/'))return {ok:true,json:async()=>({schemaVersion:1,lang:'it',revision:'catalogue',entries:{'comm.good':{sourceVersion:'good',validation:rule}}})};
     await delayed;return {ok:true,json:async()=>({schemaVersion:1,lang:'it',translations:{'comm.good':{text:'Italiano {n}',sourceVersion:'good'}}})};
   };
-  // The whole board script on the hosted page, with Italian game names
-  // embedded (render()'s /*__NAMES__*/), so the picker knows the language.
   const ctx=loadBoard({fetch, Intl, setTimeout, clearTimeout},
     {i18n: hostedI18n, edit: s => s.replace('/*__NAMES__*/null', () => '{"lang":"it"}')});
   const run=s => vm.runInContext(s,ctx);
-  // The game names' own loading and drawing are not under test.
   Object.assign(ctx,{gnLoad:async()=>({}),gnRemember:()=>{},setGameNames:async()=>true,gnPaint:()=>{},gnRedraw:()=>{}});
   await run('gnSwitch("it")');assert.equal(run('ttLang'),'en');assert.equal(run('ttWant'),'it');
   await run('gnSwitch("en")');release();await new Promise(resolve=>setImmediate(resolve));
@@ -116,7 +112,6 @@ test('the manifest is fetched only when the overlay has a row', async () => {
   const rows=await loadWith({'comm.good':{text:'Comunità {n}',sourceVersion:'good'}});
   assert.deepEqual(rows.calls.filter(url=>!url.startsWith('/i18n/')),['/api/translations/overlay?lang=it','/translations/it.manifest.json']);
   assert.equal(rows.run('tt("comm.good","English {n}",{n:2})'),'Comunità 2');
-  // Rows still pass ttCommunityMerge(): a stale or marked-up row is dropped.
   for(const row of [{text:'Vecchio {n}',sourceVersion:'stale'},{text:'<b>{n}</b>',sourceVersion:'good'}]){
     const rejected=await loadWith({'comm.good':row});
     assert(rejected.calls.includes('/translations/it.manifest.json'));
@@ -124,7 +119,6 @@ test('the manifest is fetched only when the overlay has a row', async () => {
   }
 });
 test('markup rule: the loader and the Worker agree with the catalogue on every shared case', async () => {
-  // tests/test_translation_catalogue.py runs the same cases through valid_text().
   const cases = JSON.parse(fs.readFileSync(require('node:path').join(__dirname, 'fixtures/translation_markup.json'), 'utf8'));
   const {validateTranslation} = await import('../server/translations.mjs');
   const {ctx,run} = load();

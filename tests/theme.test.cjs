@@ -1,8 +1,3 @@
-// The footer's theme control, against the actual generated page.
-//
-// The point of the control is what a real browser does with it: an attribute on
-// <html>, a remembered choice, and above all no flash of the wrong palette on the
-// next visit. None of that survives a stubbed DOM, so these run in Playwright.
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const {suiteBrowser, openPage, serveWeb} = require('./_page.cjs');
@@ -11,8 +6,6 @@ const browser = suiteBrowser();
 const FILES = ['/index.html', '/app.js', '/worker.js', '/community.js', '/community.css',
   '/maps/locations.json', '/maps/map-background.svg', '/wiki-data.min.json'];
 
-/* The page, served from web/ with nothing else reachable. colorScheme is the
-   operating system's setting, which "auto" follows and a choice overrides. */
 async function open(t, {colorScheme = 'dark'} = {}) {
   const {page, errors} = await openPage(t, await browser(), {context: {colorScheme}, allowErrors: true});
   page.setDefaultTimeout(0);
@@ -35,7 +28,6 @@ test('a chosen theme wins over the system setting, and auto gives it back', asyn
   assert.equal(await attr(page), 'light');
   const light = await ground(page);
   assert.notEqual(light, dark, 'the palette actually changed');
-  // Native widgets have to come along, or a light page keeps dark scrollbars.
   assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).colorScheme), 'light');
 
   await press(page, 'dark');
@@ -53,14 +45,6 @@ test('the choice survives a reload without a flash of the system palette', async
   await press(page, 'light');
   const light = await ground(page);
 
-  // The head's inline script has to win the race against the first paint, and
-  // the board's own script at the end of the body is far too late to count. So
-  // record who set the attribute first, synchronously, and whether the body had
-  // been parsed yet: only a script in the head runs with document.body still
-  // null. Anything asynchronous here (readystatechange, a MutationObserver) is
-  // delivered after parsing and would pass even with no head script at all.
-  // Patched on the prototype, not on documentElement: an init script runs before
-  // the document has an <html> at all, so reaching for it there throws.
   await page.addInitScript(() => {
     const setAttribute = Element.prototype.setAttribute;
     window.firstThemeWrite = null;
@@ -83,8 +67,6 @@ test('the choice survives a reload without a flash of the system palette', async
 
 test('both footers carry the control and agree on what is pressed', async t => {
   const {page} = await open(t);
-  // The landing's footer and the board's are both in the page until the board
-  // replaces the landing; a choice made in one has to show in the other.
   assert.equal(await page.locator('[data-theme-set="light"]').count(), 2);
   await press(page, 'light');
   assert.equal(await page.locator('[data-theme-set][aria-pressed="true"]').count(), 2);
@@ -95,8 +77,6 @@ test('both footers carry the control and agree on what is pressed', async t => {
 
 test('a blocked localStorage still switches the theme for this page', async t => {
   const {page, errors} = await open(t);
-  // Private windows and blocked site data make the accessor itself throw; the
-  // theme must still change, and only remembering it may be lost.
   await page.addInitScript(() => {
     Object.defineProperty(window, 'localStorage', {get() { throw new Error('blocked'); }});
   });

@@ -1,6 +1,4 @@
 #!/usr/bin/env node
-// Operator-only D1 maintenance via the existing Wrangler login. No browser
-// admin endpoint, extra credential, contributor identity or save access.
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import path from 'node:path';

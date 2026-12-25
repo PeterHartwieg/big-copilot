@@ -1,6 +1,6 @@
 """Generates the site-panel canvas: project/*.dc.html and project/canvas.json.
 
-The brief is docs/archive/site-panel-detail-scope.md. One panel, six artboards: a shop, a shop
+One panel, six artboards: a shop, a shop
 too new to judge, an office, a warehouse, a factory and a home. The board's own
 stylesheet is borrowed from mockup/revamp/build_canvas.py so the two never drift; every
 class added here carries the sp- prefix the port will need anyway.
@@ -695,7 +695,7 @@ def up(now: str, to: str, bad: bool = True) -> str:
 
 
 # --------------------------------------------------------------------------
-# the roster: docs/archive/staffing-assistant-scope.md's `staffing` row, drawn
+# the staffing plan's `staffing` row, drawn
 # --------------------------------------------------------------------------
 STATIONS = [("C1", "Checkout counter 1 · serves 30 an hour", "serve"), ("C2", "Checkout counter 2 · serves 30 an hour", "serve"),
             ("C3", "Checkout counter 3 · serves 30 an hour", "serve"), ("CL", "Cleaning station · covered every open hour", "clean"),

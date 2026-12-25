@@ -1,6 +1,3 @@
-// The masthead's BUILD UNCHECKED flag names the newer of the save stamp and
-// the running game. 0 and null are unknown. A link object that carries
-// health.build and no runningBuild must not treat that number as the game.
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const vm = require('node:vm');
@@ -92,15 +89,11 @@ test('clearing the link, or a file read that fails, drops the running build and 
   live.className = 'live stale';
   live.title = 'Could not read the save';
 
-  // The source resets before the link is cleared. This game is still the one
-  // on screen, so the footer and the warning stay.
   drawn.handlers.linkChanged();
   assert.equal(drawn.element('footBuild').textContent, en('foot.build.both', {game: 3690, save: 3670}));
   assert.ok(drawn.element('clock').innerHTML.includes(en('nav.mast.unchecked.text', {b: 3690})));
   assert.equal(live.className, 'live stale');
 
-  // dropLink, or a replacement .hsg whose read fails: no new board arrives.
-  // The stale board stays; the running build does not.
   box.link = null;
   drawn.handlers.linkChanged();
   assert.equal(drawn.element('footBuild').textContent, en('foot.build', {n: 3670}));

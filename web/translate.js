@@ -1,4 +1,3 @@
-/* Standalone contribution page: catalogue text and community wording stay text. */
 (() => {
   'use strict';
   const $ = id => document.getElementById(id);
@@ -9,8 +8,6 @@
   const node = (tag, cls, text) => { const n = document.createElement(tag); if(cls) n.className=cls; if(text !== undefined) n.textContent=text; return n; };
   const button = (text, cls, action, focus) => {const b=node('button',cls,text);b.type='button';b.onclick=action;if(focus)b.dataset.focus=focus;return b;};
   const visibleText = value => String(value || '').replace(/<\/?[a-z][^>]*>/gi,'');
-  // A key whose English has tags keeps them while it is edited: the API takes
-  // exactly those tags back (validation.markup). Elsewhere they are left out.
   const editText = (e, value) => e.validation?.markup ? String(value || '') : visibleText(value);
   const fold = value => visibleText(value).normalize('NFKD').replace(/\p{M}/gu,'').toLocaleLowerCase();
   const normalize = value => fold(value).replace(/[^\p{L}\p{N}{}]+/gu,' ').trim().replace(/\s+/g,' ');
@@ -31,8 +28,6 @@
   function updateUrl(key) {history.replaceState(null,'',urlFor(key));}
   function renderedMatch(text, query) {
     const parts=visibleText(text).split(/(\{\w+(?::[^{}]+)?\}|⟦[^⟧]+⟧)/g);
-    // A literal anchors the phrase, including :00 or $. Placeholder-only
-    // templates such as {name} must not match every pasted sentence.
     if(parts.length===1||!parts.some((p,i)=>i%2===0&&p.trim()))return false;
     const number='[+−-]?\\p{N}+(?:[.,\u066b\u066c\u2019\x27\\s]\\p{N}+)*';
     const pattern=parts.map((p,i)=>{
@@ -208,8 +203,6 @@
       if(kind==='suggest'&&drafts.get(wantedLang+':'+e.key)===heldDraft)drafts.delete(wantedLang+':'+e.key);
       if(seq===sequence){reads.delete(key);details.set(key,d);community[e.key]=d;}
       else if(lang===wantedLang){
-        // A write keeps running across navigation. On returning to its language,
-        // read current state rather than installing a response from an old visit.
         const current=entries.find(row=>row.key===e.key&&row.sourceVersion===e.sourceVersion);
         if(current)await loadEntry(current);
       }
@@ -241,8 +234,6 @@
     }
   }
   async function loadLanguage(target) {
-    // Details include per-connection choices and must be fetched anew on a new
-    // visit. Drafts and in-flight writes survive, but previous read tokens do not.
     for(const cache of [details,errors,reads])for(const key of cache.keys())if(key.startsWith(target+':'))cache.delete(key);
     const seq=++sequence,autoOpenAt=interaction;lang=target;ui.lang.value=target;entries=[];community={};page=0;open=null;openMode='edit';loading=true;catalogueFailed=false;summaryFailed=false;setStatus('');updateUrl(deepKey);render();
     try{

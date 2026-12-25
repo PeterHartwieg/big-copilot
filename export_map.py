@@ -17,8 +17,6 @@ from ba_save import Names
 
 ROOT = Path(__file__).resolve().parent
 NS = {'s': 'http://www.w3.org/2000/svg'}
-# Older master artwork carried the brand orb as an embedded raster; the board
-# draws a live ball there, so exports drop any embedded raster.
 ORB = re.compile(r'[ \t]*<image\b[^>]*?/>[ \t]*(?:\r?\n|\Z)')
 
 
@@ -28,9 +26,6 @@ TITLE_GROUP = re.compile(r'[ \t]*<g id="text_\d+">\s*<text\b[^>]*>[^<]*(?:%s)[^<
 
 
 def strip_orb(svg_text):
-    """Remove every embedded <image/> element (the painted orb) and the poster
-    headline (title, crumb, address count) from SVG text: the board draws its
-    own chrome over the map."""
     return TITLE_GROUP.sub('', ORB.sub('', svg_text))
 
 
@@ -65,7 +60,6 @@ def export(geometry_path, recipe_path, svg_path):
         region, project = projectors[f['neighbourhood']]
         geo = f['geometry']
         polys = geo['coordinates'] if geo['type'] == 'MultiPolygon' else [geo['coordinates']]
-        # The casino has a point surrogate, not a footprint.
         rings = [list(map(project, ring)) for poly in polys for ring in poly] if f['kind'] == 'building' else []
         points = [p for ring in rings for p in ring]
         entrance = project([f['entrances'][0][0], f['entrances'][0][2]])
@@ -82,8 +76,6 @@ def export(geometry_path, recipe_path, svg_path):
     keys = [b['key'] for b in buildings]
     if len(keys) != len(set(keys)) or len(keys) != len(recipe['expected_addresses']):
         raise ValueError('Address coverage mismatch')
-    # Poster district titles would cover whole streets when zoomed in. Keep
-    # their exact anchors, but let the viewer render them at screen text size.
     district_names = {d['title'].upper() for d in recipe['districts'].values()}
     labels = []
     for parent in list(svg.iter()):
@@ -95,8 +87,6 @@ def export(geometry_path, recipe_path, svg_path):
                 t = texts[0]
                 labels.append({'label': t.text, 'anchor': [float(t.attrib['x']), float(t.attrib['y'])]})
                 parent.remove(child)
-    # The interactive viewer does not need the poster's footer or landmark
-    # legend. Crop below the region panels without moving any map coordinates.
     bottom = max(r['bounds'][1] + r['bounds'][3] for r in regions) + 16
     figure = svg.find(".//s:g[@id='figure_1']", NS)
     for child in list(figure):

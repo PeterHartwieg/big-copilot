@@ -1,4 +1,3 @@
-// Exercise startup with unresolved downloads: no wall-clock performance assertions.
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -9,7 +8,6 @@ const hash = text => createHash('sha256').update(text).digest('hex');
 const buffer = text => new TextEncoder().encode(text).buffer;
 
 const source = fs.readFileSync(path.join(__dirname, '..', 'web/worker.js'), 'utf8');
-// The fetched files are the ones PY_CODE and PY_DATA name in build_web.py, in that order.
 const buildWeb = fs.readFileSync(path.join(__dirname, '..', 'build_web.py'), 'utf8');
 const pyTuple = name => {
   const match = buildWeb.match(new RegExp(`^${name} = \\(([^)]*)\\)`, 'm'));
@@ -53,7 +51,6 @@ async function startup(stamp = 'audit', configure = manifest => manifest) {
         writes.set(file, text);
       },
     },
-    // Python's progress callback (set_progress()), handed over as a module.
     registerJsModule(name, module) {
       assert.equal(name, 'big_copilot_worker');
       assert.equal(typeof module.say, 'function');
@@ -69,7 +66,6 @@ async function startup(stamp = 'audit', configure = manifest => manifest) {
       py.imported = true;
     },
   };
-  // The VM runs the real worker, substituting only its module import boundary.
   const context = vm.createContext({
     URL, Uint8Array, TextDecoder, performance, console,
     crypto: {subtle: {digest: async (_algorithm, bytes) => new Uint8Array(createHash('sha256').update(Buffer.from(bytes)).digest()).buffer}},
@@ -143,7 +139,6 @@ test('all downloads overlap runtime startup and imports wait for every body', as
     assert.equal(req.url, `https://worker.test/${s.manifest.files[name].url}`);
     assert.equal(req.options.cache, 'default');
   }
-  // Complete out of order; one response body is still being downloaded.
   const body = deferred();
   s.requests.get('ba_store_rules.json').resolve({ok: true, arrayBuffer: () => body.promise});
   for (const name of files.filter(n => n !== 'ba_store_rules.json').reverse()) respond(s.requests.get(name), name);

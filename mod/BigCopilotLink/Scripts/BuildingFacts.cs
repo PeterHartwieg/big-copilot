@@ -6,8 +6,6 @@ using System.Text;
 
 namespace BigCopilotLink
 {
-    /// <summary>Read-only runtime facts. Capture only on Unity's main thread.
-    /// The stable JSON is also the refresh consistency fingerprint.</summary>
     internal static class BuildingFacts
     {
         internal static string Capture(GameInstance game)
@@ -26,8 +24,6 @@ namespace BigCopilotLink
             {
                 if (kind.ToString() == "None") continue;
                 var settings = Entities.MarketingTypeSettings.Get(kind);
-                // None is an enum sentinel, not a campaign. A future real
-                // campaign is included; clients gate only unsupported calculations.
                 if (settings == null) throw new InvalidOperationException("Missing marketing settings");
                 w.BeginObject();
                 w.Prop("id", (int)kind);
@@ -75,8 +71,6 @@ namespace BigCopilotLink
                 BuildingRegistration reg;
                 if (regs.TryGetValue(Key(b.StreetName, b.StreetNumber), out reg))
                 {
-                    // Include current observations in the consistency comparison:
-                    // a mid-walk renovation/recalculation must retry publication.
                     w.Prop("effectiveCapacity", reg.customerCapacity);
                     w.Prop("rent", (double)reg.RentPerDay);
                     w.Prop("signedDepositCents", Math.Round((double)reg.lastDeposit * 100, MidpointRounding.AwayFromZero));
@@ -123,7 +117,6 @@ namespace BigCopilotLink
                 w.Prop("street", b.StreetName); w.Prop("number", b.StreetNumber);
                 w.Prop("fee", (double)settings.deliveryFee);
                 w.BeginArray("products");
-                // NPC stock is derived from its layout/season, not cachedAvailableProducts.
                 foreach (var product in reg.GetListOfItemsForSale().Distinct().OrderBy(x => x, StringComparer.Ordinal)) w.Value(product);
                 w.EndArray(); w.EndObject();
             }
@@ -138,9 +131,6 @@ namespace BigCopilotLink
             string[] names;
             try
             {
-                // Finish enumeration before looking up any types. If the
-                // registry cannot be read, retain an explicit empty block:
-                // omission would incorrectly permit offline price fallback.
                 names = Vehicles.VehicleTypes.VehicleTypeHelper.GetVehicleTypeNames().ToArray();
             }
             catch (Exception) { return prices; }
@@ -151,15 +141,12 @@ namespace BigCopilotLink
                 {
                     var vehicle = Vehicles.VehicleTypes.VehicleTypeHelper.GetVehicleType(name);
                     if (vehicle == null) continue;
-                    // Match PlayerHelper.GetTotalAssetsWorth: nonmotor vehicles
-                    // are known, but do not count toward the bank's asset value.
                     double price = vehicle.IsMotorVehicle ? vehicle.price : 0;
                     if (double.IsNaN(price) || double.IsInfinity(price) || price < 0 || price > 1e12) continue;
                     prices[name] = price;
                 }
                 catch (Exception) { /* An unreadable type remains unknown to finance. */ }
             }
-            // Sorting makes before/after fingerprints independent of registry order.
             return prices;
         }
 

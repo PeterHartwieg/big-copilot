@@ -5,7 +5,6 @@ using System.Text;
 
 namespace BigCopilotLink
 {
-    /// <summary>A request the mod cannot read: answered 400 bad_request with this detail.</summary>
     public sealed class BadRequestException : Exception
     {
         public BadRequestException(string detail) : base(detail) { }
@@ -20,7 +19,6 @@ namespace BigCopilotLink
     /// </summary>
     public static class JsonReader
     {
-        // A body is at most 256 KiB (a hire 2 MiB), but nesting is what would blow the stack.
         private const int MaxDepth = 32;
 
         public static object Parse(string text) { return ParseCore(text, false); }
@@ -36,8 +34,6 @@ namespace BigCopilotLink
             return value;
         }
 
-        // ---- typed access ----------------------------------------------------------
-
         public static Dictionary<string, object> Obj(object value, string path)
         {
             var obj = value as Dictionary<string, object>;
@@ -52,7 +48,6 @@ namespace BigCopilotLink
             return arr;
         }
 
-        /// <summary>The field, or null when it is missing or null.</summary>
         public static object Get(Dictionary<string, object> obj, string key)
         {
             object value;
@@ -80,7 +75,6 @@ namespace BigCopilotLink
             return (bool)value;
         }
 
-        /// <summary>A number as sent: whether it is whole is the caller's rule, not a parse error.</summary>
         public static double Num(Dictionary<string, object> obj, string key, string path)
         {
             var value = Get(obj, key);
@@ -93,14 +87,11 @@ namespace BigCopilotLink
             return value >= min && value <= max && Math.Floor(value) == value;
         }
 
-        /// <summary>An array field, empty when missing or null.</summary>
         public static List<object> OptArr(Dictionary<string, object> obj, string key, string path)
         {
             var value = Get(obj, key);
             return value == null ? new List<object>() : Arr(value, path + "." + key);
         }
-
-        // ---- parsing ---------------------------------------------------------------
 
         private static object ReadValue(string s, ref int pos, int depth, bool rejectDuplicateKeys)
         {
@@ -121,7 +112,7 @@ namespace BigCopilotLink
         private static Dictionary<string, object> ReadObject(string s, ref int pos, int depth, bool rejectDuplicateKeys)
         {
             var obj = new Dictionary<string, object>(StringComparer.Ordinal);
-            pos++; // {
+            pos++;
             SkipSpace(s, ref pos);
             if (pos < s.Length && s[pos] == '}') { pos++; return obj; }
             while (true)
@@ -133,7 +124,6 @@ namespace BigCopilotLink
                 if (pos >= s.Length || s[pos] != ':') throw Fail("expected ':'", pos);
                 pos++;
                 if (rejectDuplicateKeys && obj.ContainsKey(key)) throw Fail("duplicate key", pos);
-                // Requests retain JSON.parse compatibility; companion/authority reports reject duplicates.
                 obj[key] = ReadValue(s, ref pos, depth + 1, rejectDuplicateKeys);
                 SkipSpace(s, ref pos);
                 if (pos >= s.Length) throw Fail("unexpected end", pos);
@@ -146,7 +136,7 @@ namespace BigCopilotLink
         private static List<object> ReadArray(string s, ref int pos, int depth, bool rejectDuplicateKeys)
         {
             var arr = new List<object>();
-            pos++; // [
+            pos++;
             SkipSpace(s, ref pos);
             if (pos < s.Length && s[pos] == ']') { pos++; return arr; }
             while (true)
@@ -163,7 +153,7 @@ namespace BigCopilotLink
         private static string ReadString(string s, ref int pos)
         {
             var sb = new StringBuilder();
-            pos++; // opening quote
+            pos++;
             while (pos < s.Length)
             {
                 var c = s[pos++];
@@ -199,8 +189,6 @@ namespace BigCopilotLink
 
         private static double ReadNumber(string s, ref int pos)
         {
-            // RFC 8259's grammar first: -?(0|[1-9][0-9]*)(.[0-9]+)?([eE][+-]?[0-9]+)?.
-            // double.TryParse alone would take 01, 1., .5 and +1.
             var start = pos;
             if (pos < s.Length && s[pos] == '-') pos++;
             if (pos < s.Length && s[pos] == '0') pos++;
@@ -217,7 +205,6 @@ namespace BigCopilotLink
                 if (pos < s.Length && (s[pos] == '+' || s[pos] == '-')) pos++;
                 if (!SkipDigits(s, ref pos)) throw Fail("bad number", start);
             }
-            // A digit or sign straight after is not a separator: "01", "1.5.2", "1-2".
             if (pos < s.Length && "0123456789.eE+-".IndexOf(s[pos]) >= 0) throw Fail("bad number", start);
             double value;
             if (!double.TryParse(s.Substring(start, pos - start), NumberStyles.Float, CultureInfo.InvariantCulture, out value) ||
@@ -226,7 +213,6 @@ namespace BigCopilotLink
             return value;
         }
 
-        /// <summary>At least one digit, skipped.</summary>
         private static bool SkipDigits(string s, ref int pos)
         {
             var start = pos;

@@ -1,6 +1,3 @@
-/* Portable companion models. Inputs are validated provider terms and explicit
-   plan choices. Integer intermediates preserve the producers' rounding order;
-   these functions never read the board, persistence or a live game. */
 const ModEconomyModel = (() => {
   "use strict";
 
@@ -35,8 +32,6 @@ const ModEconomyModel = (() => {
     return season;
   }
 
-  // RLO UtilitiesRules.Use: units are watt-hours and litres. A business's
-  // closed share precedes its seasonal factor, so truncation happens twice.
   function utilityUse({terms, service, kind, area, open, season, people = 1}){
     const i = serviceIndex(service);
     const floors = i === 0 ? terms.powerPerSqm : terms.waterPerSqm;
@@ -57,8 +52,6 @@ const ModEconomyModel = (() => {
     return number(use * positive(seasons[season]) / 1000n);
   }
 
-  // HART RunningCosts.DayUse. Plumbing replaces the open floor allowance;
-  // refrigeration replaces standby only when it consumes more.
   function equipmentUse({terms, service, use, hours, equipment}){
     serviceIndex(service);
     const u = whole(use);
@@ -74,8 +67,6 @@ const ModEconomyModel = (() => {
       : standby + max(active, positive(equipment.litresPerOpenHour) * h));
   }
 
-  // RLO UtilitiesRules.DayCents. This is accrual, not an additional payment
-  // to add to an account's reported accrued balance or monthly bill.
   function utilityDayCents({terms, service, use, temporary = false}){
     const i = serviceIndex(service);
     if(typeof temporary !== "boolean") throw new TypeError("Invalid supply state");
@@ -124,8 +115,6 @@ const ModEconomyModel = (() => {
   const components = ['power','water','internet','officeIt','company','licences'];
   const reasonCode=(error,allowed,fallback)=>allowed.includes(error?.message)?error.message:fallback;
   const sumKnown = values => values.every(Number.isFinite) ? values.reduce((sum,n)=>sum+n,0) : null;
-  // Identical owner commitments cancel even when their future renewal quote is unknown.
-  // Identity includes capture day and every effective input to that component.
   function deltaCosts(before, after){
     const subtract=(a,b)=>Number.isFinite(a)&&Number.isFinite(b)?a-b:null;
     const difference=(a,b)=>a&&b?Object.fromEntries(components.map(key=>[key,
@@ -280,7 +269,6 @@ const ModEconomyModel = (() => {
           }
         }
       }else if(u.status === 'disabled' && (equipmentOn || officeOn)){
-        // An effective HART cost hook with a disabled owner is inconsistent, never a zero quote.
         reasons.push('hart-utility-owner-disabled');
       }
       if(req.status === 'ready' && licenceState==='ready'){
@@ -349,7 +337,7 @@ const ModEconomyModel = (() => {
             parts.company += site.overtime.dailyCents;
           for(const policy of company.data.partStates?.cover==='ready'?site.cover:[]){
             if(!policy.active) continue;
-            if(actualDay>policy.untilDay){parts.company=null;break;} // Renewal premium depends on future takings/claims.
+            if(actualDay>policy.untilDay){parts.company=null;break;}
             if(actualDay>=policy.fromDay) parts.company += policy.dailyCents;
           }
         }
@@ -361,7 +349,6 @@ const ModEconomyModel = (() => {
         return componentCache.get(offset);
       };
       const dayCost = offset => { const parts=componentCost(offset); return parts ? sumKnown(Object.values(parts)) : null; };
-      // Copilot schedules are Sunday..Saturday; native day 1 is Monday.
       const byDayCents = Array.from({length:7},(_,weekday)=>dayCost((weekday-(day%7)+7)%7));
       const licenceAccrualCents=termsRenewals.reduce((sum,r)=>sum+r.cents/r.termDays,0);
       const accrualComponentsByDay=Array.from({length:7},(_,weekday)=>{
@@ -427,6 +414,53 @@ const ModEconomyModel = (() => {
     return {operating,factoryRequirements};
   }
 
-  return {create, deltaCosts, seasonAt, utilityUse, equipmentUse, utilityDayCents, billMoney, internetDayCents, officeItDayCents, equipmentFor};
+  function eeCosts({rules, building, typeId = '', lines = [], seats = 0} = {}){
+    if(!rules || !building || building.ee?.owned || building.owner === 'you') return null;
+    const kind = building.type, area = building.m2 || 0, observed = rules.utilities?.[kind];
+    const points = rules.quotes?.[kind] || [];
+    let rate = points[0]?.[1] || 0;
+    for(let i=1;i<points.length;i++){
+      const [x,y]=points[i], [prevX,prevY]=points[i-1];
+      rate = prevY+(y-prevY)*Math.max(0,Math.min(1,(area-prevX)/(x-prevX)));
+      if(area<=x) break;
+    }
+    const away = n => Math.floor(n+.5);
+    const even = n => n%1===.5 ? (Math.floor(n)%2===0 ? Math.floor(n) : Math.ceil(n)) : Math.round(n);
+    const utilities = observed ? area*observed.perM2 : away(away(area*rate)*(rules.utilityFactor ?? 1));
+    let internet=0, cloud=0, cloudDemand=0, software=0, startup=0, internetPlan=null;
+    const office = kind === 'office';
+    if(office){
+      let connectivity=0, data=0;
+      for(const [id,n] of lines){
+        const name=id.toLowerCase(), has=(...tokens)=>tokens.some(token=>name.includes(token));
+        const net=has('server','rack')?4:has('computer','workstation','pc_') || name.endsWith('pc')?1:
+          has('printer','copier','register','checkout','ticketkiosk','kiosk')?.25:0;
+        const storage=has('bigcabinet')?-24:has('smallcabinet')?-15:has('officelockers')?-30:
+          has('securitycamera')?8:has('turnstilepillar')?12:has('turnstilearm')?0:
+          has('cashregister','checkout')?8:has('loudspeaker','cloudspeaker','boothsound') || name.endsWith('itemname_speaker')?1:
+          has('server')?8:has('monitor','graphictablet')?.75:has('computer','workstation','pc_')?2:
+          name.endsWith('itemname_printer') || has('copier','officephone','classicphone','smartphone1','smartphone2','previewterminal')?.5:
+          has('kiosk')?.35:has('scanner')?.2:has('machinechair','workoutmachine')?0:has('machine','appliance')?.75:0;
+        connectivity+=net*n;data+=storage*n;
+      }
+      const plans=Object.entries(rules.internet).map(([plan,[base,cap,extra,install]])=>
+        ({plan,cost:even(base+Math.max(0,connectivity-cap)*extra),install})).sort((a,b)=>a.cost-b.cost || a.install-b.install);
+      internetPlan=plans[0].plan;internet=plans[0].cost;startup+=plans[0].install;
+      const [base,cap,extra,setup]=rules.cloud;
+      const demand=rules.cloudDemand;
+      const business=Object.entries(demand.business).find(([token])=>typeId.toLowerCase().includes(token))?.[1] ?? demand.office;
+      cloudDemand=Math.max(0,data*business*demand.voogle);
+      cloud=even(base+Math.max(0,cloudDemand-cap)*extra);startup+=setup;
+      const specialist=rules.software[typeId.replace('ba:businesstype_','')] || [0,0];
+      const workspace=rules.software.workspace;
+      software=seats*(workspace[1]+specialist[1]);startup+=seats*(workspace[0]+specialist[0]);
+    }
+    const daily=utilities+internet+cloud+software;
+    return daily || startup ? {daily,utilities,internet,cloud,cloudDemand,software,startup,internetPlan,seats,office,
+      source:observed ? 'charges' : 'quote',sites:observed?.sites || 0,days:observed?.days || 0,
+      utilityFactor:rules.utilityFactor ?? 1} : null;
+  }
+
+  return {create, eeCosts, deltaCosts, seasonAt, utilityUse, equipmentUse, utilityDayCents, billMoney, internetDayCents, officeItDayCents, equipmentFor};
 })();
 if(typeof module !== "undefined" && module.exports) module.exports = ModEconomyModel;

@@ -1,5 +1,3 @@
-/* Portable owner models. Every adjustable term is captured by its producer;
-   functions use explicit inputs and never read the board or persisted plans. */
 const ModDemandModel = (() => {
   'use strict';
   const int = value => { if(!Number.isSafeInteger(value)) throw new TypeError('integer-input-unknown'); return value; };
@@ -19,12 +17,9 @@ const ModDemandModel = (() => {
     return f<=0 || Math.abs(factor-1000)<adjustmentQuiet ? 0
       : clamp(roundAway(f*(factor-1000)/1000),-1073741824,1073741823);
   }
-  // Native hourly wages round the float32 cents to even before company scaling.
   function wageCents(nativeHourly,factor){return companyShare(roundEven(F(F(finite(nativeHourly))*100)),factor);}
   function wage(nativeHourly,factor){return wageCents(nativeHourly,factor)/100;}
   function adjustedMoney(figure,factor,quiet){const f=F(finite(figure));return F(f+cityAdjust(f,factor,quiet));}
-  // Catalogue wholesale amounts precede City transaction settlement. When the
-  // owner includes purchases, aggregate the purchase day's goods before rounding.
   function wholesaleDayCost(amount,prices){
     const value=finite(amount);
     return prices.livingExcludesWholesalePurchases===false
@@ -43,8 +38,6 @@ const ModDemandModel = (() => {
     let added=exact(total/1000n)+(int(draw)<exact(total%1000n)?1:0);
     return office?Math.min(added,terms.basketOfficeMost):added;
   }
-  // Exact expected additions for an explicitly known order and eligible product list.
-  // Services already in the order cannot be added; each eligible SKU is visited once.
   function expectedBasket({terms,orderItems,eligibleProducts,serviceProducts=[],entranceFees=[],shareThousandths,office=false}){
     if(!Array.isArray(orderItems)||!Array.isArray(eligibleProducts)||new Set(eligibleProducts).size!==eligibleProducts.length)
       throw new TypeError('basket-order-input-unknown');
@@ -67,9 +60,6 @@ const ModDemandModel = (() => {
     }
     return result;
   }
-  // Exact aggregate only when a proven order-size bound makes the SKU cap inert.
-  // Native retail assigns the whole hour's units randomly, so maxAmountPerProduct
-  // is not an order bound. Callers must supply the maximum total hourly units.
   function aggregateBasket({baselineUnits,eligibleProducts,shareThousandths,maxLinesPerOrder}){
     const unavailable=reason=>({status:'unavailable',addedUnits:null,reasons:[reason]});
     if(!Number.isSafeInteger(shareThousandths)||shareThousandths<0||shareThousandths>1000)

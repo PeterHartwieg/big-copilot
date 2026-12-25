@@ -1,4 +1,3 @@
-"""Issue #523: furniture catalogue dollars must stay unit prices."""
 import unittest
 
 from ba_dashboard import item_price, load_item_prices, setup_cost
@@ -6,8 +5,6 @@ from ba_dashboard import item_price, load_item_prices, setup_cost
 
 class FurniturePricesTests(unittest.TestCase):
     def test_armchair_unit_prices_match_the_game_catalogue(self):
-        # Checked against the installed Items bundle, 2026-10-28. The issue
-        # reports $130 at Ika; $1,300 is ten Sommerhus chairs, not one.
         prices = load_item_prices()
         for item, expected in (("armchair1", 130), ("armchair2", 270),
                                ("armchairluxury", 310)):

@@ -1,0 +1,23 @@
+name: md-ban
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: md-ban-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  md-ban:
+    name: Markdown ban
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - run: node tools/md_ban.mjs --base HEAD^1 --event "$GITHUB_EVENT_PATH"

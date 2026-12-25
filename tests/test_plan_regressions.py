@@ -1,4 +1,3 @@
-"""Portable regressions for planner scope and physical supply chains."""
 import json
 from pathlib import Path
 import unittest
@@ -83,7 +82,6 @@ class PlannerRegressions(MsgAsserts, unittest.TestCase):
         self.assertEqual([d["level"] for d in same["depots"]], [3000])
         apart = self.water([contract(3000, smart=True),
                             contract(1000, smart=True, warehouse=("Other", 3))])
-        # The week adds up across depots; the levels are each depot's own.
         self.assertEqual(apart["ordered"], 4000)
         self.assertEqual([(d["warehouse"], d["level"]) for d in apart["depots"]],
                          [("1 Depot", 3000), ("3 Other", 1000)])
@@ -98,9 +96,6 @@ class PlannerRegressions(MsgAsserts, unittest.TestCase):
                          [(1000, 400, 0)])
 
     def test_the_contract_holding_the_level_is_numbered_as_on_the_logistics_page(self):
-        # Plain 0, level 500, level 600 from one importer, 300 from another:
-        # the 600 holds, and it is that importer's 3rd of 3 contracts, zero
-        # one included, as the Logistics page counts them (_level_name).
         source = self.water([contract(0), contract(500, smart=True), contract(600, smart=True),
                              contract(300, importer=("Other", 3))])
         [depot] = source["depots"]
@@ -126,7 +121,6 @@ class PlannerRegressions(MsgAsserts, unittest.TestCase):
         self.assertEqual(self.recipes[products[0]]["ingredients"][0]["slug"], ITEM + "haircareformula")
 
     def test_a_lowercase_x_ingredient_is_read(self):
-        # The game writes Hair Care Product's Water line as "150 x", not "150 X".
         ingredients = self.recipes[ITEM + "haircareproduct"]["ingredients"]
         self.assertEqual([(i["slug"], i["per"]) for i in ingredients],
                          [(ITEM + "haircareformula", 150), (ITEM + "water", 150)])
@@ -138,18 +132,14 @@ class PlannerRegressions(MsgAsserts, unittest.TestCase):
         self.assertIn(ITEM + "sodacan", products)
 
     def test_a_ticket_is_a_service_not_a_bought_in_product(self):
-        # Issue #159: the planner called a cinema ticket "bought in" from an importer.
         catalogue = self.plan()["catalogue"]
         for kind, ticket in (("cinema", "cinematicket"), ("theater", "theaterticket")):
             entry = catalogue["ba:businesstype_" + kind]
             self.assertNotIn(ITEM + ticket, entry["products"])
             self.assertIn(ITEM + ticket, entry["services"])
-            # Its concessions keep the type in the planner.
             self.assertIn(ITEM + "popcorn", entry["products"])
 
     def test_extra_is_what_a_type_can_additionally_sell(self):
-        # Issue #162: the game's own list for the type, weight under 1, heaviest first,
-        # equal weights in the game's order.
         florist = self.plan()["catalogue"]["ba:businesstype_florist"]
         self.assertEqual(florist["extra"], [
             [ITEM + "sodacan", 0.8], [ITEM + "energydrink", 0.8], [ITEM + "umbrella", 0.75],
@@ -162,7 +152,6 @@ class PlannerRegressions(MsgAsserts, unittest.TestCase):
                 self.assertTrue(0 < weight < 1, (kind, slug))
                 self.assertNotIn(slug, entry["products"], kind)
                 self.assertNotIn(slug, entry["services"], kind)
-        # A cinema's concessions are its range already, weights under 1 or not.
         self.assertEqual(catalogue["ba:businesstype_cinema"]["extra"], [])
         self.assertEqual(catalogue["ba:businesstype_lawfirm"]["extra"], [])
 
@@ -172,11 +161,8 @@ class PlannerRegressions(MsgAsserts, unittest.TestCase):
                               {"slug": ITEM + "umbrella", "price": 24, "rate": 40},
                               {"slug": ITEM + "novel", "price": 20, "rate": 9}]}
         result = self.plan(businesses=[business])
-        # Measured beats typed: the umbrella's rate is the shop's; a product the
-        # type cannot sell at all stays out.
         self.assertEqual(result["own"]["ba:businesstype_florist"]["perDay"],
                          {ITEM + "cheapflower": 150, ITEM + "umbrella": 40})
-        # Only the extras carry a seller count: the page spreads them over every shop.
         self.assertEqual(result["own"]["ba:businesstype_florist"]["sellers"], {ITEM + "umbrella": 1})
         self.assertIn(ITEM + "umbrella", result["items"])
 

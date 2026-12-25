@@ -1,4 +1,3 @@
-"""Regressions found when reviewing the generated catalogue with the reader."""
 from collections import Counter
 import os
 

@@ -1,4 +1,3 @@
-"""Rival product splits and history, over synthetic ES3 saves only."""
 import copy
 import json
 import os
@@ -60,7 +59,6 @@ class RivalIntelTests(unittest.TestCase):
         self.addCleanup(patch.stopall)
         patch.object(bd, "load_store_rules", side_effect=lambda: self.rules).start()
         patch.object(bd, "load_buildings", side_effect=lambda *_: self.table).start()
-        # Isolate the split's hand-worked rent from the separately checked exact market rule.
         patch.object(bd, "_market_rent", return_value=1).start()
 
     def save(self):
@@ -78,9 +76,6 @@ class RivalIntelTests(unittest.TestCase):
         return {row["item"]: row for row in self.intel()["rivals"][0]["products"]}
 
     def test_hand_worked_split_and_dollars_are_gross_revenue_and_product_margin(self):
-        # A: 2 units * 1 impact * 1 ratio * 50% demand: revenue 10, margin 8.
-        # B: 1 unit * .5 impact * .5 ratio: revenue 5, margin 4.
-        # 700 saved net + 100 market rent + 200 wages = 1,000 product margin/day.
         products = self.products()
         for item, share in ((A, 2 / 3), (B, 1 / 3)):
             row = products[item]
@@ -101,7 +96,6 @@ class RivalIntelTests(unittest.TestCase):
         self.rules["types"][TYPE]["p"] = []
         self.assertAlmostEqual(self.products()[A]["revenueShare"], 50)
         self.rules["types"][TYPE]["a"] = 0.5
-        # At/below one the maximum applies to every product, whether primary or not.
         self.assertAlmostEqual(self.products()[A]["revenueShare"], 50)
 
     def test_revenue_order_is_distinct_from_margin_order(self):
@@ -114,7 +108,6 @@ class RivalIntelTests(unittest.TestCase):
     def test_wholesale_price_uses_import_index_and_game_price_multiplier(self):
         self.root["productMarketEntries"][0]["importPriceIndex"] = 2
         self.root["gameVariables"]["marketPriceMultiplier"] = 1.5
-        # A margin: 10 - (2*2*1.5) = 4; B margin: (20-4*1.5)*.25 = 3.5.
         self.assertAlmostEqual(self.products()[A]["marginShare"], 100 * 4 / 7.5)
 
     def test_layout_purchaser_is_required_for_retail_but_not_service(self):
@@ -123,7 +116,6 @@ class RivalIntelTests(unittest.TestCase):
         self.root["BuildingRegistrations"][0]["retailPrices"].append({"itemName": SERVICE, "price": 10})
         products = self.products()
         self.assertEqual(set(products), {B, SERVICE})
-        # A service in a physical-product building also takes its demand (50 fallback).
         self.assertAlmostEqual(products[SERVICE]["revenueShare"], 100 * 10 / 15)
         self.table[STREET, 1]["t"] = "office"
         self.assertAlmostEqual(self.products()[SERVICE]["revenueShare"], 100 * 20 / 25)
@@ -142,7 +134,6 @@ class RivalIntelTests(unittest.TestCase):
                 save = self.save()
                 reg = save.items(save.root["BuildingRegistrations"])[0]
                 self.assertAlmostEqual(bd._rival_intel_available(save, reg, A, HOOD, 20, self.rules["rival"]), expected)
-        # Wholesale ignores city-wide events, import ignores neighbourhood events.
         self.rules["rival"]["sources"]["Shop 1"] = 0
         self.root["marketEvents"] = [event(17, kind=4, itemName=A, neighbourhood="", durationInDays=14)]
         self.assertAlmostEqual(self.products()[A]["revenueShare"], 200 / 3)
@@ -150,7 +141,6 @@ class RivalIntelTests(unittest.TestCase):
         self.assertAlmostEqual(self.products()[A]["revenueShare"], 100 * (40 / 7) / (40 / 7 + 5))
         self.root["specialRivalStates"] = [{"rivalId": "alpha"}]
         self.assertAlmostEqual(self.products()[A]["revenueShare"], 200 / 3)
-        # A special rival state with no rivalId exempts nobody, a city-owned building included.
         self.root["BuildingRegistrations"][0]["buildingOwnerRivalId"] = None
         self.root["specialRivalStates"] = [{}]
         self.assertAlmostEqual(self.products()[A]["revenueShare"], 100 * (40 / 7) / (40 / 7 + 5))
@@ -158,16 +148,13 @@ class RivalIntelTests(unittest.TestCase):
     def test_stopped_supply_event_counts_only_days_through_its_stop(self):
         self.root["marketEvents"] = [event(10, kind=4, itemName=A, neighbourhood=HOOD,
             durationInDays=20, stopped=True, dayStopped=15)]
-        # Last week is days 14..20: only 14 and 15 were blocked.
         self.assertAlmostEqual(self.products()[A]["revenueShare"], 100 * (50 / 7) / (50 / 7 + 5))
 
     def test_saved_neighbourhood_demand_scales_a_demanded_product(self):
-        # A at 80% demand: revenue 10 * .8 / .5 = 16 against B's 5.
         self.root["productMarketEntries"][0]["demandValues"][0]["demand"] = 80
         self.assertAlmostEqual(self.products()[A]["revenueShare"], 100 * 16 / 21)
 
     def test_an_item_listed_twice_counts_twice_at_its_first_price(self):
-        # GetProductBenefit() reads the first price; CalculateProductsIncome() walks every entry.
         self.root["BuildingRegistrations"][0]["retailPrices"] = [
             {"itemName": A, "price": 10}, {"itemName": A, "price": 20}, {"itemName": B, "price": 20}]
         products = self.products()
@@ -184,7 +171,6 @@ class RivalIntelTests(unittest.TestCase):
         reg = self.root["BuildingRegistrations"][0]
         reg["retailPrices"] = [{"itemName": A, "price": 1}, {"itemName": B, "price": 1}]
         reg["dailyIncomes"] = [-400]
-        # Margin weights -1 and -.75; (-400 + 100 rent + 200 wages) a day over -1.75 a customer.
         products = self.products()
         self.assertAlmostEqual(sum(p["margin"] for p in products.values()), -100)
         self.assertAlmostEqual(products[A]["marginShare"], 100 / 1.75)
@@ -265,7 +251,6 @@ class RivalIntelTests(unittest.TestCase):
         self.assertEqual(rival["products"], [])
         self.assertIsNone(rival["top"])
         self.assertTrue(all(site["products"] for site in rival["sites"]))
-        # Your price still reaches each shop's rows with the company total withheld.
         for site in rival["sites"]:
             prices = {p["item"]: p["yourPrice"] for p in site["products"]}
             self.assertEqual(prices[A], 8)

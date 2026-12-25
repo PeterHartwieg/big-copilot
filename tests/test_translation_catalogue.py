@@ -1,4 +1,3 @@
-"""Community contracts stay tied to English and to the existing placeholder rules."""
 import unittest
 import json
 import re
@@ -42,7 +41,6 @@ class TranslationCatalogue(unittest.TestCase):
                                      i18n.fits(entry['key'], text, en, lang, params), (lang, entry['key'], text))
 
     def test_plural_forms_require_only_their_own_english_placeholders(self):
-        # "{n} {kind}" beside "{n} {kinds}": a form must not need both words.
         for params in ({'n', 'kind', 'kinds', 'kind_name'}, None):
             found = self.found({'one': '{n} {kind}', 'other': '{n} {kinds}'}, params)
             if params is None:
@@ -76,8 +74,6 @@ class TranslationCatalogue(unittest.TestCase):
             tc.check_contracts(data)
 
     def test_every_assembled_entry_accepts_its_own_english_and_bundled_text(self):
-        # The API answers invalid_translation for any wording on a key whose
-        # contract its own English breaks, so walk the shipped catalogues.
         folder = Path(__file__).resolve().parents[1] / 'web' / 'translations'
         for lang in i18n.languages():
             entries = json.loads((folder / f'{lang}.json').read_text(encoding='utf-8'))['entries']
@@ -90,7 +86,6 @@ class TranslationCatalogue(unittest.TestCase):
             self.assertTrue(all(e['validation'].get('markup') for e in tagged), lang)
 
     def test_markup_rule_matches_the_api_and_the_loader(self):
-        # tests/i18n_community.test.cjs runs the same cases through the Worker and web/i18n.js.
         cases = json.loads((Path(__file__).resolve().parent / 'fixtures' / 'translation_markup.json')
                            .read_text(encoding='utf-8'))
         for rule, text in cases['valid']:
@@ -99,7 +94,6 @@ class TranslationCatalogue(unittest.TestCase):
             self.assertFalse(tc.valid_text(text, cases['rules'][rule]), text)
 
     def test_only_english_with_tags_carries_a_markup_contract(self):
-        # A plain key's contract, and so its source version, is what it was before markup.
         found = self.found('Hello -> {n}', {'n'}) + [
             {'key': 'comm.tagged', 'en': '<b>{n}</b> <span class="ok">shops</span>', 'params': {'n'}, 'where': 'x:1'}]
         rules = {e['key']: e['validation'] for e in tc.catalogue('it', found)['entries']}
@@ -109,7 +103,6 @@ class TranslationCatalogue(unittest.TestCase):
         self.assertFalse(tc.valid_text('<b>{n}</b> negozi', rules['comm.tagged']))
 
     def test_contract_agrees_with_fits_when_forms_use_different_words(self):
-        # An accepted community text must also survive shipped(), which filters by fits().
         for params in ({'n', 'kind', 'kinds', 'kind_name'}, None):
             found = self.found({'one': '{n} {kind}', 'other': '{n} {kinds}'}, params)
             if params is None:

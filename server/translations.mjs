@@ -1,41 +1,21 @@
 import { json, plainObject, fields } from './http.mjs';
 
-// Public catalogue-backed translations. All strings and source versions are
-// checked against the deployed ASSETS catalogue, never client-supplied metadata.
-// D1 triggers keep winner selection atomic for votes and operator moderation.
 const PAGE_SIZE = 50;
 const MAX_CANDIDATES = 32;
 const MAX_CATALOGUE_BYTES = 16 * 1024 * 1024;
 const LANG = /^[a-z]{2}(?:-[A-Za-z]{2,8})?$/;
 const VERSION = /^[a-f0-9]{64}$/;
 const TOKEN = /\{(\w+)(?::([^{}]+))?\}/g;
-// Entities HTML would decode: any &name; or numeric one, and, without a
-// semicolon, the ones that decode to <, >, & or quotes (even before letters, as
-// in "&ltimg"), plus &apos and &nbsp at a word end. "R&D" stays text.
 const ENTITY = /&(?:#(?:x[\da-f]+|\d+);?|[a-z][a-z\d]+;|lt|gt|amp|quot|(?:apos|nbsp)(?![a-z\d]))/i;
-// The overlay changes only when translation_revisions.revision moves (every vote,
-// suggestion, moderation action and vote cleanup bumps it in the same transaction)
-// or a deployment replaces the catalogue, which changes the build stamp in
-// /version.json. caches.default keeps each (language, revision, stamp) overlay;
-// the path is a cache key only, not a routable endpoint. Worker code is not in the
-// stamp, so bump OVERLAY_FORMAT when overlay() would answer differently for the same
-// revision and catalogue; it is in both the cache key and the browser's ETag.
 const OVERLAY_FORMAT = 'v1';
 const OVERLAY_EDGE_TTL = 24 * 60 * 60;
 const OVERLAY_BROWSER_TTL = 60;
 const STAMP = /^[\w.-]{1,64}$/;
 
-// Entry replies carry the voter's own flags; the summary is the same for everyone.
 const PRIVATE = { 'cache-control': 'private, no-store' };
 const PUBLIC = { 'cache-control': 'public, max-age=0, must-revalidate' };
-// The code alone: the page words each code through tt().
 const error = (code, status = 400) => json({ error: code }, status, PRIVATE);
 
-// A key whose English has tags is drawn as HTML, so its wording may carry
-// exactly those tags (validation.markup, copied character for character from
-// the English by tools/translation_catalogue.py), as many of each, properly
-// nested, in any order. Any other '<' is refused; a bare '>' is text.
-// keeps_markup() there and ttCommunityValid() in web/i18n.js mirror this.
 const MARKUP = /<[^<>]*>/g;
 const TAG = /^<(\/?)([a-z][a-z\d]*)(?=[\s>/])/i;
 const VOID_TAGS = new Set(['br']);
@@ -59,10 +39,6 @@ export function keepsMarkup(text, markup = []) {
 export function validateTranslation(text, validation) {
   if (typeof text !== 'string' || !text.trim() || !plainObject(validation)) return false;
   if ([...text].length > Math.min(validation.maxLength || 2000, 2000)) return false;
-  // Quotes and apostrophes are ordinary characters; consumers escape at HTML
-  // sinks. Entities and control characters are not accepted as a second,
-  // ambiguous representation of the submitted text, and markup only as
-  // keepsMarkup() allows.
   if (/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/.test(text) || ENTITY.test(text)) return false;
   if (!keepsMarkup(text, validation.markup)) return false;
   const tokens = [...text.matchAll(TOKEN)].map(match => `${match[1]}:${match[2] || ''}`);
@@ -72,17 +48,9 @@ export function validateTranslation(text, validation) {
     validation.required.every(group => Array.isArray(group) && group.some(token => tokens.includes(token)));
 }
 
-// Parsed catalogues, least recently used first. A catalogue is deployment-immutable
-// and the ETag that ASSETS sends names its bytes, so a parse is reused, across
-// requests in this isolate, only while ASSETS still reports that ETag: a 304 to
-// If-None-Match, or a 200 carrying the same tag. A response without an ETag is
-// parsed every time and never kept. A parsed catalogue is several MB, so only the
-// last CATALOGUE_CACHE languages are kept. Callers must not mutate what they get.
 const CATALOGUE_CACHE = 2;
 const parsedCatalogues = new Map();
 const sourceMaps = new WeakMap();
-// Every insertion, a revalidated hit included, goes through here: a hit whose
-// revalidation finishes after other languages evicted it must still evict.
 function rememberCatalogue(lang, held) {
   parsedCatalogues.delete(lang);
   parsedCatalogues.set(lang, held);
@@ -119,7 +87,6 @@ async function catalogue(request, env, lang) {
   if (etag) rememberCatalogue(lang, { etag, cat });
   return cat;
 }
-// {key: sourceVersion} as JSON, the text json_each() joins against; built once per parse.
 function sourceMap(cat) {
   let text = sourceMaps.get(cat);
   if (text === undefined) {
@@ -153,8 +120,6 @@ async function entryReply(db, lang, entry, voterHash, prefix = []) {
   const bundledId = await candidateId(lang, entry, baseline(entry));
   const wireId = id => id === bundledId || !id ? 'bundled' : id;
   const candidates = rows.results.map(row => ({ id: wireId(row.id), text: row.text, votes: row.votes, voted: Boolean(row.voted) }));
-  // A fresh entry has no database rows. The bundled candidate always starts at
-  // zero; never seed an implicit vote for machine-drafted wording.
   if (!candidates.some(row => row.id === 'bundled')) {
     if (!bundled.results[0]?.hidden) candidates.unshift({ id: 'bundled', text: baseline(entry), votes: 0, voted: false });
   }
@@ -210,8 +175,6 @@ export async function handleTranslations(request, env, body, ip, sign, diagnosti
      SELECT ?1, ?2, ?3, ?4, ?5, ?6 WHERE
        (SELECT COUNT(*) FROM translation_candidates WHERE lang = ?2 AND key = ?3 AND source_version = ?4 AND hidden = 0) < ?7
      ON CONFLICT DO NOTHING`).bind(id, lang, key, version, text, now, MAX_CANDIDATES));
-  // The insert-select rechecks visibility in the transaction, so a concurrent
-  // moderation hide cannot receive a new vote after it has been hidden.
   prefix.push(db.prepare(
     `INSERT INTO translation_votes (lang, key, source_version, voter_hash, candidate_id, created_at)
      SELECT ?1, ?2, ?3, ?4, c.id, ?6 FROM translation_candidates c
@@ -219,11 +182,8 @@ export async function handleTranslations(request, env, body, ip, sign, diagnosti
      ON CONFLICT (lang, key, source_version, voter_hash) DO UPDATE SET candidate_id = excluded.candidate_id
      WHERE translation_votes.candidate_id <> excluded.candidate_id`).bind(lang, key, version, voterHash, id, now));
   const response = await entryReply(db, lang, entry, voterHash, prefix);
-  // Candidate cap is checked inside the transaction; no race can exceed it.
   const snapshot = await response.clone().json();
   if (!snapshot.candidates.some(candidate => (candidate.id === 'bundled' ? baseId : candidate.id) === id)) {
-    // A vote cannot hit the candidate cap. A candidate may instead have been
-    // hidden after the pre-check but before the transaction took its snapshot.
     const hidden = operation === 'vote' || existing || await db.prepare(
       'SELECT id FROM translation_candidates WHERE id = ?1 AND hidden = 1').bind(id).first();
     if (hidden) return error('unknown_candidate', 404);
@@ -232,12 +192,6 @@ export async function handleTranslations(request, env, body, ip, sign, diagnosti
   return response;
 }
 
-// One statement binds the source map once: the page's current entries (one more
-// than a page, to tell whether another follows), each with its visible candidates.
-// An entry without visible candidates still yields one row, with a null c.id; the
-// extra entry (n > ?4) yields only that row, since its candidates are not joined.
-// CROSS JOIN keeps json_each() the outer loop, read once, with a primary-key lookup
-// per catalogue key; as the inner loop SQLite rescans it for every entry row.
 const summarySql = `WITH page AS (
     SELECT e.key, e.source_version, e.selected_id, ROW_NUMBER() OVER (ORDER BY e.key) AS n FROM json_each(?2) current
     CROSS JOIN translation_entries e ON e.lang = ?1 AND e.key = current.key AND e.source_version = current.value
@@ -276,7 +230,6 @@ async function summary(db, lang, cat, cursor) {
 
 async function overlay(db, lang, cat) {
   const [rows, revision] = await db.batch([
-    // json_each() stays the outer loop, as in summarySql.
     db.prepare(`SELECT c.key, c.source_version, c.text FROM json_each(?2) current
       CROSS JOIN translation_entries e ON e.lang = ?1 AND e.key = current.key AND e.source_version = current.value
       JOIN translation_candidates c ON c.id = e.selected_id AND c.hidden = 0
@@ -292,8 +245,6 @@ async function overlay(db, lang, cat) {
   return { schemaVersion: 1, lang, revision: revision.results[0]?.revision || 0, translations };
 }
 
-// The deployment's build stamp, or null when it cannot be read; the overlay is
-// then computed without the cache, as before caching existed.
 async function buildStamp(request, env) {
   try {
     const response = await env.ASSETS.fetch(new Request(new URL('/version.json', request.url)));
@@ -314,8 +265,6 @@ function overlayReply(request, body, revision, stamp) {
     'cache-control': `public, max-age=${OVERLAY_BROWSER_TTL}`,
     'x-content-type-options': 'nosniff',
   };
-  // The format and the stamp are part of the tag: a deployment can change the
-  // overlay without a vote, and a 304 must never keep an older body.
   const tag = stamp ? `"${OVERLAY_FORMAT}-${revision}-${stamp}"` : null;
   if (tag) {
     headers.etag = tag;
@@ -325,8 +274,6 @@ function overlayReply(request, body, revision, stamp) {
   return new Response(body, { headers });
 }
 
-// One primary-key read decides whether the cached overlay is current. Only a miss
-// fetches and parses the catalogue and runs the json_each() join.
 async function cachedOverlay(request, env, ctx, lang, diagnostic) {
   if (!LANG.test(lang || '')) return error('unknown_language', 404);
   const db = env.COMMUNITY_DB;
@@ -347,8 +294,6 @@ async function cachedOverlay(request, env, ctx, lang, diagnostic) {
   const data = await overlay(db, lang, cat);
   const body = JSON.stringify(data);
   if (stamp) {
-    // Keyed on the revision read in the same transaction as the rows, so a vote
-    // landing between the lookup above and this batch cannot mislabel the body.
     const stored = new Response(body, { headers: {
       'content-type': 'application/json; charset=utf-8',
       'cache-control': `public, max-age=${OVERLAY_EDGE_TTL}`,
@@ -368,8 +313,7 @@ export async function cleanupTranslationVotes(env) {
   const langs = await db.prepare('SELECT DISTINCT lang FROM translation_votes').all();
   for (const { lang } of langs.results) {
     const cat = await catalogue(new Request('https://bigcopilot.com/'), env, lang);
-    if (!cat) continue; // never discard votes on an unavailable catalogue
-    // NOT IN reads json_each() once; a correlated NOT EXISTS rescans it per vote.
+    if (!cat) continue;
     await db.prepare(`DELETE FROM translation_votes WHERE lang = ?1 AND (key, source_version) NOT IN (
       SELECT key, value FROM json_each(?2)
     )`).bind(lang, sourceMap(cat)).run();

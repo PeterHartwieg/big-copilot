@@ -1,8 +1,3 @@
-// Run with: node --test tests/order_edit.test.cjs
-// Phase 1 of editing a purchase order: pre-fill, the old-to-new diff, and
-// copy/restore. The write itself is the existing weekly and imports paths;
-// these tests hand them a contract and read the body, and they never await
-// the clipboard (the board VM's stand-in never settles).
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const vm = require('node:vm');
@@ -10,8 +5,6 @@ const {loadBoard} = require('./_board.cjs');
 
 const context = loadBoard();
 const run = code => vm.runInContext(code, context);
-/* A value made in the board VM has that realm's prototypes, so compare the
-   plain JSON of it with one made here. */
 const plain = v => JSON.parse(JSON.stringify(v));
 
 function memory(){
@@ -276,7 +269,6 @@ test('Deliveries lists both kinds of contract, and a copied order survives witho
   assert.match(roles, />Supplier</);
   assert.doesNotMatch(roles, /data-po-edit="import"/);
 
-  /* Another save in the same browser neither lists nor restores it. */
   run(`D.meta = {character: 'Bea', save: 'Other'}`);
   assert.doesNotMatch(context.poContractsHtml('roles'), /Copied orders/);
   assert.equal(context.poRecall('wholesale', 'gone'), null);

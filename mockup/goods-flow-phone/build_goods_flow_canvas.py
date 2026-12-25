@@ -3,10 +3,9 @@
 Issue #148 (UX audit U1): Supply's diagram view, svg#flow drawn by drawFlow() in the
 TEMPLATE board script of ba_dashboard.py, is a 1,184-unit artboard scaled to its box, so on a
 390 px phone it shrinks to about 294 px and every label is a few pixels tall. This canvas
-explores three phone presentations and recommends one; NOTES.md beside this file carries the
-recommendation, the questions for Peter and the porting map.
+explores three phone presentations and recommends one.
 
-The company on the artboards is HART. YT on day 80 (33 sites): names, hoods, stock held and
+The company on the artboards is a 33-site company on day 80: names, hoods, stock held and
 units a day are read from that save's supply graph. The problem state (Metal Band stalled at
 Factory Jewelry) is staged from the UX audit's Feed the factories screenshot of the same save.
 

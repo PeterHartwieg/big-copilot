@@ -1,4 +1,3 @@
-"""Synthetic outputs from the HART production companion, shared by both front doors."""
 import copy
 import hashlib
 import json

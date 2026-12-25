@@ -1,16 +1,3 @@
-"""Regression tests for the public wiki payload (tools/build_wiki_data.py).
-
-The fixtures are synthetic, as in test_wiki_extract: a small locale, help
-structure, building table and shipped layout written into a temporary
-directory, carrying the shapes the real files use. Nothing here reads a private
-save or the installed game. What the suite is for: the contract holds, a change
-in the game text moves the facts and not just a hash, a source that is missing
-or broken is reported rather than papered over, and no build writes a path
-from the machine it ran on.
-
-    python -m unittest tests.test_wiki_build
-"""
-
 from __future__ import annotations
 
 import json
@@ -30,8 +17,6 @@ import build_wiki_data as build
 import wiki_paths
 import wiki_data
 
-
-# --- fixtures ------------------------------------------------------------
 
 GIFT_HELP = """**Gift Shop** businesses operate out of retail buildings.
 
@@ -173,7 +158,6 @@ Each importer and wholesaler has a weekly limit for deliveries on each item.
 """
 
 LOCALE = {
-    # The neighbourhood names the pier note is written in.
     "ba:neighborhood_murrayhill": "Murray Hill",
     "ba:neighborhood_lowermanhattan": "Lower Manhattan",
     "ba:businesstype_giftshop": "Gift Shop",
@@ -242,8 +226,6 @@ HELP_STRUCTURE = """[
 ]
 """
 
-# The buildings the help's addresses resolve to: 4 pier, 13 Fifth Avenue,
-# 16 Fourth Avenue and 9 Pier, with a pier whose neighbourhood differs.
 BUILDINGS = [
     {"s": "ba:street_pier", "n": 4, "h": "murrayhill", "t": "special", "z": "H", "m": 690, "x": 18},
     {"s": "ba:street_pier", "n": 9, "h": "lowermanhattan", "t": "special", "z": "H", "m": 690, "x": 18},
@@ -252,7 +234,6 @@ BUILDINGS = [
     {"s": "ba:street_fourthavenue", "n": 16, "h": "hellskitchen", "t": "retail", "z": "C", "m": 225, "x": 50},
 ]
 
-# A shipped layout, as the game writes one: items with a name each.
 LAYOUT = json.dumps(
     {
         "buildNumber": 3521,
@@ -266,12 +247,6 @@ LAYOUT = json.dumps(
 
 
 class FixtureCase(unittest.TestCase):
-    """A case with its own synthetic game install and building table.
-
-    `self.root` stands in for Big Ambitions_Data: the builder is handed it and
-    expects to find StreamingAssets inside it.
-    """
-
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
@@ -284,7 +259,6 @@ class FixtureCase(unittest.TestCase):
         self.write("ba_buildings.json", json.dumps(BUILDINGS))
         self.write("StreamingAssets/BusinessLayouts/GiftShop/M1/GiftShopRivals.json", LAYOUT)
 
-    # -- helpers
     def write(self, relative, text):
         path = os.path.join(self.root, relative)
         os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -303,13 +277,9 @@ class FixtureCase(unittest.TestCase):
                                        buildings_path=os.path.join(self.root, "ba_buildings.json"))
 
     def payload(self):
-        """The payload as it is written to disk, parsed back."""
         return json.loads(build.serialise(self.build()))
 
     def write_payload(self, path, allow_fewer_guides=True):
-        # The synthetic gift shop page cannot hold the real authored copy's
-        # `when` clauses, so the loss guard is waived here and tested on its
-        # own in LossTests.
         return build.write_public_wiki(
             path, self.root, buildings_path=os.path.join(self.root, "ba_buildings.json"),
             allow_fewer_guides=allow_fewer_guides,
@@ -321,7 +291,6 @@ class FixtureCase(unittest.TestCase):
                 "--allow-fewer-guides"]
 
     def guide(self):
-        """The Gift Shop's guide with its shared tables put back, as readers see it."""
         return wiki_data.expand_guides(self.build())["guides"]["businesstypes-giftshop"]
 
     def page(self, payload, page_id):
@@ -345,8 +314,6 @@ class FixtureCase(unittest.TestCase):
         return both()
 
 
-# --- the contract --------------------------------------------------------
-
 
 class ContractTests(FixtureCase):
     def test_the_payload_carries_pages_categories_guides_and_provenance(self):
@@ -359,7 +326,7 @@ class ContractTests(FixtureCase):
     def test_categories_carry_their_pages_and_honest_counts(self):
         payload = self.build()
         counts = {category["id"]: category["count"] for category in payload["categories"]}
-        self.assertEqual(counts["common_furniture"], 2)  # one of three entries is a duplicate
+        self.assertEqual(counts["common_furniture"], 2)
         for category in payload["categories"]:
             self.assertEqual(category["count"], len(category["pageIds"]))
             for page_id in category["pageIds"]:
@@ -372,7 +339,6 @@ class ContractTests(FixtureCase):
         self.assertIn("businesses operate out of retail buildings", gift["body"])
 
     def test_a_page_about_a_game_key_carries_that_key_and_no_other_page_does(self):
-        # The board matches a page to the open save on this key, never the title.
         payload = self.build()
         self.assertEqual(self.page(payload, "businesstypes-giftshop")["key"], "ba:businesstype_giftshop")
         self.assertEqual(self.page(payload, "furniture-roundedshelf")["key"], "ba:itemname_roundedshelf")
@@ -381,8 +347,6 @@ class ContractTests(FixtureCase):
 
     def test_a_duplicate_slug_keeps_its_first_entry_and_reports_the_second(self):
         payload = self.build()
-        # The second entry pointed ba:itemname_clay at an existing slug; that
-        # page survives through its own first listing, and the clash is recorded.
         self.assertEqual(len(payload["pages"]), len({page["id"] for page in payload["pages"]}))
         duplicates = payload["provenance"]["helpStructure"]["duplicates"]
         self.assertEqual(
@@ -413,8 +377,6 @@ class ContractTests(FixtureCase):
             self.assertIn(field, guide["BUSINESS"]["requirements"])
 
     def test_a_new_primary_product_gains_a_guide_entry(self):
-        # A build that adds a fourth core product must not narrow the guide:
-        # the UI maps BUSINESS.primary through guide.PRODUCTS.
         fourth = CHEAPGIFT_HELP.replace("Gift (Cheap)", "Bouquet").replace(
             "* [Gift (Cheap) Recipe](recipes-cheapgiftrecipe)", "")
         self.write_locale(dict(LOCALE, **{
@@ -455,9 +417,6 @@ class ContractTests(FixtureCase):
         self.assertIn("not that the list is the complete set of rules", requirements["note"])
 
     def test_fixture_compatibility_is_reported_from_both_help_directions(self):
-        # The product page now names Storage Shelf as well, and the Storage
-        # Shelf page lists nothing for sale: the payload shows both lists and
-        # says they disagree instead of picking one.
         self.write_locale(dict(LOCALE, **{
             "help_ba:itemname_cheapgift_content": CHEAPGIFT_HELP.replace(
                 "* [Rounded Shelf](furniture-roundedshelf)",
@@ -497,12 +456,9 @@ class ContractTests(FixtureCase):
         self.assertEqual(provenance["sources"]["layouts"][0]["build"], 3521)
 
 
-# --- facts follow the source --------------------------------------------
-
 
 class FactsFollowSourceTests(FixtureCase):
     def refreshed(self, text, needle, replacement):
-        """A rebuild with one help page edited, and its payload."""
         locale = dict(LOCALE)
         locale[needle] = replacement
         self.write_locale(locale)
@@ -527,8 +483,6 @@ class FactsFollowSourceTests(FixtureCase):
         self.assertEqual(payload["guides"]["businesstypes-giftshop"]["RECIPES"]["cheapgiftrecipe"]["out"]["per"], 250)
 
     def test_silent_help_against_a_named_product_is_unknown(self):
-        # The help stops claiming the product is wholesaled, but the wholesaler
-        # list still names it: neither file settles it, so the flag lets go.
         payload = self.refreshed(
             CHEAPGIFT_HELP.replace(
                 "The product can be purchased from any [wholesale location](wholesalers-locations).\n\n",
@@ -545,8 +499,6 @@ class FactsFollowSourceTests(FixtureCase):
         self.assertIn("Named on the wholesaler product list", product["crosscheck"])
 
     def test_silent_help_and_an_absent_product_is_a_stated_no(self):
-        # The help stops claiming it, and the wholesaler list drops it too: two
-        # files agreeing it is not wholesaled, which the gap then reports.
         self.write_locale(dict(LOCALE, **{
             "help_ba:itemname_cheapgift_content": CHEAPGIFT_HELP.replace(
                 "The product can be purchased from any [wholesale location](wholesalers-locations).\n\n",
@@ -562,8 +514,6 @@ class FactsFollowSourceTests(FixtureCase):
         self.assertIn("Absent from the wholesaler product list", product["crosscheck"])
 
     def test_a_rename_moves_the_supplier_name_and_the_page_title(self):
-        # The importer's own `importertypename_*` key is the game's spelling;
-        # the link text in other pages is only evidence.
         locale = dict(LOCALE, importertypename_bluestone="BlueStone Imports")
         self.write_locale(locale)
         payload = self.build()
@@ -590,8 +540,6 @@ class FactsFollowSourceTests(FixtureCase):
         self.assertEqual(supplier["traffic"], 45)
 
     def test_importers_are_named_as_their_own_page_names_them(self):
-        # The product page links `4 pier` with its own spelling; the importer's
-        # page and its `importertypename_*` key carry the game's spelling.
         supplier = self.guide()["SUPPLIERS"]["ba:street_pier#4"]
         self.assertEqual(supplier["name"], "Bluestone Imports")
         self.assertEqual(supplier["kind"], "Importer (retail goods)")
@@ -628,15 +576,12 @@ class FactsFollowSourceTests(FixtureCase):
                          [{"item": "Clay", "slug": "ba:itemname_clay", "per": 50, "from": ["ba:street_pier#9"]}])
 
 
-# --- gaps are honest -----------------------------------------------------
-
 
 class GapTests(FixtureCase):
     def gaps(self):
         return {gap["what"] for gap in self.guide()["GAPS"]}
 
     def gap_label(self, key):
-        # the labels are authored wording; the tests follow the file, not a copy
         return build.wording()["gaps"][key]["what"]
 
     def test_a_stated_limit_without_a_number_is_a_gap(self):
@@ -678,15 +623,12 @@ class GapTests(FixtureCase):
         self.assertNotIn(self.gap_label("prices"), self.gaps())
 
     def test_the_word_price_alone_does_not_remove_the_price_gap(self):
-        # A page saying there is no price is not a page carrying one.
         self.write_locale(dict(LOCALE, **{
             "help_ba:itemname_roundedshelf_content":
                 ROUNDED_SHELF_HELP + "\nNo price is listed for this furniture.\n"}))
         self.assertIn(self.gap_label("prices"), self.gaps())
 
     def test_a_price_outside_the_guide_is_reported_not_claimed(self):
-        # A vehicle spec sheet carries a figure; the guide neither reads that
-        # page nor claims the locale is free of prices.
         self.write_locale(dict(LOCALE, **{
             "ba:itemname_van": "Van",
             "help_ba:itemname_van_content": "**Van** Total Price: $72,500\n"}))
@@ -744,8 +686,6 @@ class GapTests(FixtureCase):
             build.WORDING_PATH = original
 
 
-# --- optional and broken sources -----------------------------------------
-
 
 class SourceTests(FixtureCase):
     def test_a_missing_building_table_leaves_suppliers_unplaced_and_reported(self):
@@ -795,8 +735,6 @@ class SourceTests(FixtureCase):
         self.assertIsNone(payload["SUPPLIERS"]["ba:street_pier#4"]["hood"])
 
     def test_optional_source_failures_name_no_path_on_this_machine(self):
-        # A corrupt table and an unreadable layout are both recorded, and the
-        # reasons name the game files, not where they live on this machine.
         self.write("ba_buildings.json", "{not json")
         os.unlink(os.path.join(
             self.root, "StreamingAssets/BusinessLayouts/GiftShop/M1/GiftShopRivals.json"))
@@ -826,8 +764,6 @@ class SourceTests(FixtureCase):
         )
 
 
-# --- privacy and determinism --------------------------------------------
-
 
 class PrivacyTests(FixtureCase):
     def test_no_machine_path_reaches_the_payload(self):
@@ -842,8 +778,6 @@ class PrivacyTests(FixtureCase):
             self.assertNotIn("C:", string)
 
     def test_a_user_name_in_a_source_path_does_not_leak(self):
-        # The default install lives under a user directory; a payload built
-        # from it names the game files relatively or not at all.
         payload = self.build()
         for string in build._strings(payload):
             self.assertNotIn(os.path.basename(self.root), string)
@@ -862,17 +796,14 @@ class DeterminismTests(FixtureCase):
         self.assertEqual(build.serialise(self.build()), build.serialise(self.build()))
 
     def test_touching_a_source_without_changing_it_changes_nothing(self):
-        # Pinned to midday, so the touch cannot carry sourceDate (a date, not a
-        # time) over midnight; any finer mtime must not reach the payload.
         path = os.path.join(self.root, "StreamingAssets/helpstructure.json")
         noon = datetime(2026, 9, 1, 12, 0, 0, tzinfo=timezone.utc).timestamp()
         os.utime(path, (noon, noon))
         before = build.serialise(self.build())
-        os.utime(path, (noon + 61, noon + 61))  # a newer mtime, the same bytes
+        os.utime(path, (noon + 61, noon + 61))
         self.assertEqual(build.serialise(self.build()), before)
 
     def test_no_source_row_carries_a_file_time(self):
-        # The hash says whether a file changed; its mtime only churns the payload.
         payload = self.build()
         rows = list(payload["guides"]["businesstypes-giftshop"]["SOURCES"]["files"])
         sources = payload["provenance"]["sources"]
@@ -891,15 +822,12 @@ class DeterminismTests(FixtureCase):
         newest = max(os.path.getmtime(os.path.join(self.root, "StreamingAssets", name))
                      for name in ("locale/en.json", "helpstructure.json"))
         expected = datetime.fromtimestamp(newest, timezone.utc).strftime("%Y-%m-%d")
-        self.assertEqual(provenance["sourceDate"], expected)  # the sources' own mtime
+        self.assertEqual(provenance["sourceDate"], expected)
         self.assertNotIn("extracted", provenance)
-        # the guide keeps the mockup's key and adds the clearly named one
         sources = payload["guides"]["businesstypes-giftshop"]["SOURCES"]
         self.assertEqual(sources["sourceDate"], sources["extracted"])
         self.assertIn("not the moment", provenance["notes"]["sourceDate"])
 
-
-# --- writing -------------------------------------------------------------
 
 
 class WriteTests(FixtureCase):
@@ -926,7 +854,6 @@ class WriteTests(FixtureCase):
         self.assertNotEqual(self.read(out), before)
 
     def _date_sources(self, when):
-        # Every file of the fixture install: the help and the counted layouts.
         stamp = when.timestamp()
         for folder, _, names in os.walk(self.root):
             if os.path.basename(folder) != "web":
@@ -934,7 +861,6 @@ class WriteTests(FixtureCase):
                     os.utime(os.path.join(folder, name), (stamp, stamp))
 
     def test_a_source_touched_on_a_later_day_leaves_the_file_and_its_date(self):
-        # Steam touches unchanged files; the date it did so is no news.
         out = os.path.join(self.root, "web", "wiki-data.json")
         self._date_sources(datetime(2026, 9, 1, 12, tzinfo=timezone.utc))
         text = self.write_payload(out)
@@ -975,14 +901,11 @@ class WriteTests(FixtureCase):
 
 
 class LossTests(FixtureCase):
-    """A build that loses a guide or authored copy stops unless told to go on."""
-
     def setUp(self):
         super().setUp()
         self.out = os.path.join(self.root, "web", "wiki-data.json")
 
     def without_authored_copy(self, guides=None):
-        """Point the builder at the real wording with `guides` as its per-guide copy."""
         wording = json.loads(self.read(build.WORDING_PATH))
         wording["guides"] = guides or {}
         path = os.path.join(self.root, "wiki_sample_nocopy.json")
@@ -999,12 +922,10 @@ class LossTests(FixtureCase):
                      "when": [{"src": page, "includes": "Customers are self-serving."}]},
             "notes": [],
         }})
-        # the clause holds on the fixture's page, so the copy ships and nothing stops
         payload = json.loads(self.write_payload(self.out, allow_fewer_guides=False))
         self.assertEqual(payload["guides"]["businesstypes-giftshop"]["BUSINESS"]["lede"],
                          "Gift shops self-serve.")
         before = self.read(self.out)
-        # a patch rewords the phrase the clause quotes
         self.write_locale(dict(LOCALE, **{page: GIFT_HELP.replace(
             "Customers are self-serving.", "Customers serve themselves.")}))
         with self.assertRaisesRegex(wiki_data.SourceError,
@@ -1059,13 +980,6 @@ class LossTests(FixtureCase):
 
 
 class TopicTests(FixtureCase):
-    """The hand-authored articles: written beside the payload, not extracted.
-
-    The facts in an article are checked by a human, not by this suite. What is
-    checked here is that the article reaches the payload whole, in the shape the
-    renderer reads, and that it says where its numbers came from.
-    """
-
     def topic(self, slug="how-rent-works"):
         return next(row for row in self.payload()["topics"] if row["slug"] == slug)
 
@@ -1095,14 +1009,11 @@ class TopicTests(FixtureCase):
         self.assertEqual(len(tables), 1)
         table = tables[0]
         self.assertEqual(table["columns"], ["District", "Rate"])
-        # the article teaches the rates the finder estimates with, not a copy
-        # that a refit leaves behind
         self.assertEqual(dict(table["rows"]),
                          {hood: "%.5f" % rate for hood, rate in ba_dashboard.RENT_RATES.items()})
         self.assertEqual([row[0] for row in table["rows"]], list(ba_dashboard.RENT_RATES))
 
     def test_the_rent_topic_s_deposit_months_follow_the_deposit_factors(self):
-        # a deposit is DEPOSIT_FACTORS days of rent; the article rounds it to months
         prose = " ".join(line for section in self.topic()["sections"] for line in section["paragraphs"])
         words = {2: "two", 3: "three", 4: "four"}
         months = {kind: round(factor / 30) for kind, factor in ba_dashboard.DEPOSIT_FACTORS.items()}

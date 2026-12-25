@@ -1,14 +1,6 @@
-// The browser keeps a player's own en.json only when it is the game's English:
-// another language gives translated names and loses every recipe, station
-// capacity and door cap, which are read from the English help pages.
-// tests/test_english_text.py pins the same key and word on the Python side.
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const {en, enRe} = require('./_i18n.cjs');
-// web/app.js run whole: gameTextLanguage() and dropForeignLocale() are called
-// through window.BigCopilotShell, over the storage given it, and
-// takeLocale() and resetLocale(), which drive the strip and the build,
-// through its scope, with stand-ins for the note, the chip and the build.
 const {loadShell} = require('./_shell.cjs');
 
 const ENGLISH = {'ba:neighborhood_global': 'Global', menu_options_others_language: 'Language'};
@@ -23,11 +15,9 @@ function setup(kept = '') {
     setItem(key, value) { storage[key] = value; },
     removeItem(key) { delete storage[key]; },
   }}});
-  // The storage the page keeps, over the same table.
   context.stored.get = (key) => storage[key] || '';
   context.stored.set = (key, value) => { storage[key] = value; return true; };
   Object.assign(context, {
-    // app.js hands note() its words as a function that writes them.
     note: (...args) => notes.push(args.map((a) => (typeof a === 'function' ? a() : a))),
     localeState() { context.painted = (context.painted || 0) + 1; },
     buildFrom(f) { builds.push(f); },
@@ -45,7 +35,7 @@ test('English and the built-in text pass; another language is named from its fil
   assert.equal(api.gameTextLanguage({'ba:neighborhood_global': 'Global'}, 'gametext.json'), null);
   assert.equal(api.gameTextLanguage(GERMAN, 'de.json'), 'German');
   assert.equal(api.gameTextLanguage(GERMAN, 'my text.json'), '');
-  assert.equal(api.gameTextLanguage(GERMAN, 'en.json'), '');  // renamed, so the name says nothing
+  assert.equal(api.gameTextLanguage(GERMAN, 'en.json'), '');
   assert.equal(api.gameTextLanguage(GERMAN, 'zh-cn.json'), 'Chinese (China)');
 });
 
@@ -77,8 +67,6 @@ test('a foreign file kept before the check is dropped; English and junk are left
   }
 });
 
-// WB-4 in #109: a remembered en.json used to win over the shipped text for
-// good. Using the built-in text again drops it and reads the board again.
 test('the built-in text can be put back, and the board is read without the kept file', () => {
   const {api, storage, builds, context} = setup(JSON.stringify(ENGLISH));
   const save = {name: 'x.hsg'};

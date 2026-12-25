@@ -1,9 +1,3 @@
-// Supply › Goods flow on a narrow screen (#148): under 950 px of box the
-// diagram is the chain, stages down the page in the order the goods travel;
-// wider boxes keep the four-column picture. The board runs on the synthetic
-// R8 fixture (tests/fixtures/r8_supply.json), reshaped per test; never a save.
-// Install Playwright and its Chromium browser to run; NODE_PATH may point at
-// an existing Playwright installation.
 const {test, before, after} = require('node:test');
 const assert = require('node:assert/strict');
 const {en, enRe} = require('./_i18n.cjs');
@@ -29,7 +23,6 @@ before(async () => {
 });
 after(async () => { await browser?.close(); });
 
-/* Supply's Shops tab as the diagram, drawn from `data` at `width`. */
 async function board(t, data, width){
   const page = await browser.newPage({viewport: {width, height: 1000}});
   t.after(() => page.close());
@@ -37,8 +30,6 @@ async function board(t, data, width){
   page.on('pageerror', e => errors.push(String(e)));
   t.after(() => assert.deepEqual(errors, [], 'no script error on the page'));
   await page.route('https://**', route => route.abort());
-  /* The web build loads its own scripts (app.js, community.js) beside the
-     page: those are web/'s files, not the page again. */
   await page.route('http://board.test/**', route => {
     const p = new URL(route.request().url()).pathname;
     if(p === '/' || process.env.BOARD_TARGET !== 'web') return route.fulfill({contentType: 'text/html', body: html});
@@ -66,7 +57,6 @@ const state = page => page.evaluate(() => ({
   pipes: [...document.querySelectorAll('#flowChain .sb-fc-pipes path[data-a]')].map(p => ({a: p.dataset.a, b: p.dataset.b, cls: p.getAttribute('class'), lane: p.dataset.lane})),
   overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
 }));
-/* A depot feeding `k` shops, fed by one pier: the shop count decides the fold. */
 function depotWith(k){
   const data = fixture();
   const g = data.supply.graph;
@@ -85,16 +75,13 @@ test('the chain orders the stages as the goods travel: the hub between the pier 
   assert.equal(s.svg, false, 'the picture waits hidden');
   assert.deepEqual(s.rails, [en("sb.flow.col.importers"), en("sb.flow.col.depots"), en("sb.flow.col.factories"), en("sb.flow.col.depots"), en("sb.flow.col.shops")]);
   assert.deepEqual(s.cards, ['import:pier', 'hub#1', 'factory#2', 'dist#6', 'shop#3', 'shop#4']);
-  // Every link is a pipe, the one that skips a stage too, and the weekly import is dashed.
   assert.equal(s.pipes.length, 6);
   assert.match(s.pipes.find(p => p.a === 'import:pier').cls, /weekly/);
   assert.ok(s.pipes.every(p => !/lit|warn|bad/.test(p.cls)), 'nothing is lit before a tap');
   assert.ok(s.overflow <= 0, `Supply scrolls sideways by ${s.overflow}px`);
-  // Readable: a card is at least 88 px wide and its name at body size.
   const sizes = await page.$$eval('#flowChain .sb-fc-band .sb-fc-node', ns => ns.map(n => [n.getBoundingClientRect().width,
     parseFloat(getComputedStyle(n.querySelector('.sb-fc-nm')).fontSize), n.getBoundingClientRect().height]));
   sizes.forEach(([w, f, h]) => { assert.ok(w >= 88, `card ${w}px`); assert.ok(f >= 12, `name ${f}px`); assert.ok(h >= 44, `tap ${h}px`); });
-  // The legend says what a tap does.
   assert.equal(await page.locator('#sbFlowBox .sb-fc-leg-tap').isVisible(), true);
   assert.equal(await page.locator('#sbFlowBox .sb-fc-leg-click').isVisible(), false);
 });
@@ -113,10 +100,8 @@ test('a portrait tablet gets the chain too, wider cards; a desktop box keeps the
   assert.equal(d.chain, false);
   assert.equal(d.svg, true);
   assert.equal(d.svgNodes, 7, 'every node, the shop no pipe reaches too');
-  // Beside the full sidebar, still past the breakpoint (FLOW_CHAIN_MAX).
   assert.ok(await desk.evaluate(() => document.getElementById('sbFlowBox').getBoundingClientRect().width) >= 900);
   assert.equal(await desk.evaluate(() => document.getElementById('flowChain').innerHTML), '');
-  // The window narrowing past the breakpoint redraws the chain, and back.
   await desk.setViewportSize({width: 600, height: 1000});
   await desk.waitForFunction(() => !document.getElementById('flowChain').hidden);
   assert.equal((await state(desk)).cards.length, 6);
@@ -139,7 +124,6 @@ test('a depot\'s shops fold into one card from four up, which lists them on a ta
   assert.equal(await four.locator('#flowChain [data-fc-group="g:dist#6"]').getAttribute('aria-expanded'), 'true');
   assert.equal(await four.locator('#flowChain .sb-fc-rows .sb-fc-r').count(), 4);
   assert.match((await state(four)).pipes.find(p => p.b === 'g:dist#6').cls, /lit/, 'the open group\'s pipe is lit');
-  // A shop in the list follows that shop.
   await four.locator('#flowChain .sb-fc-r[data-fc-id="extra#2"]').click();
   assert.equal(await four.evaluate(() => flowPickId), 'extra#2');
   assert.match(await four.locator('#flowChain .sb-fc-where').textContent(), enRe("sb.flow.chain.following", {name: "Shop 2"}));
@@ -159,7 +143,6 @@ test('shops no pipe reaches share one line at the bottom', async t => {
 test('no pipe at all: the box says so and links the wiki, at any width', async t => {
   for(const [width, keep] of [[390, false], [1280, false], [390, true], [1280, true]]){
     const data = fixture();
-    // No site at all, or one stocked shop no delivery plan reaches.
     data.supply.graph = {nodes: keep ? data.supply.graph.nodes.filter(n => n.id === 'shop#3') : [], links: []};
     const page = await board(t, data, width);
     assert.equal(await page.locator('#sbFlowBox').isVisible(), true, `${width}: the box stays`);
@@ -172,7 +155,6 @@ test('no pipe at all: the box says so and links the wiki, at any width', async t
 test('following a site: in above, out below, the pipe carrying its problem coloured', async t => {
   const data = fixture();
   const g = data.supply.graph;
-  // The factory's own facts: which product is worst, and one it is fine on.
   const hub = g.links.find(l => l.from === 'hub#1' && l.to === 'factory#2');
   const page = await board(t, data, 390);
   const facts = await page.evaluate(() => {
@@ -200,9 +182,7 @@ test('following a site: in above, out below, the pipe carrying its problem colou
   assert.deepEqual(s.rails, [en("sb.flow.chain.in"), en("sb.flow.chain.here"), en("sb.flow.chain.out")]);
   assert.deepEqual(s.cards, ['in:hub#1', 'here', 'out:shop#3', 'out:shop#4', 'out:dist#6']);
   assert.equal(await page.locator('#sbFlowBox .sb-flowleg').isVisible(), false);
-  // Its facts in words.
   assert.match(await page.locator('#flowChain .sb-fc-why').textContent(), enRe("sb.flow.chain.why.head", {}));
-  // The crumb goes back to the whole chain.
   await page.locator('#flowChain [data-fc-back]').click();
   assert.equal(await page.evaluate(() => flowPickId), null);
   assert.equal((await state(page)).rails[0], en("sb.flow.col.importers"));
@@ -222,7 +202,6 @@ test('a tap gives the rows and the site page; a vanished site drops the focus', 
   const again = await board(t, fixture(), 390);
   await again.locator('#flowChain .sb-fc-band [data-fc-id="dist#6"]').click();
   const key = await again.evaluate(() => D.businesses[5].key);
-  // The board opens a site page through openSite(); the harness only records the call.
   await again.evaluate(() => { window.__opened = []; openSite = key => { window.__opened.push(key); return true; }; });
   await again.locator(`#flowChain [data-fc-site="${key}"]`).click();
   assert.deepEqual(await again.evaluate(() => window.__opened), [key]);
@@ -247,8 +226,6 @@ test('a long Japanese site name stays inside its card, two lines at most', async
   assert.ok((await state(page)).overflow <= 0);
 });
 
-/* A round trip: the hub feeds the factory and takes its output back, and
-   feeds the shops. */
 function roundTrip(){
   const data = fixture();
   const g = data.supply.graph;
@@ -272,8 +249,6 @@ test('a depot that feeds a factory and takes its output back stays above the sho
   assert.equal(s.pipes.length, 5, 'every link is a pipe, the one back up too');
   const back = s.pipes.find(p => p.a === 'factory#2' && p.b === 'hub#1');
   assert.match(back.cls, /\bback\b/);
-  // The hub's pipes to the shops skip the factory band down the left lane;
-  // the way back has its own lane, so the two never read as one line.
   const skip = s.pipes.filter(p => p.a === 'hub#1' && p.b.startsWith('shop#'));
   assert.ok(skip.length && skip.every(p => p.lane), JSON.stringify(skip));
   skip.forEach(p => assert.notEqual(p.lane, back.lane));
@@ -283,7 +258,6 @@ test('a depot that feeds a factory and takes its output back stays above the sho
 test("which link of a round trip is the way back does not depend on the save's site order", async t => {
   const data = roundTrip();
   const g = data.supply.graph;
-  // The factory listed before the hub, and a second importer straight to it.
   const f = g.nodes.find(n => n.id === 'factory#2');
   g.nodes = [g.nodes[0], f, ...g.nodes.filter(n => n !== f && n !== g.nodes[0])];
   g.links.push({from: 'import:pier', to: 'factory#2', perDay: 100, items: 1, slugs: ['milk'], cadence: 'weekly', paused: false, arrives: 34});
@@ -294,7 +268,6 @@ test("which link of a round trip is the way back does not depend on the save's s
 });
 
 test('a depot no importer fills keeps its place above its factory in a round trip', async t => {
-  // Filled by a wholesale contract or by hand: no pier on the diagram.
   const data = roundTrip();
   const g = data.supply.graph;
   g.nodes = g.nodes.filter(n => n.id !== 'import:pier');
@@ -305,12 +278,10 @@ test('a depot no importer fills keeps its place above its factory in a round tri
     const s = await state(page);
     assert.deepEqual(s.rails, [en("sb.flow.col.depots"), en("sb.flow.col.factories"), en("sb.flow.col.shops")], order);
     assert.match(s.pipes.find(p => p.a === 'factory#2' && p.b === 'hub#1').cls, /\bback\b/, order);
-    // A fixed-size arrowhead, whatever the pipe's width.
     assert.equal(await page.$eval('#flowChain marker[id^="sbFcArrow-"]', m => m.getAttribute('markerUnits')), 'userSpaceOnUse');
   }
 });
 
-/* A factory in round trips with `k` depots, the first also feeding a shop. */
 function roundTrips(k){
   const data = fixture();
   const base = data.supply.graph.nodes;
@@ -326,7 +297,6 @@ test('a return is always the way back: a hand-stocked hub beside an importer to 
   for(const factoryFirst of [false, true]){
     const data = roundTrip();
     const g = data.supply.graph;
-    // The hub is stocked by hand; the pier imports straight to the factory.
     g.links = g.links.filter(l => l.from !== 'import:pier');
     g.links.push({from: 'import:pier', to: 'factory#2', perDay: 100, items: 1, slugs: ['milk'], cadence: 'weekly', paused: false, arrives: 34});
     if(factoryFirst) g.nodes = [g.nodes.find(n => n.id === 'factory#2'), ...g.nodes.filter(n => n.id !== 'factory#2')];
@@ -377,7 +347,6 @@ test('every pipe back up has a lane of its own, and a paused one a red arrow', a
 
 test('a way back leaving the last stage has room under it', async t => {
   const data = roundTrip();
-  // A shop cannot send, so the last stage here is the factories: no shops.
   const g = data.supply.graph;
   g.nodes = g.nodes.filter(n => n.kind !== 'shop');
   g.links = g.links.filter(l => !l.to.startsWith('shop#'));
@@ -392,9 +361,7 @@ test('a factory fed by its own depot shows the depot in and out, each with its o
   const s = await state(page);
   assert.deepEqual(s.cards, ['in:hub#1', 'here', 'out:hub#1']);
   assert.deepEqual(s.pipes.map(p => [p.a, p.b]), [['in:hub#1', 'here'], ['here', 'out:hub#1']]);
-  // The in-pipe carries the factory's inputs, so it is the one coloured.
   assert.match(s.pipes[0].cls, /\b(bad|warn)\b/);
-  // Both copies follow the real site.
   assert.deepEqual(await page.$$eval('#flowChain [data-fc-id="hub#1"]', els => els.length), 2);
 });
 
@@ -422,10 +389,6 @@ test('a live refresh keeps the site followed and the open group, and lays the pi
   const page = await board(t, depotWith(4), 390);
   await page.evaluate(() => { showPage('supply'); showSub('supply', 'flow'); });
   await page.locator('#flowChain [data-fc-group="g:dist#6"]').click();
-  /* A live refresh: fresh data, and the Supply rows of PAGE_DRAWS run the
-     calm way renderCalm() runs them (the fixture is Supply's payload only, so
-     the whole renderAll() would stop at the masthead). The old markup,
-     marked here, is replaced. */
   const refresh = () => page.evaluate(() => {
     document.querySelector('#flowChain .sb-fc-chain').dataset.old = '1';
     D = JSON.parse(JSON.stringify(D));
@@ -444,9 +407,6 @@ test('a live refresh keeps the site followed and the open group, and lays the pi
   assert.ok((await state(page)).pipes.length >= 2);
 });
 
-/* How the picture meets a desk box: it opens on the whole chain, no larger
-   than 1:1, with no blank band above or below it; the reader zooms and drags
-   from there (Peter's testing, A3, replaced the sideways scroll). */
 const measure = page => page.evaluate(() => {
   const svg = document.getElementById('flow'), box = document.getElementById('sbFlowBox'), sc = document.getElementById('sbFlowScroll');
   const s = svg.getBoundingClientRect(), b = box.getBoundingClientRect();
@@ -460,7 +420,6 @@ const measure = page => page.evaluate(() => {
     scrolls: sc.scrollWidth > sc.clientWidth, fade: sc.classList.contains('sb-flow-more-r'),
     page: document.documentElement.scrollWidth - document.documentElement.clientWidth};
 });
-/* The chain with a second factory tier: importer, depot, factory, depot, factory, shops. */
 function sixStages(){
   const data = fixture();
   const g = data.supply.graph;
@@ -472,7 +431,6 @@ function sixStages(){
 
 test('the five-stage fixture chain fits a 1366 window with the sidebar folded: shrunk no further than 0.8, its Shops in the box, no blank band', async t => {
   const page = await board(t, fixture(), 1366);
-  // Folded to its rail, the sidebar leaves the page nearly the whole window.
   await page.evaluate(() => new Promise(done => { sdSet(true); requestAnimationFrame(() => requestAnimationFrame(done)); }));
   const m = await measure(page);
   assert.deepEqual(m.heads, ["importers", "depots", "factories", "depots", "shops"].map(k => en("sb.flow.col." + k).toUpperCase()));
@@ -484,8 +442,6 @@ test('the five-stage fixture chain fits a 1366 window with the sidebar folded: s
   assert.ok(m.font >= 9.2, `names at ${m.font.toFixed(1)} px`);
 });
 
-/* The picture moves like the City map (Peter's testing, A3): a camera on the
-   svg's viewBox. */
 const cam = page => page.evaluate(() => {
   const v = document.getElementById('flow').getAttribute('viewBox').split(' ').map(Number);
   return {x: v[0], y: v[1], w: v[2], h: v[3], s: flowScale(), cx: v[0] + v[2] / 2, cy: v[1] + v[3] / 2};
@@ -498,7 +454,6 @@ const allInside = page => page.evaluate(() => {
 
 test('Goods flow moves like the map: the whole chain first, + and − zoom about the middle, ⌂ fits, a drag moves it and is no click, the wheel zooms, the keys do too', async t => {
   const page = await board(t, sixStages(), 1280);
-  // The whole chain at first, no larger than 1:1, and nothing scrolls sideways.
   assert.equal(await allInside(page), true);
   const c0 = await cam(page);
   assert.ok(c0.s <= 1, `fitted at ${c0.s}`);
@@ -506,7 +461,6 @@ test('Goods flow moves like the map: the whole chain first, + and − zoom about
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth));
   assert.deepEqual(await page.locator('#sbFlowZoom button').evaluateAll(bs => bs.map(b => b.getAttribute('aria-label'))),
     [en("map.zoom.in"), en("map.zoom.out"), en("sb.flow.fit")]);
-  // + zooms in about the middle, − back out.
   await page.click('#sbFlowZoom [data-fz="in"]');
   const c1 = await cam(page);
   assert.ok(c1.s > c0.s * 1.3, `${c1.s} after + from ${c0.s}`);
@@ -514,7 +468,6 @@ test('Goods flow moves like the map: the whole chain first, + and − zoom about
   await page.click('#sbFlowZoom [data-fz="out"]');
   assert.ok(Math.abs((await cam(page)).s - c0.s) < 1e-3);
   await page.click('#sbFlowZoom [data-fz="in"]');
-  // A drag moves the picture with the pointer, and opens nothing.
   const box = await page.locator('#sbFlowScroll').boundingBox();
   const hash = await page.evaluate(() => location.hash), before = await cam(page);
   const node = await page.locator('#flow .node').first().boundingBox();
@@ -526,15 +479,12 @@ test('Goods flow moves like the map: the whole chain first, + and − zoom about
   const after = await cam(page);
   assert.ok(Math.abs((after.x - before.x) * after.s - 120) < 4, `moved ${(after.x - before.x) * after.s}px`);
   assert.equal(await page.evaluate(() => location.hash), hash, 'the drag was no click on a site');
-  // The wheel zooms about the pointer.
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
   const w0 = (await cam(page)).s;
   await page.mouse.wheel(0, -400);
   await page.waitForFunction(s => flowScale() > s, w0);
-  // ⌂ brings the whole chain back.
   await page.click('#sbFlowZoom [data-fz="fit"]');
   assert.equal(await allInside(page), true);
-  // The stage takes the keyboard: + zooms, an arrow moves, 0 fits.
   await page.locator('#sbFlowScroll').focus();
   const k0 = await cam(page);
   await page.keyboard.press('+');
@@ -558,22 +508,17 @@ test('following a site centres it, at a size its name reads', async t => {
   assert.ok(got.s >= 0.9, `readable: ${got.s}`);
 });
 
-/* Carried from chunk 2's review: a live refresh redraws Goods flow, and the
-   picture stays where the reader left it (only a newly followed site moves
-   it); the legend sits outside the stage, so it stays in view. */
 test('a redraw keeps the camera where the reader left it, and the legend stays in view', async t => {
   const page = await board(t, sixStages(), 1280);
   await page.click('#sbFlowZoom [data-fz="in"]');
   await page.locator('#sbFlowScroll').focus();
   await page.keyboard.press('ArrowRight');
   const left = await cam(page);
-  // The refresh: the view and the picture drawn again from the same numbers.
   await page.evaluate(() => { D = JSON.parse(JSON.stringify(D)); drawFlowView(); drawFlow(); });
   assert.deepEqual(await cam(page), left, 'the picture is where it was');
   const leg = await page.evaluate(() => { const b = document.getElementById('sbFlowBox').getBoundingClientRect(), l = document.querySelector('#sbFlowBox .sb-flowleg').getBoundingClientRect();
     return l.left >= b.left - 1 && l.right <= b.right + 1; });
   assert.equal(leg, true, 'the legend does not move away');
-  // A newly followed site moves it; followed again after a redraw it does not.
   await page.evaluate(() => { flowPickId = 'shop#4'; drawFlowView(); drawFlow(); });
   const followed = await cam(page);
   assert.notDeepEqual(followed, left, 'a newly followed site is brought into view');

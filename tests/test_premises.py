@@ -1,4 +1,3 @@
-"""Premises: every building in the city, its status, estimated rent and door cap."""
 import unittest
 from unittest.mock import patch
 
@@ -28,8 +27,6 @@ NAMES = Names({
     "ba:businesstype_lawfirm": "Law Firm",
 })
 
-# The game's own help page, as build 3675 writes it (trimmed to the sections
-# the door-cap table reads, plus the two it must ignore).
 CAPS_HELP = """Each building has a code that indicates its layout, size, and customer/vehicle capacity.
 
 **Retail**
@@ -66,8 +63,6 @@ CAPS_HELP = """Each building has a code that indicates its layout, size, and cus
 * **B1**: 54m (581ft)
 """
 
-# Three leases whose rent the game itself billed, one per rate the formula uses,
-# plus the building classes that are never scored.
 HK_SHOP = ("ba:street_secondavenue", 2)
 MT_SHOP = ("ba:street_fifthavenue", 8)
 LM_OFFICE = ("ba:street_fifthavenue", 12)
@@ -103,10 +98,7 @@ def reg(addr, **kw):
         "RentPerDay": 0.0,
         "BusinessName": None,
         "businessTypeName": EMPTY,
-        # The game writes an empty owner for its own services and a rival's id
-        # for a company somebody runs.
         "businessOwnerRivalId": "",
-        # The city owns every building no rival landlord has bought.
         "buildingOwnerRivalId": "",
     }
     row.update(kw)
@@ -160,7 +152,6 @@ def premises(registrations=(), for_sale=(), market=None, names=NAMES,
 
 class RentTests(unittest.TestCase):
     def test_the_formula_reproduces_three_billed_leases(self):
-        # m2 x (30 + traffic) x district rate, offices x 1.033.
         self.assertEqual(_rent_estimate(BUILDINGS[HK_SHOP]), 264)
         self.assertEqual(_rent_estimate(BUILDINGS[MT_SHOP]), 1911)
         self.assertEqual(_rent_estimate(BUILDINGS[LM_OFFICE]), 284)
@@ -177,9 +168,7 @@ class RentTests(unittest.TestCase):
                 BusinessName="[HK] Costy", businessTypeName=SHOP),
             reg(LM_OFFICE, RentedByPlayer=True, RentPerDay=280.0,
                 BusinessName="[LM] HART.", businessTypeName=LAW),
-            # A flat is billed too, and is left out of the fit entirely.
             reg(FLAT, RentedByPlayer=True, RentPerDay=37.0),
-            # So is a rival's lease: the check is about what the player pays.
             reg(MT_SHOP, RentPerDay=1900.0, BusinessName="Rival", businessTypeName=SHOP),
         ])
         self.assertEqual(payload["rent"]["check"]["leases"], 2)
@@ -195,8 +184,6 @@ class RentTests(unittest.TestCase):
 
 class DepositTests(unittest.TestCase):
     def test_the_multiplier_is_the_one_for_the_buildings_class(self):
-        # A shop, an office, a cinema and a theater share the lease multiplier;
-        # a warehouse asks for half as much again.
         self.assertEqual(DEPOSIT_FACTORS["lease"], 62.84)
         self.assertEqual(DEPOSIT_FACTORS["warehouse"], 93.61)
         self.assertEqual(_deposit_estimate(BUILDINGS[HK_SHOP], 264), 16590)
@@ -206,7 +193,6 @@ class DepositTests(unittest.TestCase):
     def test_the_estimate_lands_on_a_round_ten(self):
         for rent in range(80, 130):
             self.assertEqual(_deposit_estimate(BUILDINGS[HK_SHOP], rent) % 10, 0)
-        # 101 x 62.84 is 6346.84, which rounds to 6350, not down to 6340.
         self.assertEqual(_deposit_estimate(BUILDINGS[HK_SHOP], 101), 6350)
 
     def test_a_home_has_no_deposit_because_it_has_no_rent(self):
@@ -221,17 +207,11 @@ class DepositTests(unittest.TestCase):
     def test_the_check_reads_the_deposits_this_character_has_paid(self):
         payload = premises(transactions=[
             paid(HK_SHOP, 16590.0),
-            # 4.3% over the estimate, and the worst of the two.
             paid(HK_SHOP, 17340.0),
-            # About 1600x the rent: a building purchase, not a lease.
             paid(MT_SHOP, 4_250_000.0),
-            # A small deposit for something that is not a lease at all.
             paid(DEPOT, 975.0),
-            # A home's deposit has nothing to be measured against.
             paid(FLAT, 1200.0),
-            # And a transaction that is not a deposit is not one.
             paid(HK_SHOP, 264.0, kind="ba:transaction_rent"),
-            # Nor is one at an address the building table cannot place.
             paid(("ba:street_nowhere", 1), 16590.0),
         ])
         self.assertEqual(payload["rent"]["deposit"]["check"],
@@ -247,14 +227,11 @@ class CapTests(unittest.TestCase):
     def test_the_help_page_gives_one_cap_per_letter_per_building_type(self):
         caps = _door_caps(Names({"help_building_types_content": CAPS_HELP}))
         self.assertEqual(caps["retail"], {"A": 15, "C": 30, "D": 40, "M": 75})
-        # The same letter is a different floor in an office building.
         self.assertEqual(caps["retail"]["C"], 30)
         self.assertEqual(caps["office"]["C"], 8)
         self.assertEqual(caps["office"], {"A": 4, "C": 8, "D": 10, "J": 10, "K": 50})
 
     def test_auditorium_letters_are_keyed_by_layout(self):
-        """Issue #159: a cinema's and a theatre's layouts seat different crowds,
-        so each layout keeps its own number and the letter has none."""
         caps = _door_caps(Names({"help_building_types_content": CAPS_HELP}))
         self.assertEqual(caps["cinema"], {"S1": 150, "S2": 125, "S3": 100})
         self.assertEqual(caps["theater"], {"R1": 200, "R2": 175, "R3": 150})
@@ -265,13 +242,10 @@ class CapTests(unittest.TestCase):
                          [150, 125, 100])
         self.assertEqual([_size_cap({"t": "theater", "z": "R", "v": v}, caps) for v in (1, 2, 3)],
                          [200, 175, 150])
-        # A row without its version could be any layout: no number, not a guess.
         self.assertIsNone(_size_cap({"t": "cinema", "z": "S"}, caps))
-        # A shop's layout version changes nothing: the letter is its cap.
         self.assertEqual(_size_cap({"t": "retail", "z": "C", "v": 2}, caps), 30)
 
     def test_no_cap_is_a_range(self):
-        """The finder used to show a theatre as 150-200; every cap is now one number."""
         for caps in (FALLBACK_CAPS, _door_caps(Names({"help_building_types_content": CAPS_HELP}))):
             for kind, sizes in caps.items():
                 for size, cap in sizes.items():
@@ -320,11 +294,9 @@ class StatusTests(unittest.TestCase):
             reg(MT_SHOP, BusinessName="Bodega Rival", businessTypeName=SHOP,
                 businessOwnerRivalId="rival-7"),
             reg(LM_OFFICE, AvailableForRent=True),
-            # Empty but not on the market: nothing infers vacancy for it.
             reg(CLOSED_SHOP),
             reg(FLAT, AvailableForRent=True, BusinessName="Tenant",
                 businessTypeName=SHOP, businessOwnerRivalId="rival-9"),
-            # The city's own hospital: a business, but nobody owns it.
             reg(PIER, AvailableForRent=True, BusinessName="City Hospital",
                 businessTypeName=SHOP),
         ])
@@ -332,18 +304,14 @@ class StatusTests(unittest.TestCase):
         self.assertEqual(rows["ba:street_fifthavenue#8"]["status"], "rival")
         self.assertEqual(rows["ba:street_fifthavenue#12"]["status"], "vacant")
         self.assertEqual(rows["ba:street_fifthavenue#14"]["status"], "unavailable")
-        # Somebody else's flat never becomes a candidate, whatever it says.
         self.assertEqual(rows["ba:street_fifthavenue#72"]["status"], "unavailable")
         self.assertEqual(rows["ba:street_fifthavenue#99"]["status"], "service")
 
     def test_a_business_with_no_owner_is_the_citys_own_service(self):
         rows = self.rows([
-            # Same building, same business type: only the owner separates a
-            # wholesaler nobody can buy from a shop somebody runs.
             reg(HK_SHOP, BusinessName="Big Wholesale", businessTypeName=SHOP),
             reg(MT_SHOP, BusinessName="Bodega Rival", businessTypeName=SHOP,
                 businessOwnerRivalId="rival-7"),
-            # An empty special building is still just unavailable.
             reg(PIER, AvailableForRent=True),
         ])
         self.assertEqual(rows["ba:street_secondavenue#2"]["status"], "service")
@@ -363,7 +331,6 @@ class StatusTests(unittest.TestCase):
             reg(MT_SHOP, BusinessName="Bodega Rival", businessTypeName=SHOP,
                 businessOwnerRivalId="rival-7"),
             reg(LM_OFFICE, AvailableForRent=True),
-            # Somebody else's flat is never a candidate, but the card names it.
             reg(FLAT, BusinessName="Tenant", businessTypeName=LAW,
                 businessOwnerRivalId="rival-9"),
         ])
@@ -390,9 +357,6 @@ class StatusTests(unittest.TestCase):
         })
 
     def test_a_building_carries_its_layout_when_the_finder_has_a_plan_for_it(self):
-        # Layout = size code + version, for the kinds the finder draws
-        # plans for. A flat, a special building or a row with no version (a
-        # table made before versions were read, as CLOSED_SHOP's) has none.
         self.assertNotIn("v", BUILDINGS[CLOSED_SHOP])
         payload = premises([reg(a, AvailableForRent=True) for a in
                             (HK_SHOP, MT_SHOP, LM_OFFICE, FLAT, DEPOT, PIER, CLOSED_SHOP)])
@@ -423,12 +387,9 @@ class OwnerTests(unittest.TestCase):
 
     def test_who_owns_the_building(self):
         payload, rows = self.rows([
-            # Bought: the rent goes nowhere any more.
             reg(HK_SHOP, RentedByPlayer=True, RentPerDay=264.0,
                 BusinessName="[HK] Costy", businessTypeName=SHOP),
-            # A rival landlord.
             reg(MT_SHOP, AvailableForRent=True, buildingOwnerRivalId="rival-b"),
-            # Nobody has bought it, so the city still has it.
             reg(LM_OFFICE, AvailableForRent=True),
         ], owned=[HK_SHOP])
         self.assertEqual(rows["ba:street_secondavenue#2"]["owner"], "you")
@@ -441,7 +402,6 @@ class OwnerTests(unittest.TestCase):
             reg(MT_SHOP, AvailableForRent=True, buildingOwnerRivalId="rival-c"),
             reg(LM_OFFICE, AvailableForRent=True, buildingOwnerRivalId="rival-c"),
             reg(CLOSED_SHOP, AvailableForRent=True, buildingOwnerRivalId="rival-a"),
-            # The landlord and the tenant are different companies here.
             reg(HK_SHOP, BusinessName="Bodega", businessTypeName=SHOP,
                 buildingOwnerRivalId="rival-a", businessOwnerRivalId="rival-b"),
         ])
@@ -453,9 +413,7 @@ class OwnerTests(unittest.TestCase):
 
     def test_a_building_nobody_owns_is_numbered_nowhere(self):
         _, rows = self.rows([
-            # The city's own service: no landlord and no company behind it.
             reg(MT_SHOP, BusinessName="Big Wholesale", businessTypeName=SHOP),
-            # Bought by the player, so the landlord's number goes with it.
             reg(HK_SHOP, AvailableForRent=True, buildingOwnerRivalId="rival-a"),
         ], owned=[HK_SHOP])
         self.assertEqual(rows["ba:street_fifthavenue#8"]["owner"], "city")
@@ -487,9 +445,7 @@ class RivalNameTests(unittest.TestCase):
         self.assertEqual(found, {1: "Huang Guo", 2: "Ingrid Schneider"})
 
     def test_a_story_rival_who_has_not_written_yet_is_still_named(self):
-        # The shipped pairs cover a save where no key has been sent.
         self.assertEqual(self.names(specials=[special(self.HUANG)]), {1: "Huang Guo"})
-        # A three-part name survives the same parsing.
         self.assertEqual(
             premises(rivals=("ju1yVbREcE2B5ymg6q5tyA==",),
                      specials=[special("ju1yVbREcE2B5ymg6q5tyA==",
@@ -505,20 +461,16 @@ class RivalNameTests(unittest.TestCase):
         self.assertEqual(found, {3: "Amanda Mason"})
 
     def test_an_announcement_for_a_business_that_has_since_gone_names_nobody(self):
-        # Same address and name, but the registration standing there today was
-        # created on another day, so it is not the business that opened.
         self.assertEqual(self.names(
             registrations=[reg(MT_SHOP, BusinessName="Bodega Rival",
                                businessTypeName=SHOP, businessOwnerRivalId="rival-c",
                                creationDay=9)],
             events=[opened(MT_SHOP, 6, "Bodega Rival", "Amanda Mason")]), {})
-        # Nor does a different business name at the right address on the right day.
         self.assertEqual(self.names(
             registrations=[reg(MT_SHOP, BusinessName="Something Else",
                                businessTypeName=SHOP, businessOwnerRivalId="rival-c",
                                creationDay=6)],
             events=[opened(MT_SHOP, 6, "Bodega Rival", "Amanda Mason")]), {})
-        # Nor does an event of another kind that happens to carry a name.
         self.assertEqual(self.names(
             registrations=[reg(MT_SHOP, BusinessName="Bodega Rival",
                                businessTypeName=SHOP, businessOwnerRivalId="rival-c",
@@ -538,8 +490,6 @@ class RivalNameTests(unittest.TestCase):
             events=[opened(MT_SHOP, 6, "Bodega Rival", "Amanda Mason"),
                     opened(LM_OFFICE, 8, "Second Office", "Gerald Hall"),
                     opened(CLOSED_SHOP, 9, "Third Shop", "Clint Bryant")])
-        # rival-c is claimed by two different names and so goes unnamed; the
-        # rival next to it is unaffected.
         self.assertEqual(found, {4: "Clint Bryant"})
 
     def test_a_rival_the_numbering_does_not_know_is_left_out(self):
@@ -559,8 +509,6 @@ class ForSaleTests(unittest.TestCase):
              "hood": "ba:neighborhood_midtown", "type": "retail", "size": "M", "layout": "M1", "m2": 1000,
              "price": 4250000, "payback": None},
         ])
-        # Payback needs the building's total m2 (`q`), which this table leaves
-        # out; tests/test_real_estate.py checks the figure.
 
     def test_an_unmatched_listing_is_skipped(self):
         payload = premises(for_sale=[sale(("ba:street_nowhere", 3), 1000.0)])
@@ -580,7 +528,6 @@ class DemandTests(unittest.TestCase):
 
     def test_the_grid_is_turned_inside_out_by_neighbourhood(self):
         demand = _premises_demand(self.MARKET)
-        # A neighbourhood with no reading at all is left out entirely.
         self.assertEqual(sorted(demand), ["ba:neighborhood_hellskitchen", "ba:neighborhood_midtown"])
         self.assertEqual(demand["ba:neighborhood_midtown"], [
             {"slug": SHOP, "type": "Supermarket", "demand": 64, "providers": 3,

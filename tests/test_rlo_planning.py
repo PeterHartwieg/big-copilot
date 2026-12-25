@@ -1,4 +1,3 @@
-"""Synthetic shape and hostile-input checks for the owner planning contracts."""
 import copy
 import unittest
 

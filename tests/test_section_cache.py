@@ -1,4 +1,3 @@
-"""Cross-build planning capsules, always over synthetic companies."""
 import copy
 import gc
 import os

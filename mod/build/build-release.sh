@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Build only. No installation or Workshop upload.
 set -euo pipefail
 REPO="$(cd "$(dirname "$0")/../.." && pwd)"
 SDK="${BA_SDK:-$REPO/build/sdk}"
@@ -22,7 +21,6 @@ link() {
 link "$REPO/mod/BigCopilotLink" "$SDK/Assets/Mods/BigCopilotLink"
 mkdir -p "$SDK/Assets/Editor/BclBatch"
 cp "$REPO/mod/build/BclBatch.cs" "$REPO/mod/build/BclBatch.Editor.asmdef" "$SDK/Assets/Editor/BclBatch/"
-# Bootstrap explicit game references before Unity can compile GameDllImporter.
 GAME_DLLS="${BA_GAME_DLLS:-$HOME/Library/Application Support/BigCopilotLink/dll-shim/Big Ambitions_Data/Managed}"
 python3 - "$REPO" "$GAME_DLLS" "$SDK/Assets/_BaDependencies/GameDlls" <<'PYBOOT'
 import json, pathlib, shutil, sys

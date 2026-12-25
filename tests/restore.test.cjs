@@ -1,4 +1,3 @@
-// Real landing, app.js, and board navigation; controlled browser IO makes races deterministic.
 const {test, before, after} = require('node:test');
 const assert = require('node:assert/strict');
 const {en, enRe, textRe} = require('./_i18n.cjs');
@@ -37,7 +36,6 @@ async function setup(t, options = {}) {
       if (options.link) localStorage.setItem('ledger_link', 'http://127.0.0.1:8322');
       sessionStorage.seeded = 'yes';
     }
-    // Storage that refuses the history, as a full quota does.
     if (options.historyFull) {
       const real = Storage.prototype.setItem;
       Storage.prototype.setItem = function (key, value) {
@@ -101,8 +99,6 @@ async function setup(t, options = {}) {
   }, options);
   await context.route('**/*', route => {
     const url = new URL(route.request().url());
-    // Only the page and app.js matter here; the stylesheet link to the site's
-    // fonts would otherwise hold scripts back while the fixture answers it.
     if (url.hostname !== 'restore.test' || url.pathname.startsWith('/fonts/')) return route.abort();
     return route.fulfill({contentType:url.pathname === '/' ? 'text/html' : 'application/javascript',
       body:url.pathname === '/' ? html : url.pathname === '/app.js' ? app : ''});
@@ -119,7 +115,6 @@ async function setup(t, options = {}) {
   const errors = [];
   page.on('pageerror', err => errors.push(err.message));
   await page.goto('http://restore.test/' + (options.hash || ''));
-  // Analysis rendering has its own tests; keep actual boot/navigation/controls.
   await page.evaluate(() => { renderAll = () => {}; });
   t.after(() => assert.deepEqual(errors, [], 'uncaught browser errors'));
   return page;
@@ -176,8 +171,6 @@ test('loading is prominent until data arrives, including runtime ready; remember
   const historyLength = await page.evaluate(() => history.length);
   await page.evaluate(() => fixture.complete());
   assert.equal(await hasBoard(page), true);
-  /* The fixture's payload is two keys, so nothing on Supply is drawn: the
-     remembered page is the one on screen, which is what this holds. */
   assert.deepEqual(await page.evaluate(() => [page, document.getElementById('pageSupply').hidden]), ['supply', false]);
   assert.equal(await page.evaluate(() => sub.supply), 'deliveries', 'a remembered Shops tab opens Deliveries');
   assert.equal(await page.evaluate(() => history.length), historyLength);
@@ -196,7 +189,6 @@ test("at 390 px the board's source strip wraps a long file line instead of scrol
   await messages(page);
   await page.evaluate(() => fixture.complete());
   assert.equal(await hasBoard(page), true);
-  // A company with a long name, read from an autosave, while the board watches the folder.
   await page.evaluate(() => { document.getElementById('srcMeta').textContent =
     'The Very Long Company Name Ltd · autosave from 24 Sep, 12:23 · watching'; });
   const m = await page.evaluate(() => {
@@ -215,9 +207,6 @@ test('the Impressum and privacy notice stay reachable once the board replaces th
   await messages(page);
   await page.evaluate(() => fixture.complete());
   assert.equal(await hasBoard(page), true);
-  // They used to be carried into the More menu and copied into a link strip.
-  // The board has its own footer now and holds them itself; the landing's copy
-  // goes with the landing, so exactly one of each is left.
   for (const [href, label] of [['impressum.html', en('foot.impressum')], ['privacy.html', en('foot.privacy')]]) {
     assert.equal(await page.locator(`a[href="${href}"]`).count(), 1);
     assert.equal(await page.locator(`.sitefoot a[href="${href}"]`).innerText(), label);
@@ -232,14 +221,9 @@ test('the board footer offers the game, the channel and the Discord, and stays v
   const foot = page.locator('.sitefoot');
   assert.equal(await foot.locator('a[href*="store.steampowered.com"]').count(), 1);
   assert.equal(await foot.locator('a[href*="youtube.com/@"]').count(), 1);
-  // Two invites, not one: the Follow column's server invite, and the support
-  // channel's own, which is where "Bugs and feedback" goes instead of GitHub.
   assert.equal(await foot.locator('a[href*="discord.gg/"]').count(), 2);
   assert.equal(await foot.locator('a[href*="discord.gg/"]', {hasText:en("foot.feedback.text")}).count(), 1);
   assert.match(await foot.locator('.sf-said').innerText(), enRe("foot.fanmade"));
-  // This fixture serves no community.js, which is also what the CLI's
-  // dashboard.html is: nothing reveals the card, so it must ship hidden. The
-  // other direction, a copy whose API fails, is driven in community-browser.
   assert.equal(await foot.locator('[data-vote-card]').isVisible(), false);
 });
 
@@ -248,19 +232,15 @@ test('on the board Update and one ··· sit at the sidebar foot, the ··· hol
   await messages(page);
   await page.evaluate(() => fixture.complete());
   assert.equal(await hasBoard(page), true);
-  // The sidebar's foot, after the clock: no row of its own for the source controls.
   assert.equal(await page.locator('#mast .sd-foot #mastSrc #updateBtn').count(), 1);
   assert.equal(await page.locator('#mast .sd-foot #mastSrc #menuBtn').count(), 1);
   const order = await page.evaluate(() => ['ssField', 'nav', 'navRefs', 'clock', 'mastSrc'].map(id => document.getElementById(id))
     .every((el, i, all) => i === 0 || (all[i - 1].compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING)));
   assert.ok(order, 'Search, the places, the references, the clock, then Update and ···');
-  // One ···: the board's own steps aside for the hosted board's.
   assert.equal(await page.locator('#navMore').isVisible(), false);
   assert.equal(await page.locator('#mast [aria-haspopup]:visible').count(), 1);
   assert.equal(await page.locator('#srcStrip').isVisible(), false, 'all well: no strip row');
   assert.equal(await page.locator('#sourceRow').evaluate(el => el.getBoundingClientRect().height), 0);
-  // The menu opens beside the sidebar: the save source first, then What's
-  // new, Preferences and Help & feedback.
   await page.locator('#menuBtn').click();
   const panel = page.locator('#srcMenu.open .menu-panel');
   assert.equal(await panel.isVisible(), true);
@@ -272,7 +252,6 @@ test('on the board Update and one ··· sit at the sidebar foot, the ··· hol
     return !!(at('#menuSrcLine').compareDocumentPosition(at('#folderBtn')) & Node.DOCUMENT_POSITION_FOLLOWING)
       && !!(at('#folderBtn').compareDocumentPosition(at('[data-nx-item="news"]')) & Node.DOCUMENT_POSITION_FOLLOWING);
   }), 'the source, then the utilities');
-  // A utility closes the menu and opens its sheet.
   await panel.locator('[data-nx-item="prefs"]').click();
   assert.equal(await page.locator('#srcMenu').evaluate(el => el.classList.contains('open')), false);
   await page.waitForFunction(() => document.body.classList.contains('px-on'));
@@ -408,16 +387,12 @@ test('permission denial after a click keeps recovery available', async t => {
   assert.equal(await page.locator('#recoverBtn').isVisible(), true);
 });
 
-// WB-5 in #109: the timeout is the reader's, not the whole attempt's. A slow
-// folder lookup, a permission prompt or a game serializing never costs the
-// reader; a reader that has work and says nothing for two minutes does.
 test("the timeout covers the reader's own work, not the lookup, and Reload app starts a new attempt", async t => {
   const page = await setup(t, {delay:'lookup'});
   await page.waitForFunction(() => fixture.calls.includes('lookup'));
   assert.equal(await page.evaluate(() => typeof fixture.expire), 'undefined', 'nothing is timed while the reader has no work');
   await page.evaluate(() => fixture.release('lookup'));
   await messages(page);
-  // A progress message starts the clock again: the timer armed before it is spent.
   const rearmed = await page.evaluate(() => { fixture.first = fixture.expire; fixture.worker.emit({kind:'progress', stage:'code'}); return fixture.first !== fixture.expire; });
   assert.equal(rearmed, true, 'progress arms a new timer');
   await page.evaluate(() => fixture.first());
@@ -495,8 +470,6 @@ for (const [pick, expected] of [[{dir:'alice', name:''}, 'newer.hsg'], [{dir:'',
   });
 }
 
-// WB-2 in #109: a history the browser will not keep used to be said for a
-// moment and then cleared by the build's own note, while the trends froze.
 test('storage that refuses the history says so under every board, and the visit keeps its record', async t => {
   const page = await setup(t, {historyFull:true});
   await messages(page);
@@ -513,8 +486,6 @@ test('storage that refuses the history says so under every board, and the visit 
   assert.equal(await page.evaluate(() => localStorage.getItem('ledger_history')), 'original-history');
 });
 
-// WB-3 in #109: a name carries no history; the reader names against its own.
-// Forget history drops the reader's copy as well as the stored one.
 test('a name goes to the reader without a history, and forgetting reaches the reader too', async t => {
   const page = await setup(t);
   await messages(page);
@@ -529,7 +500,6 @@ test('a name goes to the reader without a history, and forgetting reaches the re
   assert.equal(await page.evaluate(() => localStorage.getItem('ledger_history')), null);
 });
 
-// U2 in #109: one save file cannot be reopened by the page after a reload.
 test('one file: Update says a changed file is chosen again, and a reload asks for the file', async t => {
   const page = await setup(t, {missing:true});
   await page.waitForFunction(() => document.querySelector('#srcProg').hidden);
