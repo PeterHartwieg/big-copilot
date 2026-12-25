@@ -68,3 +68,42 @@ test('Portfolio leaves out a cost no business has, and brings it back when one d
   await page.evaluate(() => { D.businesses[0].marketing = 120; drawPortfolio(); });
   assert.equal((await heads()).includes(en('co.col.marketing')), true);
 });
+
+test('a silenced finding leaves the verdict, the counts and the sidebar badge, also after a reload; undo brings it back', async t => {
+  const page = await board(t);
+  const head = () => page.evaluate(() => ({title: document.getElementById('ovTitle').textContent,
+    lead: document.querySelector('.ov-say p').textContent, chip: document.querySelectorAll('#alertHead .sev.crit').length,
+    badge: document.querySelector('#nav [data-nav-crit]').textContent}));
+  const ids = await page.$$eval('#alerts .find.crit', els => els.map(e => e.dataset.id));
+  const before = await head();
+  await page.locator(`#alerts .find[data-id="${ids[0]}"] .mark`).click();
+  assert.equal((await head()).title, en('today.verdict.crit', {n: ids.length - 1}));
+  assert.equal((await head()).badge, String(ids.length - 1));
+  assert.equal(await page.locator('#alerts .find:not(.gone) .nx-btn.pri').count(), 1, 'the filled button moves to the first finding left');
+  for(const id of ids.slice(1)) await page.locator(`#alerts .find[data-id="${id}"] .mark`).click();
+  const calm = {title: en('today.verdict.none'), lead: en('today.verdict.wait'), chip: 0, badge: ''};
+  assert.deepEqual(await head(), calm);
+  await page.reload();
+  await page.waitForFunction(() => typeof hasData === 'function' && hasData());
+  assert.deepEqual(await head(), calm);
+  await page.locator('#silenced a').click();
+  assert.deepEqual(await head(), before);
+});
+
+test('finding text keeps a readable width from tablet to desktop', async t => {
+  const page = await board(t);
+  for(const width of [761, 900, 1101, 1181, 1201, 1280, 1380, 1381, 1440, 1920]){
+    await page.setViewportSize({width, height: 900});
+    const rows = await page.$$eval('#alerts .find', els => els.filter(e => e.getClientRects().length).map(e => {
+      const now = e.querySelector('.ov-now');
+      return {text: e.querySelector('.ov-t').getBoundingClientRect().width,
+        now: now && now.getClientRects().length ? now.getBoundingClientRect().width : null, height: e.getBoundingClientRect().height};
+    }));
+    for(const r of rows){
+      assert.ok(r.height <= 170, `${width}px: a row ${r.height}px tall`);
+      assert.ok(r.text >= 220, `${width}px: the text column is ${r.text}px`);
+      if(r.now !== null) assert.ok(r.now >= 220, `${width}px: the explanation is ${r.now}px wide`);
+    }
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), `${width}px scrolls sideways`);
+  }
+});

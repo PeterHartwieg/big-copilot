@@ -2879,10 +2879,15 @@ body.no-save .nx-tabs{display:none}
 .ov-t .ov-l1{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 10px;min-width:0}
 .ov-l1{max-width:100%}
 @media (min-width:761px){
-  #alertSection .ov-l1 > .site{flex:0 0 190px;align-self:flex-start}
-  #alertSection .ov-l1 > .what{flex:0 1 auto;max-width:calc(100% - 200px)}
-  #alertSection .ov-now{margin-left:200px}
-  #alertSection .find.ov-same .site{visibility:hidden;height:0}
+  #alertSection .ov-t{container:ov-text / inline-size}
+  #alertSection .ov-l1 > .site,#alertSection .ov-l1 > .what{flex:0 0 100%}
+  #alertSection .find.ov-same .site{display:none}
+  @container ov-text (min-width:440px){
+    #alertSection .ov-l1 > .site{flex:0 0 190px;align-self:flex-start}
+    #alertSection .ov-l1 > .what{flex:0 1 auto;max-width:calc(100% - 200px)}
+    #alertSection .ov-now{margin-left:200px}
+    #alertSection .find.ov-same .site{display:flex;visibility:hidden;height:0}
+  }
   #alertSection .find.ov-f:not(.ov-one) .mark{align-self:start;margin-top:6px}
   #alertSection .find.ov-f:has(+ .ov-same){border-bottom-color:transparent}
 }
@@ -2974,8 +2979,8 @@ body.no-save .nx-tabs{display:none}
 .ov-task .what{grid-column:1/-1;grid-row:2;font-size:12px;font-weight:400;color:var(--ink-3);line-height:1.35;overflow:hidden;text-overflow:ellipsis;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
 .ov-task .what,.ov-task .go{display:none}
 .ov-task.off{color:var(--ink-2)}
-@media (max-width:1180px){
-  .ov-tp{grid-template-columns:repeat(2,minmax(0,1fr))}
+@media (max-width:1180px){.ov-tp{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (max-width:1380px){
   #alertSection .find.ov-f{grid-template-columns:18px minmax(0,1fr) minmax(0,240px);row-gap:8px}
   #alertSection .find.ov-f:not(.ov-one) .mark{align-self:start;margin-top:8px}
   .ov-t{grid-row:1}

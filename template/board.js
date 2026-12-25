@@ -3033,7 +3033,7 @@ function ovKeepHold(hold){
 }
 function ovPos(a){
   const band = SEV_KIND[a.level] || "opp";
-  const rows = $$(`#alerts .find.${band}[data-id]`).map(f => f.dataset.id);
+  const rows = $$(`#alerts .find.${band}[data-id]`).map(f => f.dataset.id).filter(id => id === a.id || !silencedIds.has(id));
   const i = rows.indexOf(a.id);
   if(i < 0) return "";
   const n = rows.length, at = i + 1;
@@ -3135,7 +3135,7 @@ function ovTool(id, label, o = {}){
 function drawShellCounts(){
   if(!hasData()) return;
   const {list} = partitionFindings(alertLines(), alertMinor().rows || [], alertGroupPrefs);
-  ovCritBadge(list.filter(a => (SEV_KIND[a.level] || "opp") === "crit").length);
+  ovCritBadge(ovLive(list).filter(a => (SEV_KIND[a.level] || "opp") === "crit").length);
   paintLocal();
 }
 let ovCrit = 0;
@@ -3267,7 +3267,7 @@ function findingRow(a, o = {}){
     <span class="gw-acts gw-find">${writes}</span>` : ""}
     <div class="ov-vz">${pic || (amt ? `<span class="amt">${amt}</span>` : "")}</div>
     ${details ? `<button type="button" class="nx-btn sm ghost ov-det" aria-expanded="${open}" aria-controls="${det}"><span>${open ? tt("today.det.hide", "Hide") : tt("today.det.show", "Details")}</span>${nxIcon("chevd")}</button>` : `<span class="ov-det-none"></span>`}
-    <span class="ov-ac"><a class="nx-btn${o.first ? " pri" : ""} ov-act" href="#${fr.route}" data-tip="${attr(tt("today.det.opens2", "Opens {path}", {path: routePath(fr.route)}))}">${spEsc(fr.label)}${icon("go")}</a></span>
+    <span class="ov-ac"><a class="nx-btn ov-act" href="#${fr.route}" data-tip="${attr(tt("today.det.opens2", "Opens {path}", {path: routePath(fr.route)}))}">${spEsc(fr.label)}${icon("go")}</a></span>
     <span class="go">${icon("go")}</span>${more ? `
     <span class="more">${spEsc(more)}</span>` : ""}
     ${details ? `<div class="ov-x" id="${det}" role="region" aria-labelledby="ss-fw${n}"${open ? "" : " hidden"}>${details}</div>` : ""}</div>`;
@@ -3340,23 +3340,38 @@ function bandLabel(k){
   return k === "crit" ? tt("today.band.crit2", "Critical")
     : k === "watch" ? tt("today.band.watch2", "Warnings") : tt("today.band.opp2", "Opportunities");
 }
-function drawAlerts(){
-  const {list, below, switchedOff} = partitionFindings(
-    alertLines(), alertMinor().rows || [], alertGroupPrefs);
+let ovListed = [];
+const ovLive = list => list.filter(a => !silencedIds.has(a.id));
+function ovPaintHead(){
+  const live = ovLive(ovListed);
   const counts = {crit: 0, watch: 0, opp: 0};
-  list.forEach(a => counts[SEV_KIND[a.level] || "opp"]++);
-  const gate = alertMinor().gate || 0;
-  const hold = ovHold();
-  const {bands, rows, fresh} = ovArrange(list);
-
+  live.forEach(a => counts[SEV_KIND[a.level] || "opp"]++);
   const tune = $("alertKindsToggle");
-  const verdict = ovVerdict(counts, rows);
+  const verdict = ovVerdict(counts, live);
   $("alertHead").innerHTML = `<div class="ov-head"><div class="ov-say"><h2 id="ovTitle">${spEsc(verdict.title)}</h2>${verdict.lead ? `<p>${spEsc(verdict.lead)}</p>` : ""}</div><div class="ov-sevs">${
     ["crit", "watch", "opp"].filter(k => counts[k] || sevOff.has(k)).map(k =>
       `<button type="button" class="sev ${k}" data-kind="${k}" aria-pressed="${!sevOff.has(k)}" data-tip="${attr(sevTip(k, counts[k]))}"><i></i>${counts[k]}<span>${sevWord(k, counts[k])}</span></button>`
     ).join("")}${why(tt("today.alerts.why", "A site that is not trading always makes the list. Everything else needs to be worth {gate:$}/day; smaller findings are counted below, and so are the kinds switched off.",
-      {gate}))}<span id="alertTuneSlot"></span></div></div>`;
+      {gate: alertMinor().gate || 0}))}<span id="alertTuneSlot"></span></div></div>`;
   $("alertTuneSlot").replaceWith(tune);
+  $$("#alerts > .find[data-id]").forEach(f => {
+    const act = f.querySelector(".ov-act");
+    if(act) act.classList.toggle("pri", !!live.length && f.dataset.id === live[0].id);
+  });
+  ovCritBadge(counts.crit);
+  ovStickyPaint(live.length);
+}
+function ovSilenceChanged(){
+  silencedLine();
+  if(hasData()){ ovPaintHead(); applySev(); wireTips(); }
+}
+function drawAlerts(){
+  const {list, below, switchedOff} = partitionFindings(
+    alertLines(), alertMinor().rows || [], alertGroupPrefs);
+  const gate = alertMinor().gate || 0;
+  const hold = ovHold();
+  const {bands, rows, fresh} = ovArrange(list);
+  ovListed = rows;
 
   ovAllPicks = () => {
     const pick = pred => (ovShownRows(bands, below, switchedOff).find(x => pred(x) && !silencedIds.has(x.id)) || {}).id ?? null;
@@ -3371,7 +3386,7 @@ function drawAlerts(){
     bands[band].forEach(a => {
       const later = band !== "crit" && k++ >= OV_FIRST;
       if(later) folded[band]++;
-      html += findingRow(a, {rich: band === "crit" || a.group === "taxeve", later, isNew: fresh.has(a.id), first: a === rows[0]});
+      html += findingRow(a, {rich: band === "crit" || a.group === "taxeve", later, isNew: fresh.has(a.id)});
     });
   });
   $("alerts").innerHTML = list.length ? html + `<p class="quiet ov-filtered" id="ovFiltered" hidden>${tt("today.alerts.filtered", "Every finding is hidden by the severity filters above.")}</p>`
@@ -3417,8 +3432,7 @@ function drawAlerts(){
   });
   const rowsOf = {below, off: switchedOff};
   $$("[data-td-rows]", host).forEach(box => bindFindingRows(box, rowsOf[box.dataset.tdRows]));
-  ovCritBadge(counts.crit);
-  ovStickyPaint(list.length);
+  ovPaintHead();
   ovKeepHold(hold);
   wireSev(); wireFinds();
 }
@@ -17852,8 +17866,7 @@ const bindFinds = once(() => {
     e.preventDefault(); e.stopPropagation();
     const f = m.closest(".find"); findGone(f, true);
     if(f.dataset.id){ silencedIds.add(f.dataset.id); saveSilenced(); }
-    silencedLine();
-    ovNamePlaces();
+    ovSilenceChanged();
     gwRelabelAll();
     if(ovMovePicks()){ const undo = document.querySelector("#silenced a"); if(undo) undo.focus(); }
   }, true);
@@ -17862,8 +17875,7 @@ const bindFinds = once(() => {
     const last = [...silencedIds].pop();
     silencedIds.clear(); saveSilenced();
     $$(".find.gone").forEach(f => findGone(f, false));
-    silencedLine();
-    ovNamePlaces();
+    ovSilenceChanged();
     ovMovePicks();
     const shown = f => f && !f.closest(".hide") && f.getClientRects().length > 0;
     const row = [...document.querySelectorAll("#alerts .find, #alertMinor .find")].find(f => f.dataset.id === last && shown(f))
