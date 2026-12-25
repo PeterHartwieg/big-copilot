@@ -11,7 +11,7 @@ try{ var t = localStorage.getItem("ba_dash_theme"); if(t === "light" || t === "d
 /*__WIKI_CSS__*/
 :root{
   color-scheme:dark;
-  --ground:#0b0e0d; --sidebar:#101413; --surface:#141917; --raised:#1c221f;
+  --ground:#0b0e0d; --sidebar:#101413; --surface:#151917; --raised:#1c221f;
   --ink:#edf0eb; --ink-2:#9ba59f; --ink-3:#808a84;
   --rule:#28302c; --rule-soft:#1d2320;
   --accent:#3fd184; --accent-soft:#3fd18422; --on-accent:#06140c;
@@ -25,7 +25,7 @@ try{ var t = localStorage.getItem("ba_dash_theme"); if(t === "light" || t === "d
 @media (prefers-color-scheme:light){
   :root:not([data-theme="dark"]){
     color-scheme:light;
-    --ground:#f3f4f0; --sidebar:#eaede6; --surface:#ffffff; --raised:#f0f2ec;
+    --ground:#f3f4f0; --sidebar:#eaede6; --surface:#fdfdfb; --raised:#f0f2ec;
     --ink:#141817; --ink-2:#525d58; --ink-3:#5d6862;
     --rule:#d5dad1; --rule-soft:#e4e7e0;
     --accent:#09733e; --accent-soft:#09733e17; --on-accent:#ffffff;
@@ -41,7 +41,7 @@ try{ var t = localStorage.getItem("ba_dash_theme"); if(t === "light" || t === "d
 }
 :root[data-theme="light"]{
   color-scheme:light;
-  --ground:#f3f4f0; --sidebar:#eaede6; --surface:#ffffff; --raised:#f0f2ec;
+  --ground:#f3f4f0; --sidebar:#eaede6; --surface:#fdfdfb; --raised:#f0f2ec;
   --ink:#141817; --ink-2:#525d58; --ink-3:#5d6862;
   --rule:#d5dad1; --rule-soft:#e4e7e0;
   --accent:#09733e; --accent-soft:#09733e17; --on-accent:#ffffff;
@@ -2523,7 +2523,7 @@ tr.ss-ring > td{animation:ss-flash 2.4s ease-out}
 .sf-compact .sf-card-head{flex:1 1 280px;min-width:min(100%,280px)}
 .sf-badge{display:inline-flex;align-items:center;justify-content:center;width:42px;height:42px;border-radius:50%;
   background:var(--accent-soft);color:var(--accent);flex-shrink:0}
-.sf-card-copy{display:flex;flex-direction:column;gap:5px;min-width:0}
+.sf-card-copy{display:flex;flex-direction:column;flex:1;gap:5px;min-width:0}
 .sf-card-title{display:inline-flex;align-items:center;gap:10px;font-size:17px;font-weight:600;color:var(--ink)}
 .sf-card-title .feature-new{margin-left:0}
 .sf-card-note{font-size:13px;line-height:1.5;color:var(--ink-2)}
