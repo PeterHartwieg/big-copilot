@@ -1,8 +1,8 @@
 # Architecture
 
 The seams where a change can break the board without a test noticing at once, the
-checklists for adding a registered thing, and the standing decisions. Where files live and
-what to run is in [AGENTS.md](../AGENTS.md).
+checklists for adding a registered thing, and the standing decisions. Commands, CI guards
+and core traps are in [AGENTS.md](../AGENTS.md).
 
 ## The two front doors
 
@@ -156,6 +156,23 @@ evidence keeps a record pending. Records are per character
 (`localStorage["ba_progress_v1:<character>"]`), and a mark clears when its figure changes.
 `tests/progress.test.cjs` covers this.
 
+## Names on screen and in code
+
+The board's words and the code's ids often differ, so grep the id when the UI label does not match:
+
+| On screen | In code |
+| --- | --- |
+| Staffing (a site's week of hours) | `roster`: `spRoster*` in the board script; `_staffing()` and `_current_roster()` in Python |
+| Idle stock | finding kind `dead` |
+| Overstaffed hours | finding kind `idlestaff` |
+| Demand wave ending | finding kind `hype`; `spHypeRow`, `hypeExposure` |
+| Satisfaction (site panel block) | block `standards` |
+| Promotion (site panel block) | block `pull`, `spPull()` |
+| At capacity, building capacity | finding kind `atcap`; `_door_caps()`, `FALLBACK_CAPS` |
+| Milestones | `secGoals`, `drawGoals()` |
+| Staffing for factory lines | `drawFactoryStaffing()`, `factoryStaffing` |
+| Plans & contracts | `roles`: route `supply/roles`, `secRoles`, `drawRolesView()`, `sr*`, `_supply_roles()` |
+
 ## Registries
 
 A missing row often fails quietly, so add a new thing to every table its kind needs:
@@ -177,7 +194,9 @@ A missing row often fails quietly, so add a new thing to every table its kind ne
   missing key. Tests: `tests/test_doc_registries.py` (extract()'s keys against
   `PAYLOAD_KEYS`), `tests/test_payload_snapshot.py`.
 - **A finder filter**: `finderDefaults()`, `setFinder()`, the panel control, the predicate in
-  `finderRows()`, and a `FINDER_KEPT` rule only if its stored value needs coercion; a new field
+  `finderRows()`, and a `FINDER_KEPT` rule only if its stored value needs coercion (remembered
+  planner/finder records use `keptRecord()` and `KEEP` with `OS_RECORD`, `OF_RECORD`,
+  `SF_RECORD`, and `FINDER_KEPT` at the top of `template/board.js`); a new field
   per row goes in `_premises()`. It also gets a changelog entry. Tests:
   `tests/finder*.test.cjs`, `tests/remembered.test.cjs`.
 - **A footer link**: a URL constant and `footer_html()` (one builder for the board and the
