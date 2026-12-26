@@ -66,5 +66,7 @@ mockup/*/project/
 /web/translate/
 
 /build/
+/target/
+crates/**/target/
 
 web/py/ba_rlo_planning.py

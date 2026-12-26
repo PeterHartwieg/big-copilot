@@ -1,0 +1,16 @@
+[package]
+name = "ba-wasm"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+crate-type = ["cdylib"]
+
+[features]
+default = ["zlib-rs"]
+zlib-rs = ["ba-core/zlib-rs"]
+miniz = ["ba-core/miniz"]
+
+[dependencies]
+ba-core = { path = "../ba-core", default-features = false }
+serde_json = { version = "1", features = ["preserve_order"] }
