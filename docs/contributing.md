@@ -1,7 +1,7 @@
 # Contributing
 
-Running the board is in the [README](../README.md). Which files a change touches, and which
-tests it needs, is in [AGENTS.md](../AGENTS.md). Paths below are relative to the repository
+Running the board is in the [README](../README.md). Commands, CI guards and core traps
+are in [AGENTS.md](../AGENTS.md). Paths below are relative to the repository
 root.
 
 ## Reporting a save that will not build
@@ -56,6 +56,17 @@ Focused commands assemble first:
   `--root <baseline checkout>` in a separate process, profiles `extract()` and
   `_open_store_section()` on the synthetic `tests.es3_fixture.link_company()` save.
   Profiled cumulative times include profiler overhead and are not wall times.
+- Browser suites share `tests/_page.cjs` (`suiteBrowser()`, `renderBoard()`, `serveWeb()`,
+  `openPage()`, `loadPayload()`). New suites use it, and touched older suites migrate onto
+  it while keeping their viewport, storage and motion settings.
+- Owner-only regression checks (read local saves; never commit output):
+  `python tools/payload_diff.py dump research/<name>` / `compare` (verify payload
+  invariance), `python check_profit_model.py` (when changing `template/open-store-model.js`
+  or `_open_store()`), and `python tools/check_marketing.py` (after `marketing_score()`,
+  `MARKETING_REACH`, or neighbourhood factor changes).
+- Design canvases under `mockup/` regenerate via the `build_*.py` beside each (output
+  gitignored). `mockup/find-location/make_data.py` reads private save paths and does not
+  run as committed.
 
 CI also requires assembly to leave no committed changes or untracked files; local
 verification does not. Keep layout changes in the shared template: let section controls wrap,
