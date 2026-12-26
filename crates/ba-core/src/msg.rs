@@ -69,6 +69,9 @@ pub enum MsgVal {
 
 impl MsgVal {
     pub fn from_json(v: &JsonValue) -> Self {
+        if let Some(m) = msg_from_sentinel(v) {
+            return MsgVal::Msg(Box::new(m));
+        }
         match v {
             JsonValue::Null => MsgVal::Null,
             JsonValue::Bool(b) => MsgVal::Bool(*b),
@@ -723,5 +726,179 @@ impl WireNode {
                 JsonValue::Object(map)
             }
         }
+    }
+}
+
+pub const MSG_SENTINEL: &str = "$__msg__";
+
+pub fn msg_to_sentinel(m: &Msg) -> JsonValue {
+    let mut params = Map::new();
+    for (k, v) in &m.p {
+        params.insert(k.clone(), v.wire());
+    }
+    let mut out = Map::new();
+    out.insert(
+        MSG_SENTINEL.to_string(),
+        JsonValue::Array(vec![
+            m.key
+                .as_ref()
+                .map(|k| JsonValue::String(k.clone()))
+                .unwrap_or(JsonValue::Null),
+            JsonValue::Object(params),
+            JsonValue::String(m.text.clone()),
+        ]),
+    );
+    JsonValue::Object(out)
+}
+
+fn msg_val_from_wire(v: &JsonValue) -> MsgVal {
+    if let Some(obj) = v.as_object()
+        && obj.len() == 1
+        && let Some(arr) = obj.get("m").and_then(|x| x.as_array())
+        && arr.len() == 3
+    {
+        let key = arr[0].as_str().map(str::to_string);
+        let p = arr[1]
+            .as_object()
+            .map(|pm| {
+                pm.iter()
+                    .map(|(k, pv)| (k.clone(), msg_val_from_wire(pv)))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let text = arr[2].as_str().unwrap_or("").to_string();
+        return MsgVal::Msg(Box::new(Msg::new(text, key, p)));
+    }
+    match v {
+        JsonValue::Null => MsgVal::Null,
+        JsonValue::Bool(b) => MsgVal::Bool(*b),
+        JsonValue::Number(n) => {
+            if let Some(i) = n.as_i64() {
+                MsgVal::Int(i)
+            } else {
+                MsgVal::Float(n.as_f64().unwrap_or(0.0))
+            }
+        }
+        JsonValue::String(s) => MsgVal::Str(s.clone()),
+        JsonValue::Array(arr) => MsgVal::List(arr.iter().map(msg_val_from_wire).collect()),
+        JsonValue::Object(_) => MsgVal::Str(v.to_string()),
+    }
+}
+
+pub fn msg_from_sentinel(v: &JsonValue) -> Option<Msg> {
+    let obj = v.as_object()?;
+    if obj.len() != 1 {
+        return None;
+    }
+    let arr = obj.get(MSG_SENTINEL)?.as_array()?;
+    if arr.len() != 3 {
+        return None;
+    }
+    let key = arr[0].as_str().map(str::to_string);
+    let p = arr[1]
+        .as_object()
+        .map(|pm| {
+            pm.iter()
+                .map(|(k, pv)| (k.clone(), msg_val_from_wire(pv)))
+                .collect()
+        })
+        .unwrap_or_default();
+    let text = arr[2].as_str().unwrap_or("").to_string();
+    Some(Msg::new(text, key, p))
+}
+
+pub fn msg_json(key: &str, en: Template<'_>, params: Vec<(String, MsgVal)>) -> JsonValue {
+    match msg(key, en, params) {
+        Ok(m) => msg_to_sentinel(&m),
+        Err(_) => JsonValue::String(String::new()),
+    }
+}
+
+pub fn msg_s(key: &str, en: &str, params: Vec<(&str, MsgVal)>) -> JsonValue {
+    let owned = params
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), v))
+        .collect();
+    msg_json(key, Template::Single(en), owned)
+}
+
+pub fn msg_p(
+    key: &str,
+    one: &str,
+    other: &str,
+    params: Vec<(&str, MsgVal)>,
+) -> JsonValue {
+    let owned = params
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), v))
+        .collect();
+    msg_json(key, Template::Plural { one, other }, owned)
+}
+
+pub fn json_text(v: &JsonValue) -> Option<&str> {
+    if let Some(s) = v.as_str() {
+        return Some(s);
+    }
+    let obj = v.as_object()?;
+    if obj.len() == 1
+        && let Some(arr) = obj.get(MSG_SENTINEL).and_then(|x| x.as_array())
+        && arr.len() == 3
+    {
+        return arr[2].as_str();
+    }
+    None
+}
+
+pub fn wire_msgs_json(val: JsonValue) -> JsonValue {
+    match val {
+        JsonValue::Array(arr) => {
+            JsonValue::Array(arr.into_iter().map(wire_msgs_json).collect())
+        }
+        JsonValue::Object(map) => {
+            if map.len() == 1
+                && let Some(arr) = map.get(MSG_SENTINEL).and_then(|x| x.as_array())
+                && arr.len() == 3
+            {
+                return JsonValue::String(arr[2].as_str().unwrap_or("").to_string());
+            }
+            let mut out = Map::with_capacity(map.len());
+            let mut wires = Map::new();
+            for (k, v) in map {
+                if let Some(obj) = v.as_object()
+                    && obj.len() == 1
+                    && let Some(arr) = obj.get(MSG_SENTINEL).and_then(|x| x.as_array())
+                    && arr.len() == 3
+                {
+                    if let Some(mkey) = arr[0].as_str()
+                        && !mkey.is_empty()
+                    {
+                        wires.insert(
+                            k.clone(),
+                            JsonValue::Array(vec![arr[0].clone(), arr[1].clone()]),
+                        );
+                    }
+                    out.insert(
+                        k,
+                        JsonValue::String(arr[2].as_str().unwrap_or("").to_string()),
+                    );
+                } else {
+                    out.insert(k, wire_msgs_json(v));
+                }
+            }
+            if !wires.is_empty() {
+                match out.get_mut("i18n") {
+                    Some(JsonValue::Object(existing)) => {
+                        for (k, v) in wires {
+                            existing.insert(k, v);
+                        }
+                    }
+                    _ => {
+                        out.insert("i18n".to_string(), JsonValue::Object(wires));
+                    }
+                }
+            }
+            JsonValue::Object(out)
+        }
+        other => other,
     }
 }

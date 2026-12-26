@@ -73,17 +73,25 @@ pub fn english_text(table: &HashMap<String, String>) -> bool {
     }
 }
 
-pub fn parse_locale_json(raw: &str) -> HashMap<String, String> {
+pub fn parse_locale_ordered(raw: &str) -> (HashMap<String, String>, Vec<String>) {
     let Ok(JsonValue::Object(map)) = serde_json::from_str::<JsonValue>(raw) else {
-        return HashMap::new();
+        return (HashMap::new(), Vec::new());
     };
     let mut out = HashMap::with_capacity(map.len());
+    let mut order = Vec::with_capacity(map.len());
     for (k, v) in map {
         if let JsonValue::String(s) = v {
+            if !out.contains_key(&k) {
+                order.push(k.clone());
+            }
             out.insert(k, s);
         }
     }
-    out
+    (out, order)
+}
+
+pub fn parse_locale_json(raw: &str) -> HashMap<String, String> {
+    parse_locale_ordered(raw).0
 }
 
 pub fn plain_slug_text(text: &str) -> String {
@@ -169,11 +177,43 @@ fn digits_only(s: &str) -> String {
 #[derive(Clone, Debug, Default)]
 pub struct Names {
     pub locale: HashMap<String, String>,
+    pub locale_order: Vec<String>,
 }
 
 impl Names {
     pub fn new(locale: HashMap<String, String>) -> Self {
-        Self { locale }
+        let mut locale_order: Vec<String> = locale.keys().cloned().collect();
+        locale_order.sort();
+        Self {
+            locale,
+            locale_order,
+        }
+    }
+
+    pub fn from_ordered(locale: HashMap<String, String>, locale_order: Vec<String>) -> Self {
+        Self {
+            locale,
+            locale_order,
+        }
+    }
+
+    pub fn from_locale_json(raw: &str) -> Self {
+        let (locale, locale_order) = parse_locale_ordered(raw);
+        Self {
+            locale,
+            locale_order,
+        }
+    }
+
+    pub fn update_from_ordered(&mut self, other: HashMap<String, String>, other_order: Vec<String>) {
+        for k in other_order {
+            if let Some(v) = other.get(&k) {
+                if !self.locale.contains_key(&k) {
+                    self.locale_order.push(k.clone());
+                }
+                self.locale.insert(k, v.clone());
+            }
+        }
     }
 
     pub fn label(&self, slug: Option<&str>, default: &str) -> String {

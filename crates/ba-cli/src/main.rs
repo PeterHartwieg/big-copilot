@@ -4,9 +4,11 @@ use std::collections::{BTreeMap, HashMap};
 use std::env;
 use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader, Write};
+use std::path::Path;
 use std::process;
 
 use ba_core::companion::{self, MAX_INT, integer};
+use ba_core::dashboard::{self, BuildMeta, data::StaticData, history::History};
 use ba_core::economy::{self, EconomyContext, promotion_with_row};
 use ba_core::facts;
 use ba_core::hart;
@@ -1009,14 +1011,209 @@ fn run_batch() -> i32 {
     0
 }
 
+fn run_extract_one(
+    save_path: &str,
+    data_dir: &Path,
+    static_data: &StaticData,
+    locale_path: Option<&str>,
+    history_path: Option<&str>,
+    facts_path: Option<&str>,
+    locale_cache: &mut HashMap<String, Names>,
+) -> Result<JsonValue, String> {
+    let raw = fs::read(save_path).map_err(|e| format!("cannot read {save_path}: {e}"))?;
+    let facts_bytes = match facts_path {
+        Some(fp) => Some(fs::read(fp).map_err(|e| format!("cannot read {fp}: {e}"))?),
+        None => None,
+    };
+    let save = load_save_bytes(&raw, facts_bytes.as_deref(), DEFAULT_MAX_DECOMPRESSED_BYTES)
+        .map_err(|e| e.to_string())?;
+    let names = if let Some(lp) = locale_path {
+        if let Some(cached) = locale_cache.get(lp) {
+            cached.clone()
+        } else {
+            let txt = fs::read_to_string(lp).map_err(|e| format!("cannot read {lp}: {e}"))?;
+            let parsed = Names::from_locale_json(&txt);
+            locale_cache.insert(lp.to_string(), parsed.clone());
+            parsed
+        }
+    } else {
+        let bundled = data_dir.join("web").join("py").join("gametext.json");
+        let key = bundled.to_string_lossy().to_string();
+        if let Some(cached) = locale_cache.get(&key) {
+            cached.clone()
+        } else if let Ok(txt) = fs::read_to_string(&bundled) {
+            let parsed = Names::from_locale_json(&txt);
+            locale_cache.insert(key, parsed.clone());
+            parsed
+        } else {
+            Names::default()
+        }
+    };
+    let mut history = History::from_path(history_path.map(Path::new));
+    let source = Path::new(save_path)
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("save.hsg")
+        .to_string();
+    let meta = BuildMeta {
+        source,
+        generated: "01 Jan 1970, 00:00".to_string(),
+        saved: "01 Jan 1970, 00:00".to_string(),
+    };
+    dashboard::extract(save, names, static_data.clone(), &mut history, meta)
+        .map_err(|e| e.to_string())
+}
+
+fn run_phase2_batch(data_dir: &Path) -> i32 {
+    let static_data = StaticData::from_dir(data_dir);
+    let mut locale_cache: HashMap<String, Names> = HashMap::new();
+    let stdin = io::stdin();
+    let stdout = io::stdout();
+    let mut out = stdout.lock();
+    for line in stdin.lock().lines() {
+        let Ok(line) = line else {
+            break;
+        };
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let resp = match serde_json::from_str::<JsonValue>(trimmed) {
+            Err(e) => {
+                let mut m = Map::new();
+                m.insert("ok".to_string(), JsonValue::Bool(false));
+                m.insert("error".to_string(), JsonValue::String(e.to_string()));
+                JsonValue::Object(m)
+            }
+            Ok(req) => {
+                let path = req.get("path").and_then(|v| v.as_str()).unwrap_or("");
+                let locale_path = req.get("localePath").and_then(|v| v.as_str());
+                let history_path = req.get("historyPath").and_then(|v| v.as_str());
+                let facts_path = req.get("factsPath").and_then(|v| v.as_str());
+                match run_extract_one(
+                    path,
+                    data_dir,
+                    &static_data,
+                    locale_path,
+                    history_path,
+                    facts_path,
+                    &mut locale_cache,
+                ) {
+                    Ok(payload) => {
+                        let mut m = Map::new();
+                        m.insert("ok".to_string(), JsonValue::Bool(true));
+                        m.insert("payload".to_string(), payload);
+                        JsonValue::Object(m)
+                    }
+                    Err(e) => {
+                        let mut m = Map::new();
+                        m.insert("ok".to_string(), JsonValue::Bool(false));
+                        m.insert("error".to_string(), JsonValue::String(e));
+                        JsonValue::Object(m)
+                    }
+                }
+            }
+        };
+        let serialized = serde_json::to_string(&resp).unwrap_or_else(|_| "{}".to_string());
+        if out.write_all(serialized.as_bytes()).is_err()
+            || out.write_all(b"\n").is_err()
+            || out.flush().is_err()
+        {
+            break;
+        }
+    }
+    0
+}
+
 fn main() {
     let args: Vec<String> = env::args().skip(1).collect();
     if args.is_empty() {
-        eprintln!("usage: ba-cli [--phase1-batch | <save.hsg> [--summary|--decode-only] [--max-bytes N]]");
+        eprintln!(
+            "usage: ba-cli [--phase1-batch | --phase2-batch | --extract <path> | <save.hsg> [--summary|--decode-only] [--max-bytes N]]"
+        );
         process::exit(2);
     }
     if args[0] == "--phase1-batch" {
         process::exit(run_batch());
+    }
+    if args[0] == "--phase2-batch" {
+        let mut data_dir = ".".to_string();
+        let mut i = 1;
+        while i < args.len() {
+            if args[i] == "--data-dir" && i + 1 < args.len() {
+                data_dir = args[i + 1].clone();
+                i += 2;
+            } else {
+                i += 1;
+            }
+        }
+        process::exit(run_phase2_batch(Path::new(&data_dir)));
+    }
+    if args[0] == "--extract" {
+        let mut save_path: Option<String> = None;
+        let mut data_dir = ".".to_string();
+        let mut locale_path: Option<String> = None;
+        let mut history_path: Option<String> = None;
+        let mut facts_path: Option<String> = None;
+        let mut i = 1;
+        while i < args.len() {
+            match args[i].as_str() {
+                "--data-dir" if i + 1 < args.len() => {
+                    data_dir = args[i + 1].clone();
+                    i += 2;
+                }
+                "--locale" if i + 1 < args.len() => {
+                    locale_path = Some(args[i + 1].clone());
+                    i += 2;
+                }
+                "--history" if i + 1 < args.len() => {
+                    history_path = Some(args[i + 1].clone());
+                    i += 2;
+                }
+                "--facts" if i + 1 < args.len() => {
+                    facts_path = Some(args[i + 1].clone());
+                    i += 2;
+                }
+                other if !other.starts_with("--") && save_path.is_none() => {
+                    save_path = Some(other.to_string());
+                    i += 1;
+                }
+                other => {
+                    eprintln!("unexpected argument: {other}");
+                    process::exit(2);
+                }
+            }
+        }
+        let Some(sp) = save_path else {
+            eprintln!("missing save path for --extract");
+            process::exit(2);
+        };
+        let dd = Path::new(&data_dir);
+        let static_data = StaticData::from_dir(dd);
+        let mut cache = HashMap::new();
+        match run_extract_one(
+            &sp,
+            dd,
+            &static_data,
+            locale_path.as_deref(),
+            history_path.as_deref(),
+            facts_path.as_deref(),
+            &mut cache,
+        ) {
+            Ok(payload) => {
+                let s = serde_json::to_string(&payload).unwrap_or_else(|_| "{}".to_string());
+                let stdout = io::stdout();
+                let mut lock = stdout.lock();
+                if lock.write_all(s.as_bytes()).is_err() || lock.write_all(b"\n").is_err() {
+                    process::exit(1);
+                }
+            }
+            Err(e) => {
+                eprintln!("{e}");
+                process::exit(1);
+            }
+        }
+        return;
     }
 
     let mut path: Option<String> = None;

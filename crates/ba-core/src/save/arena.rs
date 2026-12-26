@@ -418,6 +418,7 @@ pub struct Save {
     pub str_offsets: Vec<u32>,
     pub key_bytes: Vec<u8>,
     pub key_offsets: Vec<u32>,
+    pub key_index: FxHashMap<Vec<u8>, u32>,
     pub synthetic_key_ids: [u32; 4],
     pub has_synthetic_key: bool,
     pub refs: RefTable,
@@ -463,6 +464,7 @@ impl Save {
             str_offsets,
             key_bytes: Vec::with_capacity(4096),
             key_offsets,
+            key_index: FxHashMap::default(),
             synthetic_key_ids: [NONE_U32; 4],
             has_synthetic_key: false,
             refs: RefTable::with_capacity(0),
@@ -538,6 +540,7 @@ impl Save {
         let id = (self.key_offsets.len() - 1) as u32;
         self.key_bytes.extend_from_slice(utf8);
         self.key_offsets.push(self.key_bytes.len() as u32);
+        self.key_index.entry(utf8.to_vec()).or_insert(id);
         match utf8 {
             b"$type" => {
                 self.synthetic_key_ids[0] = id;
@@ -731,14 +734,96 @@ impl Save {
                 || key_id == self.synthetic_key_ids[3])
     }
 
+    #[inline]
     pub fn find_key_id(&self, name: &[u8]) -> Option<u32> {
-        let n = self.num_keys();
-        for i in 0..n {
-            if self.get_key_bytes(i as u32) == name {
-                return Some(i as u32);
-            }
+        self.key_index.get(name).copied()
+    }
+
+    #[inline]
+    pub fn prop_deref(&self, obj_id: u32, name: &str) -> Option<Value> {
+        self.get_prop_by_name(obj_id, name).map(|v| self.deref(v))
+    }
+
+    #[inline]
+    pub fn prop_obj(&self, obj_id: u32, name: &str) -> Option<u32> {
+        let v = self.prop_deref(obj_id, name)?;
+        if v.tag == TAG_OBJ {
+            Some(v.payload)
+        } else {
+            None
         }
-        None
+    }
+
+    #[inline]
+    pub fn prop_str(&self, obj_id: u32, name: &str) -> Option<&str> {
+        let v = self.prop_deref(obj_id, name)?;
+        self.value_as_str(v)
+    }
+
+    #[inline]
+    pub fn prop_i64(&self, obj_id: u32, name: &str) -> Option<i64> {
+        let v = self.prop_deref(obj_id, name)?;
+        self.value_as_i64(v)
+    }
+
+    #[inline]
+    pub fn prop_f64(&self, obj_id: u32, name: &str) -> Option<f64> {
+        let v = self.prop_deref(obj_id, name)?;
+        self.value_as_f64(v)
+    }
+
+    #[inline]
+    pub fn prop_bool(&self, obj_id: u32, name: &str) -> Option<bool> {
+        let v = self.prop_deref(obj_id, name)?;
+        self.value_as_bool(v)
+    }
+
+    #[inline]
+    pub fn prop_items(&self, obj_id: u32, name: &str) -> Vec<Value> {
+        match self.get_prop_by_name(obj_id, name) {
+            Some(v) => self.items(v),
+            None => Vec::new(),
+        }
+    }
+
+    #[inline]
+    pub fn root_items(&self, name: &str) -> Vec<Value> {
+        if self.root == NONE_U32 {
+            return Vec::new();
+        }
+        self.prop_items(self.root, name)
+    }
+
+    #[inline]
+    pub fn root_obj(&self, name: &str) -> Option<u32> {
+        if self.root == NONE_U32 {
+            return None;
+        }
+        self.prop_obj(self.root, name)
+    }
+
+    #[inline]
+    pub fn root_str(&self, name: &str) -> Option<&str> {
+        if self.root == NONE_U32 {
+            return None;
+        }
+        self.prop_str(self.root, name)
+    }
+
+    #[inline]
+    pub fn root_i64(&self, name: &str) -> Option<i64> {
+        if self.root == NONE_U32 {
+            return None;
+        }
+        self.prop_i64(self.root, name)
+    }
+
+    #[inline]
+    pub fn root_f64(&self, name: &str) -> Option<f64> {
+        if self.root == NONE_U32 {
+            return None;
+        }
+        self.prop_f64(self.root, name)
     }
 
     #[inline]

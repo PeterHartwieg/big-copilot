@@ -1,6 +1,8 @@
 #![forbid(unsafe_code)]
 
+pub mod alerts;
 pub mod companion;
+pub mod dashboard;
 pub mod economy;
 pub mod facts;
 pub mod hart;
