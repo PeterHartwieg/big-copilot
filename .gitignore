@@ -61,6 +61,7 @@ mockup/*/project/
 /web/py/ba_demand_curves.json
 /web/py/ba_item_prices.json
 /web/py/ba_store_rules.json
+/web/py/ba_wasm.wasm
 
 /web/translations/
 /web/translate/

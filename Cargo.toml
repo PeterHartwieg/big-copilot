@@ -13,7 +13,7 @@ codegen-units = 1
 
 [profile.release-wasm]
 inherits = "release"
-opt-level = 3
+opt-level = "s"
 lto = "fat"
 codegen-units = 1
 panic = "abort"

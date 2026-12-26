@@ -1,18 +1,15 @@
-const PYODIDE_VERSION = "314.0.6";
 const PINNED_WORKER = /\/assets\/[a-f0-9]{64}\/worker\.js$/.test(new URL(self.location.href).pathname);
 const SITE_URL = new URL(PINNED_WORKER ? "../../" : "./", self.location.href);
-const PYODIDE_URL = new URL(`pyodide/v${PYODIDE_VERSION}/`, SITE_URL).href;
-const CODE_FILES = ["ba_save.py", "ba_dashboard.py", "ba_msg.py", "ba_alerts.py", "ba_facts.py", "ba_mods.py", "ba_street_food.py", "ba_rlo.py", "ba_companion.py", "ba_hart.py", "ba_economy.py", "ba_rlo_planning.py"];
+const CODE_FILES = ["ba_wasm.wasm"];
 const DATA_FILES = ["gametext.json", "ba_buildings.json", "ba_demand_curves.json", "ba_item_prices.json", "ba_store_rules.json", "ba_street_food_rules.json", "ba_street_food_stops.json"];
 
-const SAVE_DIR = "/save";
-const DATA_DIR = "/data";
-const HISTORY = `${DATA_DIR}/market_history.json`;
-const LOCALE = `${DATA_DIR}/en.json`;
-const NAMES = `${DATA_DIR}/gametext.json`;
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const encoder = new TextEncoder();
+const decoder = new TextDecoder();
 
-let py = null;
+let wasm = null;
 let lastSave = null;
+let historyText = null;
 let localeText = null;
 let queue = Promise.resolve();
 let heldGen = null;
@@ -38,12 +35,78 @@ function pinnedAssets(manifest) {
   return manifest.files;
 }
 
+function readWasmString(ptr, len) {
+  if (!len) return "";
+  return decoder.decode(new Uint8Array(wasm.memory.buffer, ptr, len));
+}
+
+function allocBytes(bytes) {
+  if (!bytes || !bytes.length) return [0, 0];
+  const ptr = wasm.wasm_alloc(bytes.length);
+  if (!ptr) throw new Error("out of WebAssembly memory");
+  new Uint8Array(wasm.memory.buffer, ptr, bytes.length).set(bytes);
+  return [ptr, bytes.length];
+}
+
+function allocText(text) {
+  if (!text) return [0, 0];
+  return allocBytes(encoder.encode(text));
+}
+
+function freeSlice(ptr, len) {
+  if (len) wasm.wasm_free(ptr, len);
+}
+
+function wasmResultText() {
+  return readWasmString(wasm.wasm_result_ptr(), wasm.wasm_result_len());
+}
+
+function wasmHistoryState() {
+  const status = wasm.wasm_history_status();
+  if (status < 0) return {setAside: true, text: ""};
+  if (status > 0) return {setAside: false, text: readWasmString(wasm.wasm_history_ptr(), wasm.wasm_history_len())};
+  return {setAside: false, text: null};
+}
+
+function formatStamp(ms) {
+  const d = new Date(ms);
+  const pad = n => String(n).padStart(2, "0");
+  return `${pad(d.getDate())} ${MONTHS[d.getMonth()]} ${d.getFullYear()}, ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+async function instantiateRuntime(bytes) {
+  let instanceRef = null;
+  const imports = {
+    env: {
+      report_progress(sp, sl, dp, dl) {
+        if (!instanceRef) return;
+        const mem = instanceRef.exports.memory.buffer;
+        const stage = sl ? decoder.decode(new Uint8Array(mem, sp, sl)) : "";
+        const detail = dl ? decoder.decode(new Uint8Array(mem, dp, dl)) : "";
+        say(stage, detail);
+      },
+    },
+  };
+  const {instance} = await WebAssembly.instantiate(bytes, imports);
+  instanceRef = instance;
+  return instance.exports;
+}
+
+function initDataTables(dataMap) {
+  const [ptr, len] = allocText(JSON.stringify(dataMap));
+  try {
+    if (wasm.wasm_init_data(ptr, len) !== 0) throw new Error(wasmResultText() || "could not initialize data tables");
+  } finally {
+    freeSlice(ptr, len);
+  }
+}
+
 const ready = (async () => {
   if (!PINNED_WORKER && new URL(self.location.href).searchParams.has("v")) throw assetFailure("reader protocol");
   const assets = pinnedAssets(await initialized);
-  say("runtime", "Loading the Python runtime (about 6 MB the first time)");
+  say("runtime", "Loading the save reader");
   const cache = assets ? "default" : "no-store";
-  const download = async (name, path, optional = false) => {
+  const download = async (name, binary = false, optional = false) => {
     const entry = assets && assets[name];
     const res = await fetch(new URL(entry ? entry.url : `py/${name}`, SITE_URL).href, {cache});
     if (!res.ok) {
@@ -57,84 +120,126 @@ const ready = (async () => {
         value => value.toString(16).padStart(2, "0")).join("");
       if (digest !== entry.sha256) throw assetFailure(name + " digest");
     }
-    return [path, new TextDecoder().decode(bytes)];
+    return binary ? bytes : decoder.decode(bytes);
   };
-  const [runtime, files] = await Promise.all([
-    (async () => {
-      const {loadPyodide} = await import(PYODIDE_URL + "pyodide.mjs");
-      const runtime = await loadPyodide({indexURL: PYODIDE_URL});
+  const [wasmBytes, dataEntries] = await Promise.all([
+    download(CODE_FILES[0], true, false).then(bytes => {
       say("code", "Loading the board's code");
-      return runtime;
-    })(),
-    (async () => {
-      return Promise.all([
-        ...CODE_FILES.map(file => download(file, `/${file}`)),
-        ...DATA_FILES.map(file => download(file, `${DATA_DIR}/${file}`, true)),
-      ].map(async task => {
-        const file = await task;
-        say("code", "Loading the board's code");
-        return file;
-      }));
-    })(),
+      return bytes;
+    }),
+    Promise.all(DATA_FILES.map(file => download(file, false, true).then(text => {
+      say("code", "Loading the board's code");
+      return [file, text];
+    }))),
   ]);
-  py = runtime;
+  const exports = await instantiateRuntime(wasmBytes);
+  wasm = exports;
   say("code", "Loading the board's code");
-  py.FS.mkdir(SAVE_DIR);
-  py.FS.mkdir(DATA_DIR);
-  for (const file of files) {
-    if (file) py.FS.writeFile(file[0], file[1]);
+  const dataMap = {};
+  for (const [file, text] of dataEntries) {
+    if (text != null) dataMap[file] = text;
   }
-  py.registerJsModule("big_copilot_worker", {say});
-  await py.runPythonAsync(`
-import sys
-sys.path.insert(0, "/")
-import ba_save, ba_dashboard, big_copilot_worker
-ba_dashboard.set_progress(big_copilot_worker.say)
-`);
+  initDataTables(dataMap);
   say("ready", "");
 })();
 ready.catch(err => postMessage({kind: "startup-failed", error: String(err.message || err)}));
 
-function writeText(path, text) {
-  if (text) py.FS.writeFile(path, text);
-  else { try { py.FS.unlink(path); } catch (e) {} }
-}
-
-function heldHistory() {
-  try { return py.FS.readFile(HISTORY, {encoding: "utf8"}); } catch (e) { return null; }
+function setLocale(text) {
+  const [ptr, len] = allocText(text || "");
+  try {
+    if (wasm.wasm_set_locale(ptr, len) !== 0) throw new Error(wasmResultText() || "locale error");
+  } finally {
+    freeSlice(ptr, len);
+  }
 }
 
 function placeSave(name, bytes, mtime, facts) {
-  if (lastSave) { try { py.FS.unlink(`${SAVE_DIR}/${lastSave.name}`); } catch (e) {} }
-  const path = `${SAVE_DIR}/${name}`;
-  py.FS.writeFile(path, new Uint8Array(bytes));
-  py.FS.utime(path, mtime, mtime);
-  writeText(`${SAVE_DIR}/building-facts.json`, facts);
-  lastSave = {name, mtime, facts: facts || null};
-  return path;
+  lastSave = {name, bytes: new Uint8Array(bytes).slice(), mtime, facts: facts || null};
+}
+
+function readBuildNumber(bytes, facts) {
+  const [sp, sl] = allocBytes(bytes);
+  const [fp, fl] = allocText(facts || "");
+  try {
+    return wasm.wasm_read_build_number(sp, sl, fp, fl);
+  } finally {
+    freeSlice(fp, fl);
+    freeSlice(sp, sl);
+  }
 }
 
 function heldSave(msg) {
   const reply = {kind: "held", id: msg.id, bytes: null, build: null, name: lastSave ? lastSave.name : ""};
   if (!lastSave) return reply;
   reply.facts = lastSave.facts;
-  const path = `${SAVE_DIR}/${lastSave.name}`;
-  try { reply.bytes = py.FS.readFile(path).buffer; } catch (e) {}
+  reply.bytes = lastSave.bytes.slice().buffer;
   if (msg.build) {
     try {
-      const build = py.runPython(`ba_save.load_save(${JSON.stringify(path)}${lastSave.facts ? ', facts_path="/save/building-facts.json"' : ""}).root.get("buildNumberAtLastSave")`);
-      reply.build = Number.isInteger(build) ? build : null;
+      const b = readBuildNumber(lastSave.bytes, lastSave.facts);
+      reply.build = Number.isInteger(b) && b >= 0 ? b : null;
     } catch (e) {}
   }
   return reply;
 }
 
 let liveSource = false;
-function build(path, gen) {
+function build(gen) {
   heldGen = null;
-  const data = py.runPython(`ba_dashboard.browser_build(${JSON.stringify(path)}, ${JSON.stringify(LOCALE)}, ${JSON.stringify(HISTORY)}, ${JSON.stringify(NAMES)}, ${JSON.stringify(gen)}, ${liveSource ? "True" : "False"}${lastSave?.facts ? ", facts_path=\"/save/building-facts.json\"" : ""})`);
-  heldGen = gen;
-  return data;
+  const meta = JSON.stringify({
+    source: lastSave.name,
+    generated: formatStamp(Date.now()),
+    saved: formatStamp(lastSave.mtime || 0),
+  });
+  const [sp, sl] = allocBytes(lastSave.bytes);
+  const [fp, fl] = allocText(lastSave.facts || "");
+  const [hp, hl] = allocText(historyText || "");
+  const [mp, ml] = allocText(meta);
+  try {
+    const rc = wasm.wasm_browser_build(sp, sl, fp, fl, hp, hl, mp, ml, gen, liveSource ? 1 : 0);
+    if (rc !== 0) throw new Error("SaveShapeError: " + (wasmResultText() || "could not build board"));
+    heldGen = gen;
+    const data = wasmResultText();
+    const hist = wasmHistoryState();
+    if (hist.setAside) historyText = null;
+    else if (hist.text !== null) historyText = hist.text;
+    return {data, history: hist.setAside ? "" : hist.text};
+  } finally {
+    freeSlice(mp, ml);
+    freeSlice(hp, hl);
+    freeSlice(fp, fl);
+    freeSlice(sp, sl);
+  }
+}
+
+function runSection(name, gen, have) {
+  const [np, nl] = allocText(name);
+  const [hp, hl] = allocText(have ? JSON.stringify(have) : "");
+  try {
+    const rc = wasm.wasm_browser_section(np, nl, hp, hl, gen);
+    if (rc === -2) return {stale: true};
+    if (rc !== 0) throw new Error("SaveShapeError: " + (wasmResultText() || "section failed"));
+    return {data: wasmResultText()};
+  } finally {
+    freeSlice(hp, hl);
+    freeSlice(np, nl);
+  }
+}
+
+function applyName(rid, slug) {
+  const hasSlug = slug != null;
+  const [hp, hl] = allocText(historyText || "");
+  const [rp, rl] = allocText(rid);
+  const [sp, sl] = allocText(hasSlug ? String(slug) : "");
+  try {
+    const rc = wasm.wasm_browser_name(hp, hl, rp, rl, sp, sl, hasSlug ? 1 : 0);
+    if (rc !== 0) throw new Error(wasmResultText() || "name update failed");
+    const hist = wasmHistoryState();
+    if (hist.text !== null) historyText = hist.text;
+  } finally {
+    freeSlice(sp, sl);
+    freeSlice(rp, rl);
+    freeSlice(hp, hl);
+  }
 }
 
 const waiting = () => new Promise(resolve => {
@@ -165,32 +270,32 @@ onmessage = (e) => {
           return;
         }
         const have = Array.isArray(msg.have) ? msg.have.filter(n => typeof n === "string") : null;
-        const data = py.runPython(`ba_dashboard.browser_section(${JSON.stringify(msg.name)}, ${JSON.stringify(msg.gen)}, ${have ? JSON.stringify(have) : "None"})`);
-        postMessage({kind: "section", id: msg.id, data});
+        const result = runSection(msg.name, msg.gen, have);
+        if (result.stale) {
+          postMessage({kind: "section", id: msg.id, stale: true});
+          return;
+        }
+        postMessage({kind: "section", id: msg.id, data: result.data});
       } else if (msg.kind === "build") {
         if (msg.locale != null && msg.locale !== localeText) {
-          writeText(LOCALE, msg.locale);
+          setLocale(msg.locale);
           localeText = msg.locale;
         }
-        writeText(HISTORY, msg.history);
-        const path = placeSave(msg.name, msg.bytes, msg.mtime, msg.facts);
+        historyText = msg.history || null;
+        placeSave(msg.name, msg.bytes, msg.mtime, msg.facts);
         say("build", `Reading ${msg.name}`);
         const t = performance.now();
         liveSource = msg.live === true;
-        const data = build(path, msg.id);
-        const history = heldHistory();
-        const setAside = history === null && py.FS.analyzePath(HISTORY + ".bad").exists;
-        if (setAside) py.FS.unlink(HISTORY + ".bad");
-        postMessage({kind: "built", id: msg.id, gen: msg.id, data, history: setAside ? "" : history,
+        const built = build(msg.id);
+        postMessage({kind: "built", id: msg.id, gen: msg.id, data: built.data, history: built.history,
                      ms: Math.round(performance.now() - t)});
       } else if (msg.kind === "name") {
         if (!lastSave) throw new Error("no save loaded yet");
-        const pySlug = msg.slug == null ? "None" : JSON.stringify(msg.slug);
-        py.runPython(`ba_dashboard.browser_name(${JSON.stringify(HISTORY)}, ${JSON.stringify(msg.rid)}, ${pySlug})`);
-        const data = build(`${SAVE_DIR}/${lastSave.name}`, msg.id);
-        postMessage({kind: "built", id: msg.id, gen: msg.id, data, history: heldHistory(), ms: 0});
+        applyName(msg.rid, msg.slug);
+        const built = build(msg.id);
+        postMessage({kind: "built", id: msg.id, gen: msg.id, data: built.data, history: built.history, ms: 0});
       } else if (msg.kind === "forget") {
-        writeText(HISTORY, "");
+        historyText = null;
       } else if (msg.kind === "held") {
         const reply = heldSave(msg);
         postMessage(reply, reply.bytes ? [reply.bytes] : []);

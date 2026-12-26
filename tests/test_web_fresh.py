@@ -24,7 +24,8 @@ CHECK_INPUTS = tuple(dict.fromkeys(
 
 CLI_INPUTS = tuple(dict.fromkeys(
     CHECK_INPUTS
-    + ("ba_save.py", "ba_dashboard.py", "template/board.html", "template/board.js", "template/mod-economy-model.js", "template/mod-demand-model.js", "template/open-store-model.js", "template/open-factory-model.js", "web/changelog.json", "web/map.js", "web/map.css",
+    + build_web.PY_CODE
+    + ("template/board.html", "template/board.js", "template/mod-economy-model.js", "template/mod-demand-model.js", "template/open-store-model.js", "template/open-factory-model.js", "web/changelog.json", "web/map.js", "web/map.css",
        "web/wiki.js", "web/wiki.css", "web/wiki-data.json", "web/sitemap.xml", "web/robots.txt")
 ))
 CLI_TREES = ("tools/*.py", "tools/wiki_sample.json", "web/py/*", "web/assets/**/*", "web/maps/*", "web/wiki/**/*", "i18n/*.json")
@@ -147,7 +148,7 @@ class WebFresh(unittest.TestCase):
         with tempfile.TemporaryDirectory() as lf, tempfile.TemporaryDirectory() as crlf, \
                 tempfile.TemporaryDirectory() as svg_crlf:
             for name in build_web.STAMP_INPUTS:
-                if name.endswith(".webp"):
+                if name.endswith((".webp", ".wasm")):
                     raw = (ROOT / name).read_bytes()
                     for target in (lf, crlf, svg_crlf):
                         place(target, name, raw)
@@ -167,22 +168,22 @@ class WebFresh(unittest.TestCase):
 
     def test_worker_fetches_the_manifest_files_and_each_is_a_stamp_input(self):
         worker = (ROOT / "web/worker.js").read_text(encoding="utf-8")
-        for group, expected in (("CODE_FILES", build_web.PY_CODE), ("DATA_FILES", build_web.PY_DATA)):
+        for group, expected in (("CODE_FILES", build_web.WASM_CODE), ("DATA_FILES", build_web.PY_DATA)):
             listed = re.search(r"const " + group + r" = \[([^\]]*)\]", worker)
             self.assertIsNotNone(listed)
             self.assertEqual(tuple(re.findall(r'"([^"]+)"', listed.group(1))), expected)
-        for name in build_web.PY_CODE:
-            self.assertIn(name, build_web.STAMP_INPUTS)
+        for name in build_web.WASM_CODE:
+            self.assertIn(f"web/py/{name}", build_web.STAMP_INPUTS)
         for name in build_web.PY_DATA:
             self.assertIn(f"web/py/{name}", build_web.STAMP_INPUTS)
 
     def test_manifest_hashes_exact_emitted_bytes_and_is_pinned_in_the_page(self):
         manifest, outputs = build_web.worker_assets()
-        self.assertEqual(set(manifest["files"]), set(build_web.PY_CODE + build_web.PY_DATA))
-        dashboard = build_web.strip_copy(build_web.read_text(str(ROOT / "ba_dashboard.py"))).encode("utf-8")
-        entry = manifest["files"]["ba_dashboard.py"]
-        self.assertEqual(entry["sha256"], hashlib.sha256(dashboard).hexdigest())
-        self.assertEqual(outputs["web/" + entry["url"]], dashboard)
+        self.assertEqual(set(manifest["files"]), set(build_web.WASM_CODE + build_web.PY_DATA))
+        wasm_bytes = (ROOT / "web/py/ba_wasm.wasm").read_bytes()
+        entry = manifest["files"]["ba_wasm.wasm"]
+        self.assertEqual(entry["sha256"], hashlib.sha256(wasm_bytes).hexdigest())
+        self.assertEqual(outputs["web/" + entry["url"]], wasm_bytes)
         for name in build_web.PY_COPIED:
             self.assertEqual(build_web.read_text(str(ROOT / "web/py" / name)),
                              build_web.shipped_text(str(ROOT), name), name)
@@ -191,7 +192,8 @@ class WebFresh(unittest.TestCase):
                                  build_web.read_text(str(ROOT / name)), name)
         for entry in (manifest["worker"], *manifest["files"].values()):
             data = outputs["web/" + entry["url"]]
-            self.assertNotIn(b"\r\n", data)
+            if not entry["url"].endswith(".wasm"):
+                self.assertNotIn(b"\r\n", data)
             self.assertEqual(hashlib.sha256(data).hexdigest(), entry["sha256"])
             self.assertEqual((ROOT / "web" / entry["url"]).read_bytes(), data)
         html = (ROOT / "web/index.html").read_text(encoding="utf-8")
@@ -242,16 +244,16 @@ class CheckedCopy(SharedCopy):
 
     def test_stale_copy_is_reported(self):
         tmp = self.root
-        with kept(tmp, "web/py/ba_dashboard.py"):
-            copy = Path(tmp, "web/py/ba_dashboard.py")
-            copy.write_bytes(copy.read_bytes() + b"\n# stale\n")
-            self.assertIn("web/py/ba_dashboard.py", build_web.check(tmp))
+        with kept(tmp, "web/py/ba_store_rules.json"):
+            copy = Path(tmp, "web/py/ba_store_rules.json")
+            copy.write_bytes(copy.read_bytes() + b"\n")
+            self.assertIn("web/py/ba_store_rules.json", build_web.check(tmp))
 
-    def test_unstripped_dashboard_copy_is_reported_stale(self):
+    def test_missing_wasm_binary_is_reported_stale(self):
         tmp = self.root
-        with kept(tmp, "web/py/ba_dashboard.py"):
-            place(tmp, "web/py/ba_dashboard.py", Path(tmp, "ba_dashboard.py").read_bytes())
-            self.assertIn("web/py/ba_dashboard.py", build_web.check(tmp))
+        with kept(tmp, "web/py/ba_wasm.wasm"):
+            Path(tmp, "web/py/ba_wasm.wasm").unlink()
+            self.assertIn("web/py/ba_wasm.wasm", build_web.check(tmp))
 
     def test_the_wiki_s_compact_copy_is_checked(self):
         tmp = self.root
@@ -283,15 +285,15 @@ class CheckedCopy(SharedCopy):
 
     def test_unrelated_release_changes_leave_content_urls_unchanged(self):
         tmp = self.root
-        with kept(tmp, "web/report.js", "ba_dashboard.py", "ba_store_rules.json"):
+        with kept(tmp, "web/report.js", "web/py/ba_wasm.wasm", "ba_store_rules.json"):
             before = build_web.worker_assets(tmp)[0]
             version = build_web.stamp(tmp)
             report = Path(tmp, "web/report.js")
             report.write_bytes(report.read_bytes() + b"\n// unrelated edit\n")
             self.assertNotEqual(build_web.stamp(tmp), version)
             self.assertEqual(build_web.worker_assets(tmp)[0], before)
-            for name in ("ba_dashboard.py", "ba_store_rules.json"):
-                source = Path(tmp, name)
+            for name, rel in (("ba_wasm.wasm", "web/py/ba_wasm.wasm"), ("ba_store_rules.json", "ba_store_rules.json")):
+                source = Path(tmp, rel)
                 original = source.read_bytes()
                 source.write_bytes(original + b"\n")
                 changed = build_web.worker_assets(tmp)[0]
@@ -305,7 +307,7 @@ class CheckedCopy(SharedCopy):
     def test_missing_modified_and_crlf_content_assets_are_stale(self):
         tmp = self.root
         assets = build_web.worker_assets()[1]
-        for entry in (name for name in assets if name.endswith(("worker.js", "ba_dashboard.py", "ba_item_prices.json")) or "/manifest-" in name):
+        for entry in (name for name in assets if name.endswith(("worker.js", "ba_wasm.wasm", "ba_item_prices.json")) or "/manifest-" in name):
             with self.subTest(asset=entry), kept(tmp, entry):
                 asset = Path(tmp, entry)
                 original = asset.read_bytes()
@@ -315,7 +317,7 @@ class CheckedCopy(SharedCopy):
                 self.assertIn(entry, build_web.check(tmp))
                 asset.write_bytes(original)
                 self.assertNotIn(entry, build_web.check(tmp))
-                if b"\n" in original:
+                if not entry.endswith(".wasm") and b"\n" in original:
                     asset.write_bytes(original.replace(b"\n", b"\r\n"))
                     self.assertIn(entry, build_web.check(tmp))
 
@@ -337,17 +339,17 @@ class CommandLine(SharedCopy):
     def test_command_line_reports_a_stale_copy(self):
         with tempfile.TemporaryDirectory() as siblings:
             sibling = linked_copy(self.root, Path(siblings, "stale"))
-            copy = Path(sibling, "web/py/ba_dashboard.py")
+            copy = Path(sibling, "web/py/ba_store_rules.json")
             data = copy.read_bytes()
             copy.unlink()
-            copy.write_bytes(data + b"\n# stale\n")
+            copy.write_bytes(data + b"\n")
             with started() as runs:
                 runs += start_check(self.root), start_check(sibling)
                 fresh, stale = [(*run.communicate(), run.returncode) for run in runs]
         self.assertEqual(fresh[2], 0, fresh[0] + fresh[1])
         self.assertIn("web/ is up to date", fresh[0])
         self.assertEqual(stale[2], 1, stale[0] + stale[1])
-        self.assertIn("stale: web/py/ba_dashboard.py", stale[0])
+        self.assertIn("stale: web/py/ba_store_rules.json", stale[0])
 
     def test_command_line_reports_an_edited_template(self):
         edits = (("board.html", b"<title>"), ("board.js", b"let D = "), ("open-store-model.js", b"const OpenStoreModel = "),

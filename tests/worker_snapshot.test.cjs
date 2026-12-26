@@ -15,10 +15,14 @@ onmessage = event => {
   if (event.data.kind !== 'memory-probe') return originalMessage(event);
   queue = queue.then(async () => {
     await ready;
-    if (event.data.limit) py.runPython('ba_save.MAX_DECOMPRESSED_BYTES = ' + event.data.limit);
-    const readers = py.runPython('sum(isinstance(o, ba_save._Reader) for o in ba_save.gc.get_objects())');
-    postMessage({kind:'memory-probe', id:event.data.id, files:py.FS.readdir('/save').sort(),
-      heap:py._module.HEAPU8.byteLength, readers});
+    if (event.data.limit) wasm.wasm_set_max_decompressed(event.data.limit);
+    const files = [];
+    if (lastSave) {
+      files.push(lastSave.name);
+      if (lastSave.facts) files.push('building-facts.json');
+    }
+    postMessage({kind: 'memory-probe', id: event.data.id, files: files.sort(),
+      heap: wasm.memory.buffer.byteLength, hasBuild: wasm.wasm_has_build()});
   });
 };
 `;
@@ -34,24 +38,24 @@ root['buildNumberAtLastSave'] = 3682
 root['modData'] = [{'$k': 'opaque.synthetic', '$v': 'x' * (${opaqueMiB} * 1024 * 1024)}]
 raw = encode(root)
 print(json.dumps({'raw': base64.b64encode(raw).decode(), 'facts': facts_for(raw, root)}))
-`], {cwd:root, encoding:'utf8', maxBuffer:2 * 1024 * 1024});
+`], {cwd: root, encoding: 'utf8', maxBuffer: 2 * 1024 * 1024});
   assert.equal(made.status, 0, made.stderr);
   const fixture = JSON.parse(made.stdout), raw = Buffer.from(fixture.raw, 'base64');
   const {page, context} = await openPage(t, await browser());
-  await serveWeb(context, {host:'snapshot.test', files:{
-    '/index.html':'<!doctype html><html><body>Synthetic worker probe</body></html>',
-    '/worker.js':instrumented,
-    '/synthetic.hsg':raw,
+  await serveWeb(context, {host: 'snapshot.test', files: {
+    '/index.html': '<!doctype html><html><body>Synthetic worker probe</body></html>',
+    '/worker.js': instrumented,
+    '/synthetic.hsg': raw,
   }});
   await page.goto('https://snapshot.test/');
   const result = await page.evaluate(async ({facts, length}) => {
-    const worker = new Worker('/worker.js', {type:'module'});
+    const worker = new Worker('/worker.js', {type: 'module'});
     let next = 1;
     const pending = new Map();
     worker.onmessage = ({data}) => {
-      if (pending.has(data.id)) {pending.get(data.id)(data); pending.delete(data.id);}
+      if (pending.has(data.id)) { pending.get(data.id)(data); pending.delete(data.id); }
     };
-    worker.postMessage({kind:'init', assets:null});
+    worker.postMessage({kind: 'init', assets: null});
     function ask(msg, transfer = []) {
       return new Promise(resolve => {
         const id = next++;
@@ -61,41 +65,41 @@ print(json.dumps({'raw': base64.b64encode(raw).decode(), 'facts': facts_for(raw,
     }
     async function build(factsText = JSON.stringify(facts), name = 'live.bcsave') {
       const bytes = await (await fetch('/synthetic.hsg')).arrayBuffer();
-      const reply = ask({kind:'build', name, bytes, facts:factsText, mtime:1, live:true}, [bytes]);
+      const reply = ask({kind: 'build', name, bytes, facts: factsText, mtime: 1, live: true}, [bytes]);
       if (bytes.byteLength !== 0) throw new Error('save bytes were copied instead of transferred');
       return reply;
     }
     const results = [], heaps = [];
     for (let i = 0; i < 5; i++) {
       results.push((await build()).kind);
-      const probe = await ask({kind:'memory-probe'});
-      if (probe.readers !== 0) throw new Error('parser retained after build');
+      const probe = await ask({kind: 'memory-probe'});
+      if (probe.hasBuild !== 1) throw new Error('build not held');
       heaps.push(probe.heap);
     }
-    const held = await ask({kind:'held'});
+    const held = await ask({kind: 'held'});
     const heldLength = held.bytes.byteLength;
     const paired = held.facts === JSON.stringify(facts);
-    const beforeFiles = (await ask({kind:'memory-probe'})).files;
-    const badFacts = await build(JSON.stringify({...facts, saveSha256:'0'.repeat(64)}));
-    const invalidHeld = await ask({kind:'held'});
-    await ask({kind:'memory-probe', limit:1024});
+    const beforeFiles = (await ask({kind: 'memory-probe'})).files;
+    const badFacts = await build(JSON.stringify({...facts, saveSha256: '0'.repeat(64)}));
+    const invalidHeld = await ask({kind: 'held'});
+    await ask({kind: 'memory-probe', limit: 1024});
     const exceeded = await build();
-    await ask({kind:'memory-probe', limit:512 * 1024 * 1024});
+    await ask({kind: 'memory-probe', limit: 512 * 1024 * 1024});
     const recovered = await build();
     const plain = await build(null, 'plain.hsg');
-    const plainHeld = await ask({kind:'held'});
-    const afterFiles = (await ask({kind:'memory-probe'})).files;
+    const plainHeld = await ask({kind: 'held'});
+    const afterFiles = (await ask({kind: 'memory-probe'})).files;
     worker.terminate();
     return {results, heaps, heldLength, paired, beforeFiles,
-      invalid:badFacts.kind, invalidFacts:invalidHeld.facts, invalidBytes:invalidHeld.bytes.byteLength,
-      exceeded:exceeded.kind, exceededError:exceeded.error, failureFacts:exceeded.facts,
-      failureBytes:exceeded.bytes.byteLength, recovered:recovered.kind, plain:plain.kind,
-      plainFacts:plainHeld.facts, afterFiles, expected:length};
-  }, {facts:fixture.facts, length:raw.length});
+      invalid: badFacts.kind, invalidFacts: invalidHeld.facts, invalidBytes: invalidHeld.bytes.byteLength,
+      exceeded: exceeded.kind, exceededError: exceeded.error, failureFacts: exceeded.facts,
+      failureBytes: exceeded.bytes.byteLength, recovered: recovered.kind, plain: plain.kind,
+      plainFacts: plainHeld.facts, afterFiles, expected: length};
+  }, {facts: fixture.facts, length: raw.length});
   assert.deepEqual(result.results, Array(5).fill('built'));
   assert.equal(result.heldLength, raw.length);
   assert.equal(result.paired, true);
-  assert.deepEqual(result.beforeFiles, ['.', '..', 'building-facts.json', 'live.bcsave']);
+  assert.deepEqual(result.beforeFiles, ['building-facts.json', 'live.bcsave']);
   assert.equal(result.invalid, 'failed');
   assert.equal(JSON.parse(result.invalidFacts).saveSha256, '0'.repeat(64));
   assert.equal(result.invalidBytes, raw.length);
@@ -106,11 +110,11 @@ print(json.dumps({'raw': base64.b64encode(raw).decode(), 'facts': facts_for(raw,
   assert.equal(result.recovered, 'built');
   assert.equal(result.plain, 'built');
   assert.equal(result.plainFacts, null);
-  assert.deepEqual(result.afterFiles, ['.', '..', 'plain.hsg']);
-  t.diagnostic(`Pyodide heap MiB after five ${opaqueMiB * 2} MiB ES3 refreshes: ` + result.heaps.map(n => n / 2**20).join(', '));
+  assert.deepEqual(result.afterFiles, ['plain.hsg']);
+  t.diagnostic(`WASM heap MiB after five ${opaqueMiB * 2} MiB ES3 refreshes: ` + result.heaps.map(n => (n / 2 ** 20).toFixed(1)).join(', '));
 
-  const {shell} = loadShell({globals:{TextEncoder, Uint8Array,
-    btoa:value => Buffer.from(value, 'binary').toString('base64')}});
+  const {shell} = loadShell({globals: {TextEncoder, Uint8Array,
+    btoa: value => Buffer.from(value, 'binary').toString('base64')}});
   const packed = shell.portableSaveBytes(raw, JSON.stringify(fixture.facts));
   const portable = JSON.parse(new TextDecoder().decode(packed));
   assert.deepEqual(Buffer.from(portable.save, 'base64'), raw);

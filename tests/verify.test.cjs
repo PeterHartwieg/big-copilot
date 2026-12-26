@@ -343,7 +343,10 @@ test('two CI runs fit within eighteen runner slots, including the aggregate chec
   assert.match(python, /npm run test:python -- --shard=\$\{\{ matrix.shard \}\}/);
   assert.doesNotMatch(python, /freshness|verify:check/);
   for(const stage of ['verify:assemble', 'verify:check']) assert.ok(freshness.includes(`npm run ${stage}`), stage);
-  assert.deepEqual(jobs.find(j => j.id === 'web-fresh').needs,[]);
+  const rust = jobs.find(j => j.id === 'rust');
+  assert.ok(rust, 'the workflow has a rust job');
+  assert.deepEqual(rust.needs, []);
+  assert.deepEqual(jobs.find(j => j.id === 'web-fresh').needs, ['rust']);
   const lint = jobs.find(j => j.id === 'lint');
   assert.ok(lint, 'the workflow has a lint job');
   assert.deepEqual(lint.needs,['web-fresh']);

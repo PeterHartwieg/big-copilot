@@ -1,5 +1,5 @@
 path	line	category	fingerprint
-.github/workflows/tests.yml	56	workaround	12b95a586b72
+.github/workflows/tests.yml	102	workaround	12b95a586b72
 ba_alerts.py	1577	imperfect-choice	d25f3d87c69c
 ba_cli.py	134	known-gap	6750d682446a
 ba_cli.py	219	imperfect-choice	66e59356476c

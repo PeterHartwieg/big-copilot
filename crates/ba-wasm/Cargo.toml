@@ -13,4 +13,4 @@ miniz = ["ba-core/miniz"]
 
 [dependencies]
 ba-core = { path = "../ba-core", default-features = false }
-serde_json = { version = "1", features = ["preserve_order"] }
+serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
