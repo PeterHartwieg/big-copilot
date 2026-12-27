@@ -48,7 +48,7 @@ with patch("builtins.open", changed):
     for (const [name, entry] of Object.entries(manifest.files)) {
       let bytes = fs.readFileSync(path.join(web, entry.url));
       if (name === changed) {
-        if (name.endsWith('.py')) bytes = Buffer.concat([bytes, Buffer.from('\nASSET_CACHE_FIXTURE = 1\n')]);
+        if (name.endsWith('.wasm')) bytes = Buffer.concat([bytes, Buffer.from([0x00, 0x05, 0x04, 0x74, 0x65, 0x73, 0x74])]);
         else {
           const table = JSON.parse(bytes);
           table.items['ba:itemname_assetcachefixture'] = {p: 123, t: 1};
@@ -95,7 +95,7 @@ with patch("builtins.open", changed):
       release:{...release, version}};
   }
   variants = {a:variant(release.version), unrelated:variant(unrelatedVersion),
-    python:variant('python-change', 'ba_dashboard.py'), data:variant('data-change', 'ba_item_prices.json'),
+    python:variant('python-change', 'ba_wasm.wasm'), data:variant('data-change', 'ba_item_prices.json'),
     board:variant('board-change', null, true), worker:variant('worker-change', 'worker.js'),
     legacy:variant('previous-stamped-page', null, false, true)};
   variants.style=variant('style-change', null, false, false, true);
@@ -141,7 +141,7 @@ with patch("builtins.open", changed):
     const headers = {};
     for (const rule of rules) if (rule.pattern.endsWith('*') ? pathname.startsWith(rule.pattern.slice(0,-1)) : pathname === rule.pattern)
       Object.assign(headers, rule.headers);
-    if(current.failedRuntime && pathname.startsWith('/pyodide/')) {
+    if(current.failedRuntime && pathname.endsWith('/ba_wasm.wasm')) {
       logs.push({phase,url:req.url,status:503,body:0});
       res.writeHead(503,{...headers,'Cache-Control':'no-store'}); return res.end();
     }
@@ -152,8 +152,10 @@ with patch("builtins.open", changed):
     else if (pathname === '/version.json') bytes = Buffer.from(JSON.stringify(current.release));
     else if (pathname.startsWith('/assets/')) bytes = current.assets.get(pathname);
     else if(pathname.startsWith('/py/')) {
-      const entry=current.manifest.files[pathname.split('/').at(-1)];
+      const leaf = pathname.split('/').at(-1);
+      const entry=current.manifest.files[leaf];
       if(entry) bytes=current.assets.get('/'+entry.url);
+      else if(current.oldBytes && leaf.endsWith('.py') && fs.existsSync(path.join(root, leaf))) bytes = fs.readFileSync(path.join(root, leaf));
       if(current.oldBytes && pathname==='/py/ba_dashboard.py') bytes=oldDashboard;
       if(current.oldBytes) headers['Cache-Control']='public, max-age=31536000, immutable';
     }
@@ -234,14 +236,14 @@ test('cold, warm and changed releases reuse exact content bodies in a real brows
     await page.close();
   }
   const bodies = label => traffic(label).filter(row=>row.body>0);
-  const py = rows => rows.filter(row=>/\/(?:ba_[\w]+\.py|[\w]+\.json)$/.test(new URL(row.url,base).pathname) && row.url.startsWith('/assets/'));
+  const py = rows => rows.filter(row=>/\/(?:ba_[\w]+\.wasm|[\w]+\.json)$/.test(new URL(row.url,base).pathname) && row.url.startsWith('/assets/'));
   assert.deepEqual(py(bodies('cold-a')).map(row => new URL(row.url, base).pathname.split('/').at(-1)).sort(),
-    Object.keys(variants.a.manifest.files).sort(), 'every pinned Python module and data table arrives once');
-  for (const label of ['warm-a','unrelated','warm-unrelated']) {
-    assert.equal(traffic(label).filter(row=>row.url.startsWith('/assets/')).length, 0, 'immutable assets never revalidate');
+    Object.keys(variants.a.manifest.files).sort(), 'every pinned WASM module and data table arrives once');
+  for (const label of ['cold-a','warm-a','unrelated','warm-unrelated']) {
+    if (label !== 'cold-a') assert.equal(traffic(label).filter(row=>row.url.startsWith('/assets/')).length, 0, 'immutable assets never revalidate');
     assert.equal(traffic(label).filter(row=>row.url.startsWith('/pyodide/')).length, 0);
   }
-  assert.deepEqual(py(bodies('python')).map(row=>new URL(row.url,base).pathname.split('/').at(-1)), ['ba_dashboard.py']);
+  assert.deepEqual(py(bodies('python')).map(row=>new URL(row.url,base).pathname.split('/').at(-1)), ['ba_wasm.wasm']);
   assert.deepEqual(py(bodies('data')).map(row=>new URL(row.url,base).pathname.split('/').at(-1)), ['ba_item_prices.json']);
   assert.equal(bodies('board').filter(row=>/\/assets\/board-.+\.js$/.test(row.url)).length, 1);
   assert.equal(bodies('board').filter(row=>/\/assets\/board-.+\.css$/.test(row.url)).length, 0);
@@ -258,8 +260,8 @@ for (const change of ['python','data']) for (const priming of ['cold','partial',
     const ctx = await context(t, true);
     active='a'; phase=`old-${change}-${priming}`;
     const page=await ctx.newPage(); await page.goto(base);
-    const changed=change==='python' ? 'ba_dashboard.py' : 'ba_item_prices.json';
-    const names=priming === 'cold' ? [] : ['ba_save.py','ba_facts.py',...(primedChanged?[changed]:[])];
+    const changed=change==='python' ? 'ba_wasm.wasm' : 'ba_item_prices.json';
+    const names=priming === 'cold' ? [] : ['ba_store_rules.json','gametext.json',...(primedChanged?[changed]:[])];
     await page.evaluate(async names=>{for(const name of names){
       const response=await fetch(window.LEDGER_ASSETS.files[name].url); await response.arrayBuffer();
     }},names);
@@ -414,7 +416,7 @@ for (const broken of ['missingStyle','badStyleIntegrity']) {
   });
 }
 
-test('actual pre-manifest worker starting across deploy with a partial old cache exposes the documented migration window',async t=>{
+test('pre-manifest worker starting across the WASM deploy fails cleanly instead of mixing Python and WASM assets',async t=>{
   const ctx=await context(t),page=await ctx.newPage();
   active='oldBytes'; phase='legacy-bytes-prime';
   await page.goto(base+'/legacy-bootstrap');
@@ -433,27 +435,24 @@ test('actual pre-manifest worker starting across deploy with a partial old cache
   t.after(()=>{release(); legacyHold=null; legacyRequestArrived=null;});
   phase='legacy-bytes-start';
   await page.evaluate(()=>{
-    window.legacyReady=new Promise((resolve,reject)=>{
+    window.legacyFailure=new Promise((resolve,reject)=>{
       const worker=new Worker('/worker.js?v=legacy-A',{type:'module'});
       window.legacyWorker=worker;
       worker.onmessage=({data})=>{
-        if(data.kind==='startup-failed') reject(new Error(data.error));
-        if(data.kind==='progress' && data.stage==='ready') resolve();
+        if(data.kind==='startup-failed') resolve(data.error);
+        if(data.kind==='progress' && data.stage==='ready') reject(new Error('legacy worker unexpectedly booted on clean WASM deploy'));
       };
-      worker.onerror=event=>reject(new Error(event.message));
+      worker.onerror=event=>resolve(event.message);
     });
   });
   await requested;
   assert.ok(traffic('legacy-bytes-start').some(row=>row.url==='/worker.js?v=legacy-A' && row.status===200));
   active='data'; phase='legacy-bytes-after-deploy'; release();
-  await page.evaluate(()=>window.legacyReady);
+  const err=await page.evaluate(()=>window.legacyFailure);
+  assert.match(err,/404/);
   const rows=traffic('legacy-bytes-after-deploy');
-  assert.equal([...traffic('legacy-bytes-start'),...rows].filter(row=>row.url.startsWith('/py/ba_save.py') || row.url.startsWith('/py/ba_dashboard.py')).length,0,
-    'actual running worker A reused its cached code despite the new no-store headers');
-  const data=rows.find(row=>row.url==='/py/ba_item_prices.json?v=legacy-A');
-  assert.equal(data?.status,200);
-  assert.equal(data.digest,variants.data.manifest.files['ba_item_prices.json'].sha256,
-    'uncached old stamped data URL serves the current B bytes: this historical caller has no digest check');
+  assert.ok(rows.some(row=>row.url.startsWith('/py/ba_facts.py') && row.status===404),
+    'clean WASM deploy serves no /py/*.py files, forcing a clean reload instead of mixing releases');
   await page.evaluate(()=>window.legacyWorker.terminate());
 });
 
@@ -463,7 +462,7 @@ test('a registered board still opens its no-save wiki after Python startup fails
   active='failedRuntime'; phase='failed-reader-wiki';
   await page.goto(base);
   await page.waitForFunction(()=>document.getElementById('srcStatus').textContent.includes('could not finish'));
-  assert.ok(traffic(phase).some(row=>row.url.includes('/pyodide/') && row.status===503));
+  assert.ok(traffic(phase).some(row=>row.url.endsWith('/ba_wasm.wasm') && row.status===503));
   assert.equal(await page.locator('body').evaluate(e=>e.classList.contains('has-board')),false);
   await page.locator('#savePick').setInputFiles(save);
   assert.equal(await page.locator('body').evaluate(e=>e.classList.contains('has-board')),false);

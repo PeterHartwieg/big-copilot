@@ -230,3 +230,9 @@ test('C# interpolation: comments in a raw hole count, a format field is literal 
   assert.deepEqual(await lines('A.cs', 'class A {\n    string s = $$"""{ {{1 /* why */ + 2}} }""";\n    string t = $"""{ "// no" }""";\n}\n'), [2]);
   assert.deepEqual(await lines('A.cs', 'class A {\n    string s = $"{1:0//0}";\n    string t = $"{F(x: 1),5:0/*no*/}"; // why\n}\n'), [3]);
 });
+
+test('Rust comments: line and nested block comments count; raw strings, chars and lifetimes do not', async () => {
+  const { languageOf } = await scanner;
+  assert.equal(languageOf('crates/ba-core/src/lib.rs'), 'rust');
+  assert.deepEqual(await lines('a.rs', 'fn f<\'a>(s: &\'a str) {\n    let a = r#"// not a comment /* nope */"#;\n    let b = \'/\';\n    let c = "\\\\"; // real\n    /* outer /* nested */ still */\n}\n'), [4, 5]);
+});

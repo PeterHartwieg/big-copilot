@@ -1438,11 +1438,11 @@ class MockHireOneAction(LinkedMock):
 
     def test_health_lists_the_features_and_config_changes_them(self):
         health = json.loads(call(self.url + "/health")[2])
-        self.assertEqual(health["features"], ["hire.reschedule", "hire.undo", "rent.undo", "wholesale.undo", "streetFood.routes"])
+        self.assertEqual(health["features"], ["hire.reschedule", "hire.undo", "rent.undo", "wholesale.undo", "wholesale.edit", "streetFood.routes"])
         self.assertEqual(self.link.configure({"features": []})["features"], [])
         self.assertEqual(json.loads(call(self.url + "/health")[2])["features"], [])
         self.link.configure({"reset": True})
-        self.assertEqual(json.loads(call(self.url + "/health")[2])["features"], ["hire.reschedule", "hire.undo", "rent.undo", "wholesale.undo", "streetFood.routes"])
+        self.assertEqual(json.loads(call(self.url + "/health")[2])["features"], ["hire.reschedule", "hire.undo", "rent.undo", "wholesale.undo", "wholesale.edit", "streetFood.routes"])
         older = game_link_mock.Link(self.path, character="abc", company="Mock Co", day=34, hour=14, cash=1.5,
                                     build=3680, schema=1, throttle=False, refuse=None, features=[])
         self.assertEqual(older.health()["features"], [])

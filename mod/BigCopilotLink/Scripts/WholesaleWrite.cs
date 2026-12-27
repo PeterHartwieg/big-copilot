@@ -19,6 +19,7 @@ namespace BigCopilotLink
             public WireAddress Address, Supplier;
             public string Mode, Snapshot, Quote, Character, Company;
             public readonly SortedDictionary<string, int> Items = new SortedDictionary<string, int>(StringComparer.Ordinal);
+            public bool Edits { get { return Mode == "edit"; } }
         }
         public sealed class UndoState
         {
@@ -44,7 +45,7 @@ namespace BigCopilotLink
                 Snapshot = JsonReader.Str(root, "snapshot", "body", true),
                 Quote = JsonReader.Str(root, "quote", "body", false)
             };
-            if (req.Mode != "weekly" && req.Mode != "once") throw new BadRequestException("body.mode must be weekly or once");
+            if (req.Mode != "weekly" && req.Mode != "once" && !req.Edits) throw new BadRequestException("body.mode must be weekly, once or edit");
             var expect = JsonReader.Obj(JsonReader.Get(root, "expect"), "body.expect");
             req.Character = JsonReader.Str(expect, "character", "body.expect", true);
             req.Company = JsonReader.Str(expect, "company", "body.expect", true);
@@ -52,13 +53,14 @@ namespace BigCopilotLink
                 throw new BadRequestException("snapshot, expect.character and expect.company must not be empty");
             var items = JsonReader.Arr(JsonReader.Get(root, "items"), "body.items");
             if (items.Count == 0 || items.Count > 200) throw new BadRequestException("body.items must contain 1 to 200 products");
+            var least = req.Edits ? 0 : 1;
             foreach (var value in items)
             {
                 var item = JsonReader.Obj(value, "body.items[]");
                 var name = JsonReader.Str(item, "item", "body.items[]", true);
                 var amount = JsonReader.Num(item, "amount", "body.items[]");
-                if (string.IsNullOrEmpty(name) || !JsonReader.IsWhole(amount, 1, 1000000) || req.Items.ContainsKey(name))
-                    throw new BadRequestException("each product must be unique, with an integer amount from 1 to 1000000");
+                if (string.IsNullOrEmpty(name) || !JsonReader.IsWhole(amount, least, 1000000) || req.Items.ContainsKey(name))
+                    throw new BadRequestException("each product must be unique, with an integer amount from " + least + " to 1000000");
                 req.Items.Add(name, (int)amount);
             }
             return req;
@@ -92,7 +94,7 @@ namespace BigCopilotLink
                 try { GameEvent.Invoke(name); }
                 catch (Exception e) { LinkMod.LogWarn("wholesale event: " + e.Message); }
             }
-            return Answer(p, false, false, ws.Applied("bigcopilotlink_notify_wholesale", p.Shop.BusinessName));
+            return Answer(p, false, false, ws.Applied(req.Edits ? "bigcopilotlink_notify_wholesale_edit" : "bigcopilotlink_notify_wholesale", p.Shop.BusinessName));
         }
         private static string Check(WriteService ws, Plan p)
         {
@@ -115,9 +117,17 @@ namespace BigCopilotLink
             var matches = game.DeliveryContracts.Where(c => c.businessAddress == p.Shop.Address && c.wholesaleAddress == p.Supplier.Address).ToList();
             if (matches.Count > 1) return "duplicate_contracts";
             p.Existing = matches.FirstOrDefault();
-            if (p.Existing != null && p.Existing.enabled && (req.Mode == "once" || !p.Existing.repeatingOrder || p.Existing.isUrgentOrder)) return "active_order";
+            if (req.Edits)
+            {
+                if (p.Existing == null) return "no_contract";
+                if (!p.Existing.enabled) return "stopped";
+                if (p.Existing.isUrgentOrder) return "urgent";
+            }
+            else if (p.Existing != null && p.Existing.enabled && (req.Mode == "once" || !p.Existing.repeatingOrder || p.Existing.isUrgentOrder)) return "active_order";
             if (p.Existing != null && !DeliveryHelper.CanModifyContract(p.Existing.nextDeliveryDay)) return "locked";
-            if (req.Mode == "weekly" && p.Existing != null && p.Existing.items.Any(i => i.amount > 0 && !req.Items.ContainsKey(i.itemName))) return "other_products";
+            if (req.Mode != "once" && p.Existing != null && p.Existing.items.Any(i => i.amount > 0 && !req.Items.ContainsKey(i.itemName))) return "other_products";
+            if (req.Edits && req.Items.Values.All(amount => amount == 0)) return "no_amounts";
+            var repeats = req.Edits ? p.Existing.repeatingOrder : req.Mode == "weekly";
             var alreadySet = req.Mode == "weekly" && p.Existing != null && p.Existing.enabled && p.Existing.repeatingOrder
                 && !p.Existing.isUrgentOrder && req.Items.All(e => p.Existing.items.Any(i => i.itemName == e.Key && i.amount == e.Value));
             var sale = p.Supplier.GetListOfItemsForSale();
@@ -127,13 +137,14 @@ namespace BigCopilotLink
             foreach (var entry in req.Items)
             {
                 var name = entry.Key;
+                var old = p.Existing == null ? null : p.Existing.items.Find(i => i.itemName == name);
+                if (req.Edits && (entry.Value == 0 || (old != null && old.amount == entry.Value))) continue;
                 if (!sale.Contains(name) || !(offered.Contains(name) || primary.Contains(name)
                     || (name == "ba:itemname_paperbag" && type.HasTag(TagRef.Businesstag.customersneedpaperbags)))) return "product_unavailable";
-                if (req.Mode == "weekly" && game.DeliveryContracts.Any(c => c != p.Existing && c.businessAddress == p.Shop.Address
+                if (repeats && game.DeliveryContracts.Any(c => c != p.Existing && c.businessAddress == p.Shop.Address
                     && c.enabled && c.repeatingOrder && c.items.Any(i => i.itemName == name && i.amount > 0))) return "other_contract";
                 var item = ItemsGetter.GetByName(name);
                 if (item == null) return "product_unavailable";
-                var old = p.Existing == null ? null : p.Existing.items.Find(i => i.itemName == name);
                 var ordered = old == null ? 0 : old.amountOrderedThisWeek;
                 if (!alreadySet && !DeliveryHelper.AreWholesaleAndImportLimitsDisabled() && entry.Value > Math.Max(0, item.maxWholesaleOrderAmount - ordered)) return "over_cap";
                 if (!alreadySet && ProductMarketHelper.IsProductInMarketEvent(name, MarketEventType.ProductBackorder, p.Supplier.Neighborhood)) return "backorder";
@@ -145,11 +156,12 @@ namespace BigCopilotLink
             foreach (var entry in req.Items)
             {
                 var item = p.After.items.Find(i => i.itemName == entry.Key);
+                if (item == null && entry.Value == 0) continue;
                 if (item == null) { item = new DeliveryContractItem { itemName = entry.Key }; p.After.items.Add(item); }
                 item.amount = entry.Value;
             }
             p.After.enabled = true;
-            p.After.repeatingOrder = req.Mode == "weekly";
+            p.After.repeatingOrder = repeats;
             p.After.isUrgentOrder = false;
             p.Changed = p.Existing == null || State(p.Existing) != State(p.After);
             if (p.Changed) p.After.nextDeliveryDay = DeliveryHelper.GetNextDeliveryDay();
@@ -210,7 +222,7 @@ namespace BigCopilotLink
             w.Prop("enabled", c.enabled); w.Prop("repeating", c.repeatingOrder); w.Prop("urgent", c.isUrgentOrder);
             w.Prop("day", c.nextDeliveryDay); w.PropFloat("fee", c.deliveryFee);
             w.BeginArray("items");
-            foreach (var item in c.items.OrderBy(i => i.itemName, StringComparer.Ordinal))
+            foreach (var item in c.items.Where(i => i.amount != 0 || i.amountOrderedThisWeek != 0 || i.amountOrderedLastWeek != 0).OrderBy(i => i.itemName, StringComparer.Ordinal))
             {
                 w.BeginObject(); w.Prop("item", item.itemName); w.Prop("amount", item.amount);
                 w.Prop("ordered", item.amountOrderedThisWeek); w.Prop("last", item.amountOrderedLastWeek); w.EndObject();

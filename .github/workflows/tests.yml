@@ -14,15 +14,82 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  rust:
+    name: Rust & WASM
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - uses: dtolnay/rust-toolchain@1.101.0
+        with:
+          targets: wasm32-unknown-unknown
+          components: clippy, rustfmt
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/bin/
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/
+          key: cargo-${{ runner.os }}-1.101.0-${{ hashFiles('Cargo.lock') }}
+          restore-keys: cargo-${{ runner.os }}-1.101.0-
+      - name: Cache Binaryen wasm-opt
+        id: binaryen
+        uses: actions/cache@v6
+        with:
+          path: ~/.local/binaryen-134.a
+          key: binaryen-${{ runner.os }}-version_134.a
+      - name: Install Binaryen wasm-opt
+        run: |
+          if [ "${{ steps.binaryen.outputs.cache-hit }}" != 'true' ]; then
+            mkdir -p ~/.local/binaryen-134.a
+            curl -fsSL "https://github.com/WebAssembly/binaryen/releases/download/version_134.a/binaryen-version_134.a-x86_64-linux.tar.gz" -o "$RUNNER_TEMP/binaryen.tar.gz"
+            curl -fsSL "https://github.com/WebAssembly/binaryen/releases/download/version_134.a/binaryen-version_134.a-x86_64-linux.tar.gz.sha256" -o "$RUNNER_TEMP/binaryen.tar.gz.sha256"
+            expected="$(awk '{print $1}' "$RUNNER_TEMP/binaryen.tar.gz.sha256")"
+            echo "$expected  $RUNNER_TEMP/binaryen.tar.gz" | sha256sum -c -
+            tar -xzf "$RUNNER_TEMP/binaryen.tar.gz" -C ~/.local/binaryen-134.a --strip-components=1
+          fi
+          "$HOME/.local/binaryen-134.a/bin/wasm-opt" --version
+      - name: Check Rust formatting and clippy
+        run: |
+          cargo fmt --all -- --check
+          cargo clippy --locked --workspace --all-targets -- -D warnings
+          cargo clippy --locked --target wasm32-unknown-unknown -p ba-wasm -- -D warnings
+      - name: Run Rust tests and Python parity
+        run: |
+          cargo test --locked --workspace
+          cargo build --locked --release -p ba-cli
+          python3 tools/phase1_parity.py --binary target/release/ba-cli
+          python3 tools/phase2_parity.py --binary target/release/ba-cli --snapshots-only --field-removals
+      - name: Build and optimize WASM module
+        run: |
+          export RUSTFLAGS="--remap-path-prefix=$GITHUB_WORKSPACE=/src --remap-path-prefix=$HOME/.cargo=/cargo --remap-path-prefix=$HOME/.rustup=/rustup --remap-path-prefix=$HOME=/user"
+          cargo build --locked --profile release-wasm --target wasm32-unknown-unknown -p ba-wasm
+          mkdir -p web/py
+          "$HOME/.local/binaryen-134.a/bin/wasm-opt" -Oz --enable-bulk-memory --enable-nontrapping-float-to-int target/wasm32-unknown-unknown/release-wasm/ba_wasm.wasm -o web/py/ba_wasm.wasm
+      - uses: actions/upload-artifact@v5
+        with:
+          name: ba-wasm
+          path: web/py/ba_wasm.wasm
+          retention-days: 1
+
   python:
     name: Python (${{ matrix.shard }})
     runs-on: ubuntu-latest
+    needs: rust
     strategy:
       fail-fast: false
       matrix:
         shard: ['1/2', '2/2']
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v5
+        with:
+          name: ba-wasm
+          path: web/py
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
@@ -30,16 +97,23 @@ jobs:
         with:
           node-version: 24
       - run: npm run test:python -- --shard=${{ matrix.shard }}
+        env:
+          BA_WASM_PATH: web/py/ba_wasm.wasm
 
   node-tests:
     name: Node (${{ matrix.suite }})
     runs-on: ubuntu-latest
+    needs: rust
     strategy:
       fail-fast: false
       matrix:
         suite: ['1/6', '2/6', '3/6', '4/6', '5/6', '6/6']
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v5
+        with:
+          name: ba-wasm
+          path: web/py
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
@@ -84,9 +158,13 @@ jobs:
           fc-list :lang=ko | grep -q . || { echo "no Korean font installed"; exit 1; }
       - name: Test Node shard
         run: npm test -- --shard=${{ matrix.suite }}
+        env:
+          BA_WASM_PATH: web/py/ba_wasm.wasm
       - name: Smoke test the optimized hosted page
         if: matrix.suite == '6/6'
         run: npm run test:optimized
+        env:
+          BA_WASM_PATH: web/py/ba_wasm.wasm
       - name: Check the Worker bundle
         if: matrix.suite == '6/6'
         run: npm run check:worker
@@ -116,8 +194,13 @@ jobs:
   web-fresh:
     name: web/ assembles from its sources
     runs-on: ubuntu-latest
+    needs: rust
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v5
+        with:
+          name: ba-wasm
+          path: web/py
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
@@ -125,6 +208,8 @@ jobs:
         with:
           node-version: 24
       - name: Verify assembly and freshness
+        env:
+          BA_WASM_PATH: web/py/ba_wasm.wasm
         run: |
           npm run verify:assemble
           git diff --exit-code --stat

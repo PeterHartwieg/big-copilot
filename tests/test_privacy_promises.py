@@ -15,7 +15,7 @@ FETCHED = re.compile(
 )
 PAGES = ("index.html", "impressum.html", "privacy.html", "supporters.html", "translate/index.html")
 SCRIPTS = ("app.js", "worker.js", "community.js", "map.js", "wiki.js", "update.js", "report.js", "translate.js")
-PYODIDE_FILES = ("pyodide.mjs", "pyodide.asm.mjs", "pyodide.asm.wasm", "python_stdlib.zip", "pyodide-lock.json")
+WASM_FILES = ("ba_wasm.wasm",)
 
 
 class PrivacyPromises(unittest.TestCase):
@@ -39,12 +39,22 @@ class PrivacyPromises(unittest.TestCase):
                 else:
                     self.assertEqual(hosts, set(), f"{name} names another host")
 
-    def test_pyodide_is_served_from_this_site(self):
+    def test_wasm_runtime_is_served_from_this_site(self):
         worker = (WEB / "worker.js").read_text(encoding="utf-8")
-        version = re.search(r'PYODIDE_VERSION = "([^"]+)"', worker).group(1)
-        for name in PYODIDE_FILES:
+        self.assertNotIn("pyodide", worker.lower())
+        for name in WASM_FILES:
             with self.subTest(name=name):
-                self.assertTrue((WEB / "pyodide" / f"v{version}" / name).is_file())
+                self.assertIn(f'"{name}"', worker)
+                self.assertTrue((WEB / "py" / name).is_file())
+
+    def test_wasm_binary_contains_no_personal_paths(self):
+        home = Path.home().as_posix().encode("utf-8")
+        for name in WASM_FILES:
+            with self.subTest(name=name):
+                raw = (WEB / "py" / name).read_bytes()
+                for forbidden in (b"/Users/", b"/home/", b"C:\\Users\\", home):
+                    if len(forbidden) > 1:
+                        self.assertNotIn(forbidden, raw, f"{name} embeds personal path prefix {forbidden!r}")
 
     def test_font_files_exist(self):
         css = (WEB / "fonts" / "fonts.css").read_text(encoding="utf-8")

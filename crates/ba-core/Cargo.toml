@@ -1,0 +1,17 @@
+[package]
+name = "ba-core"
+version = "0.1.0"
+edition = "2024"
+
+[features]
+default = ["zlib-rs"]
+zlib-rs = ["flate2/zlib-rs"]
+miniz = ["flate2/rust_backend"]
+
+[dependencies]
+base64 = "0.22"
+flate2 = { version = "1.1", default-features = false }
+ryu = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
+sha2 = "0.10"

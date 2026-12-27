@@ -15,7 +15,7 @@ export const MESSAGE = 'no code comments; fix the problem or open an issue.';
 
 const BY_NAME = { '.gitignore': 'ignore', '.ignore': 'ignore', '.gitattributes': 'ignore', '.assetsignore': 'ignore', _headers: 'ignore', _redirects: 'ignore' };
 const BY_EXTENSION = {
-  '.py': 'python', '.js': 'js', '.cjs': 'js', '.mjs': 'js', '.cs': 'csharp', '.html': 'html', '.css': 'css',
+  '.py': 'python', '.js': 'js', '.cjs': 'js', '.mjs': 'js', '.cs': 'csharp', '.rs': 'rust', '.html': 'html', '.css': 'css',
   '.sql': 'sql', '.ps1': 'powershell', '.sh': 'shell', '.yml': 'yaml', '.yaml': 'yaml', '.jsonc': 'jsonc', '.toml': 'toml',
 };
 const SOURCE_TYPES = { '.mjs': ['module'], '.cjs': ['commonjs'] };
@@ -187,6 +187,51 @@ function csharpComments(text) {
   return out;
 }
 
+function rustComments(text) {
+  const out = [];
+  for (let i = 0; i < text.length;) {
+    const c = text[i], d = text[i + 1];
+    if (c === '/' && d === '/') {
+      const end = lineEnd(text, i);
+      out.push({ start: i, end, directive: false });
+      i = end;
+    } else if (c === '/' && d === '*') {
+      let depth = 1, j = i + 2;
+      while (j < text.length && depth > 0) {
+        if (text[j] === '/' && text[j + 1] === '*') { depth++; j += 2; }
+        else if (text[j] === '*' && text[j + 1] === '/') { depth--; j += 2; }
+        else j++;
+      }
+      out.push({ start: i, end: j, directive: false });
+      i = j;
+    } else if ((c === 'r' || (c === 'b' && d === 'r') || (c === 'c' && d === 'r'))
+        && (i === 0 || !/[A-Za-z0-9_]/.test(text[i - 1]))) {
+      let j = i + (c === 'r' ? 1 : 2);
+      let hashes = 0;
+      while (text[j] === '#') { hashes++; j++; }
+      if (text[j] === '"') {
+        const close = '"' + '#'.repeat(hashes);
+        i = blockEnd(text, j + 1, close);
+      } else {
+        i++;
+      }
+    } else if (c === '"') {
+      i = quoted(text, i, '"');
+    } else if (c === "'") {
+      if (d === '\\') {
+        i = quoted(text, i, "'");
+      } else if (d && text[i + 2] === "'") {
+        i += 3;
+      } else {
+        i++;
+      }
+    } else {
+      i++;
+    }
+  }
+  return out;
+}
+
 function sqlComments(text) {
   const out = [];
   for (let i = 0; i < text.length;) {
@@ -334,7 +379,7 @@ function ignoreComments(text) {
 const LEXERS = {
   js: (text, file) => jsComments(text, SOURCE_TYPES[path.posix.extname(file)]),
   jsonc: text => jsComments(`(${text}\n)`, ['script']).map(u => ({ ...u, start: u.start - 1, end: u.end - 1 })),
-  html: htmlComments, css: cssComments, csharp: csharpComments, sql: sqlComments, shell: text => shellComments(text),
+  html: htmlComments, css: cssComments, csharp: csharpComments, rust: rustComments, sql: sqlComments, shell: text => shellComments(text),
   powershell: powershellComments, toml: tomlComments, yaml: yamlComments, ignore: ignoreComments,
 };
 

@@ -94,3 +94,27 @@ test('Ctrl-C during the deploy cannot end the script before the restore', async 
   assert.deepEqual(seen, [['--assemble', before], ['wrangler', before + 1], ['--assemble', before + 1]]);
   assert.equal(process.listenerCount('SIGINT'), before);
 });
+
+test('deploy ignores BA_WASM_PATH and requires wasm-opt when assembling', async t => {
+  const {deploy} = await deployer;
+  const root = fixture(t);
+  const buildEnvs = [];
+  const spawn = (command, args, opts) => {
+    if (args[0] === '-c') return {status: 0, stdout: 'python-test'};
+    if (command === 'git' && args[0] === 'status') return {status: 0, stdout: ''};
+    if (args[0] === 'build_web.py') buildEnvs.push(opts?.env);
+    return {status: 0};
+  };
+  assert.equal(await deploy(['--dry-run'], {
+    root,
+    env: {PYTHON: 'python-test', BA_WASM_PATH: '/tmp/stale.wasm'},
+    spawn,
+    log: () => {},
+    optimize: async () => {},
+  }), 0);
+  assert.ok(buildEnvs.length >= 2);
+  for (const e of buildEnvs) {
+    assert.equal(e.BA_WASM_PATH, undefined);
+    assert.equal(e.BA_REQUIRE_WASM_OPT, '1');
+  }
+});

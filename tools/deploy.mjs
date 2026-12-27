@@ -25,10 +25,14 @@ async function optimizeHosted(root) {
 export async function deploy(args = [], {
   root = ROOT, env = process.env, spawn = spawnSync, optimize = optimizeHosted, log = console.log,
 } = {}) {
-  const run = (cmd, cmdArgs) => {
+  const buildEnv = { ...env, BA_REQUIRE_WASM_OPT: '1' };
+  delete buildEnv.BA_WASM_PATH;
+  const run = (cmd, cmdArgs, customEnv) => {
     const shown = [cmd, ...cmdArgs].join(' ');
     log(`> ${shown}`);
-    const result = spawn(cmd, cmdArgs, { cwd: root, stdio: 'inherit' });
+    const opts = { cwd: root, stdio: 'inherit' };
+    if (customEnv) opts.env = customEnv;
+    const result = spawn(cmd, cmdArgs, opts);
     if (result.error) stop(`${shown}: ${result.error.message}`);
     return result.status;
   };
@@ -52,13 +56,13 @@ export async function deploy(args = [], {
   }
 
   const py = python();
-  if (run(py, ['build_web.py', '--assemble']) !== 0) stop('python build_web.py --assemble failed');
+  if (run(py, ['build_web.py', '--assemble'], buildEnv) !== 0) stop('python build_web.py --assemble failed');
   changed = dirty();
   if (changed.length) {
     stop('assembling changed committed files, so main is stale; rebuild and commit these first:\n'
       + changed.join('\n'));
   }
-  if (run(py, ['build_web.py', '--check']) !== 0) stop('python build_web.py --check reports stale files');
+  if (run(py, ['build_web.py', '--check'], buildEnv) !== 0) stop('python build_web.py --check reports stale files');
 
   let wrangler;
   try { wrangler = wranglerBin(root); } catch (err) { stop(err.message); }
@@ -75,7 +79,7 @@ export async function deploy(args = [], {
     return run(process.execPath, [wrangler, 'deploy', '--config', 'wrangler.jsonc', ...args]) ?? 1;
   } finally {
     let restored = false;
-    try { restored = run(py, ['build_web.py', '--assemble']) === 0; } catch (err) { console.error(err.message); }
+    try { restored = run(py, ['build_web.py', '--assemble'], buildEnv) === 0; } catch (err) { console.error(err.message); }
     if (!restored) {
       console.error('deploy: re-assembling the readable page failed; web/ still holds the minified page, '
         + 'so run python build_web.py --assemble before --check or the tests');

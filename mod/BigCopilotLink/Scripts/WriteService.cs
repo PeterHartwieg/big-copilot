@@ -62,7 +62,7 @@ namespace BigCopilotLink
     {
         public static readonly string[] Kinds = { "uniforms", "imports", "schedule", "hire", "marketing", "rent", "wholesale" };
 
-        public static readonly string[] Features = { "hire.reschedule", "hire.undo", "rent.undo", "wholesale.undo" };
+        public static readonly string[] Features = { "hire.reschedule", "hire.undo", "rent.undo", "wholesale.undo", "wholesale.edit" };
 
         private const int MaxBodyBytes = 256 * 1024;
 
