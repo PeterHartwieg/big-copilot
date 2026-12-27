@@ -15,7 +15,8 @@ them in a current game build first. Game updates can change the format.
 No installation or game-text file is needed. Saves are processed on your computer and are not
 uploaded; the browser downloads a Python runtime on first use. Chrome and Edge can remember and
 watch a folder for new saves; Firefox and Safari read a snapshot of the files you picked, and
-**Update** picks them again. A folder-access prompt may say "upload"; the files are still read
+**Update** picks them again. On a Mac, Chrome and Edge cannot open the game's save folder; choose
+one `.hsg` file, drop it on the page, or link to the game. A folder-access prompt may say "upload"; the files are still read
 locally.
 
 **Live from the game.** Install the [Big Copilot Link](https://steamcommunity.com/sharedfiles/filedetails/?id=3806322395)

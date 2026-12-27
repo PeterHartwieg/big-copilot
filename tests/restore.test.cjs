@@ -23,6 +23,9 @@ async function setup(t, options = {}) {
       if (options.delay === stage) await new Promise(resolve => { releases[stage] = resolve; });
       if (options.fail === stage) throw new Error(`${stage} unavailable`);
     };
+    const platform = options.platform || 'Win32';
+    Object.defineProperty(navigator, 'platform', {get:() => platform});
+    Object.defineProperty(navigator, 'userAgentData', {get:() => undefined});
     window.fixture = {calls, release:stage => releases[stage]?.()};
     window.setTimeout = (fn, ms, ...args) => {
       if (ms === 120000) fixture.expire = fn;
@@ -61,6 +64,7 @@ async function setup(t, options = {}) {
     ]);
     fixture.nextFolder = folder('Replacement', [file('replacement.hsg', 4)]);
     window.showDirectoryPicker = options.unsupported ? undefined : async () => {
+      calls.push('showDirectoryPicker');
       if (options.cancelPicker) throw new DOMException('Cancelled', 'AbortError');
       return fixture.nextFolder;
     };
@@ -345,6 +349,89 @@ test('changing folders discards the pending build; cancelling the picker keeps i
     }
     assert.equal(await hasBoard(page), true);
   }
+});
+
+for (const platform of ['Win32', 'Linux x86_64']) test(`${platform} keeps the folder button first and a cancelled picker quiet`, async t => {
+  const page = await setup(t, {platform, missing:true, cancelPicker:true});
+  await page.waitForFunction(() => document.querySelector('#srcProg').hidden);
+  assert.deepEqual(await page.locator('#entryRow > :visible').evaluateAll(els => els.map(el => el.id)),
+    ['folderBtn', 'linkBtn', 'savePickLabel']);
+  assert.equal(await page.locator('#savePickText').innerText(), en('land.onefile'));
+  await page.locator('#folderBtn').click();
+  await settle(page);
+  assert.equal(await page.evaluate(() => fixture.calls.includes('showDirectoryPicker')), true);
+  assert.equal(await page.locator('#srcNote').isVisible(), false);
+});
+
+test('a Mac with a folder picker is offered the save file and the game link instead', async t => {
+  const page = await setup(t, {platform:'MacIntel', missing:true});
+  await page.waitForFunction(() => document.querySelector('#srcProg').hidden);
+  assert.deepEqual(await page.locator('#entryRow > :visible').evaluateAll(els => els.map(el => el.id)),
+    ['savePickLabel', 'linkBtn']);
+  assert.equal(await page.locator('#savePickText').innerText(), en('land.onefile.mac'));
+  assert.equal(await page.locator('#saveLocationHint').innerText(), en('land.where.mac.file'));
+  const chooser = page.waitForEvent('filechooser');
+  await page.locator('#savePickLabel').click();
+  await (await chooser).setFiles({name:'mac.hsg', mimeType:'application/octet-stream', buffer:Buffer.from('save')});
+  await messages(page);
+  await page.evaluate(() => fixture.complete());
+  assert.equal(await hasBoard(page), true);
+  await page.locator('#menuBtn').click();
+  assert.equal(await page.locator('#folderBtn').isVisible(), false);
+  assert.equal(await page.locator('#savePickLabel').isVisible(), true);
+  assert.equal(await page.evaluate(() => fixture.calls.includes('showDirectoryPicker')), false);
+});
+
+test('a Mac without a folder picker keeps the snapshot folder button', async t => {
+  const page = await setup(t, {platform:'MacIntel', unsupported:true});
+  await page.waitForFunction(() => document.querySelector('#srcProg').hidden);
+  assert.equal(await page.locator('#folderBtn').isVisible(), true);
+  assert.equal(await page.locator('#saveLocationHint').innerText(), en('land.where.mac'));
+});
+
+test('a Mac with a remembered folder can still change it, and a refused picker names the alternatives', async t => {
+  const page = await setup(t, {platform:'MacIntel', permission:'prompt', request:'denied', cancelPicker:true});
+  await page.waitForFunction(() => document.querySelector('#updateBtn').disabled === false);
+  await page.locator('#folderBtn').click();
+  await settle(page);
+  assert.equal(await page.locator('#srcNote').innerText(), en('app.folder.mac'));
+  await page.locator('#updateBtn').click();
+  assert.match(await text(page), enRe('app.folder.denied'));
+  await page.locator('#recoverBtn').click();
+  await settle(page);
+  assert.match(await text(page), enRe('app.folder.denied'), 'the reason stays on screen');
+  assert.equal(await page.locator('#srcMeta').textContent(), en('app.folder.mac'));
+});
+
+test('a folder dropped on a Mac is read without asking for a folder handle', async t => {
+  const page = await setup(t, {platform:'MacIntel', missing:true});
+  await page.waitForFunction(() => document.querySelector('#srcProg').hidden);
+  await page.evaluate(() => {
+    const save = {isFile:true, name:'dropped.hsg', file:done => done(new File(['save'], 'dropped.hsg', {lastModified:5}))};
+    const batches = [[save], []];
+    const event = new Event('drop', {cancelable:true});
+    event.dataTransfer = {files:[], items:[{kind:'file',
+      getAsFileSystemHandle:() => { fixture.calls.push('getAsFileSystemHandle'); return new Promise(() => {}); },
+      webkitGetAsEntry:() => ({isDirectory:true, name:'Big Ambitions', createReader:() => ({readEntries:done => done(batches.shift())})}),
+    }]};
+    document.dispatchEvent(event);
+  });
+  await messages(page);
+  assert.equal(await page.evaluate(() => fixture.worker.messages[0].name), 'dropped.hsg');
+  assert.equal(await page.evaluate(() => fixture.calls.includes('getAsFileSystemHandle')), false);
+  await page.evaluate(() => fixture.complete());
+  const chooser = page.waitForEvent('filechooser');
+  await page.locator('#updateBtn').click();
+  assert.equal((await chooser).isMultiple(), false, 'Update asks for one save file');
+});
+
+test('a Mac whose game link fails is offered a save file', async t => {
+  const page = await setup(t, {platform:'MacIntel', missing:true, link:true});
+  await page.locator('#recoverBtn').waitFor();
+  assert.equal(await page.locator('#recoverBtn').innerText(), en('app.recover.link.file'));
+  const chooser = page.waitForEvent('filechooser');
+  await page.locator('#recoverBtn').click();
+  await chooser;
 });
 
 test('a delayed directory drop cannot supersede a later file selection', async t => {

@@ -11,6 +11,7 @@
   const isMeta = (f) => f && /\.hsg\.meta$/i.test(f.name);
   const isLocale = (f) => f && /\.json$/i.test(f.name);
   const canHandle = typeof window.showDirectoryPicker === "function";
+  const macPicker = canHandle && savePlatform(navigator) === "mac";
   const onBoard = () => document.body.classList.contains("has-board");
   const REDUCED = !!(window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches);
   const ICON_FOLDER = '<svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path></svg>';
@@ -36,7 +37,8 @@
   }
   function landingRich() {
     const fill = (id, text, params) => { const el = $(id); if (el) el.innerHTML = richHtml(text, params); };
-    fill("lgHelpFolder", tt("land.help.folder", "Choose the <b>Big Ambitions</b> folder inside <b>SaveGames</b>; the page finds the newest save across the company folders inside it."));
+    if (macPicker) fill("lgHelpFolder", tt("land.help.folder.mac", "On a Mac, this browser cannot open the game's save folder. Choose the newest <b>.hsg</b> file from a company folder inside <b>Big Ambitions</b>, or link to the game to follow it live."));
+    else fill("lgHelpFolder", tt("land.help.folder", "Choose the <b>Big Ambitions</b> folder inside <b>SaveGames</b>; the page finds the newest save across the company folders inside it."));
     fill("lgHelpFind", tt("land.help.find", "If you cannot find it, the game shows you: on its <b>Load Game</b> screen, click <b>Browse savegame folder…</b> and the folder opens in a file window."));
     const build = $("lgHelpAutosave") && $("lgHelpAutosave").dataset.build;
     const about = {build, mb: "6"};
@@ -76,6 +78,8 @@
     $("savePathCopy").textContent = tt("land.copy", "Copy");
     $("saveLocationHint").textContent = platform === "windows"
       ? tt("land.where.windows", "Paste this into the folder picker’s File name box and press Enter.")
+      : platform === "mac" && macPicker
+        ? tt("land.where.mac.file", "In the file window, press Cmd+Shift+G and paste this path (Steam native), then open a company folder and choose its newest .hsg file.")
       : platform === "mac"
         ? tt("land.where.mac", "In the folder picker, press Cmd+Shift+G and paste this path (Steam native).")
         : tt("land.where.other.hint", "Select Windows or macOS to find a save on your game computer, or choose a .hsg file you already have. Other installations may store saves elsewhere.");
@@ -178,7 +182,8 @@
   let snapshot = "";
   let reopen = null;
   const REOPEN_KEY = "ledger_reopen";
-  const fileAgain = () => !linkUrl && !dirHandle && (snapshot || (reopen && reopen.kind)) === "file";
+  const fileAgain = () => !linkUrl && !dirHandle && (macPicker ? !!(snapshot || reopen) : (snapshot || (reopen && reopen.kind)) === "file");
+  const choosesFile = () => fileAgain() || (macPicker && !dirHandle);
   let lastEntries = null;
   let heldFailure = null;
   let sectionFailure = null;
@@ -398,6 +403,7 @@
     st.textContent = restoring ? tt("app.strip.restoring", "Loading your previous save…")
       : bad && noted.text ? `${strip.head}: ${noted.text.replace(/\.$/, "")}` : strip.head;
     $("srcProg").hidden = strip.tone !== "busy";
+    if (macPicker && $("folderBtn")) $("folderBtn").hidden = !dirHandle;
     const upd = $("updateBtn");
     upd.classList.toggle("busy", board && strip.tone === "busy");
     if (board && strip.tone === "busy") upd.setAttribute("aria-busy", "true"); else upd.removeAttribute("aria-busy");
@@ -419,8 +425,10 @@
     const modLink = $("modLink");
     if (modLink) modLink.hidden = !(bad && linkUrl);
     $("recoverBtn").innerHTML = ICON_FOLDER;
-    $("recoverBtn").append(linkUrl ? tt("app.recover.link", "Choose a folder instead")
-      : fileAgain() ? tt("app.recover.file", "Choose the file again") : tt("app.recover", "Choose the folder again"));
+    $("recoverBtn").append(linkUrl && choosesFile() ? tt("app.recover.link.file", "Choose a save file instead")
+      : linkUrl ? tt("app.recover.link", "Choose a folder instead")
+      : fileAgain() ? tt("app.recover.file", "Choose the file again")
+      : choosesFile() ? tt("app.recover.onefile", "Choose a save file") : tt("app.recover", "Choose the folder again"));
     $("reloadBtn").hidden = !readerError;
     const reportBtn = $("reportBtn");
     if (reportBtn) reportBtn.hidden = !bad;
@@ -470,7 +478,7 @@
     } else {
       fb.innerHTML = ICON_FOLDER;
       fb.append(tt("land.folder", "Choose the folder"));
-      text.textContent = tt("land.onefile", "or one save file");
+      text.textContent = macPicker ? tt("land.onefile.mac", "Choose a save file") : tt("land.onefile", "or one save file");
     }
     if (!lb) return;
     if (controlsHome !== "fresh") { linkLabel(lb); return; }
@@ -532,9 +540,10 @@
         if ($("saveLocation")) $("srcSlot").after($("saveLocation"));
       } else {
         fb.className = "btn";
+        if (macPicker) sp.className = "btn lg-pick";
         controlsHome = "fresh";
         labelControls();
-        $("entryRow").append(...(lb ? [fb, lb, sp] : [fb, sp]));
+        $("entryRow").append(...(macPicker ? [fb, sp, lb] : [fb, lb, sp]).filter(Boolean));
         $("srcActions").prepend(savePicker);
         $("entryRow").hidden = false;
       }
@@ -1899,6 +1908,12 @@
     await loadFromHandle(handle, why);
   }
 
+  function explainMacPicker() {
+    const words = () => tt("app.folder.mac", "On a Mac, this browser cannot open the game's save folder. Choose one .hsg file, drop it on the page, or link to the game.");
+    if (strip.tone === "bad") note("bad", noted.words ? noted.words[0] : "", words, noted.recover);
+    else note("info", words, "", noted.recover);
+  }
+
   async function pickFolder() {
     if (canHandle) {
       const gen = sourceGen;
@@ -1907,7 +1922,10 @@
       sourceActivity++;
       try {
         handle = await window.showDirectoryPicker({id: "ba-saves", mode: "read"});
-      } catch (e) { return; }
+      } catch (e) {
+        if (macPicker && gen === sourceGen) explainMacPicker();
+        return;
+      }
       finally { directoryPickPending--; }
       if (gen !== sourceGen) return;
       await takeHandle(handle, () => tt("app.open.walking", "Looking through the folder"));
@@ -1929,7 +1947,7 @@
     if (!was || (was.kind !== "file" && was.kind !== "folder")) return;
     reopen = {kind: was.kind, name: String(was.name || "")};
     const deep = location.hash.length > 1 && !/^#(wiki(\/|$)|link=)/.test(location.hash);
-    state("remembered", () => reopen.kind === "file" ? tt("app.reopen.file", "Choose the save file again")
+    state("remembered", () => fileAgain() ? tt("app.reopen.file", "Choose the save file again")
       : tt("app.reopen.folder", "Choose the save folder again"), reopen.name);
     note("info", () => tt("app.reopen.why", "A browser does not reopen a chosen file after a reload."),
       () => deep ? tt("app.reopen.where", "The board then opens where you left it.") : "");
@@ -1957,6 +1975,8 @@
       await loadFromHandle(handle, () => tt("app.open.newer", "Checking for a newer save"));
     } else if (fileAgain()) {
       note("info", () => tt("app.update.file.note", "One save file is read as it was when you chose it. To read a newer save, choose the file again."));
+      $("savePick").click();
+    } else if (choosesFile()) {
       $("savePick").click();
     } else if (canHandle) {
       await pickFolder();
@@ -2580,7 +2600,7 @@
     });
     const takeDrop = async (dt) => {
       const items = [...(dt.items || [])].filter((it) => it.kind === "file");
-      const asked = items.map((it) => typeof it.getAsFileSystemHandle === "function" ? it.getAsFileSystemHandle().catch(() => null) : null);
+      const asked = macPicker ? [] : items.map((it) => typeof it.getAsFileSystemHandle === "function" ? it.getAsFileSystemHandle().catch(() => null) : null);
       const entries = items.map((it) => typeof it.webkitGetAsEntry === "function" ? it.webkitGetAsEntry() : null);
       const files = [...dt.files];
       if (!items.length && !files.length) return;
@@ -2613,7 +2633,7 @@
       linkToGame();
     });
     $("snapshotExport")?.addEventListener("click", () => exportSnapshot(lastGood, readerHeld, (file) => lastGood === file && lastFile === file));
-    $("recoverBtn").addEventListener("click", () => (fileAgain() ? $("savePick").click() : pickFolder()));
+    $("recoverBtn").addEventListener("click", () => (choosesFile() ? $("savePick").click() : pickFolder()));
     $("reloadBtn").addEventListener("click", () => location.reload());
     if ($("reportBtn")) $("reportBtn").addEventListener("click", (e) => openReport(e.currentTarget));
     document.addEventListener("click", (e) => {
