@@ -2626,6 +2626,7 @@
  "land.new": {"en": "New", "of": ["de", "es", "fr", "it", "ko", "pt", "ru", "tr"], "ai": {"es": "gpt-6-sol", "fr": "gpt-6-sol", "it": "gpt-6.1-sol", "ko": "claude-opus-5-5", "pt": "gpt-6-sol", "ru": "gpt-6-sol", "tr": "claude-sonnet-5"}},
  "land.onefile.title": {"en": "Choose one specific .hsg file instead", "of": ["de", "es", "fr", "it", "ko", "pt", "ru", "tr"], "ai": {"es": "gpt-6-sol", "fr": "gpt-6-sol", "it": "gpt-6.1-sol", "ko": "claude-opus-5-5", "pt": "gpt-6-sol", "ru": "gpt-6-sol", "tr": "claude-sonnet-5"}},
  "land.pick.hint": {"en": "A folder opens its newest save. A file opens exactly that save.", "of": ["de"], "ai": {"de": "claude-opus-5-6"}},
+ "land.pick.hint.mac": {"en": "A file opens exactly that save. Link the running game to follow it live.", "of": ["de"], "ai": {"de": "claude-opus-5-6"}},
  "land.where.find": {"en": "Find my save", "of": ["de"], "ai": {"de": "claude-opus-5-6"}},
  "land.where.label": {"en": "Save folder", "of": ["de", "es", "fr", "it", "ko", "pt", "ru", "tr"], "ai": {"es": "gpt-6-sol", "fr": "gpt-6-sol", "it": "gpt-6.1-sol", "ko": "claude-opus-5-5", "pt": "gpt-6-sol", "ru": "gpt-6-sol", "tr": "claude-sonnet-5"}},
  "land.where.mac": {"en": "In the folder picker, press Cmd+Shift+G and paste this path (Steam native).", "of": ["de", "es", "fr", "it", "ko", "pt", "ru", "tr"], "ai": {"es": "gpt-6-sol", "fr": "gpt-6-sol", "it": "gpt-6.1-sol", "ko": "claude-opus-5-5", "pt": "gpt-6-sol", "ru": "gpt-6-sol", "tr": "claude-sonnet-5"}},

@@ -2114,6 +2114,7 @@
  "land.new": "Neu",
  "land.onefile.title": "Stattdessen eine bestimmte .hsg-Datei wählen",
  "land.pick.hint": "Ein Ordner öffnet seinen neuesten Spielstand. Eine Datei öffnet genau diesen Spielstand.",
+ "land.pick.hint.mac": "Eine Datei öffnet genau diesen Spielstand. Verbinde das laufende Spiel, um ihm live zu folgen.",
  "land.where.find": "Meinen Spielstand finden",
  "land.where.label": "Spielstand-Ordner",
  "land.where.mac": "Drück in der Ordnerauswahl Cmd+Shift+G und füge diesen Pfad ein (Steam nativ).",

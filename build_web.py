@@ -399,7 +399,7 @@ details.help[open] summary::after{content:"\2013"}
     <button type="button" class="btn" id="folderBtn" title="Choose the folder named Big Ambitions inside SaveGames. The page looks through every company folder in it and takes the newest save." data-tt-title="land.folder.title">__ICON_FOLDER__Choose folder</button>
     <label class="btn alt lg-pick" id="savePickLabel" role="button" tabindex="0" title="Choose one specific .hsg file instead" data-tt-title="land.onefile.title"><span id="savePickText">Choose .hsg file</span><input type="file" id="savePick" accept=".hsg,.bcsave"></label>
     <button type="button" class="btn alt" id="linkBtn" data-visit-feature="game-link" title="Read the running game through the Big Copilot Link mod from the Steam Workshop. No folder needed; the board follows the game as you play." data-tt-title="land.link.title">__ICON_LINK__Link running game · mod required<span class="feature-new" data-new-feature="game-link" hidden>New</span></button>
-    <p class="lg-hint" data-tt="land.pick.hint">A folder opens its newest save. A file opens exactly that save.</p>
+    <p class="lg-hint" id="lgPickHint">A folder opens its newest save. A file opens exactly that save.</p>
   </div>
   <details class="save-location rv" id="saveLocation">
     <summary data-tt="land.where.find">Find my save</summary>
