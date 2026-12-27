@@ -970,7 +970,16 @@ function drawStaffPage(parts){
     sec.innerHTML = `<div class="hs-head"><h2>${tt("co.needs.hire.title", "Whom to hire")}</h2></div>${odWaitHtml("hiring")}`;
     return;
   }
+  if(!((D.hiring || {}).sites || []).length && !(D.businesses || []).length){
+    if(hrPop) hrPopClose();
+    const sheet = $("hsSheet");
+    if(sheet && sheet.open) sheet.close();
+    sec.innerHTML = `<div class="hs-head"><h2>${tt("co.needs.hire.title", "Whom to hire")}</h2></div><p class="quiet hs-none">${
+      tt("co.needs.none.start", "Hiring needs appear here once you open a business.")} <a class="link" href="#expansion/open" data-ov-route="expansion/open">${tt("today.alerts.none.open", "Plan a store")}</a></p>`;
+    return;
+  }
   const m = hrModel(), t = hrTotals(m);
+  const pool = (D.candidates || []).length > 0, still = !pool && !t.hire && !t.move && !t.short && !hrRequest(m, {mode: "both", one: true}).weeks;
   const blocked = [...(D.staffing || []), ...(D.officeStaffing || []), ...((D.factoryStaffing || {}).cap || [])]
     .filter(r=>r.unavailable === "modCompatibility");
   const notice = blocked.map(r=>`<p class="quiet">${spEsc(r.name || r.key)}: ${spEsc(mcStaffText(r))}</p>`).join("")
@@ -978,11 +987,11 @@ function drawStaffPage(parts){
   const html = {hsOpen: () => hrOpenHtml(m), hsOrder: () => hrOrderHtml(m, t), hsQuick: () => hrQuickHtml(m)};
   const had = document.activeElement, sheet = $("hsSheet");
   const keep = had && ((sec.contains(had) && sec) || (sheet && sheet.contains(had) && sheet)) ? hrKey(had) : null;
-  if(parts && sec.querySelector("#hsOpen")) parts.forEach(id => { const el = sec.querySelector(`#${id}`); if(el) el.innerHTML = html[id](); });
+  if(parts && sec.querySelector("#hsOpen") && !sec.querySelector("#hsQuick") === !pool && !sec.querySelector("#hsOrder") === still) parts.forEach(id => { const el = sec.querySelector(`#${id}`); if(el) el.innerHTML = html[id](); });
   else sec.innerHTML = `<div class="hs-head"><h2>${tt("co.needs.hire.title", "Whom to hire")}</h2><div class="aside">${hrLinkState()}</div></div>
     ${notice}<div class="hs-split"><div class="hs-left" id="hsOpen">${html.hsOpen()}</div>
-      <div class="hs-right"><aside class="hs-order" id="hsOrder" aria-label="${attr(tt("co.hire.order.title", "When you hire"))}">${html.hsOrder()}</aside>
-        <section class="hs-quick" id="hsQuick" aria-label="${attr(tt("co.hire.quick.title", "Quick hire"))}">${html.hsQuick()}</section></div></div>`;
+      ${still ? "" : `<div class="hs-right"><aside class="hs-order" id="hsOrder" aria-label="${attr(tt("co.hire.order.title", "When you hire"))}">${html.hsOrder()}</aside>
+        ${pool ? `<section class="hs-quick" id="hsQuick" aria-label="${attr(tt("co.hire.quick.title", "Quick hire"))}">${html.hsQuick()}</section>` : ""}</div>`}</div>`;
   hrSheetPaint(m);
   if(hrPop) hrPopDraw(m);
   if(parts) wireTips();

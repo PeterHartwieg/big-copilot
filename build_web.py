@@ -159,33 +159,36 @@ button.btn,button.btn2,button.ibtn{font-family:inherit;line-height:inherit}
   body.has-board .news-copy > span{flex:1 0 100%;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}}
 
 /* landing (generator) ------------------------------------------------------ */
-.landing{min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:28px;padding:80px 0;perspective:1000px}
-.landing .wordmark{font-size:44px}
-.landing > p{margin:0;color:var(--ink-2);font-size:15px;max-width:460px;text-align:center;text-wrap:pretty}
+.landing{min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:22px;padding:56px 20px 36px;perspective:1000px}
+.landing .wordmark{font-size:42px;letter-spacing:-.05em}
+.landing > p{margin:0;color:var(--ink-2);font-size:15px;line-height:1.55;max-width:440px;text-align:center;text-wrap:pretty}
 .drop{
-  width:560px;height:280px;border-radius:16px;border:1.5px dashed var(--rule);display:flex;flex-direction:column;
-  align-items:center;justify-content:center;gap:16px;transition:border-color .2s,background .2s,transform .12s ease-out;position:relative;
+  width:540px;height:236px;border-radius:18px;border:1.5px dashed var(--rule);background:var(--surface);box-shadow:var(--shadow);display:flex;flex-direction:column;
+  align-items:center;justify-content:center;gap:14px;transition:border-color .2s,background .2s,box-shadow .2s,transform .12s ease-out;position:relative;
   transform:rotateX(var(--rx,0)) rotateY(var(--ry,0));transform-style:preserve-3d;
 }
-.drop:hover,.drop.lg-over{border-color:var(--accent);background:var(--surface)}
+.drop:hover,.drop.lg-over{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 5%,var(--surface));box-shadow:0 0 0 4px var(--accent-soft),var(--shadow-md)}
 .drop .folder{width:64px;height:52px;position:relative;transform:translateZ(30px)}
-.drop .folder i{position:absolute;inset:0;border-radius:6px;background:var(--raised);border:1.5px solid var(--rule)}
+.drop .folder i{position:absolute;inset:0;border-radius:7px;background:var(--raised);border:1.5px solid var(--rule)}
 .drop .folder i.tab{width:26px;height:10px;top:-8px;left:0;border-bottom:none;border-radius:6px 6px 0 0}
 .drop .folder i.flap{top:10px;transform-origin:50% 100%;transition:transform .35s cubic-bezier(.34,1.56,.64,1);background:var(--surface)}
 .drop:hover .folder i.flap,.drop.lg-over .folder i.flap{transform:perspective(200px) rotateX(-38deg)}
 .drop .folder .file{position:absolute;left:18px;right:18px;top:4px;height:30px;border-radius:3px;background:var(--accent);opacity:0;transform:translateY(8px);transition:all .3s .05s}
 .drop:hover .folder .file,.drop.lg-over .folder .file{opacity:1;transform:translateY(-10px)}
-.drop b{font-size:15px;font-weight:600;transform:translateZ(16px)}
+.drop b{font-size:15.5px;font-weight:600;transform:translateZ(16px)}
 .drop span{font-size:12.5px;color:var(--ink-3);transform:translateZ(10px)}
 .drop:focus-visible{outline:2px solid var(--accent);outline-offset:4px}
 .btn{
-  display:inline-flex;align-items:center;gap:8px;padding:10px 18px;border-radius:8px;background:var(--ink);color:var(--ground);
-  font-weight:600;font-size:13.5px;text-decoration:none;transition:transform .15s,opacity .15s;
+  display:inline-flex;align-items:center;gap:8px;padding:10px 18px;border-radius:10px;background:var(--accent);color:var(--on-accent);
+  font-weight:600;font-size:13.5px;text-decoration:none;box-shadow:var(--shadow);transition:transform .15s,filter .15s,border-color .15s,background .15s;
 }
-.btn:hover{transform:translateY(-1px);opacity:.92;color:var(--ground)}
+.btn:hover{transform:translateY(-1px);filter:brightness(1.07);color:var(--on-accent)}
 .btn svg{width:16px;height:16px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
-button.btn{border:0;cursor:pointer}
-.landing .row{display:flex;align-items:center;gap:18px}
+button.btn{border:1px solid var(--accent);cursor:pointer}
+.btn.alt{background:var(--surface);color:var(--ink);border:1px solid var(--rule)}
+.landing .lg-hint{flex:1 0 100%;margin:0;font-size:12.5px;line-height:1.5;text-align:center;color:var(--ink-3)}
+.btn.alt:hover{border-color:var(--accent);background:var(--raised);filter:none;color:var(--ink)}
+.landing .row{display:flex;align-items:center;flex-wrap:wrap;justify-content:center;gap:12px 14px}
 .landing{position:relative;overflow:clip}
 .landing .orb{width:360px;height:360px;z-index:0}
 .landing .orb i{box-shadow:0 40px 90px #43c07a44,inset -24px -34px 60px #00000066,inset 10px 14px 30px #ffffff22}
@@ -276,16 +279,21 @@ button.btn{border:0;cursor:pointer}
 .lg-gametext p{margin:8px 0 0;line-height:1.7}
 .lg-gametext p.quiet{margin-top:4px}
 .lg-gametext .path-label{margin-top:12px}
-.save-location{width:560px;max-width:calc(100vw - 48px);min-width:0}
-.save-location label{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin:0 0 8px;font-size:12px;color:var(--ink-3)}
-.save-location select{max-width:100%;font:inherit;color:var(--ink);background:var(--surface);border:1px solid var(--rule);border-radius:4px;padding:4px 6px}
+.save-location{width:540px;max-width:calc(100vw - 48px);min-width:0;padding:14px 16px;border-radius:12px;background:var(--surface);border:1px solid var(--rule-soft);box-shadow:var(--shadow)}
+.save-location:not([open]){width:auto;padding:0;border:0;background:none;box-shadow:none}
+.save-location>summary{cursor:pointer;width:max-content;max-width:100%;padding:4px 0;font-size:13px;font-weight:600;color:var(--ink-2)}
+.save-location>summary:hover{color:var(--ink)}
+.save-location>summary:focus-visible{outline:2px solid var(--accent);outline-offset:4px}
+.save-location[open]>summary{margin-bottom:10px}
+.menu-panel .save-location>summary{display:none}
+.save-location label{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin:0 0 8px;font-size:12px;color:var(--ink-2)}
+.save-location select{max-width:100%;font:inherit;color:var(--ink);background:var(--raised);border:1px solid var(--rule);border-radius:6px;padding:4px 8px}
 .save-location p{margin:8px 0 0;font-size:12px;line-height:1.6;color:var(--ink-3)}
-/* The rest of the save help, folded under the box (review item: nothing else opens it on the landing). */
-.save-location .lg-morehelp{display:inline-block;margin-top:6px;font-size:12px}
+.save-location .lg-morehelp{display:inline-block;margin-top:4px;font-size:12px}
 .menu-panel .save-location .lg-morehelp{display:none}
-.menu-panel .save-location{width:100%;max-width:100%}
+.menu-panel .save-location{width:100%;max-width:100%;padding:0;border:0;background:none;box-shadow:none}
 @media (max-width:1100px){.landing .orb{display:none}}
-@media (max-width:640px){.drop,.landing .strip,.landing details.help{width:calc(100vw - 48px)}}
+@media (max-width:640px){.drop,.landing .strip,.landing details.help,.save-location{width:calc(100vw - 48px)}}
 
 /* shared pieces the More menu still uses --------------------------------- */
 .lg-btn{display:inline-flex;align-items:center;justify-content:center;gap:10px;min-height:36px;padding:8px 14px;
@@ -382,22 +390,24 @@ details.help[open] summary::after{content:"\2013"}
      app.js removes the landing when the board shows. -->
 <section class="landing" id="landing" role="main">
   <div class="brand rv" id="lgBrand"><span class="wordmark" role="heading" aria-level="1">Big Copilot</span><span class="dot" id="lgDot"></span></div>
-  <p class="rv" id="welcomeLede" data-tt="land.lede">Drop a Big Ambitions save. Everything is read in this tab and nothing leaves it.</p>
+  <p class="rv" id="welcomeLede" data-tt="land.lede.tab">Drop a Big Ambitions save. Your dashboard runs in this tab. You can choose to attach a save to a bug report.</p>
   <div class="drop rv" id="drop" title="Drop the folder named Big Ambitions inside SaveGames here. The page looks through every company folder in it and takes the newest save; a menu then lets you pick another character or save." data-tt-title="land.drop.title2">
     <div class="folder"><i class="tab"></i><i></i><span class="file"></span><i class="flap"></i></div>
     <b data-tt="land.drop.head">Drop your save folder anywhere</b>
   </div>
   <div class="row rv" id="entryRow">
-    <button type="button" class="btn" id="folderBtn" title="Choose the folder named Big Ambitions inside SaveGames. The page looks through every company folder in it and takes the newest save." data-tt-title="land.folder.title">__ICON_FOLDER__Choose the folder</button>
-    <button type="button" class="btn" id="linkBtn" data-visit-feature="game-link" title="Read the running game through the Big Copilot Link mod from the Steam Workshop. No folder needed; the board follows the game as you play." data-tt-title="land.link.title">__ICON_LINK__Link to the game<span class="feature-new" data-new-feature="game-link" hidden>New</span></button>
-    <label class="link lg-pick" id="savePickLabel" role="button" tabindex="0" title="Choose one specific .hsg file instead" data-tt-title="land.onefile.title"><span id="savePickText">or one save file</span><input type="file" id="savePick" accept=".hsg,.bcsave"></label>
+    <button type="button" class="btn" id="folderBtn" title="Choose the folder named Big Ambitions inside SaveGames. The page looks through every company folder in it and takes the newest save." data-tt-title="land.folder.title">__ICON_FOLDER__Choose folder</button>
+    <label class="btn alt lg-pick" id="savePickLabel" role="button" tabindex="0" title="Choose one specific .hsg file instead" data-tt-title="land.onefile.title"><span id="savePickText">Choose .hsg file</span><input type="file" id="savePick" accept=".hsg,.bcsave"></label>
+    <button type="button" class="btn alt" id="linkBtn" data-visit-feature="game-link" title="Read the running game through the Big Copilot Link mod from the Steam Workshop. No folder needed; the board follows the game as you play." data-tt-title="land.link.title">__ICON_LINK__Link running game · mod required<span class="feature-new" data-new-feature="game-link" hidden>New</span></button>
+    <p class="lg-hint" id="lgPickHint">A folder opens its newest save. A file opens exactly that save.</p>
   </div>
-  <div class="save-location rv" id="saveLocation">
+  <details class="save-location rv" id="saveLocation">
+    <summary data-tt="land.where.find">Find my save</summary>
     <label for="savePlatform"><span data-tt="land.where.label">Save folder</span> <select id="savePlatform" aria-label="Operating system for save folder help" data-tt-aria-label="land.where.select"><option value="windows">Windows</option><option value="mac">macOS</option><option value="other" selected data-tt="land.where.other">Other / unknown</option></select></label>
     <a href="#help" class="link lg-morehelp" id="saveMoreHelp" aria-controls="help" aria-expanded="false" data-tt="land.where.more">More help</a>
     <div class="path-row" id="savePathRow" hidden><code id="savePath"></code><button type="button" class="copy" id="savePathCopy" data-copy="savePath">Copy</button></div>
     <p id="saveLocationHint">Choose Windows or macOS to see its save folder, or select a .hsg file.</p>
-  </div>
+  </details>
   <div class="lg-src" id="srcSlot">
     <div class="strip" id="srcStrip" hidden>
       <div class="st"><span class="led" id="srcLed" aria-hidden="true"></span><span id="srcStatus" role="status" aria-live="polite" aria-atomic="true"></span><span class="prog" id="srcProg" role="progressbar" aria-label="Loading save" data-tt-aria-label="app.strip.progress" hidden><i></i></span><span class="file" id="srcMeta"></span></div>
@@ -418,7 +428,7 @@ details.help[open] summary::after{content:"\2013"}
       <p id="lgHelpFolder">Choose the <b>Big Ambitions</b> folder inside <b>SaveGames</b>; the page finds the newest save across the company folders inside it.</p>
       <p id="lgHelpFind">If you cannot find it, the game shows you: on its <b>Load Game</b> screen, click <b>Browse savegame folder&hellip;</b> and the folder opens in a file window.</p>
       <p id="lgHelpAutosave" data-build="__BUILD__">The game autosaves every five minutes. Your browser may call folder access an "upload" or ask to "let this site view files"; the save stays on your computer. Checked on game build __BUILD__; the Python runtime the page needs is about 6 MB, fetched once and cached.</p>
-      <p id="lgHelpLinked"><b>Linked to the game.</b> With the <a href="https://steamcommunity.com/sharedfiles/filedetails/?id=3806322395" target="_blank" rel="noopener">Big Copilot Link mod</a> from the Steam Workshop enabled, click <b>Link to the game</b> and the board reads the running game itself. Chrome and Edge ask once to allow the site to reach your computer; the data still never leaves it.</p>
+      <p id="lgHelpLinked"><b>Linked to the game.</b> With the <a href="https://steamcommunity.com/sharedfiles/filedetails/?id=3806322395" target="_blank" rel="noopener">Big Copilot Link mod</a> from the Steam Workshop enabled, click <b>Link running game</b> and the board reads the running game itself. Chrome and Edge ask once to allow the site to reach your computer; the game is still read in this tab.</p>
       <div class="lg-gametext">
         <div class="path-label" id="asideEyebrow">Game text</div>
         <div id="asideChip"><button type="button" class="lg-chip" id="localeChip" data-state="ok"><i></i><span>Game text built in</span></button> <button type="button" class="lg-text" id="localeReset" hidden title="Forget your en.json and use the game text that comes with the page" data-tt-title="land.gametext.reset.title" data-tt="land.gametext.reset">Use the built-in text</button></div>

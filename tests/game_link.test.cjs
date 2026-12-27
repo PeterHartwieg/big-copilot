@@ -1198,9 +1198,9 @@ test('a mod with no save or an incompatible connection falls back after its norm
 
 const lastNote = (h) => h.seen.notes.at(-1);
 const used = en('app.link.fallback.used', {folder: 'Big Ambitions'});
-const reconnect = en('app.link.fallback.reconnect');
+const reconnect = en('app.link.fallback.reconnect2');
 const mismatch = (h) => en('app.link.mismatch.why', {v: 99, need: h.run('LINK_SCHEMA')});
-const blocked = `${en('app.link.blocked')} ${en('app.link.blocked.fallback')}`;
+const blocked = `${en('app.link.blocked')} ${en('app.link.blocked.fallback2')}`;
 
 test('plain unavailability falls back with the generic reconnect hint', async () => {
   const h = harness();

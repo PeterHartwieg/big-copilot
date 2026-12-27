@@ -1008,11 +1008,13 @@ function indexTrends(){
   for(const k in TREND) delete TREND[k];
   (D.trends||[]).forEach(t => TREND[t.key] = t);
 }
-const pct = v => `${v>0?"+":""}${(v*100).toFixed(0)}%`;
+const pctWhole = v => Math.round(v * 100) || 0;
+const pct = v => `${pctWhole(v) > 0 ? "+" : ""}${pctWhole(v)}%`;
 const wow = (change, last7, prev7, empty) => change === null || change === undefined
   ? `<span class="sub" data-tip="${empty}">—</span>`
-  : `<span class="${sign(change)}" data-tip="${attr(tt("co.wow.tip", "{now:$c} this week against {before:$c} the week before",
-      {now: +last7, before: +prev7}))}">${pct(change)}</span>`;
+  : `<span class="${sign(pctWhole(change))}" data-tip="${attr(pctWhole(change)
+      ? tt("co.wow.tip", "{now:$c} this week against {before:$c} the week before", {now: +last7, before: +prev7})
+      : tt("co.wow.tip.exact", "{now:$} this week against {before:$} the week before", {now: +last7, before: +prev7}))}">${pct(change)}</span>`;
 const wowCell = b => {
   const t = TREND[b.key];
   return wow(t && t.ready ? t.change : null, t && t.last7, t && t.prev7, tt("co.wow.new", "Needs two full weeks of trading"));
@@ -1291,6 +1293,8 @@ function drawFlow(){
   box.classList.toggle("sb-fc-focus", !empty && narrow && !!flowPickId);
   box.classList.toggle("sb-fc-wide", box.getBoundingClientRect().width >= 600);
   svg.style.display = flowChainDrawn ? "none" : "";
+  const scroller = $("sbFlowScroll");
+  if(scroller){ scroller.hidden = flowChainDrawn; if(flowChainDrawn) scroller.style.height = ""; }
   if(flowChainDrawn){ flowDims = null; flowCam = null; }
   if(chain) chain.hidden = !flowChainDrawn;
   if(flowChainDrawn){
@@ -2400,7 +2404,7 @@ function drawKpis(){
   const tiles = [
     {id: "profit", l: tt("today.kpi.profit", "Profit yesterday"), v: fmt(k.profitYesterday),
      chip: D.daily.length
-       ? chipHtml(vs7 >= 0 ? "ok" : "bad", `${vs7 >= 0 ? "▲" : "▼"} ${Math.abs(vs7 * 100).toFixed(0)}%`,
+       ? chipHtml(!pctWhole(vs7) ? "dim" : vs7 > 0 ? "ok" : "bad", `${!pctWhole(vs7) ? "" : vs7 > 0 ? "▲ " : "▼ "}${Math.abs(pctWhole(vs7))}%`,
            tt("today.kpi.profit.tip", "7-day average {avg:$}, {sign}{trend:$} vs the previous 7",
              {avg: k.profitAvg7, sign: plus(trend), trend}))
        : chipHtml("dim", tt("today.kpi.profit.none", "no history"),
@@ -2811,11 +2815,14 @@ function alertLanding(a, link){
 const alertPage = a => (SEC_PAGE[(ALERT_LINKS[a.group] || {}).sec] || ["today"])[0];
 
 const SEV_KIND = {critical: "crit", warn: "watch", info: "opp"};
-const sevTip = (kind, n) => kind === "crit"
-  ? tt("today.sev.crit", {one: "{n} urgent; click to hide or show it", other: "{n} urgent; click to hide or show them"}, {n})
+const sevTip = (kind, n, on = !sevOff.has(kind)) => kind === "crit"
+  ? on ? tt("today.sev.hide.crit", {one: "Hide {n} critical finding", other: "Hide {n} critical findings"}, {n})
+    : tt("today.sev.show.crit", {one: "Show {n} critical finding", other: "Show {n} critical findings"}, {n})
   : kind === "watch"
-  ? tt("today.sev.watch", {one: "{n} watch; click to hide or show it", other: "{n} watch; click to hide or show them"}, {n})
-  : tt("today.sev.opp", {one: "{n} opportunity; click to hide or show it", other: "{n} opportunity; click to hide or show them"}, {n});
+  ? on ? tt("today.sev.hide.watch", {one: "Hide {n} warning", other: "Hide {n} warnings"}, {n})
+    : tt("today.sev.show.watch", {one: "Show {n} warning", other: "Show {n} warnings"}, {n})
+  : on ? tt("today.sev.hide.opp", {one: "Hide {n} opportunity", other: "Hide {n} opportunities"}, {n})
+    : tt("today.sev.show.opp", {one: "Show {n} opportunity", other: "Show {n} opportunities"}, {n});
 
 const HEADLINE_MAX = 60;
 const escapeRe = s => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -2973,6 +2980,7 @@ let ovOrder = null;
 let ovFresh = new Set();
 const OV_FIRST = 5;
 const ovCompany = () => hasData() && D.meta ? `${D.meta.character || ""}|${D.meta.save || ""}` : "";
+function ovStale(){ if(page !== "today") PAGE_DRAWS.forEach(row => { if(row[0] === "today") pageStale.add(row); }); }
 function ovForget(){ ovOrder = null; ovFresh = new Set(); }
 function ovArrange(list){
   const known = ovOrder && ovOrder.company === ovCompany() ? ovOrder : null;
@@ -3180,14 +3188,79 @@ function ovStatePill(a, b){
   const st = pgStateAt(b.key, slug);
   return st ? ` <span class="ov-pg">${pgPill(st)}</span>` : "";
 }
-function ovPlanHtml(a, b){
+function ovPlanRows(a, b){
   const slug = (a.ev || {}).slug;
-  if(!b || !slug || !hasData() || !D.supply || routeArea(findingRoute(a).route) !== "supply") return "";
+  if(!b || !slug || !hasData() || !D.supply || routeArea(findingRoute(a).route) !== "supply") return [];
   let d;
-  try{ d = sbData(); }catch(e){ return ""; }
+  try{ d = sbData(); }catch(e){ return []; }
   const s = D.businesses.indexOf(b);
-  const rows = (d.at.get(`${s}|${slug}`) || []).filter(r => r.proposed !== null && r.proposed !== undefined);
+  return (d.at.get(`${s}|${slug}`) || []).filter(r => r.proposed !== null && r.proposed !== undefined);
+}
+function ovPlanLeft(a, b){
+  const rows = ovPlanRows(a, b);
+  if(!rows.length) return rows;
+  const d = sbData();
+  return rows.filter(r => !pgDone(d, r));
+}
+function ovRemedy(rows){
+  return rows.map(r => {
+    const n = r.proposed;
+    if(r.paused) return tt("today.do.resume", "Resume the paused import at {n:,}", {n});
+    if(r.kind === "once") return tt("today.do.once", "Buy {n:,} once", {n});
+    if(r.mode === "smart") return tt("today.do.smart", "Set Smart Delivery stock to {n:,}", {n});
+    if(r.mode === "weekly") return tt("today.do.weekly", "Set the weekly order to {n:,}", {n});
+    if(r.mode === "hours") return tt("today.do.hours", {one: "Run it {n} hour a day", other: "Run it {n} hours a day"}, {n});
+    return tt("today.do.daily", "Set the daily top-up to {n:,}", {n});
+  }).join(" · ");
+}
+function ovGroupKey(a){
+  if(silencedIds.has(a.id) || gwDressable(a)) return null;
+  const b = alertSite(a), rows = b ? ovPlanRows(a, b) : [];
+  if(!rows.length) return null;
+  const {what, more} = splitFinding(a);
+  return JSON.stringify([a.level, a.group, a.ev.slug, what, more, a.worth ?? null,
+    ovPlanLeft(a, b).map(r => [r.kind, r.mode ?? null, r.current ?? null, r.proposed, r.source ?? null, r.importer ?? null, !!r.paused, !!r.review])]);
+}
+function ovUnits(bands){
+  const units = [];
+  let k = 0;
+  ["crit", "watch", "opp"].forEach(band => {
+    const byKey = new Map();
+    (bands[band] || []).forEach(a => {
+      const key = ovGroupKey(a), hit = key === null ? null : byKey.get(key);
+      if(hit){ hit.rows.push(a); return; }
+      const unit = {band, rows: [a], later: false};
+      if(key !== null) byKey.set(key, unit);
+      units.push(unit);
+    });
+  });
+  units.forEach(u => {
+    if(u.band === "crit") return;
+    u.later = k >= OV_FIRST;
+    k += u.rows.length;
+  });
+  return units;
+}
+const ovTypesMany = type => /[^aeiou]y$/.test(type) ? `${type.slice(0, -1)}ies` : /(?:s|x|z|ch|sh)$/.test(type) ? `${type}es` : `${type}s`;
+function ovGroupHtml(u, fresh){
+  const sites = u.rows.map(alertSite), a = u.rows[0], {what, more} = splitFinding(a), n = sites.length;
+  const slugs = new Set(sites.map(b => b.typeSlug || ""));
+  const english = typeof ttLang === "undefined" || ttLang === "en";
+  const own = slugs.size === 1 ? english ? englishName([...slugs][0]).toLowerCase() : gameName([...slugs][0]) || "" : "";
+  const where = own && english ? tt("today.group.types", "{n} {type}", {n, type: ovTypesMany(own)})
+    : tt("today.group.sites", {one: "{n} site", other: "{n} sites"}, {n});
+  const remedy = ovRemedy(ovPlanLeft(a, sites[0]));
+  const todo = !remedy ? "" : own ? tt("today.group.each.type", "{do} at each {type}", {do: remedy, type: own}) : tt("today.group.each", "{do} at each site", {do: remedy});
+  const id = `ov-g${++ssFindSeq}`;
+  return `<div class="ov-group ${u.band}${u.later ? " ov-later" : ""}" data-kind="${u.band}" role="group" aria-labelledby="${id}">
+    <div class="ov-gh"><h3 id="${id}">${tt("today.group.head", "{what} · {sites}", {what: spEsc(what), sites: `<span class="ov-gn">${spEsc(where)}</span>`})}</h3>
+      ${todo ? `<p class="ov-do">${spEsc(todo)}</p>` : ""}${more ? `<p class="ov-now">${spEsc(more)}</p>` : ""}</div>
+    ${u.rows.map(x => findingRow(x, {inGroup: true, isNew: fresh.has(x.id)})).join("")}</div>`;
+}
+function ovPlanHtml(a, b){
+  const rows = ovPlanRows(a, b);
   if(!rows.length) return "";
+  const d = sbData();
   return `<div><span class="lab">${tt("today.det.plan", "Proposed change")}</span>${rows.map(r => `<p class="ov-plan">${sbcChange(r)} <span>${sbcWhere(r)}${
     r.kind === "imports" && r.basis && r.edited ? ` · ${tt("today.det.own", "your figure, planned for {basis}", {basis: szNameLow(r.basis)})}` : r.review ? ` · ${tt("today.det.review", "your figure, basis unknown: review it")}` : ""}</span> ${
     pgPill(r.review ? "review" : pgState(d, r), pgOf(r.key))}</p>`).join("")}</div>`;
@@ -3209,30 +3282,27 @@ function findingRow(a, o = {}){
   const det = `ov-x${n}`;
   const g = ALERT_GROUPS.find(x => x.id === a.group);
   const kindTip = `${kindLabel(a.group)}${g && g.note ? `. ${g.note}` : ""}`;
-  return `<div class="find ${band} ov-f${o.rich ? "" : " ov-one"}${o.later ? " ov-later" : ""}${o.isNew ? " ov-new" : ""}" data-id="${attr(a.id)}" data-kind="${attr(a.group)}">
+  const remedy = o.rich && b ? ovRemedy(ovPlanLeft(a, b)) : "";
+  return `<div class="find ${band} ov-f${o.rich ? "" : " ov-one"}${o.inGroup ? " ov-in" : ""}${o.later ? " ov-later" : ""}${o.isNew ? " ov-new" : ""}" data-id="${attr(a.id)}" data-kind="${attr(a.group)}">
     <span class="mark" data-tip="${attr(tt("today.find.silence", "Silence this finding"))}"></span>
     <div class="ov-t"><span class="ov-l1"><span class="site">${site}</span>
     <span hidden id="ss-fn${n}">${spEsc(b ? shortName(b) : a.site)}:</span>
-    <button type="button" class="what" id="ss-fw${n}" aria-labelledby="ss-fn${n} ss-fw${n}" data-tip="${attr(kindTip)}">${spEsc(what)}${kindOff(a) ? ` ${chipHtml("dim", kindLabel(a.group), tt("today.find.off", "This kind is switched off in the list; it is counted here instead"))}` : ""}</button>
+    ${o.inGroup ? `<span class="ov-hood">${spEsc(b.neighbourhood ? hoodName(b.neighbourhood) : "")}</span><span hidden id="ss-fw${n}">${spEsc(what)}</span>`
+      : `<button type="button" class="what" id="ss-fw${n}" aria-labelledby="ss-fn${n} ss-fw${n}" data-tip="${attr(kindTip)}">${spEsc(what)}${kindOff(a) ? ` ${chipHtml("dim", kindLabel(a.group), tt("today.find.off", "This kind is switched off in the list; it is counted here instead"))}` : ""}</button>`}
     ${o.isNew ? `<span class="ov-k" data-new="${attr(tt("today.find.new", "new"))}"></span>` : ""}${ovStatePill(a, b)}</span>${
+      remedy ? `<span class="ov-do">${spEsc(remedy)}</span>` : ""}${
       o.rich && more ? `<span class="ov-now">${spEsc(more)}</span>` : ""}</div>${
       writes ? `
     <span class="gw-acts gw-find">${writes}</span>` : ""}
-    <div class="ov-vz">${pic || (amt ? `<span class="amt">${amt}</span>` : "")}</div>
+    <div class="ov-vz">${o.inGroup ? "" : pic || (amt ? `<span class="amt">${amt}</span>` : "")}</div>
     ${details ? `<button type="button" class="nx-btn sm ghost ov-det" aria-expanded="${open}" aria-controls="${det}"><span>${open ? tt("today.det.hide", "Hide") : tt("today.det.show", "Details")}</span>${nxIcon("chevd")}</button>` : `<span class="ov-det-none"></span>`}
-    <span class="ov-ac"><a class="nx-btn${o.rich ? " pri" : ""} ov-act" href="#${fr.route}" data-tip="${attr(tt("today.det.opens2", "Opens {path}", {path: routePath(fr.route)}))}">${spEsc(fr.label)}${icon("go")}</a></span>
-    <span class="go">${icon("go")}</span>${more ? `
+    <span class="ov-ac"><a class="nx-btn${o.rich ? " pri" : ""} ov-act" id="ss-fa${n}"${o.inGroup ? ` aria-labelledby="ss-fn${n} ss-fw${n} ss-fa${n}"` : ""} href="#${fr.route}" data-tip="${attr(tt("today.det.opens2", "Opens {path}", {path: routePath(fr.route)}))}">${spEsc(fr.label)}${icon("go")}</a></span>
+    <span class="go">${icon("go")}</span>${more && !o.inGroup ? `
     <span class="more">${spEsc(more)}</span>` : ""}
     ${details ? `<div class="ov-x" id="${det}" role="region" aria-labelledby="ss-fw${n}"${open ? "" : " hidden"}>${details}</div>` : ""}</div>`;
 }
 function ovShownRows(bands, below, switchedOff){
-  const shown = [];
-  let k = 0;
-  ["crit", "watch", "opp"].forEach(band => (bands[band] || []).forEach(a => {
-    const later = band !== "crit" && k++ >= OV_FIRST;
-    if(sevOff.has(band) || (later && !ovShowAll && !sevOff.size)) return;
-    shown.push(a);
-  }));
+  const shown = ovUnits(bands).filter(u => !sevOff.has(u.band) && (!u.later || ovShowAll || sevOff.size)).flatMap(u => u.rows);
   return shown.concat(showMinor ? below : [], showSwitchedOff ? switchedOff : []);
 }
 let ovAllPicks = () => [gwUniformAllId];
@@ -3300,13 +3370,14 @@ function drawAlerts(){
   list.forEach(a => counts[SEV_KIND[a.level] || "opp"]++);
   const gate = alertMinor().gate || 0;
   const hold = ovHold();
-  const {bands, rows, fresh} = ovArrange(list);
+  const {bands, fresh} = ovArrange(list);
+  const units = ovUnits(bands), rows = units.flatMap(u => u.rows);
 
   const tune = $("alertKindsToggle");
   $("alertHead").innerHTML = `<div class="ov-head"><h2 id="ovTitle">${tt("today.alerts.title", "Needs attention")}</h2>${
     why(tt("today.alerts.why", "A site that is not trading always makes the list. Everything else needs to be worth {gate:$}/day; smaller findings are counted below, and so are the kinds switched off.",
-      {gate}))}${["crit", "watch", "opp"].map(k =>
-      `<button type="button" class="sev ${k}" data-kind="${k}" aria-pressed="${!sevOff.has(k)}" data-tip="${attr(sevTip(k, counts[k]))}"><i></i>${counts[k]}<span>${sevWord(k, counts[k])}</span></button>`
+      {gate}))}${!list.length ? "" : ["crit", "watch", "opp"].map(k =>
+      `<button type="button" class="sev ${k}" data-kind="${k}" data-n="${counts[k]}" aria-pressed="${!sevOff.has(k)}" data-tip="${attr(sevTip(k, counts[k]))}"><i></i>${counts[k]}<span>${sevWord(k, counts[k])}</span></button>`
     ).join("")}<div class="aside"><span id="alertTuneSlot"></span></div></div>`;
   $("alertTuneSlot").replaceWith(tune);
 
@@ -3315,20 +3386,22 @@ function drawAlerts(){
     return [pick(gwDressable)];
   };
   [gwUniformAllId] = ovAllPicks();
-  let html = "", k = 0;
+  let html = "";
   const folded = {watch: 0, opp: 0};
   ["crit", "watch", "opp"].forEach(band => {
     if(!bands[band].length) return;
     html += `<div class="ov-band ${band}" data-kind="${band}">${bandLabel(band, bands[band].length)}</div>`;
-    bands[band].forEach(a => {
-      const later = band !== "crit" && k++ >= OV_FIRST;
-      if(later) folded[band]++;
-      html += findingRow(a, {rich: band === "crit" || a.group === "taxeve", later, isNew: fresh.has(a.id)});
+    units.filter(u => u.band === band).forEach(u => {
+      if(u.later) folded[band] += u.rows.length;
+      if(u.rows.length > 1){ html += ovGroupHtml(u, fresh); return; }
+      const a = u.rows[0];
+      html += findingRow(a, {rich: band === "crit" || a.group === "taxeve", later: u.later, isNew: fresh.has(a.id)});
     });
   });
   $("alerts").innerHTML = list.length ? html + `<p class="quiet ov-filtered" id="ovFiltered" hidden>${tt("today.alerts.filtered", "Every finding is hidden by the severity filters above.")}</p>`
-    : `<div class="ov-empty"><b>${tt("today.alerts.none", "No urgent issues found in this snapshot")}</b><p>${
-      tt("today.alerts.none.sub2", "Nothing above the threshold in the kinds switched on.")}</p></div>`;
+    : `<p class="ov-empty">${D.businesses?.length ? tt("today.alerts.none", "No urgent issues found in this snapshot")
+      : `${tt("today.alerts.none.start", "Nothing needs attention before your first business opens.")} <a class="link" href="#expansion/open" data-ov-route="expansion/open">${
+        tt("today.alerts.none.open", "Plan a store")} ›</a>`}</p>`;
   $("alerts").classList.toggle("ov-all", ovShowAll);
   bindFindingRows($("alerts"), rows);
   const more = folded.watch + folded.opp;
@@ -3767,6 +3840,7 @@ function wireSiteCrumbs(){
 function paintSiteUp(on){
   const host = $("pageCompany");
   if(host) host.classList.toggle("ss-siteup", on);
+  if(typeof ctlHoist === "function") ctlHoist();
   if(on) ssMeasureMast();
 }
 function ssMeasureMast(){
@@ -5834,17 +5908,19 @@ function drawSite(){
     : grid.cap ? `${grid.cap}<small ${SMALL}>${tt("sp.tile.cap2", "/h")}</small>`
     : `—<small ${SMALL}>${tt("sp.tile.nodoor", "no building capacity")}</small>`;
   const ready = trend && trend.ready;
+  const moved = ready && trend.change ? pctWhole(trend.change) : 0;
   const trendChip = !sp ? ""
     : ready && trend.change !== null && trend.change !== undefined
-      ? chipHtml(trend.change < 0 ? "bad" : "dim", `${icon(trend.change < 0 ? "trend_dn" : "trend_up")}${pct(trend.change)}`,
-          tt("sp.trend.tip", "{now} this week against {before} the week before", {now: compact(trend.last7), before: compact(trend.prev7)}))
+      ? chipHtml(moved < 0 ? "bad" : "dim", `${moved ? icon(moved < 0 ? "trend_dn" : "trend_up") : ""}${pct(trend.change)}`,
+          tt("sp.trend.tip", "{now} this week against {before} the week before",
+            {now: (moved ? compact : fmt)(trend.last7), before: (moved ? compact : fmt)(trend.prev7)}))
     : ready
       ? chipHtml("none", "—", tt("sp.trend.nothing", "{now} this week; the week before took nothing to compare it with", {now: compact(trend.last7)}))
     : b.daysOpen < SP_TREND_MIN
       ? chipHtml("none", tt("sp.trend.ramp", "day {n} of {of}", {n: b.daysOpen, of: SP_TREND_MIN}),
           tt("sp.trend.ramp.tip", "A trend needs two full weeks. The first days are a ramp, not a trend."))
       : chipHtml("none", "—", tt("sp.trend.none", "No full fortnight of trading history here yet"));
-  const tone = ready && trend.change ? (trend.change < 0 ? "dn" : "up") : "";
+  const tone = moved ? (moved < 0 ? "dn" : "up") : "";
   const stats = !shelved ? "" : `
     <div class="sstat"><span class="lab">${tt("sp.tile.revenue", "Revenue yesterday")}</span><div class="v">${fmt(b.revenue)}${trendChip}</div>${
       sp ? spSpark(b.series, "revenue", true, tone) : ""}</div>
@@ -6579,25 +6655,12 @@ function planImportsState(rows, marks, nameOf, gaps = {}){
       ? tt("today.moves.plan.none.both", "No changes found, but {unnamed}, and factory lines need the game's text to be included.", {unnamed})
       : unnamed ? tt("today.moves.plan.none.unnamed", "No changes found, but {unnamed}.", {unnamed})
       : noText ? tt("today.moves.plan.none.text", "No changes found, but factory lines need the game's text to be included.") : "";
-    const margin = gaps.margin ? tt("today.moves.plan.margin",
-      {one: "one change that would restore the margin", other: "{n} changes that would restore the margin"}, {n: gaps.margin}) : "";
-    const lower = gaps.lower ? tt("today.moves.plan.lower",
-      {one: "one top-up to lower", other: "{n} top-ups to lower"}, {n: gaps.lower}) : "";
     return missing ? {badge: tt("today.moves.plan.badge.none", "NONE FOUND"), live: false, what: missing}
-      : margin || lower ? {badge: tt("today.moves.plan.badge.set", "ALL SET"), live: false, what: margin && lower
-          ? tt("today.moves.plan.short.both", "Nothing falls short. Supply lists {margin} and {lower}.", {margin, lower})
-          : tt("today.moves.plan.short", "Nothing falls short. Supply lists {changes}.", {changes: margin || lower})}
-      : {badge: tt("today.moves.plan.badge.set", "ALL SET"), live: false, what: tt("today.moves.plan.clear", "No changes found in the supply data.")};
+      : {badge: tt("today.moves.plan.badge.set", "ALL SET"), live: false, what: tt("today.moves.plan.clear.imports", "No import amount needs a change.")};
   }
-  const also = (gaps.margin || 0) + (gaps.lower || 0);
-  const moreText = gaps.margin && gaps.lower
-    ? tt("today.moves.plan.more.both", "{n} more on Supply only restore the margin or lower a target.", {n: also})
-    : gaps.margin ? tt("today.moves.plan.more.margin", "{n} more on Supply only restore the margin.", {n: also})
-    : gaps.lower ? tt("today.moves.plan.more.lower", "{n} more on Supply only lower a target.", {n: also}) : "";
-  const more = moreText ? ` ${moreText}` : "";
   if(!left.length) return {badge: tt("today.moves.plan.badge.ticked", "ALL TICKED"), live: false,
     what: tt("today.moves.plan.ticked", {one: "You ticked the one change. A change the game has taken leaves the list with the next save.",
-      other: "You ticked all {n}. A change the game has taken leaves the list with the next save."}, {n: rows.length}) + more};
+      other: "You ticked all {n}. A change the game has taken leaves the list with the next save."}, {n: rows.length})};
   const n = v => v === null || v === undefined ? tt("today.moves.plan.notSet", "not set") : num(v);
   const resume = r => !!r.paused;
   const change = r => r.proposed !== null && resume(r)
@@ -6616,7 +6679,7 @@ function planImportsState(rows, marks, nameOf, gaps = {}){
     const r = left[0], at = where(r), item = `<b>${esc(r.item)}</b>`;
     return {badge: tt("today.moves.plan.badge.one", "1 TO CHANGE"), live: true, what: (at
       ? tt("today.moves.plan.one.at", "{item} at {site}: {change}.", {item, site: esc(at), change: esc(change(r))})
-      : tt("today.moves.plan.one", "{item}: {change}.", {item, change: esc(change(r))})) + more};
+      : tt("today.moves.plan.one", "{item}: {change}.", {item, change: esc(change(r))}))};
   }
   const places = [...new Set(left.map(where).filter(Boolean))].map(esc);
   const changes = `<b>${tt("today.moves.plan.changes", {one: "{n} change", other: "{n} changes"}, {n: left.length})}</b>`;
@@ -6627,7 +6690,7 @@ function planImportsState(rows, marks, nameOf, gaps = {}){
     : places.length === 2 ? tt("today.moves.plan.many.at2", "{changes} at {site} and {other}, starting with {item}.",
         {changes, site: places[0], other: places[1], item: first})
     : tt("today.moves.plan.many.atMore", "{changes} at {site}, {other} and {rest} more, starting with {item}.",
-        {changes, site: places[0], other: places[1], rest: places.length - 2, item: first})) + more};
+        {changes, site: places[0], other: places[1], rest: places.length - 2, item: first}))};
 }
 
 const orderMarkCache = new Map();
@@ -6819,6 +6882,7 @@ function pgSupplyStale(){
   if(!hasData()) return;
   const here = page === "supply" ? `supply/${sub.supply}` : "";
   PAGE_DRAWS.forEach(row => { if(/^supply\/\w+$/.test(row[0]) && row[0] !== here) pageStale.add(row); });
+  ovStale();
 }
 function pgScheduleDone(key, last, answer){
   const print = ((answer || {}).after || {}).print;
@@ -7041,7 +7105,7 @@ function orderMarksRead(character){
   rememberJson(ORDER_MARKS_V2 + character, moved);
   return moved;
 }
-const sbSaveMarks = d => { if(d.storageKey) rememberJson(d.storageKey, [...d.marks]); };
+const sbSaveMarks = d => { if(d.storageKey) rememberJson(d.storageKey, [...d.marks]); ovStale(); };
 function sbChk(d, claimed, s, slug, kinds, line){
   const rows = (d.at.get(`${s ?? ""}|${slug}`) || []).filter(r => kinds.includes(r.kind) && !claimed.has(r.i)
     && (line === undefined || r.line === undefined || r.line === line));
@@ -7082,10 +7146,9 @@ function sbUpdateStrip(){
   Object.keys(sbLeft).forEach(v => { sbLeft[v] = d.byView[v].filter(open).length; });
   if(page === "supply") paintLocal();
   const unnamed = d.f.sites.reduce((n, s) => n + (s.unnamed || []).length, 0);
-  const urgent = rows.filter(r => !r.tight && !r.lower);
   const done = new Set(rows.filter(r => pgDone(d, r)).map(r => r.key));
-  paintPlanImports(planImportsState(urgent, done, s => D.businesses[s] ? shortName(D.businesses[s]) : null,
-    {complete: d.complete, unnamed, margin: rows.filter(r => r.tight && !done.has(r.key)).length, lower: rows.filter(r => r.lower && !done.has(r.key)).length}));
+  paintPlanImports(planImportsState(d.byView.imports, done, s => D.businesses[s] ? shortName(D.businesses[s]) : null, {complete: d.complete, unnamed}));
+  drawTaskCounts();
   if($("sbcTop")) sbPaintChangesTop(d);
 }
 function sbPaintTicks(d){
@@ -7744,7 +7807,8 @@ function sbShopsPart(d, claimed, view){
   });
   const kept = shelves.filter(r => r.keep);
   const all = sbWhich === "all";
-  const usual = (all ? shelves : kept).slice().sort((a, b) => szRank(a.fact) - szRank(b.fact) || (b.pressure ?? -1) - (a.pressure ?? -1));
+  const pending = r => !all && r.chk.some(c => !pgDone(d, c));
+  const usual = (all ? shelves : kept).slice().sort((a, b) => pending(b) - pending(a) || szRank(a.fact) - szRank(b.fact) || (b.pressure ?? -1) - (a.pressure ?? -1));
   const units = sbGroup(usual, r => r.fact.st === "idle" ? `${r.slug}|${r.fact.why}` : null, kids => {
     const english = typeof ttLang === "undefined" || ttLang === "en";
     const types = new Set(kids.map(k => { const b = D.businesses[k.s] || {};
@@ -8667,12 +8731,18 @@ function swNote(r){
   if(r.deliveryUnknown) return tt("sb.wholesale.checkDelivery", "Check the outstanding delivery date before buying");
   return "";
 }
-function swHtml(){
+let swOpen = null;
+const swRank = r => r.buy > 0 ? 0 : r.weekly > 0 && r.weekly !== r.current ? 1 : swIdle(r) ? 3 : 2;
+const swIdle = r => r.reason === "no-sales";
+function swHtml(solo){
   if(!odNeed("wholesale")) return `<div class="sw-plan">${odWaitHtml("wholesale", true)}</div>`;
   const data = D.wholesale;
-  if(!data) return "";
-  const scoped = swRows(), rows = scoped.filter(r => r.reason !== "route" && r.reason !== "import");
-  const managed = scoped.length - rows.length;
+  if(!data || data.available && !data.rows.length) return "";
+  const scoped = swRows(), plan = scoped.filter(r => r.reason !== "route" && r.reason !== "import");
+  const rows = plan.filter(r => sbMode.deliveries === "all" || !swIdle(r))
+    .map((r, i) => [r, i]).sort((a, b) => swRank(a[0]) - swRank(b[0]) || a[1] - b[1]).map(x => x[0]);
+  const unused = plan.length - rows.length, amounts = rows.filter(r => r.buy > 0 || r.weekly > 0).length;
+  const managed = scoped.length - plan.length;
   const shops = [...new Set(data.rows.map(r => r.s))].filter(s => D.businesses[s]);
   const options = shops.map(s => { const b = D.businesses[s];
     return `<option value="${attr(b.key)}"${swShop === b.key ? " selected" : ""}>${spEsc(shortName(b))}</option>`; }).join("");
@@ -8688,21 +8758,24 @@ function swHtml(){
       <td>${r.weekly === null ? "—" : `<b>${num(r.weekly)}</b>`}${r.current ? `<span class="sub">${tt("sb.wholesale.current", "Now {n:,} / week", {n: r.current})}</span>` : ""}</td></tr>`;
   }).join("");
   const buyable = rows.some(r => r.buy > 0), weekly = rows.some(r => r.weekly > 0);
-  return `<div class="sw-plan"><div class="sw-head"><h3>${spIcon("crate")}${tt("sb.wholesale.title", "Wholesale shopping & deliveries")}</h3>
-    <label>${tt("sb.wholesale.shop", "Shop")} <select data-sw-shop aria-label="${attr(tt("sb.wholesale.shop", "Shop"))}"><option value="">${tt("sb.scope.shops", "All shops")}</option>${options}</select></label></div>
+  if(!data.rows.length) return `<p class="quiet sw-none">${tt("sb.wholesale.noCatalogue", "Product data is unavailable for wholesale planning.")}</p>`;
+  return `<details class="sw-plan" id="swPlan"${swOpen === null ? solo ? " open" : "" : swOpen ? " open" : ""}><summary><h3>${spIcon("crate")}${tt("sb.wholesale.title.week", "Weekly shopping calculator")}</h3><span class="sw-n">${
+      tt("sb.wholesale.amounts", {one: "{n:,} row with quantities", other: "{n:,} rows with quantities"}, {n: amounts})}</span></summary>
+    <div class="sw-head"><label>${tt("sb.wholesale.shop", "Shop")} <select data-sw-shop aria-label="${attr(tt("sb.wholesale.shop", "Shop"))}"><option value="">${tt("sb.scope.shops", "All shops")}</option>${options}</select></label></div>
     <p>${tt("sb.wholesale.explain", "Plan seven days from now using recent weekly use plus a {margin}% margin.", {margin})} ${tt("sb.wholesale.buyExplain", "Buy now subtracts current stock and scheduled wholesale deliveries, while covering any gap before they arrive.")}</p>
     ${rows.length ? `<div class="scrollx"><table class="sb-t sw-table"><thead><tr>
       <th class="l">${tt("sb.wholesale.shop", "Shop")}</th><th class="l">${tt("sb.col.product", "Product")}</th>
       <th>${tt("sb.wholesale.use", "Uses / week")}</th><th>${tt("sb.col.onHand", "On hand")}</th>
       <th>${tt("sb.wholesale.scheduled", "Due in 7 days")}</th><th>${tt("sb.wholesale.buy", "Buy now")}</th>
       <th>${tt("sb.wholesale.weekly", "Weekly delivery")}</th></tr></thead><tbody>${body}</tbody></table></div>`
-      : `<p class="quiet">${data.available ? tt("sb.wholesale.empty", "No products need a wholesale plan in this selection.") : tt("sb.wholesale.noCatalogue", "Product data is unavailable for wholesale planning.")}</p>`}
+      : unused ? "" : `<p class="quiet">${data.available ? tt("sb.wholesale.empty", "No products need a wholesale plan in this selection.") : tt("sb.wholesale.noCatalogue", "Product data is unavailable for wholesale planning.")}</p>`}
+    ${unused ? `<p class="quiet">${tt("sb.wholesale.unused", {one: "{n:,} product without measured use is listed under Everything.", other: "{n:,} products without measured use are listed under Everything."}, {n: unused})}</p>` : ""}
     ${managed ? `<p class="quiet">${tt("sb.wholesale.managed", {one: "{n} product already has a daily delivery plan or an import; review that supply before adding a wholesale order.", other: "{n} products already have daily delivery plans or imports; review that supply before adding wholesale orders."}, {n: managed})}</p>` : ""}
     <details class="sw-help"><summary>${tt("sb.wholesale.setup", "Set up a weekly delivery")}</summary><p>${tt("sb.wholesale.setupText", "At a wholesaler in the game, choose the shop as the destination and repeat the order weekly using the Weekly delivery quantities.")} ${tt("sb.wholesale.totalText", "Each quantity is the total for that product at that shop across all repeating wholesale contracts.")}</p>
       <p>${tt("sb.wholesale.firstText", "Keep enough stock for the first delivery: a new contract is counted here after it appears in the next save.")} ${tt("sb.wholesale.forecastText", "These are estimates from recorded use; changed opening hours or demand can change what the shop needs.")}</p></details>
-    <div class="sw-actions"><button type="button" class="nx-btn sm" data-sw-copy="buy"${buyable ? "" : " disabled"}>${icon("copy")}${tt("sb.wholesale.copyBuy", "Copy shopping list")}</button>
+    ${amounts || rows.some(r => r.deliveryUnknown) ? `<div class="sw-actions"><button type="button" class="nx-btn sm" data-sw-copy="buy"${buyable ? "" : " disabled"}>${icon("copy")}${tt("sb.wholesale.copyBuy", "Copy shopping list")}</button>
       <button type="button" class="nx-btn sm" data-sw-copy="weekly"${weekly ? "" : " disabled"}>${icon("copy")}${tt("sb.wholesale.copyWeekly", "Copy weekly amounts")}</button>
-      <span class="sw-status" role="status"></span></div><textarea class="sb-fallback" aria-label="${attr(tt("sb.wholesale.copyText", "Wholesale list to copy"))}" hidden></textarea>${swOrderHtml()}</div>`;
+      <span class="sw-status" role="status"></span></div><textarea class="sb-fallback" aria-label="${attr(tt("sb.wholesale.copyText", "Wholesale list to copy"))}" hidden></textarea>${swOrderHtml()}` : ""}</details>`;
 }
 function swOrderSupplier(){
   const suppliers = (D.wholesale || {}).suppliers || [];
@@ -8793,14 +8866,17 @@ function drawDeliveriesView(){
   const shopsBody = shops.rows.length ? shops.html : "";
   const whBody = wh.every.length ? wh.blocks : "";
   const every = shops.rows.concat(wh.every), kept = shops.kept.concat(wh.kept);
-  sbFill(sec, sbToolbar("deliveries", {kinds: ["shops", "warehouses"]})
-    + swHtml()
-    + poContractsHtml("deliveries")
+  const calc = swHtml(!every.length), contracts = poContractsHtml("deliveries"), others = sbOthers(d, "deliveries", claimed);
+  const bare = !every.length && !calc && !contracts && !others && sbScope.deliveries === "all";
+  sbFill(sec, (bare ? "" : sbToolbar("deliveries", {kinds: ["shops", "warehouses"]}))
     + (every.length ? sbVerdict("deliveries", [shops.rows.length ? shops.verdict : "", wh.every.length ? sbLinesVerdict(wh.every) : ""].filter(Boolean).join(" "), false)
-      : sbVerdict("deliveries", tt("sb.del.none2", "No shelf or second-tier warehouse is on a delivery plan yet."), true, {keep: true}))
+      : sbVerdict("deliveries", D.businesses.length ? tt("sb.del.none2", "No shelf or second-tier warehouse is on a delivery plan yet.")
+        : `${tt("sb.del.none.start", "Deliveries appear here once a shop sells something.")} <a class="link" href="#expansion/open" data-ov-route="expansion/open">${tt("today.alerts.none.open", "Plan a store")}</a>`, D.businesses.length, {keep: true}))
     + group("shelves", tt("sb.del.shops2", "Shops"), tt("sb.del.shops.tip", "Daily top-ups and wholesale deliveries"), shopsBody)
     + group("crate", tt("sb.del.depots2", "Warehouses"), tt("sb.del.depots.tip", "Second tier: warehouses a daily round fills from another of yours"), whBody)
-    + sbOthers(d, "deliveries", claimed));
+    + others + calc + contracts);
+  const box = $("swPlan");
+  if(box) box.addEventListener("toggle", () => { swOpen = box.open; });
   featureDiscovery.refresh();
   if(sbAfterDraw("deliveries", every.filter(r => r.slug), kept)) return;
   sbWire(sec, [["shops", SB_SHOP_COLS], ["warehouses", SB_WH_COLS]], "deliveries");
@@ -9799,10 +9875,7 @@ function mcRequirementsHtml(requirements){
     return `<li><b>${spEsc(name)}</b> ${spEsc(state)} ${spEsc(cost)}${r.preparationDays ? " " + spEsc(tt("gr.mod.preparation", "Allow {n} days before opening.", {n: r.preparationDays})) : ""}</li>`;
   }).join("");
 }
-function mcCostsHtml(costs, requirements = [], reasons = [], weekly = false){
-  const req = [...new Map([...(costs?.requirements || []), ...(requirements || [])].map(r => [JSON.stringify(r), r])).values()];
-  const why = [...new Set([...(costs?.reasons || []), ...(reasons || [])])];
-  if(!req.length && !why.length && (!costs || (costs.status === "ready" && costs.dailyCents === 0 && costs.startupCents === 0))) return "";
+function mcCostLines(costs, weekly){
   const lines = [];
   if(costs && Number.isFinite(costs.dailyCents)) lines.push(weekly
     ? tt("gr.mod.week", "Additional mod operating costs: {amount} per week.", {amount: fmt(costs.dailyCents * 7 / 100)})
@@ -9811,6 +9884,14 @@ function mcCostsHtml(costs, requirements = [], reasons = [], weekly = false){
   if(costs?.assumptions?.includes("unforeseen-sick-pay-and-overtime-excluded")) lines.push(tt("gr.mod.absenceAssumption", "Wage estimates exclude unforeseen sick pay and overtime."));
   if(costs?.basis?.includes("accrual")) lines.push(tt("gr.mod.accrual", "Licence fees are spread over their term in this average; cash forecasts use their payment dates."));
   if(costs && Number.isFinite(costs.startupCents)) lines.push(tt("gr.mod.startup", "Mod setup costs: {amount} upfront.", {amount: fmt(costs.startupCents / 100)}));
+  return lines;
+}
+const mcIdle = costs => !costs || costs.status === "ready" && costs.dailyCents === 0 && costs.startupCents === 0;
+function mcCostsHtml(costs, requirements = [], reasons = [], weekly = false){
+  const req = [...new Map([...(costs?.requirements || []), ...(requirements || [])].map(r => [JSON.stringify(r), r])).values()];
+  const why = [...new Set([...(costs?.reasons || []), ...(reasons || [])])];
+  if(!req.length && !why.length && mcIdle(costs)) return "";
+  const lines = mcCostLines(costs, weekly);
   if(costs?.status === "unavailable" || why.length) lines.push(tt("gr.mod.incomplete", "This estimate is incomplete."));
   return `<div class="os-card mc-costs"><h3>${tt("gr.mod.title", "Mod costs and prerequisites")}</h3>${lines.map(x => `<p>${spEsc(x)}</p>`).join("")}<ul>${mcRequirementsHtml(req)}${why.map(x => `<li>${spEsc(mcReason(x))}</li>`).join("")}</ul></div>`;
 }
@@ -9839,7 +9920,7 @@ function mcAccountingHtml(observation){
   const omitted = (observation.knownOmittedCategories || []).join(", ");
   return `<details class="mc-accounting"><summary>${tt("co.mod.accounting", "Mod accounting observations")}</summary><p>${tt("co.mod.separate", "Recorded profit is unchanged; paid costs, accruals and balances are separate observations.")}</p>${observation.coverage !== "complete" ? `<p>${tt("co.mod.partial", "Coverage is incomplete; these records are not a total of all mod costs.")}</p>` : ""}${omitted ? `<p>${spEsc(tt("co.mod.omitted", "Known categories outside the statements: {categories}.", {categories: omitted}))}</p>` : ""}<ul>${rows}</ul></details>`;
 }
-function planCompatibilityText(facts, capability){
+function planCompatibilityList(facts, capability){
   const reasons = facts?.compatibility?.[capability] || [];
   const words = {
     equipmentUtilities: () => tt("gr.compat.utilities", "Equipment utility costs are not modelled, so operating profit and total running costs are unavailable."),
@@ -9849,8 +9930,9 @@ function planCompatibilityText(facts, capability){
     economyUnknown: () => tt("gr.compat.unknown", "Effective mod costs and opening requirements could not be verified; estimates and checklists may be incomplete."),
     marketingUnknown: () => tt("gr.compat.marketing", "This marketing model is not supported, so promotion forecasts, profit estimates and marketing changes are unavailable."),
   };
-  return [...new Set(reasons)].map(reason => (words[reason] || words.economyUnknown)()).join(" ");
+  return [...new Set(reasons)].map(reason => (words[reason] || words.economyUnknown)());
 }
+function planCompatibilityText(facts, capability){ return planCompatibilityList(facts, capability).join(" "); }
 function planCompatibilityHtml(facts, capability){
   const text = planCompatibilityText(facts, capability);
   return text ? `<p class="os-payback w" role="status">${spEsc(text)}</p>` : "";
@@ -11823,6 +11905,20 @@ function ofForHtml(){
   return `<span class="os-lab">${tt("gr.of.for", "For")}</span><nav class="ff-kind" aria-label="${attr(tt("gr.of.forAria", "What the plan is for"))}">${
     btn("new", tt("gr.of.for.new", "New factory"), "plus")}${owned.map(f => { const name = f.b.address || shortName(f.b); return btn(f.key, `<span translate="no">${spEsc(name)}</span>`, "factory", name); }).join("")}</nav>`;
 }
+let ofCompatOpen = false;
+function ofCompatHtml(inv, run){
+  const facts = ofFacts(), costs = run?.modCosts;
+  const why = [...new Set([...planCompatibilityList(facts, "factoryOpening"), ...planCompatibilityList(facts, "factoryRunning"),
+    ...[...(inv?.incomplete || []), ...(inv?.modCosts?.reasons || []), ...(run?.incomplete || []), ...(costs?.reasons || [])].map(mcReason)])];
+  const lines = mcIdle(costs) ? [] : mcCostLines(costs, true);
+  if(costs?.status === "unavailable" && !why.length) why.push(tt("gr.mod.incomplete", "This estimate is incomplete."));
+  if(!why.length && !lines.length) return "";
+  const one = why.length === 1 && !lines.length;
+  const head = one ? why[0] : why.length ? tt("gr.compat.head", "Some mod costs or requirements are unknown, so these estimates are incomplete.") : tt("gr.mod.title", "Mod costs and prerequisites");
+  return `<div class="ff-compat${why.length ? " w" : ""}">${why.length ? spIcon("alert") : ""}<p${why.length ? ` role="status"` : ""}>${spEsc(head)}</p>${one ? ""
+    : `<details data-of-compat${ofCompatOpen ? " open" : ""}><summary>${why.length ? tt("gr.compat.reasons", {one: "{n} reason", other: "{n} reasons"}, {n: why.length}) : tt("gr.compat.details", "Details")}</summary><ul>${
+      [...why, ...lines].map(x => `<li>${spEsc(x)}</li>`).join("")}</ul></details>`}</div>`;
+}
 function ofStripHtml(plan){
   const owned = ofIsOwned(), lines = ofLines(), made = lines.filter(l => l.m > 0);
   const cell = (lab, body, cls = "") => `<div${cls ? ` class="${cls}"` : ""}><span class="os-lab">${lab}</span>${body}</div>`;
@@ -11844,16 +11940,16 @@ function ofStripHtml(plan){
     : b ? `<b translate="no">${spEsc(b.address)}</b><small>${tt("gr.os.strip.where", "{hood} · {layout} · {m2} m² · rent {rent}/day",
       {hood: hoodName(b.hood), layout: osLayout(b), m2: num(b.m2), rent: mcEstimateMoney(b.rent)})}</small>`
     : `<b class="dim">${tt("gr.os.strip.nowhere", "Not picked yet")}</b><small>${tt("gr.of.strip.anysize", "a warehouse building, any size")}</small>`;
-  const inv = ofInvestment(plan), mode = ofMode(plan);
-  const invest = inv ? `<b class="m">${mcEstimateMoney(inv[mode])}</b><small>${inv.incomplete?.length ? tt("gr.compat.equipment", "Partial estimate") : inv.modEducation?.requirements?.length && Number.isFinite(inv.modEducation.totalCents) ? tt("gr.of.inv.educationTotal", "Includes full course tuition; upfront cash is shown separately") : owned ? tt("gr.of.strip.newOnly", "new machines only · one-off")
+  const inv = ofInvestment(plan), mode = ofMode(plan), sited = owned || !!b;
+  const invest = inv && sited ? `<b class="m">${mcEstimateMoney(inv[mode])}</b><small>${inv.incomplete?.length ? tt("gr.compat.equipment", "Partial estimate") : inv.modEducation?.requirements?.length && Number.isFinite(inv.modEducation.totalCents) ? tt("gr.of.inv.educationTotal", "Includes full course tuition; upfront cash is shown separately") : owned ? tt("gr.of.strip.newOnly", "new machines only · one-off")
       : mode === "self" ? tt("gr.of.strip.self", "Self-installation · one-off, upfront") : tt("gr.of.strip.firm", "Installation firm · one-off, upfront")}</small>`
-    : `<b class="dim">–</b><small>${tt("gr.os.strip.afterWhere", "after the location")}</small>`;
+    : `<b class="dim ff-ask">${tt("gr.of.strip.pickFirst", "Choose a building first")}</b>`;
   const run = ofRunning(plan, inv);
   const parts = (!run ? "" : run.rent ? tt("gr.of.strip.run.rent", "raw {raw} · wages {wages} · rent {rent}", {raw: fmt(run.raw), wages: fmt(run.wages), rent: fmt(run.rent)})
     : tt("gr.of.strip.run", "raw {raw} · wages {wages}", {raw: fmt(run.raw), wages: fmt(run.wages)})) + (run?.occupancyCosts ? " · " + tt("gr.ee.week", "EE {w}/week", {w:fmt(run.occupancyCosts.daily*7)}) : "");
-  const running = !run || run.total == null ? `<b class="dim">${tt("gr.os.none.short", "No estimate")}</b>${planCompatibilityHtml(ofFacts(), "factoryRunning")}` : `<b class="m">${tt("gr.of.strip.week", "{w}/week", {w: fmt(run.total)})}</b><small>${parts}</small><small>${tt("gr.of.strip.notInv", "not in the investment")}</small>`;
+  const running = !sited || !run || run.total == null ? `<b class="dim ff-ask">${sited ? tt("gr.os.none.short", "No estimate") : tt("gr.of.strip.pickFirst", "Choose a building first")}</b>` : `<b class="m">${tt("gr.of.strip.week", "{w}/week", {w: fmt(run.total)})}</b><small>${parts}</small><small>${tt("gr.of.strip.notInv", "not in the investment")}</small>`;
   return `<div class="os-pb ff-pb">${cell(tt("gr.of.strip.make", "Make"), make)}${cell(tt("gr.os.strip.whereLab", "Where"), where)}${
-    cell(tt("gr.os.strip.invest", "Investment"), invest + planCompatibilityHtml(ofFacts(), "factoryOpening"))}${cell(owned ? tt("gr.of.strip.runAdded", "Running costs added") : tt("gr.of.strip.runLab", "Running costs"), running + (run?.occupancyCosts?.entries || []).map(eeCostsHtml).join("") + mcCostsHtml(run?.modCosts, [], run?.incomplete, true), "ff-run")}</div>`;
+    cell(tt("gr.os.strip.invest", "Investment"), invest)}${cell(owned ? tt("gr.of.strip.runAdded", "Running costs added") : tt("gr.of.strip.runLab", "Running costs"), running, "ff-run")}</div>${ofCompatHtml(inv, run)}${(run?.occupancyCosts?.entries || []).map(eeCostsHtml).join("")}`;
 }
 
 function ofStartHtml(plan){
@@ -11946,7 +12042,7 @@ function ofPlansHtml(){
     return planRowHtml("of", {id: p.id, cls: "", title: spEsc(ofPlanName(p)), sub, stage: ofStepLabel(p.step), pct: Math.round((at + 1) / OF_STEPS.length * 100),
       value: p.inv != null ? fmt(p.inv) : `<span class="os-dim">–</span>`, drop: tt("gr.of.plans.drop", "Delete the plan {name}", {name: ofPlanName(p)})});
   });
-  return planCompatibilityHtml(ofFacts(), "factoryOpening") + planListHtml(tt("gr.of.plans.title", "Your factory plans"), rows);
+  return planListHtml(tt("gr.of.plans.title", "Your factory plans"), rows);
 }
 
 function ofShowFinder(){
@@ -11984,9 +12080,9 @@ function ofInvestHtml(plan){
     <div class="aside"><span>${owned ? tt("gr.of.inv.added", "Added") : (inv.incomplete?.length || F.compatibility?.factoryOpening?.length) ? tt("gr.compat.equipment", "Partial estimate") : tt("gr.of.inv.ready", "Ready to produce")}</span><b>${owned ? tt("gr.os.inv.items", {one: "{n} item", other: "{n} items"}, {n: inv.items})
       : tt("gr.of.inv.itemsTruck", {one: "{n} item · 1 truck", other: "{n} items · 1 truck"}, {n: inv.items})}</b>
     <span>${tt("gr.os.inv.itemsLab", "Items")}</span><b>${mcEstimateMoney(inv.furniture)}</b></div></div>`;
-  if(!inv.items && owned) return planCompatibilityHtml(F, "factoryOpening") + mcCostsHtml(inv.modCosts, inv.modRequirements, inv.incomplete) + mcEducationHtml(inv.modEducation) + ofModInvestmentHtml(inv) + tool + `<p class="quiet os-gap">${tt("gr.of.inv.nothing", "Nothing to buy: the plan adds no machine and no shelf.")}</p>`;
+  if(!inv.items && owned) return mcCostsHtml(inv.modCosts && {...inv.modCosts, reasons: []}, inv.modRequirements) + mcEducationHtml(inv.modEducation) + ofModInvestmentHtml(inv) + tool + `<p class="quiet os-gap">${tt("gr.of.inv.nothing", "Nothing to buy: the plan adds no machine and no shelf.")}</p>`;
   const body = mode === "self" ? ofSelfHtml(inv) : ofFirmHtml(inv);
-  return planCompatibilityHtml(F, "factoryOpening") + mcCostsHtml(inv.modCosts, inv.modRequirements, inv.incomplete) + mcEducationHtml(inv.modEducation) + ofModInvestmentHtml(inv) + tool + body + (owned ? "" : ofFinHtml(plan, inv))
+  return mcCostsHtml(inv.modCosts && {...inv.modCosts, reasons: []}, inv.modRequirements) + mcEducationHtml(inv.modEducation) + ofModInvestmentHtml(inv) + tool + body + (owned ? "" : ofFinHtml(plan, inv))
     + `<div class="ff-next"><button type="button" class="os-cta" data-of-step="until">${ofStepLabel("until")}${icon("go")}</button></div>`;
 }
 const ofWhy = (kind, inv) => kind === "shelf"
@@ -12406,6 +12502,7 @@ function ofDraw(){
   const what = ofStep === "what";
   $("ofCtl").innerHTML = ofCtlHtml(plan);
   $("ofStrip").innerHTML = ofStripHtml(plan);
+  q("#ofStrip [data-of-compat]")?.addEventListener("toggle", e => { ofCompatOpen = e.target.open; });
   ["ofStart", "planBody", "ofWhat"].forEach(id => { const el = $(id); if(el) el.hidden = !what; });
   $("ofStart").innerHTML = what ? ofStartHtml(plan) : "";
   $("ofWhat").innerHTML = what ? ofWhatHtml(plan) : "";
@@ -12433,6 +12530,7 @@ function ofAfterLines(){
   if(!ofSyncPlan() || ofStep !== "what") return;
   const plan = ofPlan();
   $("ofStrip").innerHTML = ofStripHtml(plan);
+  q("#ofStrip [data-of-compat]")?.addEventListener("toggle", e => { ofCompatOpen = e.target.open; });
   $("ofStart").innerHTML = ofStartHtml(plan);
   $("ofWhat").innerHTML = ofWhatHtml(plan);
   const next = q("#ofBody .ff-next");
@@ -13053,7 +13151,7 @@ function reBuyCtl(re){
   const pb = reMedian(re.buy.filter(x => x.payback).map(x => x.payback));
   const seg = `<span class="seg" role="group" aria-label="${attr(tt("re.sort.label", "Sort by"))}" data-re-sort-seg><a href="#" data-re-sort="price"${reBuySort === "price" ? ` class="on"` : ""}>${
     tt("re.sort.price", "Price")}</a><a href="#" data-re-sort="payback"${reBuySort === "payback" ? ` class="on"` : ""}>${tt("re.sort.payback", "Payback")}</a></span>`;
-  const head = pb ? `<span class="re-head">${tt("re.payback.all", "Every building pays back in about {d} at the best price",
+  const head = pb ? `<span class="re-head">${tt("re.payback.median", "Median payback ≈ {d} at best rent",
     {d: `<b>${tt("re.days.long", {one: "{n:,} day", other: "{n:,} days"}, {n: Math.round(pb / 50) * 50})}</b>`})}</span>` : "";
   return seg + head;
 }
@@ -14378,28 +14476,31 @@ function wireMods(){
   on("change", "[data-sf-at]", () => sfRemember());
 }
 
+function ovTaskCount(id, n, words, cls = ""){
+  const el = q(`[data-ov-count="${id}"]`);
+  if(!el) return;
+  const text = words(n);
+  el.hidden = !n && !cls.includes("q");
+  el.className = `c${cls ? " " + cls : ""}`;
+  el.textContent = text;
+}
+function drawTaskCounts(){
+  if(!$("toolPanels") || !hasData()) return;
+  const changes = n => tt("today.task.changes", "{n} to change", {n});
+  ovTaskCount("deliveries", routeCount("supply/deliveries"), changes);
+  if((((D.supply || {}).factories || {}).sites || []).length) ovTaskCount("production", routeCount("supply/production"), changes);
+  else ovTaskCount("production", 0, () => tt("today.task.noFactory", "no factory yet"), "q");
+}
 function drawTools(){
   if(!$("toolPanels") || !hasData()) return;
   const lines = alertLines().filter(a => !kindOff(a));
   const count = kinds => lines.filter(a => kinds.includes(a.group)).length;
-  const set = (id, n, cls = "", words = "") => {
-    const el = q(`[data-ov-count="${id}"]`);
-    if(!el) return;
-    el.hidden = !n && !words;
-    el.className = `c${cls ? " " + cls : ""}`;
-    el.textContent = words || String(n);
-    if(words) el.removeAttribute("aria-label");
-    else el.setAttribute("aria-label", tt("today.task.count", {one: "{n} finding", other: "{n} findings"}, {n}));
-  };
-  set("deliveries", count(["unplanned", "unsourced", "outruns", "topup", "wholesale", "target", "dead", "notrouted"]));
-  const factories = ((D.supply || {}).factories || {}).sites || [];
-  if(!factories.length) set("production", 0, "q", tt("today.task.noFactory", "no factory yet"));
-  else set("production", lines.filter(a => ["feed", "unnamed", "unset"].includes(a.group) || (a.group === "staff" && ovAtFactory(a))).length);
-  set("demands", count(["jobdemand", "companydemand"]), "b");
+  const findings = n => tt("today.task.count", {one: "{n} finding", other: "{n} findings"}, {n});
+  drawTaskCounts();
+  ovTaskCount("demands", routeCount("staffing/needs"), findings, "b");
   const demandsLink = q('[data-ov-count="demands"]')?.closest("a");
   if(demandsLink) demandsLink.dataset.ovInto = nxFindings(["jobdemand", "companydemand"]).length ? "#nxDemands" : "#secStaff";
-  set("standards", count(["satisfaction", "promotion", "uniform", "bathroom", "toiletprivacy", "sink", "music", "interior"]));
-  set("hire", 0);
+  ovTaskCount("standards", count(["satisfaction", "promotion", "uniform", "bathroom", "toiletprivacy", "sink", "music", "interior"]), findings);
 }
 const nxFindings = kinds => [...alertLines(), ...(alertMinor().rows || [])].filter(a => kinds.includes(a.group));
 const nxSites = rows => [...new Map(rows.map(a => alertSite(a)).filter(Boolean).map(b => [b.key, b])).values()];
@@ -14620,6 +14721,59 @@ function schedStatus(b){
       {now: c.now, week: c.staffed, n: people})
     : tt("co.sched.plan", "{now} entries now, {week} in the plan", {now: c.now, week: c.staffed});
 }
+function schedDelta(b){
+  if(b.status === "office"){
+    const o = gwOfficeRow(b.key);
+    if(o?.variant === "open") return tt("co.sched.row.open", "every hour");
+    if(o && o.demandBased) return tt("co.sched.row.demand", "by demand");
+    return o && (o.shifts || []).length && o.computers
+      ? tt("co.sched.row.desks", "{s} of {n} staffed", {s: o.staffedComputers || 0, n: o.computers}) : tt("co.sched.row.none", "no plan");
+  }
+  const base = spRosterRow(b.key);
+  if(!base || base.failed) return tt("co.sched.row.none", "no plan");
+  if(base.unavailable === "modCompatibility") return tt("co.sched.row.unavailable", "unavailable");
+  const r = spRowLess(spShownRow(base));
+  if(!(r.shifts || []).length) return tt("co.sched.row.none", "no plan");
+  const c = spRosterCounts(r), gap = c.staffed - c.now;
+  if(gap) return tt("co.sched.row.gap", {one: "{gap} entry", other: "{gap} entries"}, {n: Math.abs(gap), gap: `${gap > 0 ? "+" : "−"}${num(Math.abs(gap))}`});
+  const id = s => [s.d, s.s, s.f, s.t, s.p, s.k || ""].join("|");
+  const now = new Set(((r.current || {}).list || []).map(id));
+  const moved = r.shifts.filter(s => !now.has(id(s))).length;
+  return moved ? tt("co.sched.row.changed", "{n} changed", {n: moved}) : tt("co.sched.row.same", "unchanged");
+}
+const SCHED_FIND_MIN = 7;
+let schedOpen = false, schedFind = "", schedFindWho = null;
+const schedNarrow = () => !!(window.matchMedia && matchMedia("(max-width:900px)").matches);
+function schedFindApply(){
+  const box = q("#secSchedules .sch-list");
+  if(!box) return;
+  const want = schedFind.trim().toLocaleLowerCase();
+  let shown = 0;
+  $$(".sch-group", box).forEach(g => {
+    let n = 0;
+    $$(".sch-item", g).forEach(x => { x.hidden = !!want && !x.dataset.find.toLocaleLowerCase().includes(want); if(!x.hidden) n++; });
+    g.hidden = !n;
+    const count = q(".sch-lab small", g);
+    if(count) count.textContent = num(n);
+    shown += n;
+  });
+  const none = q(".sch-nomatch", box);
+  if(none) none.hidden = !!shown;
+}
+function schedReveal(){
+  const list = q("#schPick"), on = list && q(".sch-item.on", list);
+  if(!on || on.hidden || !list.clientHeight) return;
+  const a = list.getBoundingClientRect(), b = on.getBoundingClientRect();
+  if(b.top < a.top) list.scrollTop -= a.top - b.top + 8;
+  else if(b.bottom > a.bottom) list.scrollTop += b.bottom - a.bottom + 8;
+}
+function schedOpenSet(open){
+  schedOpen = !!open;
+  const box = q("#secSchedules .sch-list"), btn = q("#secSchedules [data-sched-open]");
+  if(box) box.classList.toggle("open", schedOpen);
+  if(btn) btn.setAttribute("aria-expanded", String(schedOpen));
+  if(schedOpen) schedReveal();
+}
 function schedProgress(b){
   const rec = pgOfFamily("schedule").find(r => r.target && r.target.site === b.key);
   if(rec) return {state: rec.state === "confirmed" ? "confirmed" : rec.state === "changed" ? "changed" : "applied", rec};
@@ -14630,6 +14784,7 @@ function schedProgress(b){
   if(tickable.length && spTyped(row, tickable, spTicksRead(spTickKey(row))) === tickable.length) return {state: "marked", rec: null};
   return null;
 }
+const schedFindText = b => [baseName(b), b.neighbourhood ? hoodName(b.neighbourhood) : "", b.code || "", b.type || ""].join(" ");
 function schedChosen(sites){
   const has = key => sites.some(b => b.key === key);
   if(schedLit && has(schedLit)) return schedLit;
@@ -14644,22 +14799,30 @@ function drawSchedules(){
   const missing = ["staffing", "officeStaffing", "hiring"].filter(n => !odNeed(n));
   if(missing.length){ host.innerHTML = missing.map(n => odWaitHtml(n)).join(""); return; }
   const sites = D.businesses.filter(b => b.status === "retail" || b.status === "office");
-  const lit = schedChosen(sites);
+  if(!sites.length){
+    host.innerHTML = `${sechead(tt("co.sched.title.all", "Shop and office schedules"), {sr: true})}<p class="quiet nx-none">${tt("co.sched.noSites.next", "Schedules appear here once you open a shop or office.")} <a class="link" href="#expansion/open" data-ov-route="expansion/open">${
+      tt("today.alerts.none.open", "Plan a store")}</a></p>`;
+    return;
+  }
+  const lit = schedChosen(sites), hadList = q("#schPick", host), listAt = hadList ? hadList.scrollTop : null;
   const factories = ((D.supply || {}).factories || {}).sites || [];
+  const findable = sites.length + factories.length >= SCHED_FIND_MIN;
+  if(!findable || schedFindWho !== szWho()) schedFind = "";
+  schedFindWho = szWho();
   const item = b => {
     const pg = schedProgress(b);
-    return `<button type="button" class="sch-item${b.key === lit ? " on" : ""}" data-sched-pick="${attr(b.key)}" aria-pressed="${b.key === lit}">
-      ${hoodHtml(b)}<span class="nm">${spEsc(shortName(b))}</span><span class="st">${spEsc(schedStatus(b))}</span>${pg ? `<span class="pg">${pgPill(pg.state, pg.rec)}</span>` : ""}</button>`;
+    return `<button type="button" class="sch-item${b.key === lit ? " on" : ""}" data-sched-pick="${attr(b.key)}" data-find="${attr(schedFindText(b))}" aria-pressed="${b.key === lit}" data-tip="${attr(schedStatus(b))}">
+      ${hoodHtml(b)}<span class="nm">${spEsc(shortName(b))}</span><span class="st">${spEsc(schedDelta(b))}</span>${pg ? `<span class="pg">${pgPill(pg.state, pg.rec)}</span>` : ""}</button>`;
   };
   const shops = sites.filter(b => b.status === "retail"), offices = sites.filter(b => b.status === "office");
-  const group = (label, list) => list.length ? `<p class="sch-lab">${label}<small>${list.length}</small></p>${list.map(item).join("")}` : "";
-  const facs = factories.length ? `<p class="sch-lab">${tt("co.sched.factories", "Factories")}<small>${factories.length}</small></p>${factories.map(f => {
+  const group = (label, list) => list.length ? `<div class="sch-group"><p class="sch-lab">${label}<small>${list.length}</small></p>${list.map(item).join("")}</div>` : "";
+  const facs = factories.length ? `<div class="sch-group"><p class="sch-lab">${tt("co.sched.factories", "Factories")}<small>${factories.length}</small></p>${factories.map(f => {
     const b = D.businesses[f.s];
-    return b ? `<button type="button" class="sch-item fac" data-sched-fac="${attr(b.key)}">${hoodHtml(b)}<span class="nm">${spEsc(shortName(b))}</span><span class="st">${
-      tt("co.sched.fac.st", "Factory staffing · Supply › Production")}</span><span class="go">${icon("go")}</span></button>` : "";
-  }).join("")}` : "";
+    return b ? `<button type="button" class="sch-item fac" data-sched-fac="${attr(b.key)}" data-find="${attr(schedFindText(b))}" data-tip="${attr(tt("co.sched.fac.st", "Factory staffing · Supply › Production"))}">${
+      hoodHtml(b)}<span class="nm">${spEsc(shortName(b))}</span><span class="st">${tt("co.sched.row.fac", "in Production")}</span><span class="go">${icon("go")}</span></button>` : "";
+  }).join("")}</div>` : "";
   const b = lit ? D.businesses.find(x => x.key === lit) : null;
-  let detail = `<p class="quiet">${tt("co.sched.noSites", "No shop or office yet.")}</p>`;
+  let detail = "";
   if(b){
     const block = b.status === "office" ? spOfficeRoster(b) : spRosterBlock(b);
     const body = block ? block
@@ -14671,13 +14834,20 @@ function drawSchedules(){
       : pg.state === "changed" ? tt("co.sched.pg.changed", "The week in the game has changed since it was written from here.")
       : tt("co.sched.pg.applied", "Written from here; confirmed once the board reads the game again.")}</span></p>` : "";
     detail = `<div class="sch-head">${hoodHtml(b)}<h3 tabindex="-1">${spEsc(baseName(b))}</h3><span class="sub">${spEsc(b.type || "")}${b.neighbourhood ? ` · ${spEsc(hoodName(b.neighbourhood))}` : ""}</span>
-      <a class="link" href="${attr(siteHref(b.key))}" data-sched-site="${attr(b.key)}">${tt("co.sched.page", "Business page")}</a></div>${pgLine}${finds.length
+      <a class="link" href="${attr(siteHref(b.key))}" data-sched-site="${attr(b.key)}">${tt("co.sched.page", "Business page")}</a></div><p class="sch-counts">${spEsc(schedStatus(b))}</p>${pgLine}${finds.length
       ? `<div class="sch-finds">${finds.map(a => `<p>${spIcon(a.group === "idlestaff" ? "clock" : "alert")}<span>${spEsc(splitFinding(a).what)}</span></p>`).join("")}<a class="link" href="${
         attr(siteHref(b.key))}" data-sched-hours="${attr(b.key)}">${tt("co.sched.hours", "See customers by hour")}</a></div>` : ""}${body}`;
   }
   host.innerHTML = `${sechead(tt("co.sched.title.all", "Shop and office schedules"), {sr: true})}
-    <div class="sch-grid"><nav class="sch-list" aria-label="${attr(tt("co.sched.list", "Businesses to schedule"))}">${group(tt("nav.sub.shops", "Shops"), shops)}${
-      group(tt("co.sched.offices", "Offices"), offices)}${facs}</nav><div class="sch-detail" id="schDetail">${detail}</div></div>`;
+    <div class="sch-grid"><nav class="sch-list${schedOpen ? " open" : ""}" aria-label="${attr(tt("co.sched.list", "Businesses to schedule"))}"><div class="sch-top">
+      <button type="button" class="sch-cur" data-sched-open aria-controls="schPick" aria-expanded="${schedOpen || !schedNarrow()}" aria-label="${attr(tt("co.sched.cur", "Selected: {name}. Choose another site", {name: shortName(b)}))}">${
+        hoodHtml(b)}<span class="nm">${spEsc(shortName(b))}</span><span class="st">${spEsc(schedDelta(b))}</span><svg viewBox="0 0 24 24" aria-hidden="true">${PATHS.chevDown}</svg></button>${findable
+        ? `<label class="srch sch-find">${ICON.search || ""}<input type="search" id="schFind" value="${attr(schedFind)}" placeholder="${attr(tt("co.sched.find", "Find a site"))}" aria-label="${attr(tt("co.sched.find.aria", "Find a site by name or neighbourhood"))}"></label>` : ""}</div>
+      <div class="sch-scroll" id="schPick">${group(tt("nav.sub.shops", "Shops"), shops)}${
+      group(tt("co.sched.offices", "Offices"), offices)}${facs}<p class="quiet sch-nomatch" hidden>${tt("co.sched.find.none", "No site by that name.")}</p></div></nav><div class="sch-detail" id="schDetail">${detail}</div></div>`;
+  schedFindApply();
+  if(listAt !== null) $("schPick").scrollTop = listAt;
+  schedReveal();
   schedApplyView();
   featureDiscovery.refresh();
 }
@@ -15317,7 +15487,7 @@ function sdFootPaint(){
 function phoneNavHtml(){
   return AREAS.filter(a => a.phone !== false).map(a => `<a href="#${a.id}" data-id="${a.id}">${icon(a.icon)}<span>${a.label}</span>${
     a.id === "overview" ? `<span class="nx-n" data-nav-crit hidden></span>` : ""}</a>`).join("")
-    + `<button type="button" id="phoneMore" aria-haspopup="true" aria-expanded="false">${icon("map")}<span>${tt("nav.more.phone", "Map & more")}</span></button>`;
+    + `<button type="button" id="phoneMore" aria-haspopup="true" aria-expanded="false" aria-label="${attr(tt("nav.more.phone", "Map & more"))}">${icon("map")}<span>${tt("nav.more.phone.short", "More")}</span></button>`;
 }
 $("nav").innerHTML = navHtml();
 if($("navRefs")) $("navRefs").innerHTML = refsHtml();
@@ -15440,6 +15610,16 @@ function paintLocal(){
   featureDiscovery.refresh();
   sdPlaceViews();
   ctlHoist();
+  localReveal();
+}
+function localReveal(){
+  const strip = $("localNav"), on = strip && typeof strip.querySelector === "function" && strip.querySelector("a.on");
+  if(!on || typeof on.getBoundingClientRect !== "function") return;
+  for(const box of [strip, strip.parentNode]){
+    if(!box || !(box.scrollWidth > box.clientWidth + 1)) continue;
+    const a = box.getBoundingClientRect(), b = on.getBoundingClientRect();
+    if(b.left < a.left + 24 || b.right > a.right - 24) box.scrollLeft += b.left + b.width / 2 - (a.left + a.width / 2);
+  }
 }
 var viewTips = {};
 function viewTip(id, html){
@@ -15461,7 +15641,7 @@ function ctlReturn(el){
 function ctlHoist(){
   const slot = ctlSlot();
   if(!slot) return;
-  const want = route;
+  const want = page === "company" && siteOpen ? "" : route;
   [...slot.children].forEach(el => { if(el.dataset.viewCtl !== want || !(el._ctlHome && el._ctlHome.isConnected)) ctlReturn(el); });
   const el = [...document.querySelectorAll(".wrap .page [data-view-ctl]")].find(x => x.dataset.viewCtl === want);
   if(el){
@@ -17413,14 +17593,23 @@ const wireAdapters = once(() => {
   on("click", "[data-price-guide]", (btn, e) => { e.preventDefault(); ssPrices(btn.dataset.priceGuide); });
   on("click", "[data-sched-pick]", (btn, e) => {
     e.preventDefault();
+    schedOpen = false;
     schedPick(btn.dataset.schedPick);
     schedKeep();
     wireAll();
     const h = q("#schDetail h3");
     if(h) h.focus({preventScroll: true});
-    const d = $("schDetail");
-    if(d && d.getBoundingClientRect().top < 0) d.scrollIntoView({block: "start"});
+    const at = schedNarrow() ? q("#secSchedules .sch-list") : $("schDetail"), top = at ? at.getBoundingClientRect().top : 0;
+    if(at && (top < 0 || schedNarrow() || top > innerHeight * .6)) at.scrollIntoView({block: "start"});
   });
+  on("click", "[data-sched-open]", (btn, e) => {
+    e.preventDefault();
+    if(schedNarrow()){ schedOpenSet(!schedOpen); return; }
+    if(schedFind){ schedFind = ""; const f = $("schFind"); if(f) f.value = ""; schedFindApply(); }
+    schedReveal();
+    q("#schPick .sch-item.on")?.focus({preventScroll: true});
+  });
+  on("input", "#schFind", el => { schedFind = el.value; schedFindApply(); });
   on("click", "[data-sched-fac]", (btn, e) => {
     e.preventDefault();
     sbScope.production = `site:${btn.dataset.schedFac}`;
@@ -17727,10 +17916,12 @@ const sevOff = new Set();
 function applySev(){
   $$(".sev[data-kind]").forEach(s => {
     s.classList.toggle("off", sevOff.has(s.dataset.kind));
-    if(s.tagName === "BUTTON") s.setAttribute("aria-pressed", String(!sevOff.has(s.dataset.kind)));
+    if(s.tagName !== "BUTTON") return;
+    s.setAttribute("aria-pressed", String(!sevOff.has(s.dataset.kind)));
+    if(s.dataset.n) s.dataset.tip = sevTip(s.dataset.kind, +s.dataset.n);
   });
   $$("#alerts .find").forEach(f => f.classList.toggle("hide", [...sevOff].some(k => f.classList.contains(k))));
-  $$("#alerts .ov-band").forEach(b => b.classList.toggle("hide", sevOff.has(b.dataset.kind)));
+  $$("#alerts .ov-band, #alerts .ov-group").forEach(b => b.classList.toggle("hide", sevOff.has(b.dataset.kind)));
   const all = $$("#alerts .find"), none = $("ovFiltered");
   if(none) none.hidden = !(all.length && all.every(f => f.classList.contains("hide")));
   const box = $("alerts");
@@ -17763,16 +17954,18 @@ function findGone(f, on){ f.classList.toggle("gone", on); f.inert = on; }
 const bindFinds = once(() => {
   on("click", ".find .mark", (m, e) => {
     e.preventDefault(); e.stopPropagation();
-    const f = m.closest(".find"); findGone(f, true);
+    const f = m.closest(".find"), grouped = !!f.closest(".ov-group"); findGone(f, true);
     if(f.dataset.id){ silencedIds.add(f.dataset.id); saveSilenced(); }
     silencedLine();
     gwRelabelAll();
-    if(ovMovePicks()){ const undo = document.querySelector("#silenced a"); if(undo) undo.focus(); }
+    if(grouped) drawAlerts();
+    if(ovMovePicks() || grouped){ const undo = document.querySelector("#silenced a"); if(undo) undo.focus(); }
   }, true);
   on("click", ".silenced a", (a, e) => {
     e.preventDefault();
     const last = [...silencedIds].pop();
     silencedIds.clear(); saveSilenced();
+    drawAlerts();
     $$(".find.gone").forEach(f => findGone(f, false));
     silencedLine();
     ovMovePicks();

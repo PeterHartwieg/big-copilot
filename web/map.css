@@ -10,8 +10,8 @@
 .sev.lay{border:1px solid transparent;background:none;font:500 12.5px/1 "IBM Plex Mono",monospace;appearance:none;-webkit-appearance:none}
 .sev.lay.off{opacity:.35}.sev.lay.off:hover{opacity:.6}
 .sev.mine i{background:var(--accent)}.sev.own i{background:var(--info)}.sev.home i{background:var(--ink)}.sev.fnd i{background:var(--warn)}.sev.all i{background:transparent;border:1px solid var(--ink-3);box-sizing:border-box}
-.srch{display:flex;align-items:center;gap:8px;height:32px;padding:0 10px;border-radius:7px;border:1px solid var(--rule);background:var(--surface);color:var(--ink-3);width:250px;transition:border-color .15s,width .25s;cursor:text}
-.srch:focus-within{border-color:var(--ink-3);color:var(--ink-2);width:300px}
+.srch{display:flex;align-items:center;gap:8px;height:34px;padding:0 11px;border-radius:9px;border:1px solid var(--rule);background:var(--surface);box-shadow:var(--shadow);color:var(--ink-3);width:250px;transition:border-color .15s,width .25s,box-shadow .15s;cursor:text}
+.srch:focus-within{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft);color:var(--ink-2);width:300px}
 .srch svg{width:15px;height:15px;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;flex:none}
 .srch input{flex:1;min-width:0;border:0;background:none;color:var(--ink);font:inherit;font-size:13px;outline:none;padding:0}
 .srch input::placeholder{color:var(--ink-3)}
@@ -138,7 +138,7 @@
 
 .citymap{position:relative;margin-top:16px;z-index:1}
 .citymap.narrow{display:flex;flex-direction:column;gap:12px}
-.stage{position:relative;height:720px;border-radius:10px;border:1px solid var(--rule-soft);background:#0d100f;overflow:hidden;user-select:none;-webkit-user-select:none;min-width:0}
+.stage{position:relative;height:720px;border-radius:12px;border:1px solid var(--rule-soft);box-shadow:var(--shadow);background:#0b0e0d;overflow:hidden;user-select:none;-webkit-user-select:none;min-width:0}
 .map-canvas{display:block;width:100%;height:100%;touch-action:none;cursor:grab}
 .map-canvas.dragging{cursor:grabbing}
 .map-canvas .fp{fill:transparent;stroke:none;cursor:pointer;transition:fill .2s,stroke .2s}

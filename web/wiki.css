@@ -8,10 +8,10 @@
 .wiki .wk-state p{margin:0 0 12px}
 
 .wiki .wk-top{margin-top:8px}
-.wiki .wk-srch{display:flex;align-items:center;gap:8px;height:40px;padding:0 12px;border-radius:8px;
-  border:1px solid var(--rule);background:var(--surface);color:var(--ink-3);width:min(420px,100%);
-  transition:border-color .15s,color .15s}
-.wiki .wk-srch:focus-within{border-color:var(--ink-3);color:var(--ink-2)}
+.wiki .wk-srch{display:flex;align-items:center;gap:8px;height:40px;padding:0 12px;border-radius:10px;
+  border:1px solid var(--rule);background:var(--surface);box-shadow:var(--shadow);color:var(--ink-3);width:min(420px,100%);
+  transition:border-color .15s,color .15s,box-shadow .15s}
+.wiki .wk-srch:focus-within{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft);color:var(--ink-2)}
 .wiki .wk-srch svg{width:16px;height:16px;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;flex:none}
 .wiki .wk-srch input{flex:1;min-width:0;border:0;background:none;color:var(--ink);font:inherit;font-size:14px;outline:none}
 .wiki .wk-srch input::placeholder{color:var(--ink-3)}
@@ -19,11 +19,11 @@
 .wiki .wk-cnt{font:500 11px/1 "IBM Plex Mono",monospace;color:var(--ink-3);flex:none}
 
 .wiki .wk-shelf{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px;margin-top:22px}
-.wiki .wk-cat{position:relative;padding:18px 18px 16px;border-radius:12px;background:var(--surface);
-  border:1px solid var(--rule-soft);text-decoration:none;color:inherit;display:flex;flex-direction:column;gap:12px;
+.wiki .wk-cat{position:relative;padding:18px 18px 16px;border-radius:14px;background:var(--surface);
+  border:1px solid var(--rule-soft);box-shadow:var(--shadow);text-decoration:none;color:inherit;display:flex;flex-direction:column;gap:12px;
   transform:perspective(900px) rotateX(var(--rx,0deg)) rotateY(var(--ry,0deg));
-  transition:transform .12s ease-out,border-color .2s,opacity .25s;transform-style:preserve-3d}
-.wiki .wk-cat:hover,.wiki .wk-cat:focus-visible{border-color:var(--rule);color:inherit}
+  transition:transform .12s ease-out,border-color .2s,box-shadow .2s,opacity .25s;transform-style:preserve-3d}
+.wiki .wk-cat:hover,.wiki .wk-cat:focus-visible{border-color:var(--accent);box-shadow:var(--shadow-md);color:inherit}
 .wiki .wk-cat .wk-ic{width:40px;height:40px;border-radius:10px;background:var(--raised);display:grid;place-items:center;
   color:var(--accent);transition:transform .2s}
 .wiki .wk-cat .wk-ic svg{width:20px;height:20px;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
@@ -108,7 +108,7 @@
 .wiki code{font:400 11.5px "IBM Plex Mono",monospace;color:var(--ink-2);overflow-wrap:anywhere}
 
 .wiki .wk-groups{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px}
-.wiki .wk-group{border:1px solid var(--rule-soft);border-radius:12px;background:var(--surface);padding:16px 18px 18px;
+.wiki .wk-group{border:1px solid var(--rule-soft);border-radius:12px;background:var(--surface);box-shadow:var(--shadow);padding:16px 18px 18px;
   display:flex;flex-direction:column;gap:12px;min-width:0}
 .wiki .wk-group h3{margin:0;font-size:13.5px;font-weight:600}
 .wiki .wk-item{display:grid;grid-template-columns:16px minmax(0,1fr);gap:10px;font:inherit;font-size:13px;line-height:1.45;
@@ -141,9 +141,9 @@
 .wiki .wk-ph.complete{color:var(--accent)}
 
 .wiki .wk-cards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
-.wiki .wk-card{border:1px solid var(--rule-soft);border-radius:12px;background:var(--surface);overflow:hidden;
-  display:flex;flex-direction:column;min-width:0;transition:border-color .2s}
-.wiki .wk-card:hover{border-color:var(--rule)}
+.wiki .wk-card{border:1px solid var(--rule-soft);border-radius:12px;background:var(--surface);box-shadow:var(--shadow);overflow:hidden;
+  display:flex;flex-direction:column;min-width:0;transition:border-color .2s,box-shadow .2s}
+.wiki .wk-card:hover{border-color:var(--rule);box-shadow:var(--shadow-md)}
 .wiki .wk-cardtop{padding:16px 18px 12px;display:flex;align-items:center;gap:10px}
 .wiki .wk-card h3{margin:0;font-size:15.5px;font-weight:600;letter-spacing:-.01em;flex:1;min-width:0}
 .wiki .wk-card dl{margin:0;padding:6px 18px 16px;display:grid;grid-template-columns:auto minmax(0,1fr);gap:10px 14px;

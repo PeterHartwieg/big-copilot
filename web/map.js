@@ -593,7 +593,7 @@ class CityMapView {
     this.wireBall?.();
     this.resizeObserver?.disconnect();
     this.resizeObserver = new ResizeObserver(() => {
-      this.rect=null; if(!this.box) this.reset(); this.paintView();
+      this.rect=null; this.refit(); this.paintView();
       if(mapLayoutView === this) mapLayoutUi?.place();
     });
     this.citymap.addEventListener('fullscreenchange', () => {
@@ -601,6 +601,8 @@ class CityMapView {
       this.rect = null; if(this.selected) this.select(this.selected, true); else this.reset();
     });
     this.resizeObserver.observe(this.svg);
+    const panel = this.root.querySelector('.places');
+    if(panel) this.resizeObserver.observe(panel);
     this.reset();
     if(typeof wireTips === "function") wireTips();
     if(typeof featureDiscovery === "object") featureDiscovery.refresh();
@@ -1196,8 +1198,15 @@ class CityMapView {
     const r = this.stageRect(), [bx, by, w, h] = this.box, s = this.scale();
     return {x:(r.width - w*s)/2 + (x-bx)*s, y:(r.height - h*s)/2 + (y-by)*s};
   }
+  onWholeCity(){
+    const at = this.goal ? this.goal.to : this.box, city = this.cityBox;
+    return !at || !!city && at.every((v, i) => Math.abs(v - city[i]) < .01);
+  }
+  refit(){ if(!this.box || !this.selected && this.onWholeCity()) this.reset(); }
   reset(animate = false){
+    this.rect = null;
     const box = this.fitBox(this.assets.viewBox);
+    this.cityBox = [...box];
     if(animate && this.box) this.glide(box); else { this.cancelGlide(); this.box = box; this.paintView(); }
   }
   cancelGlide(){ if(!this.goal) return; this.goal = null; this.endInteraction(); const done = this.onSettled; this.onSettled = null; done?.(); }
@@ -1682,7 +1691,7 @@ class StreetFoodMapView extends CityMapView {
     this.svg.addEventListener('pointerdown', e => { this.sfDown = {clientX: e.clientX, clientY: e.clientY,
       spot: e.target.closest?.('[data-spot]')?.dataset.spot || null}; });
     this.resizeObserver?.disconnect();
-    this.resizeObserver = new ResizeObserver(() => {this.rect=null; if(!this.box) this.reset(); this.paintView();});
+    this.resizeObserver = new ResizeObserver(() => {this.rect=null; this.refit(); this.paintView();});
     this.resizeObserver.observe(this.svg);
     this.reset();
     if(typeof wireTips === "function") wireTips();

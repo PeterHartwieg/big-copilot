@@ -355,8 +355,9 @@ for (const platform of ['Win32', 'Linux x86_64']) test(`${platform} keeps the fo
   const page = await setup(t, {platform, missing:true, cancelPicker:true});
   await page.waitForFunction(() => document.querySelector('#srcProg').hidden);
   assert.deepEqual(await page.locator('#entryRow > :visible').evaluateAll(els => els.map(el => el.id)),
-    ['folderBtn', 'linkBtn', 'savePickLabel']);
-  assert.equal(await page.locator('#savePickText').innerText(), en('land.onefile'));
+    ['folderBtn', 'savePickLabel', 'linkBtn', 'lgPickHint']);
+  assert.equal(await page.locator('#savePickText').innerText(), en('land.file'));
+  assert.equal(await page.locator('#lgPickHint').innerText(), en('land.pick.hint'));
   await page.locator('#folderBtn').click();
   await settle(page);
   assert.equal(await page.evaluate(() => fixture.calls.includes('showDirectoryPicker')), true);
@@ -367,8 +368,11 @@ test('a Mac with a folder picker is offered the save file and the game link inst
   const page = await setup(t, {platform:'MacIntel', missing:true});
   await page.waitForFunction(() => document.querySelector('#srcProg').hidden);
   assert.deepEqual(await page.locator('#entryRow > :visible').evaluateAll(els => els.map(el => el.id)),
-    ['savePickLabel', 'linkBtn']);
-  assert.equal(await page.locator('#savePickText').innerText(), en('land.onefile.mac'));
+    ['savePickLabel', 'linkBtn', 'lgPickHint']);
+  assert.equal(await page.locator('#savePickText').innerText(), en('land.file'));
+  assert.equal(await page.locator('#savePickLabel').getAttribute('class'), 'btn lg-pick');
+  assert.equal(await page.locator('#lgPickHint').innerText(), en('land.pick.hint.mac'));
+  await page.locator('#saveLocation > summary').click();
   assert.equal(await page.locator('#saveLocationHint').innerText(), en('land.where.mac.file'));
   const chooser = page.waitForEvent('filechooser');
   await page.locator('#savePickLabel').click();
@@ -386,6 +390,7 @@ test('a Mac without a folder picker keeps the snapshot folder button', async t =
   const page = await setup(t, {platform:'MacIntel', unsupported:true});
   await page.waitForFunction(() => document.querySelector('#srcProg').hidden);
   assert.equal(await page.locator('#folderBtn').isVisible(), true);
+  await page.locator('#saveLocation > summary').click();
   assert.equal(await page.locator('#saveLocationHint').innerText(), en('land.where.mac'));
 });
 
@@ -463,6 +468,7 @@ test('keyboard access to one file opens the picker during restore', async t => {
   await messages(page, 2);
   await page.evaluate(() => fixture.complete(1));
   assert.equal(await hasBoard(page), true);
+  assert.equal(await page.locator('#updateBtn').textContent(), en("app.update.file"), 'one file is replaced, not updated');
   assert.match(await page.locator('#srcMeta').innerText(), /keyboard/i);
 });
 
@@ -632,6 +638,9 @@ test('a remembered folder is never offered as a file to choose again', async t =
 test('the landing save-folder box has More help, which opens the save help under it', async t => {
   const page = await setup(t);
   const more = page.locator('#saveMoreHelp');
+  assert.equal(await more.isVisible(), false, 'inside Find my save');
+  assert.equal(await page.locator('#savePickLabel').isVisible(), true, 'one file is always a visible button');
+  await page.locator('#saveLocation > summary').click();
   assert.equal(await more.isVisible(), true);
   assert.equal(await page.locator('#help').isVisible(), false);
   await more.click();

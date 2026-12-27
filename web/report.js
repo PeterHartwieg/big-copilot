@@ -229,7 +229,9 @@
     s.input.disabled = brBusy || !!brSent || ready === null;
     if (ready === null) s.input.checked = false;
     s.hint.textContent = ready === undefined ? tt("br.save.wait", "Getting the save ready…")
-      : ready ? tt("br.save.hint", "The save is kept privately for 30 days and never published.")
+      : ready ? brCtx && brCtx.saveName
+        ? tt("br.save.hint.file", "{file} is sent only if you tick this. It is kept privately for 30 days and never published.", {file: brCtx.saveName})
+        : tt("br.save.hint.opt", "Your save is sent only if you tick this. It is kept privately for 30 days and never published.")
       : tt("br.save.none", "No save is held on this page, so none can be attached.");
   }
 
@@ -298,7 +300,7 @@
     brBusy = false;
     brKnown = {bytes: undefined, build: undefined, running: undefined};
     const e = brEls;
-    e.save.input.checked = true;
+    e.save.input.checked = false;
     e.details.input.checked = false;
     e.preview.open = false;
     e.err.hidden = !brCtx.error;

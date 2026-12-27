@@ -2,6 +2,7 @@ const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const H = require('./_page.cjs');
+const {en, enRe} = require('./_i18n.cjs');
 const browser = H.suiteBrowser();
 const fixture = path.join(__dirname, 'fixtures/payload_snapshot/data_day47_history.json');
 
@@ -21,6 +22,7 @@ async function board(t, width = 1280){
       {s: shops[0].s, slug: 'routed', item: 'Routed product', week: 100, stock: 30,
         scheduled: 0, deliveries: [], buy: null, boxes: null, box: 50, weekly: null, current: 0, reason: 'route', deliveryUnknown: false},
     ]};
+    sbMode.deliveries = 'all'; swOpen = true;
     drawDeliveriesView(); wireAll();
     return shops.map(x => ({key: x.b.key, name: shortName(x.b)}));
   });
@@ -37,9 +39,34 @@ test('buying, recurring amounts and unavailable estimates stay distinct; names a
   assert.match(await panel.locator('[data-sw-slug="new"]').innerText(), /No measured use yet/);
   assert.equal(await panel.locator('[data-sw-slug="routed"]').count(), 0);
   assert.match(await panel.innerText(), /1 product already has a daily delivery plan or an import/);
-  await panel.locator('summary').click();
+  await panel.locator('.sw-help summary').click();
   assert.match(await panel.innerText(), /repeat the order weekly/);
   assert.match(await panel.innerText(), /across all repeating wholesale contracts/);
+});
+
+test('the calculator sits below the lines to change, counts its quantities and leaves products without use to Everything', async t => {
+  const {page} = await board(t);
+  await page.evaluate(() => { sbMode.deliveries = 'changes'; swOpen = null; drawDeliveriesView(); wireAll(); });
+  const panel = page.locator('#swPlan');
+  assert.equal(await panel.getAttribute('open'), null, 'closed while there are delivery lines');
+  assert.equal(await panel.locator('.sw-n').innerText(), en('sb.wholesale.amounts', {n: 2}));
+  assert.ok(await page.evaluate(() => !!(document.querySelector('#secDeliveries .sbv-group').compareDocumentPosition($('swPlan')) & 4)), 'after the lines');
+  await panel.locator(':scope > summary').click();
+  assert.equal(await panel.locator('[data-sw-slug="new"]').count(), 0);
+  assert.match(await panel.innerText(), enRe('sb.wholesale.unused', {n: 1}));
+  assert.match(await panel.innerText(), enRe('sb.wholesale.managed', {n: 1}), 'a product without use is not managed supply');
+  await page.evaluate(() => { D.wholesale.rows = D.wholesale.rows.filter(r => r.reason !== 'route'); drawDeliveriesView(); wireAll(); });
+  assert.match(await panel.innerText(), enRe('sb.wholesale.unused', {n: 1}));
+  assert.doesNotMatch(await panel.innerText(), /already (has|have)/);
+  await page.locator('.sbv-mode [data-sb-mode="all"]:visible').click();
+  assert.equal(await panel.getAttribute('open'), '', 'a redraw keeps it open');
+  assert.equal(await panel.locator('[data-sw-slug="new"]').count(), 1);
+});
+
+test('without a wholesale line there is no selector, copy button or order panel', async t => {
+  const {page} = await board(t);
+  await page.evaluate(() => { D.wholesale = {available: true, margin: .15, rows: []}; drawDeliveriesView(); });
+  assert.equal(await page.locator('#secDeliveries').locator('#swPlan, [data-sw-copy], [data-sw-shop], .sw-order').count(), 0);
 });
 
 test('shop filtering applies to both copy lists, and refreshes use current facts', async t => {
@@ -121,6 +148,7 @@ async function linkedBoard(t, {width = 1280, old = false} = {}) {
       {s, slug: 'soda', item: 'Soda', week: 700, stock: 100, scheduled: 50, deliveries: [], buy: 700, boxes: 14, box: 50, weekly: 810, current: 0, reason: null},
       {s, slug: 'beer', item: 'Beer', week: 100, stock: 0, scheduled: 0, deliveries: [], buy: 150, boxes: 3, box: 50, weekly: 120, current: 0, reason: null},
     ]};
+    swOpen = true;
     drawDeliveriesView(); wireAll();
     return D.businesses[s].key;
   });

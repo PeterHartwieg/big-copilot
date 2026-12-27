@@ -13,7 +13,7 @@ Both doors run one extraction. Locally, `ba_cli.main()` calls `load_save()`, `ex
 `browser_build()` returns the core and `browser_section()` one section on request; the board
 reads them through `window.LEDGER_SOURCE`. A third source, Big Copilot Link, serves the
 running game's own save bytes on loopback ([game-link-api.md](game-link-api.md)); `--game`
-and "Link to the game" take them from there, and they are an ordinary `.hsg` downstream.
+and "Link running game" take them from there, and they are an ordinary `.hsg` downstream.
 
 ## Sections
 

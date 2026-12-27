@@ -83,7 +83,7 @@ async function partsOf(post) {
   return out;
 }
 
-test('a failed read attaches the save by default and the traceback only when ticked', async (t) => {
+test('a failed read attaches the save and the traceback only when ticked', async (t) => {
   const {page, posts} = await setup(t);
   await failRead(page);
   await page.locator('#reportBtn').click();
@@ -91,9 +91,11 @@ test('a failed read attaches the save by default and the traceback only when tic
   await dialog.waitFor();
   assert.equal(await page.locator('#brTitle').innerText(), en('br.title'));
   assert.equal(await page.locator('#brPublic').innerText(), en('br.text.public'));
-  assert.equal(await page.locator('#brSave').isChecked(), true);
+  assert.equal(await page.locator('#brSave').isChecked(), false);
   assert.equal(await page.locator('#brDetails').isChecked(), false);
   await page.waitForFunction(() => !document.getElementById('brSave').disabled);
+  await page.waitForFunction(words => document.getElementById('brSaveHint').textContent === words, en('br.save.hint.file', {file: SAVE_NAME}));
+  await page.locator('#brSave').check();
   await page.locator('#brText').fill('The board stopped while reading.');
   await page.locator('#brDetails').check();
   await page.locator('.br-preview summary').click();
@@ -134,6 +136,7 @@ test('a tab still on an app.js without the dialog helper opens the form and send
   assert.equal(await page.locator('.br-status').getAttribute('role'), 'status');
   await page.waitForFunction(() => !document.getElementById('brSave').disabled);
   await page.locator('#brText').fill('It broke on an old tab.');
+  await page.locator('#brSave').check();
   await page.locator('.br-foot .primary').click();
   await page.locator('.br-status a').waitFor();
   assert.equal(await page.locator('.br-status a').getAttribute('href'), 'https://github.com/PeterHartwieg/big-copilot/issues/42');
@@ -149,7 +152,6 @@ test('unticked boxes send the text alone, and a 503 points to the Discord channe
   await page.locator('#reportBtn').click();
   await page.locator('.br-dialog[open]').waitFor();
   await page.locator('#brText').fill('It broke.');
-  await page.locator('#brSave').uncheck();
   await page.locator('.br-foot .primary').click();
   const away = page.locator('.br-status a');
   await away.waitFor();
@@ -189,8 +191,8 @@ test('the footer opens the form on the landing, where no save can be attached', 
   assert.equal(await control.evaluate((el) => el === document.activeElement), true);
 });
 
-test('a delayed save is included by default and never overrides an opt-out', async (t) => {
-  for (const optOut of [false, true]) {
+test('a delayed save is sent only when ticked, and Send waits for it', async (t) => {
+  for (const attach of [true, false]) {
     const {page, posts} = await setup(t);
     await failRead(page);
     await page.locator('#reportBtn').click();
@@ -204,23 +206,23 @@ test('a delayed save is included by default and never overrides an opt-out', asy
       BigCopilotReport.open({source: 'link', gameBuild: 3682,
         bytes: () => new Promise(resolve => { fixture.resolveSave = resolve; })});
     });
-    assert.equal(await page.locator('#brSave').isChecked(), true);
+    assert.equal(await page.locator('#brSave').isChecked(), false);
     assert.equal(await page.locator('#brSave').isEnabled(), true);
     assert.equal(await page.locator('#brDetails').isChecked(), false);
-    if (optOut) await page.locator('#brSave').uncheck();
+    if (attach) await page.locator('#brSave').check();
     assert.equal(posts.length, 0, 'opening the form does not send a report');
     await page.locator('#brText').fill('A delayed game snapshot.');
     await page.locator('.br-foot .primary').click();
-    if (!optOut) assert.equal(posts.length, 0, 'Send waits for the selected save');
+    if (attach) assert.equal(posts.length, 0, 'Send waits for the selected save');
     await page.evaluate(() => fixture.resolveSave(new Uint8Array([1, 2, 3]).buffer));
     await page.locator('.br-status a').waitFor();
     const parts = await partsOf(posts[0]);
-    if (optOut) assert.deepEqual(Object.keys(parts), ['report']);
+    if (!attach) assert.deepEqual(Object.keys(parts), ['report']);
     else assert.deepEqual(parts.save, Buffer.from([1, 2, 3]));
     assert.equal(parts.details, undefined);
     await page.locator('.br-foot .btn2:not(.primary)').click();
     await page.locator('#reportBtn').click();
-    assert.equal(await page.locator('#brSave').isChecked(), true, 'a new report restores the default');
+    assert.equal(await page.locator('#brSave').isChecked(), false, 'a new report starts unticked again');
   }
 });
 
@@ -239,7 +241,8 @@ test('on a working board the footer and Help & feedback attach the board\'s save
   await page.locator('.br-dialog[open]').waitFor();
   await page.waitForFunction(() => !document.getElementById('brSave').disabled);
   await page.locator('#brText').fill('A wrong number.');
-  assert.equal(await page.locator('#brSave').isChecked(), true);
+  assert.equal(await page.locator('#brSave').isChecked(), false);
+  await page.locator('#brSave').check();
   await page.locator('.br-foot .primary').click();
   await page.locator('.br-status a').waitFor();
   const parts = await partsOf(posts[0]);
@@ -280,7 +283,6 @@ test('a send in flight keeps the form open and sends only what it was sent with'
   await page.locator('.br-dialog[open]').waitFor();
   await page.waitForFunction(() => !document.getElementById('brSave').disabled);
   await page.locator('#brText').fill('First.');
-  await page.locator('#brSave').uncheck();
   await page.locator('.br-foot .primary').click();
   assert.equal(await page.locator('.br-foot .btn2:not(.primary)').isDisabled(), true);
   await page.keyboard.press('Escape');

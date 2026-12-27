@@ -310,7 +310,7 @@ test('wholesale waits for its section, retries failures and discards estimates o
   b.run('odRetry("wholesale")');
   b.asked[1].resolve({generation: 5, sections: {wholesale: {wholesale: {available: true, margin: .15, rows: []}}}});
   await tick();
-  assert.match(b.run('swHtml()'), /No products need a wholesale plan/);
+  assert.equal(b.run('swHtml()'), '', 'an empty plan draws no selector, actions or copy buttons');
   assert.equal(b.run('odReady("wholesale")'), true);
   b.take({meta: {day: 4}, names: {}, businesses: [], supply: {factories: {sites: []}}}, 6);
   assert.equal(b.run('odReady("wholesale")'), false);

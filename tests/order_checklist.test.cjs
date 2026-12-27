@@ -459,13 +459,7 @@ test('the Plan imports card has four states, and counts what the checklist has t
   assert.deepEqual(card(many, many.map(r => r.key)), {badge:en("today.moves.plan.badge.ticked"), live:false,
     what:en("today.moves.plan.ticked", {n: 3})});
   assert.deepEqual(card([], [], {complete: true, unnamed: 0}),
-    {badge:en("today.moves.plan.badge.set"), live:false, what:en("today.moves.plan.clear")});
-});
-
-test('tight never reaches Today: with only margin changes left, the card says nothing falls short', () => {
-  assert.deepEqual(card([], [], {complete: true, unnamed: 0, margin: 2}), {badge:en("today.moves.plan.badge.set"), live:false,
-    what:en("today.moves.plan.short", {changes: en("today.moves.plan.margin", {n: 2})})});
-  assert.doesNotMatch(card([], [], {complete: true, unnamed: 0, margin: 1}).what, enRe("sb.word.tight", {}, {flags: "i"}));
+    {badge:en("today.moves.plan.badge.set"), live:false, what:en("today.moves.plan.clear.imports")});
 });
 
 test('a top-up target set too high is a change to lower, never tight and never on Today', () => {
@@ -475,14 +469,6 @@ test('a top-up target set too high is a change to lower, never tight and never o
   assert.match(row.reason, new RegExp("^" + enRe("sb.ck.from", {site: "Depot · 1 Depot Street"}).source + " " + enRe("sb.ck.lower.days", {n: 33}).source));
   assert.deepEqual(build({shops:[{s:2, item:'Paper Bag', target:3000, sold:90, peakSold:99, from:0,
     fact:fact('idle', {why:'targetHigh', setTo:null})}]}), []);
-  assert.deepEqual(card([], [], {complete: true, unnamed: 0, lower: 1}), {badge:en("today.moves.plan.badge.set"), live:false,
-    what:en("today.moves.plan.short", {changes: en("today.moves.plan.lower", {n: 1})})});
-  assert.equal(card([], [], {complete: true, unnamed: 0, margin: 1, lower: 3}).what,
-    en("today.moves.plan.short.both", {margin: en("today.moves.plan.margin", {n: 1}), lower: en("today.moves.plan.lower", {n: 3})}));
-  const one = build({imports:[{s:0, rows:[order({})]}]});
-  assert.match(card(one, [], {complete: true, unnamed: 0, margin: 1, lower: 2}).what, new RegExp(" " + enRe("today.moves.plan.more.both", {n: 3}).source + "$"));
-  assert.match(card(one, [one[0].key], {complete: true, unnamed: 0, lower: 2}).what, new RegExp(enRe("today.moves.plan.ticked", {n: 1}).source + " " + enRe("today.moves.plan.more.lower", {n: 2}).source + "$"));
-  assert.doesNotMatch(card(one, [], {complete: true, unnamed: 0}).what, enRe("today.moves.plan.more.both"));
 });
 
 test('an empty checklist that could not see everything does not say ALL SET', () => {

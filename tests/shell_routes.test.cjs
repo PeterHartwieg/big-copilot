@@ -442,8 +442,8 @@ test('Staffing › Schedules counts an office default\'s computers in the right 
     if(!D.businesses.some(b => b.key === key))
       D.businesses.push({key, status: 'office', name: 'Test Office', code: 'TO', type: 'Office', neighbourhood: null, lines: [], people: [], crew: []});
     D.officeStaffing = [{key, computers: n, staffedComputers: 1, shifts: [{d: 1, f: 8, t: 16, s: 0, p: 0}], roles: [], stations: [], people: []}];
-    drawSchedules();
-    return document.querySelector(`#secSchedules [data-sched-pick="${key}"] .st`).textContent;
+    schedPick(key);
+    return document.querySelector('#schDetail .sch-counts').textContent;
   }, n);
   assert.equal(await line(1), en("co.sched.office.plan", {s: "1", n: 1}));
   assert.equal(await line(3), en("co.sched.office.plan", {s: "1", n: 3}));
