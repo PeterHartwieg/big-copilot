@@ -358,4 +358,20 @@ fn calendar_and_packed_memory_bounds_do_not_trap() {
         .err()
         .expect("expected decoded memory budget error");
     assert!(err.as_str().contains("decoded memory budget"), "got: {err}");
+
+    let unnamed = vec![2, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 5];
+    let mut enc2 = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+    std::io::Write::write_all(&mut enc2, &unnamed).unwrap();
+    let gz2 = enc2.finish().unwrap();
+    let err2 = ba_core::save::decode_save_with_element_limit(
+        &gz2,
+        ba_core::DEFAULT_MAX_DECOMPRESSED_BYTES,
+        4,
+    )
+    .err()
+    .expect("expected unnamed values to respect element budget");
+    assert!(
+        err2.as_str().contains("decoded memory budget"),
+        "got: {err2}"
+    );
 }

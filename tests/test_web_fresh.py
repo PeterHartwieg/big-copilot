@@ -274,6 +274,13 @@ class CheckedCopy(SharedCopy):
             with mock.patch.dict(os.environ, {"BA_WASM_PATH": str(Path(tmp, "missing.wasm"))}):
                 with self.assertRaises(SystemExit):
                     build_web.ensure_wasm(tmp)
+            prebuilt = place(tmp, "old.wasm", b"\x00asm\x01\x00\x00\x00OLD")
+            build_web.write_wasm_stamp(tmp, build_web.wasm_source_hash(tmp),
+                                       hashlib.sha256(b"\x00asm\x01\x00\x00\x00").hexdigest(), True)
+            with mock.patch.dict(os.environ, {"BA_WASM_PATH": str(prebuilt)}):
+                build_web.ensure_wasm(tmp)
+            self.assertFalse(build_web.wasm_is_fresh(tmp, str(Path(tmp, "web/py/ba_wasm.wasm")), require_opt=True))
+            self.assertFalse(build_web.wasm_is_fresh(tmp, str(Path(tmp, "web/py/ba_wasm.wasm")), require_opt=False))
 
     def test_the_wiki_s_compact_copy_is_checked(self):
         tmp = self.root

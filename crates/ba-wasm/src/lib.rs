@@ -122,6 +122,36 @@ pub extern "C" fn wasm_has_build() -> u32 {
 }
 
 #[unsafe(no_mangle)]
+pub extern "C" fn wasm_character_ptr() -> *const u8 {
+    LAST_CHARACTER.with(|cell| cell.borrow().as_ptr())
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn wasm_character_len() -> usize {
+    LAST_CHARACTER.with(|cell| cell.borrow().len())
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wasm_set_character(ptr: *const u8, len: usize) -> i32 {
+    let bytes = match unsafe { slice_from_raw(ptr, len) } {
+        Ok(b) => b,
+        Err(e) => {
+            set_result(e.as_bytes().to_vec());
+            return -1;
+        }
+    };
+    let text = match core::str::from_utf8(bytes) {
+        Ok(s) => s,
+        Err(e) => {
+            set_result(e.to_string().into_bytes());
+            return -1;
+        }
+    };
+    LAST_CHARACTER.with(|cell| *cell.borrow_mut() = text.to_string());
+    0
+}
+
+#[unsafe(no_mangle)]
 pub extern "C" fn wasm_set_max_decompressed(limit: f64) -> i32 {
     if !limit.is_finite() || limit < 1.0 || limit.fract() != 0.0 || limit > (usize::MAX as f64) {
         return -1;

@@ -11,6 +11,7 @@ let wasm = null;
 let wasmBytesCache = null;
 let dataMapCache = null;
 let lastSave = null;
+let lastCharacter = null;
 let historyText = null;
 let localeText = null;
 let queue = Promise.resolve();
@@ -182,6 +183,11 @@ async function recoverRuntime() {
   wasm = await instantiateRuntime(wasmBytesCache);
   if (dataMapCache) initDataTables(dataMapCache);
   if (localeText) setLocale(localeText);
+  if (lastCharacter && typeof wasm.wasm_set_character === "function") {
+    withAllocs([{text: lastCharacter}], ([[ptr, len]]) => {
+      wasm.wasm_set_character(ptr, len);
+    });
+  }
 }
 
 function placeSave(name, bytes, mtime, facts) {
@@ -226,6 +232,9 @@ function build(gen) {
     const rc = wasm.wasm_browser_build(sp, sl, fp, fl, hp, hl, mp, ml, gen, liveSource ? 1 : 0);
     if (rc !== 0) throw wasmError("could not build board");
     heldGen = gen;
+    if (typeof wasm.wasm_character_len === "function") {
+      lastCharacter = readWasmString(wasm.wasm_character_ptr() >>> 0, wasm.wasm_character_len() >>> 0);
+    }
     const data = wasmResultText();
     const hist = wasmHistoryState();
     if (hist.setAside) historyText = null;

@@ -43,7 +43,7 @@ impl fmt::Display for DecodeError {
 impl std::error::Error for DecodeError {}
 
 pub use arena::{Save, Value};
-pub use decoder::{decode_save, decode_save_reader};
+pub use decoder::{decode_save, decode_save_reader, decode_save_with_element_limit};
 pub use names::{Names, english_text, house_number_i64, house_number_json, parse_locale_json};
 pub use stream::decompress_gzip;
 pub use summary::summarize_to_json;

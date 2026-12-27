@@ -225,10 +225,45 @@ def _run_field_removals(binary: str, data_dir: str) -> tuple[int, list[dict]]:
                     mismatches.append({"field": label, "detail": f"python rejected ({py_err}) but rust accepted"})
                 elif py_err is None and not rs.get("ok"):
                     mismatches.append({"field": label, "detail": f"python accepted but rust rejected ({rs.get('error')})"})
+            extra_cases = [
+                ("Loans=[None]", lambda d: d.__setitem__("Loans", [None])),
+                ("BuildingRegistrations=[None]", lambda d: d.__setitem__("BuildingRegistrations", [None])),
+                ("financialSummaries=[{}]", lambda d: d.__setitem__("financialSummaries", [{}])),
+                ("Minute=NaN", lambda d: d.__setitem__("Minute", float("nan"))),
+                ("Hour=invalid", lambda d: d.__setitem__("Hour", "invalid")),
+                ("inactive_market_event_no_type", lambda d: d.__setitem__("marketEvents", [{"stopped": True, "startDay": 1, "durationInDays": 5}])),
+            ]
+            for j, (label, mutate) in enumerate(extra_cases):
+                doc = es3_fixture.link_company()
+                mutate(doc)
+                hsg = os.path.join(tmp, f"e{j}.hsg")
+                with open(hsg, "wb") as fh:
+                    fh.write(es3_fixture.encode(doc))
+                py_err = None
+                try:
+                    ba_dashboard.safe_extract(load_save(hsg), Names({}), None)
+                except Exception as exc:
+                    py_err = f"{type(exc).__name__}: {exc}"
+                proc.stdin.write(json.dumps({
+                    "path": hsg,
+                    "localePath": None,
+                    "factsPath": None,
+                    "historyPath": None,
+                }) + "\n")
+                proc.stdin.flush()
+                line = proc.stdout.readline()
+                if not line:
+                    err = proc.stderr.read() if proc.stderr else ""
+                    raise RuntimeError(f"ba-cli exited unexpectedly: {err}")
+                rs = json.loads(line)
+                if py_err is not None and rs.get("ok"):
+                    mismatches.append({"field": label, "detail": f"python rejected ({py_err}) but rust accepted"})
+                elif py_err is None and not rs.get("ok"):
+                    mismatches.append({"field": label, "detail": f"python accepted but rust rejected ({rs.get('error')})"})
         finally:
             proc.stdin.close()
             proc.wait()
-    return len(dedup), mismatches
+    return len(dedup) + len(extra_cases), mismatches
 
 
 def main(argv: list[str] | None = None) -> int:

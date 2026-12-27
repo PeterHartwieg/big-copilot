@@ -596,6 +596,7 @@ fn require_key(
 fn validate_core_shape(
     save: &Save,
     build_num: Option<i64>,
+    day: i64,
     buildings: &[u32],
     residential: &HashSet<(String, i64)>,
     stmt_history: &[(i64, StmtDayMap)],
@@ -699,8 +700,28 @@ fn validate_core_shape(
         }
     }
 
+    for loan in save.root_items("Loans") {
+        if loan.tag != TAG_OBJ {
+            return Err(shape_err(
+                build_num,
+                "AttributeError",
+                "'Loans' element is not an object",
+            ));
+        }
+    }
+
     for ev in save.root_items("marketEvents") {
-        if ev.tag == TAG_OBJ {
+        if ev.tag != TAG_OBJ {
+            return Err(shape_err(
+                build_num,
+                "AttributeError",
+                "'marketEvents' element is not an object",
+            ));
+        }
+        let stopped = save.prop_bool(ev.payload, "stopped").unwrap_or(false);
+        let start = save.prop_i64(ev.payload, "startDay").unwrap_or(0);
+        let span = save.prop_i64(ev.payload, "durationInDays").unwrap_or(0);
+        if !stopped && day >= start && day < start.saturating_add(span) {
             require_key(save, ev.payload, "type", build_num)?;
         }
     }
@@ -832,7 +853,14 @@ pub fn build_core(
     let stmt_history = business::statement_history(&save, &summaries);
     let empty_latest: HashMap<(String, i64), u32> = HashMap::new();
     let latest = stmt_history.last().map(|(_, m)| m).unwrap_or(&empty_latest);
-    validate_core_shape(&save, build_num, &buildings, &residential, &stmt_history)?;
+    validate_core_shape(
+        &save,
+        build_num,
+        day,
+        &buildings,
+        &residential,
+        &stmt_history,
+    )?;
 
     let agencies = business::marketing_agencies(&save, &names);
     let has_rlo = mod_rules.report("rlo").is_some();

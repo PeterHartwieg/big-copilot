@@ -47,9 +47,18 @@ struct Decoder<R: BufRead> {
     scratch_vals: Vec<Value>,
     tmp_raw: Vec<u8>,
     tmp_utf8: Vec<u8>,
+    max_elements: usize,
 }
 
 pub fn decode_save(compressed: &[u8], limit: usize) -> Result<Save, DecodeError> {
+    decode_save_with_element_limit(compressed, limit, MAX_DECODED_ELEMENTS)
+}
+
+pub fn decode_save_with_element_limit(
+    compressed: &[u8],
+    limit: usize,
+    max_elements: usize,
+) -> Result<Save, DecodeError> {
     let est_hint = if compressed.len() >= 18 {
         let isize_le = u32::from_le_bytes([
             compressed[compressed.len() - 4],
@@ -61,13 +70,22 @@ pub fn decode_save(compressed: &[u8], limit: usize) -> Result<Save, DecodeError>
     } else {
         None
     };
-    decode_save_reader(compressed, limit, est_hint)
+    decode_save_reader_with_element_limit(compressed, limit, est_hint, max_elements)
 }
 
 pub fn decode_save_reader<R: BufRead>(
     reader: R,
     limit: usize,
     est_raw_hint: Option<usize>,
+) -> Result<Save, DecodeError> {
+    decode_save_reader_with_element_limit(reader, limit, est_raw_hint, MAX_DECODED_ELEMENTS)
+}
+
+pub fn decode_save_reader_with_element_limit<R: BufRead>(
+    reader: R,
+    limit: usize,
+    est_raw_hint: Option<usize>,
+    max_elements: usize,
 ) -> Result<Save, DecodeError> {
     let mut stream = GzipStream::new(reader, limit)?;
     if stream.buffered_len() == 0 {
@@ -102,6 +120,7 @@ pub fn decode_save_reader<R: BufRead>(
         scratch_vals: Vec::with_capacity(64),
         tmp_raw: Vec::new(),
         tmp_utf8: Vec::new(),
+        max_elements,
     };
 
     let root = dec.read_instance(true, 0)?;
@@ -117,6 +136,15 @@ pub fn decode_save_reader<R: BufRead>(
 }
 
 impl<R: BufRead> Decoder<R> {
+    #[inline(always)]
+    fn pending_elements(&self) -> usize {
+        self.save
+            .elem_tags
+            .len()
+            .saturating_add(self.scratch_elems.len())
+            .saturating_add(self.scratch_vals.len())
+    }
+
     #[inline(always)]
     fn read_string_header(&mut self) -> Result<Option<usize>, DecodeError> {
         let marker = self.stream.read_u8()?;
@@ -371,13 +399,7 @@ impl<R: BufRead> Decoder<R> {
         let mut large_key_map: Option<FxHashMap<u32, usize>> = None;
 
         loop {
-            if self
-                .save
-                .elem_tags
-                .len()
-                .saturating_add(self.scratch_elems.len())
-                >= MAX_DECODED_ELEMENTS
-            {
+            if self.pending_elements() >= self.max_elements {
                 return Err(DecodeError::Format("save exceeds decoded memory budget"));
             }
             let avail = self.stream.buffered();
@@ -622,6 +644,10 @@ impl<R: BufRead> Decoder<R> {
         if prop_len > 0 {
             self.save
                 .props
+                .try_reserve(prop_len as usize)
+                .map_err(|_| DecodeError::Format("save exceeds decoded memory budget"))?;
+            self.save
+                .props
                 .extend_from_slice(&self.scratch_props[prop_base..]);
             self.scratch_props.truncate(prop_base);
         }
@@ -630,8 +656,14 @@ impl<R: BufRead> Decoder<R> {
             let start = self.save.elem_tags.len() as u32;
             let slice = &self.scratch_vals[val_base..];
             let len = slice.len() as u32;
-            self.save.elem_tags.reserve(slice.len());
-            self.save.elem_vals.reserve(slice.len());
+            self.save
+                .elem_tags
+                .try_reserve(slice.len())
+                .map_err(|_| DecodeError::Format("save exceeds decoded memory budget"))?;
+            self.save
+                .elem_vals
+                .try_reserve(slice.len())
+                .map_err(|_| DecodeError::Format("save exceeds decoded memory budget"))?;
             for &v in slice {
                 self.save.elem_tags.push(v.tag);
                 self.save.elem_vals.push(v.payload);
@@ -735,13 +767,7 @@ impl<R: BufRead> Decoder<R> {
         let _ = self.stream.read_i64()?;
         let elem_base = self.scratch_elems.len();
         loop {
-            if self
-                .save
-                .elem_tags
-                .len()
-                .saturating_add(self.scratch_elems.len())
-                >= MAX_DECODED_ELEMENTS
-            {
+            if self.pending_elements() >= self.max_elements {
                 return Err(DecodeError::Format("save exceeds decoded memory budget"));
             }
             let avail = self.stream.buffered();
@@ -851,7 +877,7 @@ impl<R: BufRead> Decoder<R> {
         if total_bytes > self.stream.remaining_limit() {
             return Err(DecodeError::Format("packed array exceeds stream bounds"));
         }
-        if count > MAX_DECODED_ELEMENTS.saturating_sub(self.save.elem_tags.len()) {
+        if count > self.max_elements.saturating_sub(self.pending_elements()) {
             return Err(DecodeError::Format("save exceeds decoded memory budget"));
         }
 

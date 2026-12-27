@@ -144,19 +144,31 @@ bad_reg = link_company(); bad_reg['BuildingRegistrations'] = [None]
 bad_fin = link_company(); bad_fin['financialSummaries'] = [{}]
 bad_min = link_company(); bad_min['Minute'] = float('nan')
 bad_hr = link_company(); bad_hr['Hour'] = 'invalid'
+bad_loan = link_company(); bad_loan['Loans'] = [None]
+inactive_ev = link_company(); inactive_ev['marketEvents'] = [{'stopped': True, 'startDay': 1, 'durationInDays': 5}]
 packed_hdr = bytes([2, 0x2e, 3, 1, 1, 0, 0, 0, 65, 0, 0x2e, 8]) + struct.pack('<ii', 600000, 1)
 packed_bomb = gzip.compress(packed_hdr + (b'\\x00' * 600000) + bytes([5, 5]), compresslevel=1)
 custom_locale = dict(data_names())
 custom_locale['menu_options_others_language'] = 'Language'
 custom_locale['ba:itemname_cheapfood'] = 'Custom Test Burger'
+prior_history = {
+  'version': 1,
+  'characters': {
+    **{f'old_char_{i}': {'ledger': {'1': {'cash': i}}, 'lineNames': {f'r{i}': f's{i}'}} for i in range(1, 8)},
+    'PAYLOADco': {'ledger': {str(d): {'cash': d * 100} for d in range(1, 61)}},
+  },
+}
 print(json.dumps({
   'good': base64.b64encode(good).decode(),
   'badReg': base64.b64encode(encode(bad_reg)).decode(),
   'badFin': base64.b64encode(encode(bad_fin)).decode(),
   'badMin': base64.b64encode(encode(bad_min)).decode(),
   'badHr': base64.b64encode(encode(bad_hr)).decode(),
+  'badLoan': base64.b64encode(encode(bad_loan)).decode(),
+  'inactiveEv': base64.b64encode(encode(inactive_ev)).decode(),
   'packedBomb': base64.b64encode(packed_bomb).decode(),
   'customLocale': json.dumps(custom_locale),
+  'priorHistory': json.dumps(prior_history),
 }))
 `], {cwd: root, encoding: 'utf8', maxBuffer: 4 * 1024 * 1024});
   assert.equal(made.status, 0, made.stderr);
@@ -170,10 +182,12 @@ print(json.dumps({
     '/bad-fin.hsg': Buffer.from(f.badFin, 'base64'),
     '/bad-min.hsg': Buffer.from(f.badMin, 'base64'),
     '/bad-hr.hsg': Buffer.from(f.badHr, 'base64'),
+    '/bad-loan.hsg': Buffer.from(f.badLoan, 'base64'),
+    '/inactive-ev.hsg': Buffer.from(f.inactiveEv, 'base64'),
     '/packed-bomb.hsg': Buffer.from(f.packedBomb, 'base64'),
   }});
   await page.goto('https://wasm-edge.test/');
-  const out = await page.evaluate(async ({customLocale}) => {
+  const out = await page.evaluate(async ({customLocale, priorHistory}) => {
     const worker = new Worker('/worker.js', {type: 'module'});
     let next = 1;
     const pending = new Map();
@@ -202,10 +216,14 @@ print(json.dumps({
     const resetLocale = await fetchBuild('/good.hsg', {locale: '', history: withLocale.history});
     const hasCustomAfterReset = resetLocale.data.includes('Custom Test Burger');
 
+    const migrated = await fetchBuild('/good.hsg', {history: priorHistory});
+    const migratedBook = JSON.parse(migrated.history);
     const badReg = await fetchBuild('/bad-reg.hsg');
     const badFin = await fetchBuild('/bad-fin.hsg');
     const badMin = await fetchBuild('/bad-min.hsg');
     const badHr = await fetchBuild('/bad-hr.hsg');
+    const badLoan = await fetchBuild('/bad-loan.hsg');
+    const inactiveEv = await fetchBuild('/inactive-ev.hsg');
     const heapBeforeBomb = (await ask({kind: 'memory-probe'})).heap;
     const bomb = await fetchBuild('/packed-bomb.hsg');
     const heapAfterBomb = (await ask({kind: 'memory-probe'})).heap;
@@ -213,8 +231,9 @@ print(json.dumps({
     const beforeTrap = await fetchBuild('/good.hsg', {locale: customLocale, history: ''});
     await ask({kind: 'force-section-trap'});
     const trapped = await ask({kind: 'section', name: 'products', gen: beforeTrap.gen, have: []});
-    const afterTrap = await fetchBuild('/good.hsg', {locale: customLocale, history: ''});
-    const hasCustomAfterTrap = afterTrap.data.includes('Custom Test Burger');
+    const namedAfterTrap = await ask({kind: 'name', rid: 'post_trap_recipe', slug: 'beer'});
+    const postTrapBook = JSON.parse(namedAfterTrap.history || '{}');
+    const hasCustomAfterTrap = namedAfterTrap.data.includes('Custom Test Burger');
 
     worker.terminate();
     return {
@@ -222,12 +241,19 @@ print(json.dumps({
       freshKind: fresh.kind, namedKind: named.kind, namedHasRid: (named.history || '').includes('recipe_test_1'),
       sec1Kind: sec1.kind, staleFlag: stale.stale,
       hasCustom, hasCustomAfterReset,
-      badKinds: [badReg.kind, badFin.kind, badMin.kind, badHr.kind],
-      badTraces: [badReg.trace, badFin.trace, badMin.trace, badHr.trace],
+      migratedKind: migrated.kind,
+      migratedChars: Object.keys(migratedBook.characters || {}).length,
+      migratedLedgerDays: Object.keys(migratedBook.characters?.PAYLOADco?.ledger || {}).length,
+      badKinds: [badReg.kind, badFin.kind, badMin.kind, badHr.kind, badLoan.kind],
+      badTraces: [badReg.trace, badFin.trace, badMin.trace, badHr.trace, badLoan.trace],
+      inactiveEvKind: inactiveEv.kind,
       bombKind: bomb.kind, bombTrace: bomb.trace, heapBeforeBomb, heapAfterBomb,
-      trappedKind: trapped.kind, afterTrapKind: afterTrap.kind, hasCustomAfterTrap,
+      trappedKind: trapped.kind, afterTrapKind: namedAfterTrap.kind,
+      postTrapUnderPayloadCo: postTrapBook.characters?.PAYLOADco?.lineNames?.post_trap_recipe || null,
+      postTrapDefaultKeys: Object.keys(postTrapBook.characters?.default || {}),
+      hasCustomAfterTrap,
     };
-  }, {customLocale: f.customLocale});
+  }, {customLocale: f.customLocale, priorHistory: f.priorHistory});
 
   assert.equal(out.damagedKind, 'built');
   assert.strictEqual(out.damagedHistory, '');
@@ -238,12 +264,18 @@ print(json.dumps({
   assert.equal(out.staleFlag, true);
   assert.equal(out.hasCustom, true);
   assert.equal(out.hasCustomAfterReset, false);
-  assert.deepEqual(out.badKinds, ['failed', 'failed', 'failed', 'failed']);
+  assert.equal(out.migratedKind, 'built');
+  assert.equal(out.migratedChars, 8, 'all 8 existing browser characters must be retained');
+  assert.equal(out.migratedLedgerDays, 60, '60 ledger days must be retained');
+  assert.deepEqual(out.badKinds, ['failed', 'failed', 'failed', 'failed', 'failed']);
   for (const trace of out.badTraces) assert.match(trace, /^SaveShapeError:/);
+  assert.equal(out.inactiveEvKind, 'built');
   assert.equal(out.bombKind, 'failed');
   assert.match(out.bombTrace, /SaveFormatError:.*decoded memory budget/);
   assert.ok(out.heapAfterBomb - out.heapBeforeBomb < 8 * 1024 * 1024, 'packed bomb did not grow heap');
   assert.equal(out.trappedKind, 'failed');
   assert.equal(out.afterTrapKind, 'built');
+  assert.equal(out.postTrapUnderPayloadCo, 'beer', 'active character survived trap recovery for immediate name');
+  assert.deepEqual(out.postTrapDefaultKeys, []);
   assert.equal(out.hasCustomAfterTrap, true, 'locale overlay survived WASM trap recovery');
 });

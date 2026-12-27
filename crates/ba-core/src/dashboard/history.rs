@@ -3,10 +3,10 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Number, Value as JsonValue};
 
-pub const HISTORY_DAYS: usize = 30;
+pub const HISTORY_DAYS: usize = 60;
 pub const TREND_WINDOW: i64 = 7;
 pub const BROWSER_HISTORY_DAYS: usize = 14;
-pub const BROWSER_HISTORY_CHARACTERS: usize = 5;
+pub const BROWSER_HISTORY_CHARACTERS: usize = 8;
 
 pub fn prune_days(store: &mut Map<String, JsonValue>, keep: usize, day: Option<i64>) {
     let mut keys: Vec<(i64, String)> = store

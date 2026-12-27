@@ -692,8 +692,9 @@ def ensure_wasm(root: str = HERE) -> str:
             if existing != data:
                 with open(target, "wb") as fh:
                     fh.write(data)
-        if os.path.isfile(os.path.join(root, "Cargo.toml")):
-            write_wasm_stamp(root, wasm_source_hash(root), hashlib.sha256(data).hexdigest(), True)
+        stamp_file = wasm_stamp_path(root)
+        if os.path.isfile(stamp_file):
+            os.remove(stamp_file)
         return target
     if not os.path.isfile(os.path.join(root, "Cargo.toml")):
         if os.path.isfile(target):
