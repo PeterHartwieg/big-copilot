@@ -174,20 +174,32 @@ fn companion_strict_json_and_bounds() {
 #[test]
 fn hart_and_rlo_contract_fixtures() {
     let root = repo_root();
-    for name in ["ready", "inactive", "blocked", "partial", "missing-building"] {
-        let raw = fs::read_to_string(root.join("contracts/hart").join(format!("{name}.json"))).unwrap();
+    for name in [
+        "ready",
+        "inactive",
+        "blocked",
+        "partial",
+        "missing-building",
+    ] {
+        let raw =
+            fs::read_to_string(root.join("contracts/hart").join(format!("{name}.json"))).unwrap();
         let tree = json!({
             "characterId": "synthetic-companion", "Day": 9, "Hour": 12, "Minute": 17.75,
             "modData": {"$items": [{"$k": hart::KEY, "$v": raw}]}
         });
         let save = Save::from_json_tree(&tree, None);
         let res = hart::read(&save).unwrap();
-        let expected_status = if name == "partial" { "partial" } else { "ready" };
+        let expected_status = if name == "partial" {
+            "partial"
+        } else {
+            "ready"
+        };
         assert_eq!(res["status"], expected_status, "hart {name}");
     }
 
     for name in ["ready", "partial"] {
-        let raw = fs::read_to_string(root.join("contracts/rlo").join(format!("{name}.json"))).unwrap();
+        let raw =
+            fs::read_to_string(root.join("contracts/rlo").join(format!("{name}.json"))).unwrap();
         let tree = json!({
             "characterId": "fixture-player", "Day": 12, "Hour": 8, "Minute": 30,
             "modData": {"$items": [{"$k": rlo::KEY, "$v": raw}]}
@@ -263,10 +275,20 @@ fn rlo_planning_decimal_bounds() {
         "carriedDebtInSiteForecast": false
     });
     assert!(rlo_planning::validate("prices", &base).is_ok());
-    for bad in ["1e-9999", "1e9999", "-1", "9007199254740992", "9007199254740991.1", "NaN"] {
+    for bad in [
+        "1e-9999",
+        "1e9999",
+        "-1",
+        "9007199254740992",
+        "9007199254740991.1",
+        "NaN",
+    ] {
         let mut mutated = base.clone();
         mutated["items"][0]["ownAmount"] = json!(bad);
-        assert!(rlo_planning::validate("prices", &mutated).is_err(), "expected err for {bad}");
+        assert!(
+            rlo_planning::validate("prices", &mutated).is_err(),
+            "expected err for {bad}"
+        );
     }
 }
 
@@ -274,12 +296,21 @@ fn rlo_planning_decimal_bounds() {
 fn street_food_names_and_mods_basics() {
     assert_eq!(street_food::address_number("hells-kitchen"), -715_930_767);
     let mut loc = std::collections::HashMap::new();
-    loc.insert("menu_options_others_language".to_string(), "Language".to_string());
+    loc.insert(
+        "menu_options_others_language".to_string(),
+        "Language".to_string(),
+    );
     assert!(english_text(&loc));
     let names = Names::new(loc);
-    assert_eq!(names.street(Some("ba:street_twentyfirststreet")), "21st Street");
+    assert_eq!(
+        names.street(Some("ba:street_twentyfirststreet")),
+        "21st Street"
+    );
     assert_eq!(names.street(Some("ba:street_oceancrest")), "Ocean Crest");
-    assert_eq!(names.label(Some("ba:itemname_smartphone1"), "-"), "Smartphone 1");
+    assert_eq!(
+        names.label(Some("ba:itemname_smartphone1"), "-"),
+        "Smartphone 1"
+    );
     assert_eq!(house_number_json(&json!(19.0)), "19");
     assert_eq!(house_number_json(&json!(true)), "-");
 
@@ -301,4 +332,30 @@ fn street_food_names_and_mods_basics() {
 
     assert!(facts::catalogue_amount(&json!("0.012345679")).is_ok());
     assert!(facts::catalogue_amount(&json!("1e99")).is_err());
+}
+
+#[test]
+fn calendar_and_packed_memory_bounds_do_not_trap() {
+    let save = Save::from_json_tree(
+        &json!({
+            "Day": i64::MAX,
+            "gameVariables": { "daysPerYear": -1 },
+            "financialSummaries": []
+        }),
+        None,
+    );
+    let label = ba_core::dashboard::util::city_date(&save, i64::MAX);
+    assert!(label.starts_with("Year "));
+    let mut raw = vec![2, 0x2e, 3, 1, 1, 0, 0, 0, 65, 0, 0x2e, 8];
+    raw.extend_from_slice(&600_000i32.to_le_bytes());
+    raw.extend_from_slice(&1i32.to_le_bytes());
+    raw.resize(raw.len() + 600_000, 0);
+    raw.extend_from_slice(&[5, 5]);
+    let mut enc = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+    std::io::Write::write_all(&mut enc, &raw).unwrap();
+    let gz = enc.finish().unwrap();
+    let err = ba_core::decode_save(&gz, ba_core::DEFAULT_MAX_DECOMPRESSED_BYTES)
+        .err()
+        .expect("expected decoded memory budget error");
+    assert!(err.as_str().contains("decoded memory budget"), "got: {err}");
 }

@@ -1,6 +1,4 @@
 use std::collections::{HashMap, HashSet};
-use std::path::Path;
-use std::sync::OnceLock;
 
 use serde_json::{Map, Value as JsonValue};
 
@@ -137,7 +135,9 @@ pub fn deepest_use(
     for ahead in 0..span {
         let share = if ahead == 0 { left_today } else { 1.0 };
         let wd = (day + ahead).rem_euclid(7) as usize;
-        let add = extra.and_then(|e| e.get(&(day + ahead)).copied()).unwrap_or(0.0);
+        let add = extra
+            .and_then(|e| e.get(&(day + ahead)).copied())
+            .unwrap_or(0.0);
         used += (per_day * weekly[wd] + add) * share;
         used += steady_on(steady, ahead, day + ahead < until || !drop);
         if used > deepest {
@@ -160,7 +160,9 @@ pub fn import_catch_up(
     steady: Option<(f64, f64)>,
     drop: bool,
 ) -> i64 {
-    let d = deepest_use(per_day, weekly, day, arrives, left_today, rounds, extra, steady, drop);
+    let d = deepest_use(
+        per_day, weekly, day, arrives, left_today, rounds, extra, steady, drop,
+    );
     ((d - stock).ceil() as i64).max(0)
 }
 
@@ -217,7 +219,10 @@ pub fn import_setting(supply: &ImportSupply) -> Map<String, JsonValue> {
     m
 }
 
-pub fn import_ranks(save: &Save, partnerships: &[crate::save::arena::Value]) -> Vec<(usize, usize)> {
+pub fn import_ranks(
+    save: &Save,
+    partnerships: &[crate::save::arena::Value],
+) -> Vec<(usize, usize)> {
     let mut first_of: HashMap<Option<(String, i64)>, usize> = HashMap::new();
     let mut addrs = Vec::with_capacity(partnerships.len());
     for (order, p) in partnerships.iter().enumerate() {
@@ -522,7 +527,10 @@ pub fn scheduled_import_gap(
     let mut drops: HashMap<i64, Vec<DropSpec>> = HashMap::new();
     for delivery in deliveries {
         if delivery.day >= day {
-            drops.entry(delivery.day).or_default().push(delivery.clone());
+            drops
+                .entry(delivery.day)
+                .or_default()
+                .push(delivery.clone());
         }
     }
     if drops.len() < 2 {
@@ -531,8 +539,8 @@ pub fn scheduled_import_gap(
     for same_day in drops.values_mut() {
         same_day.sort_by_key(|d| d.rank);
     }
-    let until = *drops.keys().max().unwrap();
-    let last = until + if rounds { 1 } else { 0 };
+    let until = (*drops.keys().max().unwrap()).min(day.saturating_add(36_500));
+    let last = until.saturating_add(if rounds { 1 } else { 0 });
 
     let walk = |extra: f64| -> (f64, Option<i64>, f64) {
         let mut remaining = stock + extra;
@@ -541,9 +549,7 @@ pub fn scheduled_import_gap(
         let mut cover: Option<f64> = None;
         let mut runs_out: Option<i64> = None;
         for when in day..last {
-            if !rounds
-                && let Some(same) = drops.get(&when)
-            {
+            if !rounds && let Some(same) = drops.get(&when) {
                 remaining += import_drop_f64(remaining, same);
             }
             let share = if when == day { left_today } else { 1.0 };
@@ -566,9 +572,7 @@ pub fn scheduled_import_gap(
             if remaining < low {
                 low = remaining;
             }
-            if rounds
-                && let Some(same) = drops.get(&when)
-            {
+            if rounds && let Some(same) = drops.get(&when) {
                 remaining += import_drop_f64(remaining, same);
             }
             if eat != 0.0 {
@@ -626,11 +630,7 @@ pub fn coming_week(points: &[(f64, f64)], day: i64) -> Option<f64> {
     let my = points.iter().map(|p| p.1).sum::<f64>() / n;
     let spread: f64 = points.iter().map(|p| (p.0 - mx).powi(2)).sum();
     let slope = if spread != 0.0 {
-        points
-            .iter()
-            .map(|p| (p.0 - mx) * (p.1 - my))
-            .sum::<f64>()
-            / spread
+        points.iter().map(|p| (p.0 - mx) * (p.1 - my)).sum::<f64>() / spread
     } else {
         0.0
     };
@@ -687,10 +687,7 @@ pub fn supply_imports(save: &Save, names: &Names, day: i64) -> SupplyImportsResu
             if warehouse.is_empty() {
                 continue;
             }
-            let item_name = save
-                .prop_str(pr_obj, "itemName")
-                .unwrap_or("")
-                .to_string();
+            let item_name = save.prop_str(pr_obj, "itemName").unwrap_or("").to_string();
             let ordered = save.prop_i64(pr_obj, "amountOrderedLastWeek").unwrap_or(0);
             let amount = save.prop_i64(pr_obj, "amount").unwrap_or(0);
             let line = (warehouse, item_name);
@@ -896,14 +893,13 @@ pub fn supply_wholesale(
             if amount <= 0 {
                 continue;
             }
-            let deal = wholesale.entry_or_insert_with(
-                (shop.clone(), item.to_string()),
-                || WholesaleDeal {
+            let deal = wholesale.entry_or_insert_with((shop.clone(), item.to_string()), || {
+                WholesaleDeal {
                     weekly: 0,
                     day: None,
                     days: None,
-                },
-            );
+                }
+            });
             deal.weekly += amount;
             if let Some(d) = due {
                 let raw_days = (d - day) as f64 - spent_today;
@@ -1050,30 +1046,6 @@ fn wholesale_contract_list(
         out.push(JsonValue::Object(cm));
     }
     out
-}
-
-static DEFAULT_STORE_RULES: OnceLock<JsonValue> = OnceLock::new();
-
-fn default_store_rules() -> &'static JsonValue {
-    DEFAULT_STORE_RULES.get_or_init(|| {
-        let candidates = [
-            Path::new("ba_store_rules.json").to_path_buf(),
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ba_store_rules.json"),
-        ];
-        for path in candidates {
-            if let Ok(raw) = std::fs::read_to_string(&path)
-                && let Ok(parsed) = serde_json::from_str::<JsonValue>(&raw)
-                && parsed.is_object()
-            {
-                return parsed;
-            }
-        }
-        JsonValue::Object(Map::new())
-    })
-}
-
-pub fn wholesale_shopping(save: &Save, names: &Names, businesses: &[JsonValue]) -> JsonValue {
-    wholesale_shopping_with_rules(save, names, businesses, default_store_rules())
 }
 
 pub fn wholesale_shopping_with_rules(
@@ -1388,8 +1360,14 @@ pub fn wholesale_shopping_with_rules(
                     "weekly".to_string(),
                     weekly.map(ji).unwrap_or(JsonValue::Null),
                 );
-                rm.insert("buy".to_string(), buy_out.map(ji).unwrap_or(JsonValue::Null));
-                rm.insert("boxes".to_string(), boxes.map(ji).unwrap_or(JsonValue::Null));
+                rm.insert(
+                    "buy".to_string(),
+                    buy_out.map(ji).unwrap_or(JsonValue::Null),
+                );
+                rm.insert(
+                    "boxes".to_string(),
+                    boxes.map(ji).unwrap_or(JsonValue::Null),
+                );
                 rm.insert("scheduled".to_string(), ji(scheduled));
                 rm.insert(
                     "deliveries".to_string(),

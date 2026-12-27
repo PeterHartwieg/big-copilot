@@ -91,19 +91,13 @@ fn parse_msg_val(v: &JsonValue) -> Result<MsgVal, String> {
     };
     match tag {
         "int" => Ok(MsgVal::Int(
-            obj.get("v")
-                .and_then(|x| x.as_i64())
-                .ok_or("bad int")?,
+            obj.get("v").and_then(|x| x.as_i64()).ok_or("bad int")?,
         )),
         "float" => Ok(MsgVal::Float(
-            obj.get("v")
-                .and_then(|x| x.as_f64())
-                .ok_or("bad float")?,
+            obj.get("v").and_then(|x| x.as_f64()).ok_or("bad float")?,
         )),
         "bool" => Ok(MsgVal::Bool(
-            obj.get("v")
-                .and_then(|x| x.as_bool())
-                .ok_or("bad bool")?,
+            obj.get("v").and_then(|x| x.as_bool()).ok_or("bad bool")?,
         )),
         "null" => Ok(MsgVal::Null),
         "str" => Ok(MsgVal::Str(
@@ -113,10 +107,7 @@ fn parse_msg_val(v: &JsonValue) -> Result<MsgVal, String> {
                 .to_string(),
         )),
         "list" => {
-            let arr = obj
-                .get("v")
-                .and_then(|x| x.as_array())
-                .ok_or("bad list")?;
+            let arr = obj.get("v").and_then(|x| x.as_array()).ok_or("bad list")?;
             let mut items = Vec::with_capacity(arr.len());
             for el in arr {
                 items.push(parse_msg_val(el)?);
@@ -230,11 +221,11 @@ fn validate_fixture_companion(data: &JsonValue) -> Result<JsonValue, String> {
     Ok(JsonValue::Object(m))
 }
 
-fn handle_request(req: &Map<String, JsonValue>, cache: &mut BatchCache) -> Result<JsonValue, String> {
-    let op = req
-        .get("op")
-        .and_then(|v| v.as_str())
-        .ok_or("missing op")?;
+fn handle_request(
+    req: &Map<String, JsonValue>,
+    cache: &mut BatchCache,
+) -> Result<JsonValue, String> {
+    let op = req.get("op").and_then(|v| v.as_str()).ok_or("missing op")?;
     match op {
         "msg_tok" => {
             let key = req.get("key").and_then(|v| v.as_str());
@@ -392,7 +383,10 @@ fn handle_request(req: &Map<String, JsonValue>, cache: &mut BatchCache) -> Resul
             Ok(JsonValue::Object(out))
         }
         "rlo_planning_validate" => {
-            let name = req.get("name").and_then(|v| v.as_str()).ok_or("missing name")?;
+            let name = req
+                .get("name")
+                .and_then(|v| v.as_str())
+                .ok_or("missing name")?;
             let data = req.get("data").ok_or("missing data")?;
             rlo_planning::validate(name, data)
         }
@@ -519,7 +513,10 @@ fn handle_request(req: &Map<String, JsonValue>, cache: &mut BatchCache) -> Resul
                                                 .iter()
                                                 .filter_map(|s| {
                                                     let a = s.as_array()?;
-                                                    Some([a.first()?.as_i64()?, a.get(1)?.as_i64()?])
+                                                    Some([
+                                                        a.first()?.as_i64()?,
+                                                        a.get(1)?.as_i64()?,
+                                                    ])
                                                 })
                                                 .collect()
                                         })
@@ -657,7 +654,9 @@ fn handle_request(req: &Map<String, JsonValue>, cache: &mut BatchCache) -> Resul
                         }
                     }
                     let names = Names::new(locale);
-                    Ok(street_food::planner(&save, &names, &buildings, &rules, &stops))
+                    Ok(street_food::planner(
+                        &save, &names, &buildings, &rules, &stops,
+                    ))
                 }
                 _ => Err("unknown street_food fn".to_string()),
             }
@@ -864,7 +863,10 @@ fn handle_request(req: &Map<String, JsonValue>, cache: &mut BatchCache) -> Resul
                     "resolvedBuildingCount".to_string(),
                     JsonValue::Number(Number::from(resolved.len() as u64)),
                 );
-                out.insert("resolvedBuildingDiffs".to_string(), JsonValue::Object(diff_rows));
+                out.insert(
+                    "resolvedBuildingDiffs".to_string(),
+                    JsonValue::Object(diff_rows),
+                );
 
                 if detect.get("economyExpansion").is_some() {
                     let ee_inp = mods::ee_inputs(&save, &resolved, |row| {
@@ -877,10 +879,7 @@ fn handle_request(req: &Map<String, JsonValue>, cache: &mut BatchCache) -> Resul
                             Some(m * (1.0 + x / 100.0))
                         }
                     });
-                    out.insert(
-                        "eeInputs".to_string(),
-                        ee_inp.unwrap_or(JsonValue::Null),
-                    );
+                    out.insert("eeInputs".to_string(), ee_inp.unwrap_or(JsonValue::Null));
                 }
 
                 if let (Some(r_path), Some(s_path)) = (
@@ -895,8 +894,7 @@ fn handle_request(req: &Map<String, JsonValue>, cache: &mut BatchCache) -> Resul
                         .map(|lp| cache.load_locale(lp))
                         .unwrap_or_default();
                     let names = Names::new(locale);
-                    let sf_plan =
-                        street_food::planner(&save, &names, &resolved, &rules, &stops);
+                    let sf_plan = street_food::planner(&save, &names, &resolved, &rules, &stops);
                     out.insert("streetFoodPlanner".to_string(), sf_plan);
 
                     let mut addr_labels = Vec::new();
@@ -1055,13 +1053,44 @@ fn run_extract_one(
         .and_then(|s| s.to_str())
         .unwrap_or("save.hsg")
         .to_string();
+    let generated = format_system_time(std::time::SystemTime::now());
+    let saved = fs::metadata(save_path)
+        .and_then(|m| m.modified())
+        .map(format_system_time)
+        .unwrap_or_else(|_| generated.clone());
     let meta = BuildMeta {
         source,
-        generated: "01 Jan 1970, 00:00".to_string(),
-        saved: "01 Jan 1970, 00:00".to_string(),
+        generated,
+        saved,
     };
     dashboard::extract(save, names, static_data.clone(), &mut history, meta)
         .map_err(|e| e.to_string())
+}
+
+fn format_system_time(t: std::time::SystemTime) -> String {
+    const MONTHS: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
+    let secs = t
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    let days = secs.div_euclid(86_400);
+    let tod = secs.rem_euclid(86_400);
+    let hour = tod / 3600;
+    let minute = (tod % 3600) / 60;
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
+    let y = (yoe as i64) + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = if m <= 2 { y + 1 } else { y };
+    let mon = MONTHS[(m as usize).saturating_sub(1).min(11)];
+    format!("{d:02} {mon} {year:04}, {hour:02}:{minute:02}")
 }
 
 fn run_phase2_batch(data_dir: &Path) -> i32 {

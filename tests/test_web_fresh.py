@@ -255,6 +255,26 @@ class CheckedCopy(SharedCopy):
             Path(tmp, "web/py/ba_wasm.wasm").unlink()
             self.assertIn("web/py/ba_wasm.wasm", build_web.check(tmp))
 
+    def test_stale_wasm_source_fails_closed_when_cargo_is_missing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            place(tmp, "Cargo.toml", b"[workspace]\n")
+            place(tmp, "crates/ba-wasm/src/lib.rs", b"pub fn a() {}\n")
+            place(tmp, "web/py/ba_wasm.wasm", b"\x00asm\x01\x00\x00\x00")
+            build_web.write_wasm_stamp(tmp, build_web.wasm_source_hash(tmp),
+                                       hashlib.sha256(b"\x00asm\x01\x00\x00\x00").hexdigest(), True)
+            self.assertTrue(build_web.wasm_is_fresh(tmp, str(Path(tmp, "web/py/ba_wasm.wasm")), require_opt=True))
+            place(tmp, "crates/ba-wasm/src/lib.rs", b"pub fn b() {}\n")
+            self.assertFalse(build_web.wasm_is_fresh(tmp, str(Path(tmp, "web/py/ba_wasm.wasm")), require_opt=False))
+            with mock.patch.dict(os.environ, {}, clear=False), \
+                    mock.patch("shutil.which", return_value=None), \
+                    mock.patch("os.path.isfile", side_effect=lambda p: False if str(p).endswith("/cargo") else os.path.exists(p)):
+                os.environ.pop("BA_WASM_PATH", None)
+                with self.assertRaises(SystemExit):
+                    build_web.ensure_wasm(tmp)
+            with mock.patch.dict(os.environ, {"BA_WASM_PATH": str(Path(tmp, "missing.wasm"))}):
+                with self.assertRaises(SystemExit):
+                    build_web.ensure_wasm(tmp)
+
     def test_the_wiki_s_compact_copy_is_checked(self):
         tmp = self.root
         served = "web/" + build_web.WIKI_SERVED

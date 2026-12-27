@@ -12,6 +12,19 @@ const opaqueMiB = Number(process.env.SAVE_PROBE_MIB || 16);
 const instrumented = fs.readFileSync(path.join(root, 'web/worker.js'), 'utf8') + `
 const originalMessage = onmessage;
 onmessage = event => {
+  if (event.data.kind === 'force-section-trap') {
+    const target = wasm;
+    wasm = new Proxy(target, {
+      get(obj, prop) {
+        if (prop === 'wasm_browser_section') {
+          return () => { throw new WebAssembly.RuntimeError('unreachable'); };
+        }
+        return obj[prop];
+      },
+    });
+    postMessage({kind: 'force-section-trap', id: event.data.id});
+    return;
+  }
   if (event.data.kind !== 'memory-probe') return originalMessage(event);
   queue = queue.then(async () => {
     await ready;
@@ -119,4 +132,118 @@ print(json.dumps({'raw': base64.b64encode(raw).decode(), 'facts': facts_for(raw,
   const portable = JSON.parse(new TextDecoder().decode(packed));
   assert.deepEqual(Buffer.from(portable.save, 'base64'), raw);
   assert.deepEqual(portable.facts, fixture.facts);
+});
+
+test('real WASM worker handles history, naming, custom locale, sections, malformed saves, memory bombs, and trap recovery', async t => {
+  const made = spawnSync(process.env.PYTHON || 'python3', ['-c', `
+import base64, gzip, json, struct
+from tests.es3_fixture import encode, link_company
+from tests.save_fixtures import data_company, data_names
+good = encode(data_company())
+bad_reg = link_company(); bad_reg['BuildingRegistrations'] = [None]
+bad_fin = link_company(); bad_fin['financialSummaries'] = [{}]
+bad_min = link_company(); bad_min['Minute'] = float('nan')
+bad_hr = link_company(); bad_hr['Hour'] = 'invalid'
+packed_hdr = bytes([2, 0x2e, 3, 1, 1, 0, 0, 0, 65, 0, 0x2e, 8]) + struct.pack('<ii', 600000, 1)
+packed_bomb = gzip.compress(packed_hdr + (b'\\x00' * 600000) + bytes([5, 5]), compresslevel=1)
+custom_locale = dict(data_names())
+custom_locale['menu_options_others_language'] = 'Language'
+custom_locale['ba:itemname_cheapfood'] = 'Custom Test Burger'
+print(json.dumps({
+  'good': base64.b64encode(good).decode(),
+  'badReg': base64.b64encode(encode(bad_reg)).decode(),
+  'badFin': base64.b64encode(encode(bad_fin)).decode(),
+  'badMin': base64.b64encode(encode(bad_min)).decode(),
+  'badHr': base64.b64encode(encode(bad_hr)).decode(),
+  'packedBomb': base64.b64encode(packed_bomb).decode(),
+  'customLocale': json.dumps(custom_locale),
+}))
+`], {cwd: root, encoding: 'utf8', maxBuffer: 4 * 1024 * 1024});
+  assert.equal(made.status, 0, made.stderr);
+  const f = JSON.parse(made.stdout);
+  const {page, context} = await openPage(t, await browser());
+  await serveWeb(context, {host: 'wasm-edge.test', files: {
+    '/index.html': '<!doctype html><html><body>Real WASM edge probe</body></html>',
+    '/worker.js': instrumented,
+    '/good.hsg': Buffer.from(f.good, 'base64'),
+    '/bad-reg.hsg': Buffer.from(f.badReg, 'base64'),
+    '/bad-fin.hsg': Buffer.from(f.badFin, 'base64'),
+    '/bad-min.hsg': Buffer.from(f.badMin, 'base64'),
+    '/bad-hr.hsg': Buffer.from(f.badHr, 'base64'),
+    '/packed-bomb.hsg': Buffer.from(f.packedBomb, 'base64'),
+  }});
+  await page.goto('https://wasm-edge.test/');
+  const out = await page.evaluate(async ({customLocale}) => {
+    const worker = new Worker('/worker.js', {type: 'module'});
+    let next = 1;
+    const pending = new Map();
+    worker.onmessage = ({data}) => {
+      if (pending.has(data.id)) { pending.get(data.id)(data); pending.delete(data.id); }
+    };
+    worker.postMessage({kind: 'init', assets: null});
+    const ask = (msg, transfer = []) => new Promise(resolve => {
+      const id = next++;
+      pending.set(id, resolve);
+      worker.postMessage({...msg, id}, transfer);
+    });
+    const fetchBuild = async (url, extra = {}) => {
+      const bytes = await (await fetch(url)).arrayBuffer();
+      return ask({kind: 'build', name: url.slice(1), bytes, mtime: 1, ...extra}, [bytes]);
+    };
+
+    const damaged = await fetchBuild('/good.hsg', {history: '{corrupt'});
+    const fresh = await fetchBuild('/good.hsg', {history: ''});
+    const named = await ask({kind: 'name', rid: 'recipe_test_1', slug: 'custom_slug'});
+    const sec1 = await ask({kind: 'section', name: 'products', gen: named.gen, have: []});
+    const stale = await ask({kind: 'section', name: 'products', gen: fresh.gen, have: []});
+
+    const withLocale = await fetchBuild('/good.hsg', {locale: customLocale, history: named.history});
+    const hasCustom = withLocale.data.includes('Custom Test Burger');
+    const resetLocale = await fetchBuild('/good.hsg', {locale: '', history: withLocale.history});
+    const hasCustomAfterReset = resetLocale.data.includes('Custom Test Burger');
+
+    const badReg = await fetchBuild('/bad-reg.hsg');
+    const badFin = await fetchBuild('/bad-fin.hsg');
+    const badMin = await fetchBuild('/bad-min.hsg');
+    const badHr = await fetchBuild('/bad-hr.hsg');
+    const heapBeforeBomb = (await ask({kind: 'memory-probe'})).heap;
+    const bomb = await fetchBuild('/packed-bomb.hsg');
+    const heapAfterBomb = (await ask({kind: 'memory-probe'})).heap;
+
+    const beforeTrap = await fetchBuild('/good.hsg', {locale: customLocale, history: ''});
+    await ask({kind: 'force-section-trap'});
+    const trapped = await ask({kind: 'section', name: 'products', gen: beforeTrap.gen, have: []});
+    const afterTrap = await fetchBuild('/good.hsg', {locale: customLocale, history: ''});
+    const hasCustomAfterTrap = afterTrap.data.includes('Custom Test Burger');
+
+    worker.terminate();
+    return {
+      damagedKind: damaged.kind, damagedHistory: damaged.history,
+      freshKind: fresh.kind, namedKind: named.kind, namedHasRid: (named.history || '').includes('recipe_test_1'),
+      sec1Kind: sec1.kind, staleFlag: stale.stale,
+      hasCustom, hasCustomAfterReset,
+      badKinds: [badReg.kind, badFin.kind, badMin.kind, badHr.kind],
+      badTraces: [badReg.trace, badFin.trace, badMin.trace, badHr.trace],
+      bombKind: bomb.kind, bombTrace: bomb.trace, heapBeforeBomb, heapAfterBomb,
+      trappedKind: trapped.kind, afterTrapKind: afterTrap.kind, hasCustomAfterTrap,
+    };
+  }, {customLocale: f.customLocale});
+
+  assert.equal(out.damagedKind, 'built');
+  assert.strictEqual(out.damagedHistory, '');
+  assert.equal(out.freshKind, 'built');
+  assert.equal(out.namedKind, 'built');
+  assert.equal(out.namedHasRid, true);
+  assert.equal(out.sec1Kind, 'section');
+  assert.equal(out.staleFlag, true);
+  assert.equal(out.hasCustom, true);
+  assert.equal(out.hasCustomAfterReset, false);
+  assert.deepEqual(out.badKinds, ['failed', 'failed', 'failed', 'failed']);
+  for (const trace of out.badTraces) assert.match(trace, /^SaveShapeError:/);
+  assert.equal(out.bombKind, 'failed');
+  assert.match(out.bombTrace, /SaveFormatError:.*decoded memory budget/);
+  assert.ok(out.heapAfterBomb - out.heapBeforeBomb < 8 * 1024 * 1024, 'packed bomb did not grow heap');
+  assert.equal(out.trappedKind, 'failed');
+  assert.equal(out.afterTrapKind, 'built');
+  assert.equal(out.hasCustomAfterTrap, true, 'locale overlay survived WASM trap recovery');
 });

@@ -47,6 +47,15 @@ class PrivacyPromises(unittest.TestCase):
                 self.assertIn(f'"{name}"', worker)
                 self.assertTrue((WEB / "py" / name).is_file())
 
+    def test_wasm_binary_contains_no_personal_paths(self):
+        home = Path.home().as_posix().encode("utf-8")
+        for name in WASM_FILES:
+            with self.subTest(name=name):
+                raw = (WEB / "py" / name).read_bytes()
+                for forbidden in (b"/Users/", b"/home/", b"C:\\Users\\", home):
+                    if len(forbidden) > 1:
+                        self.assertNotIn(forbidden, raw, f"{name} embeds personal path prefix {forbidden!r}")
+
     def test_font_files_exist(self):
         css = (WEB / "fonts" / "fonts.css").read_text(encoding="utf-8")
         files = set(re.findall(r"url\(([^)]+\.woff2)\)", css))

@@ -8,6 +8,8 @@ const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
 let wasm = null;
+let wasmBytesCache = null;
+let dataMapCache = null;
 let lastSave = null;
 let historyText = null;
 let localeText = null;
@@ -36,13 +38,14 @@ function pinnedAssets(manifest) {
 }
 
 function readWasmString(ptr, len) {
-  if (!len) return "";
-  return decoder.decode(new Uint8Array(wasm.memory.buffer, ptr, len));
+  const n = len >>> 0;
+  if (!n) return "";
+  return decoder.decode(new Uint8Array(wasm.memory.buffer, ptr >>> 0, n));
 }
 
 function allocBytes(bytes) {
   if (!bytes || !bytes.length) return [0, 0];
-  const ptr = wasm.wasm_alloc(bytes.length);
+  const ptr = wasm.wasm_alloc(bytes.length) >>> 0;
   if (!ptr) throw new Error("out of WebAssembly memory");
   new Uint8Array(wasm.memory.buffer, ptr, bytes.length).set(bytes);
   return [ptr, bytes.length];
@@ -54,17 +57,34 @@ function allocText(text) {
 }
 
 function freeSlice(ptr, len) {
-  if (len) wasm.wasm_free(ptr, len);
+  if (len) wasm.wasm_free(ptr >>> 0, len >>> 0);
+}
+
+function withAllocs(specs, fn) {
+  const slices = [];
+  try {
+    for (const spec of specs) {
+      slices.push(spec.bytes !== undefined ? allocBytes(spec.bytes) : allocText(spec.text));
+    }
+    return fn(slices);
+  } finally {
+    for (let i = slices.length - 1; i >= 0; i--) freeSlice(slices[i][0], slices[i][1]);
+  }
+}
+
+function wasmError(fallback) {
+  const text = wasmResultText() || fallback;
+  return new Error(/^[\w.]+(?:Error|Exception): /.test(text) ? text : `SaveShapeError: ${text}`);
 }
 
 function wasmResultText() {
-  return readWasmString(wasm.wasm_result_ptr(), wasm.wasm_result_len());
+  return readWasmString(wasm.wasm_result_ptr() >>> 0, wasm.wasm_result_len() >>> 0);
 }
 
 function wasmHistoryState() {
   const status = wasm.wasm_history_status();
   if (status < 0) return {setAside: true, text: ""};
-  if (status > 0) return {setAside: false, text: readWasmString(wasm.wasm_history_ptr(), wasm.wasm_history_len())};
+  if (status > 0) return {setAside: false, text: readWasmString(wasm.wasm_history_ptr() >>> 0, wasm.wasm_history_len() >>> 0)};
   return {setAside: false, text: null};
 }
 
@@ -81,8 +101,10 @@ async function instantiateRuntime(bytes) {
       report_progress(sp, sl, dp, dl) {
         if (!instanceRef) return;
         const mem = instanceRef.exports.memory.buffer;
-        const stage = sl ? decoder.decode(new Uint8Array(mem, sp, sl)) : "";
-        const detail = dl ? decoder.decode(new Uint8Array(mem, dp, dl)) : "";
+        const stageLen = sl >>> 0;
+        const detailLen = dl >>> 0;
+        const stage = stageLen ? decoder.decode(new Uint8Array(mem, sp >>> 0, stageLen)) : "";
+        const detail = detailLen ? decoder.decode(new Uint8Array(mem, dp >>> 0, detailLen)) : "";
         say(stage, detail);
       },
     },
@@ -93,12 +115,9 @@ async function instantiateRuntime(bytes) {
 }
 
 function initDataTables(dataMap) {
-  const [ptr, len] = allocText(JSON.stringify(dataMap));
-  try {
+  withAllocs([{text: JSON.stringify(dataMap)}], ([[ptr, len]]) => {
     if (wasm.wasm_init_data(ptr, len) !== 0) throw new Error(wasmResultText() || "could not initialize data tables");
-  } finally {
-    freeSlice(ptr, len);
-  }
+  });
 }
 
 const ready = (async () => {
@@ -134,23 +153,35 @@ const ready = (async () => {
   ]);
   const exports = await instantiateRuntime(wasmBytes);
   wasm = exports;
+  wasmBytesCache = wasmBytes;
   say("code", "Loading the board's code");
   const dataMap = {};
   for (const [file, text] of dataEntries) {
     if (text != null) dataMap[file] = text;
   }
+  dataMapCache = dataMap;
   initDataTables(dataMap);
   say("ready", "");
 })();
 ready.catch(err => postMessage({kind: "startup-failed", error: String(err.message || err)}));
 
 function setLocale(text) {
-  const [ptr, len] = allocText(text || "");
-  try {
+  withAllocs([{text: text || ""}], ([[ptr, len]]) => {
     if (wasm.wasm_set_locale(ptr, len) !== 0) throw new Error(wasmResultText() || "locale error");
-  } finally {
-    freeSlice(ptr, len);
-  }
+  });
+}
+
+function isWasmTrap(err) {
+  return typeof WebAssembly === "object" && typeof WebAssembly.RuntimeError === "function" && err instanceof WebAssembly.RuntimeError;
+}
+
+async function recoverRuntime() {
+  wasm = null;
+  heldGen = null;
+  if (!wasmBytesCache) return;
+  wasm = await instantiateRuntime(wasmBytesCache);
+  if (dataMapCache) initDataTables(dataMapCache);
+  if (localeText) setLocale(localeText);
 }
 
 function placeSave(name, bytes, mtime, facts) {
@@ -158,14 +189,8 @@ function placeSave(name, bytes, mtime, facts) {
 }
 
 function readBuildNumber(bytes, facts) {
-  const [sp, sl] = allocBytes(bytes);
-  const [fp, fl] = allocText(facts || "");
-  try {
-    return wasm.wasm_read_build_number(sp, sl, fp, fl);
-  } finally {
-    freeSlice(fp, fl);
-    freeSlice(sp, sl);
-  }
+  return withAllocs([{bytes}, {text: facts || ""}], ([[sp, sl], [fp, fl]]) =>
+    wasm.wasm_read_build_number(sp, sl, fp, fl));
 }
 
 function heldSave(msg) {
@@ -177,7 +202,9 @@ function heldSave(msg) {
     try {
       const b = readBuildNumber(lastSave.bytes, lastSave.facts);
       reply.build = Number.isInteger(b) && b >= 0 ? b : null;
-    } catch (e) {}
+    } catch (e) {
+      if (isWasmTrap(e)) throw e;
+    }
   }
   return reply;
 }
@@ -190,56 +217,47 @@ function build(gen) {
     generated: formatStamp(Date.now()),
     saved: formatStamp(lastSave.mtime || 0),
   });
-  const [sp, sl] = allocBytes(lastSave.bytes);
-  const [fp, fl] = allocText(lastSave.facts || "");
-  const [hp, hl] = allocText(historyText || "");
-  const [mp, ml] = allocText(meta);
-  try {
+  return withAllocs([
+    {bytes: lastSave.bytes},
+    {text: lastSave.facts || ""},
+    {text: historyText || ""},
+    {text: meta},
+  ], ([[sp, sl], [fp, fl], [hp, hl], [mp, ml]]) => {
     const rc = wasm.wasm_browser_build(sp, sl, fp, fl, hp, hl, mp, ml, gen, liveSource ? 1 : 0);
-    if (rc !== 0) throw new Error("SaveShapeError: " + (wasmResultText() || "could not build board"));
+    if (rc !== 0) throw wasmError("could not build board");
     heldGen = gen;
     const data = wasmResultText();
     const hist = wasmHistoryState();
     if (hist.setAside) historyText = null;
     else if (hist.text !== null) historyText = hist.text;
     return {data, history: hist.setAside ? "" : hist.text};
-  } finally {
-    freeSlice(mp, ml);
-    freeSlice(hp, hl);
-    freeSlice(fp, fl);
-    freeSlice(sp, sl);
-  }
+  });
 }
 
 function runSection(name, gen, have) {
-  const [np, nl] = allocText(name);
-  const [hp, hl] = allocText(have ? JSON.stringify(have) : "");
-  try {
+  return withAllocs([
+    {text: name},
+    {text: have ? JSON.stringify(have) : ""},
+  ], ([[np, nl], [hp, hl]]) => {
     const rc = wasm.wasm_browser_section(np, nl, hp, hl, gen);
     if (rc === -2) return {stale: true};
-    if (rc !== 0) throw new Error("SaveShapeError: " + (wasmResultText() || "section failed"));
+    if (rc !== 0) throw wasmError("section failed");
     return {data: wasmResultText()};
-  } finally {
-    freeSlice(hp, hl);
-    freeSlice(np, nl);
-  }
+  });
 }
 
 function applyName(rid, slug) {
   const hasSlug = slug != null;
-  const [hp, hl] = allocText(historyText || "");
-  const [rp, rl] = allocText(rid);
-  const [sp, sl] = allocText(hasSlug ? String(slug) : "");
-  try {
+  withAllocs([
+    {text: historyText || ""},
+    {text: rid},
+    {text: hasSlug ? String(slug) : ""},
+  ], ([[hp, hl], [rp, rl], [sp, sl]]) => {
     const rc = wasm.wasm_browser_name(hp, hl, rp, rl, sp, sl, hasSlug ? 1 : 0);
     if (rc !== 0) throw new Error(wasmResultText() || "name update failed");
     const hist = wasmHistoryState();
     if (hist.text !== null) historyText = hist.text;
-  } finally {
-    freeSlice(sp, sl);
-    freeSlice(rp, rl);
-    freeSlice(hp, hl);
-  }
+  });
 }
 
 const waiting = () => new Promise(resolve => {
@@ -259,6 +277,7 @@ onmessage = (e) => {
   queue = queue.then(async () => {
     try {
       await ready;
+      if (!wasm && wasmBytesCache) await recoverRuntime();
       if (msg.kind === "section") {
         await waiting();
         if (behind === boards && heldGen === null) {
@@ -301,6 +320,9 @@ onmessage = (e) => {
         postMessage(reply, reply.bytes ? [reply.bytes] : []);
       }
     } catch (err) {
+      if (isWasmTrap(err)) {
+        try { await recoverRuntime(); } catch (e) {}
+      }
       const whole = String(err && err.message || err).trim();
       console.error(whole);
       const lines = whole.split(String.fromCharCode(10));

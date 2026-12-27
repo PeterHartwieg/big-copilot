@@ -379,6 +379,23 @@ impl Build {
                 raw.insert("premises".to_string(), val);
             }
             "products" => {
+                for &b_obj in &self.buildings {
+                    for o in self.save.prop_items(b_obj, "orderHistory") {
+                        if o.tag == TAG_OBJ {
+                            for isale in self.save.prop_items(o.payload, "itemSales") {
+                                if isale.tag == TAG_OBJ
+                                    && !self.save.prop_exists(isale.payload, "itemName")
+                                {
+                                    return Err(shape_err(
+                                        self.save.root_i64("buildNumberAtLastSave"),
+                                        "KeyError",
+                                        "'itemName'",
+                                    ));
+                                }
+                            }
+                        }
+                    }
+                }
                 let mut prods = business::products(&self.product_businesses);
                 let rhythm = business::product_rhythm(&self.save, &self.buildings);
                 for entry in &mut prods {
@@ -467,12 +484,15 @@ impl Build {
                 raw.insert("realEstate".to_string(), val);
             }
             "goals" => {
-                let val = business::goals(
-                    &self.save,
-                    &self.names,
-                    &self.businesses,
-                    &self.mod_rules,
-                );
+                let build_num = self.save.root_i64("buildNumberAtLastSave");
+                if self.save.root_prop("PlayerDiplomas").is_none() {
+                    return Err(shape_err(build_num, "KeyError", "'PlayerDiplomas'"));
+                }
+                if self.save.root_prop("completedPersonalGoals").is_none() {
+                    return Err(shape_err(build_num, "KeyError", "'completedPersonalGoals'"));
+                }
+                let val =
+                    business::goals(&self.save, &self.names, &self.businesses, &self.mod_rules);
                 raw.insert("goals".to_string(), val);
             }
             "rivalIntel" => {
@@ -560,6 +580,151 @@ impl Build {
     }
 }
 
+fn require_key(
+    save: &Save,
+    obj_id: u32,
+    key: &str,
+    build_num: Option<i64>,
+) -> Result<(), SaveShapeError> {
+    if save.prop_exists(obj_id, key) {
+        Ok(())
+    } else {
+        Err(shape_err(build_num, "KeyError", &format!("'{key}'")))
+    }
+}
+
+fn validate_core_shape(
+    save: &Save,
+    build_num: Option<i64>,
+    buildings: &[u32],
+    residential: &HashSet<(String, i64)>,
+    stmt_history: &[(i64, StmtDayMap)],
+) -> Result<(), SaveShapeError> {
+    for key in [
+        "Loans",
+        "logisticsManagerPlans",
+        "importPartnerships",
+        "marketEvents",
+        "productMarketEntries",
+    ] {
+        if save.root_prop(key).is_none() {
+            return Err(shape_err(build_num, "KeyError", &format!("'{key}'")));
+        }
+    }
+
+    for &b_obj in buildings {
+        let Some(addr) = address_of(save, b_obj) else {
+            continue;
+        };
+        if residential.contains(&addr) {
+            continue;
+        }
+        require_key(save, b_obj, "itemInstances", build_num)?;
+        for entry in save.prop_items(b_obj, "itemInstances") {
+            let inst = if entry.tag == TAG_OBJ {
+                save.prop_obj(entry.payload, "$v").unwrap_or(entry.payload)
+            } else {
+                continue;
+            };
+            for ci in save.prop_items(inst, "cargoInstances") {
+                if ci.tag == TAG_OBJ {
+                    require_key(save, ci.payload, "itemName", build_num)?;
+                }
+            }
+        }
+        require_key(save, b_obj, "orderHistory", build_num)?;
+        for o in save.prop_items(b_obj, "orderHistory") {
+            if o.tag == TAG_OBJ {
+                require_key(save, o.payload, "dayNumber", build_num)?;
+            }
+        }
+        require_key(save, b_obj, "retailPrices", build_num)?;
+        for rp in save.prop_items(b_obj, "retailPrices") {
+            if rp.tag == TAG_OBJ {
+                require_key(save, rp.payload, "itemName", build_num)?;
+                require_key(save, rp.payload, "price", build_num)?;
+            }
+        }
+        for sd in save.prop_items(b_obj, "scheduleDays") {
+            if sd.tag == TAG_OBJ {
+                require_key(save, sd.payload, "day", build_num)?;
+                for ws in save.prop_items(sd.payload, "workShifts") {
+                    if ws.tag == TAG_OBJ {
+                        require_key(save, ws.payload, "startingHour", build_num)?;
+                        require_key(save, ws.payload, "endingHour", build_num)?;
+                    }
+                }
+            }
+        }
+        for (_, day_map) in stmt_history {
+            if let Some(&stmt) = day_map.get(&addr) {
+                require_key(save, stmt, "TotalSales", build_num)?;
+            }
+        }
+    }
+
+    for plan in save.root_items("logisticsManagerPlans") {
+        if plan.tag != TAG_OBJ {
+            continue;
+        }
+        require_key(save, plan.payload, "targetAddress", build_num)?;
+        require_key(save, plan.payload, "destinations", build_num)?;
+        for dest in save.prop_items(plan.payload, "destinations") {
+            if dest.tag != TAG_OBJ {
+                continue;
+            }
+            require_key(save, dest.payload, "deliveryTargetAddress", build_num)?;
+            require_key(save, dest.payload, "stockTargets", build_num)?;
+            for st in save.prop_items(dest.payload, "stockTargets") {
+                if st.tag != TAG_OBJ {
+                    continue;
+                }
+                require_key(save, st.payload, "itemName", build_num)?;
+                require_key(save, st.payload, "targetAmount", build_num)?;
+            }
+        }
+    }
+
+    for partner in save.root_items("importPartnerships") {
+        if partner.tag != TAG_OBJ {
+            continue;
+        }
+        require_key(save, partner.payload, "products", build_num)?;
+        for prod in save.prop_items(partner.payload, "products") {
+            if prod.tag != TAG_OBJ {
+                continue;
+            }
+            require_key(save, prod.payload, "itemName", build_num)?;
+            require_key(save, prod.payload, "assignedWarehouse", build_num)?;
+        }
+    }
+
+    for ev in save.root_items("marketEvents") {
+        if ev.tag == TAG_OBJ {
+            require_key(save, ev.payload, "type", build_num)?;
+        }
+    }
+
+    for pe in save.root_items("productMarketEntries") {
+        if pe.tag != TAG_OBJ {
+            continue;
+        }
+        require_key(save, pe.payload, "itemName", build_num)?;
+        require_key(save, pe.payload, "demandValues", build_num)?;
+        for dv in save.prop_items(pe.payload, "demandValues") {
+            if dv.tag != TAG_OBJ {
+                continue;
+            }
+            require_key(save, dv.payload, "neighborhood", build_num)?;
+            require_key(save, dv.payload, "demand", build_num)?;
+            require_key(save, dv.payload, "providers", build_num)?;
+            require_key(save, dv.payload, "hasPlayerMonopoly", build_num)?;
+        }
+    }
+
+    Ok(())
+}
+
 pub fn build_core(
     save: Save,
     names: Names,
@@ -577,18 +742,21 @@ pub fn build_core(
         .root_prop("Hour")
         .map(|v| save.deref(v))
         .ok_or_else(|| shape_err(build_num, "KeyError", "'Hour'"))?;
+    let hour_num = save
+        .value_as_f64(hour_val)
+        .filter(|v| v.is_finite())
+        .ok_or_else(|| shape_err(build_num, "TypeError", "'Hour' must be a finite number"))?;
+    let _ = hour_num;
     let minute_f = save
         .root_f64("Minute")
-        .ok_or_else(|| shape_err(build_num, "KeyError", "'Minute'"))?;
+        .filter(|v| v.is_finite())
+        .ok_or_else(|| shape_err(build_num, "ValueError", "'Minute' must be a finite number"))?;
     let money_val = save
         .root_f64("Money")
-        .ok_or_else(|| shape_err(build_num, "KeyError", "'Money'"))?;
+        .filter(|v| v.is_finite())
+        .ok_or_else(|| shape_err(build_num, "ValueError", "'Money' must be a finite number"))?;
     if save.root_prop("BuildingRegistrations").is_none() {
-        return Err(shape_err(
-            build_num,
-            "KeyError",
-            "'BuildingRegistrations'",
-        ));
+        return Err(shape_err(build_num, "KeyError", "'BuildingRegistrations'"));
     }
     if save.root_prop("financialSummaries").is_none() {
         return Err(shape_err(build_num, "KeyError", "'financialSummaries'"));
@@ -599,20 +767,35 @@ pub fn build_core(
 
     let mod_rules = ModRules::new(&save, &static_data);
 
-    let buildings: Vec<u32> = save
-        .root_items("BuildingRegistrations")
-        .into_iter()
-        .filter(|v| v.tag == TAG_OBJ)
-        .map(|v| v.payload)
-        .filter(|&id| save.prop_bool(id, "RentedByPlayer") == Some(true))
-        .collect();
+    let mut buildings: Vec<u32> = Vec::new();
+    for v in save.root_items("BuildingRegistrations") {
+        if v.tag != TAG_OBJ {
+            return Err(shape_err(
+                build_num,
+                "TypeError",
+                "'BuildingRegistrations' element is not an object",
+            ));
+        }
+        if save.prop_bool(v.payload, "RentedByPlayer") == Some(true) {
+            buildings.push(v.payload);
+        }
+    }
 
-    let mut summaries: Vec<u32> = save
-        .root_items("financialSummaries")
-        .into_iter()
-        .filter(|v| v.tag == TAG_OBJ)
-        .map(|v| v.payload)
-        .collect();
+    let mut summaries: Vec<u32> = Vec::new();
+    for v in save.root_items("financialSummaries") {
+        if v.tag != TAG_OBJ {
+            return Err(shape_err(
+                build_num,
+                "TypeError",
+                "'financialSummaries' element is not an object",
+            ));
+        }
+        if save.prop_i64(v.payload, "dayNumber").is_none() {
+            return Err(shape_err(build_num, "KeyError", "'dayNumber'"));
+        }
+        require_key(&save, v.payload, "businessIncomeStatements", build_num)?;
+        summaries.push(v.payload);
+    }
     summaries.sort_by_key(|&id| save.prop_i64(id, "dayNumber").unwrap_or(0));
 
     let stations = service_stations(&names);
@@ -648,10 +831,8 @@ pub fn build_core(
     let residential = business::residential_addresses(&save, &summaries, &buildings, &mod_rules);
     let stmt_history = business::statement_history(&save, &summaries);
     let empty_latest: HashMap<(String, i64), u32> = HashMap::new();
-    let latest = stmt_history
-        .last()
-        .map(|(_, m)| m)
-        .unwrap_or(&empty_latest);
+    let latest = stmt_history.last().map(|(_, m)| m).unwrap_or(&empty_latest);
+    validate_core_shape(&save, build_num, &buildings, &residential, &stmt_history)?;
 
     let agencies = business::marketing_agencies(&save, &names);
     let has_rlo = mod_rules.report("rlo").is_some();
@@ -691,7 +872,10 @@ pub fn build_core(
                     .unwrap_or_else(|| {
                         let mut m = Map::new();
                         m.insert("coverage".to_string(), js("unavailable"));
-                        m.insert("knownOmittedCategories".to_string(), JsonValue::Array(Vec::new()));
+                        m.insert(
+                            "knownOmittedCategories".to_string(),
+                            JsonValue::Array(Vec::new()),
+                        );
                         m.insert("rows".to_string(), JsonValue::Array(Vec::new()));
                         m.insert("statementAdjustment".to_string(), js("none"));
                         m.insert("balancesAreSeparate".to_string(), jb(true));
@@ -928,8 +1112,7 @@ pub fn build_core(
         entry.insert("netWorth".to_string(), money_json(live_nw));
     }
     let ledger = history.ledger(&character, day, entry);
-    let rivalry =
-        premises_estate::rivalry(&save, &summaries, history, &character, day, &mod_rules);
+    let rivalry = premises_estate::rivalry(&save, &summaries, history, &character, day, &mod_rules);
     history.write();
 
     let gate = (profit_avg7 * MATERIAL_SHARE).max(MATERIAL_FLOOR);
@@ -1206,7 +1389,10 @@ pub fn build_core(
             .cloned()
             .unwrap_or_else(|| JsonValue::Array(Vec::new())),
     );
-    raw_core.insert("alertsDemand".to_string(), JsonValue::Object(alerts_dem_out));
+    raw_core.insert(
+        "alertsDemand".to_string(),
+        JsonValue::Object(alerts_dem_out),
+    );
     raw_core.insert("realEstateCounts".to_string(), estate_counts);
 
     let wired_core = wire_msgs_json(JsonValue::Object(raw_core));

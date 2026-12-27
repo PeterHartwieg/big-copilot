@@ -79,10 +79,7 @@ where
 
             while let Some((node, idx)) = work.last_mut() {
                 let node_s = node.clone();
-                let neighbors = adj_sorted
-                    .get(&node_s)
-                    .map(|v| v.as_slice())
-                    .unwrap_or(&[]);
+                let neighbors = adj_sorted.get(&node_s).map(|v| v.as_slice()).unwrap_or(&[]);
                 let mut advanced = false;
                 while *idx < neighbors.len() {
                     let nxt = &neighbors[*idx];
@@ -395,7 +392,10 @@ where
                 if let Some(&rcap) = route_caps.get(&(sender.clone(), site.clone())) {
                     desired = desired.min(rcap);
                 }
-                wants.push((residual * weights.get(sender).copied().unwrap_or(0.0) / whole, desired));
+                wants.push((
+                    residual * weights.get(sender).copied().unwrap_or(0.0) / whole,
+                    desired,
+                ));
             }
             let lim = limits.get(sender).and_then(|v| *v).unwrap_or(0.0);
             let fix = fixed.get(sender).copied().unwrap_or(0.0);
@@ -476,11 +476,7 @@ pub fn agree_slice(new: &[f64], old: &[f64], rel: f64) -> bool {
         .all(|(&a, &b)| (a - b).abs() <= rel * b.abs().max(1.0))
 }
 
-pub fn agree_map(
-    new: &HashMap<String, f64>,
-    old: &HashMap<String, f64>,
-    rel: f64,
-) -> bool {
+pub fn agree_map(new: &HashMap<String, f64>, old: &HashMap<String, f64>, rel: f64) -> bool {
     old.iter()
         .all(|(k, &b)| (new.get(k).copied().unwrap_or(0.0) - b).abs() <= rel * b.abs().max(1.0))
 }
@@ -667,7 +663,9 @@ pub fn least_load_flow(
                 }
             }
         }
-        let max_diag = (0..count).map(|i| rows[i][i]).fold(f64::NEG_INFINITY, f64::max);
+        let max_diag = (0..count)
+            .map(|i| rows[i][i])
+            .fold(f64::NEG_INFINITY, f64::max);
         let ridge = if max_diag != 0.0 && max_diag.is_finite() {
             1e-12 * max_diag
         } else {
@@ -781,8 +779,14 @@ pub fn least_load_flow(
             })
             .collect();
         let empty_weak = HashSet::new();
-        if let Some(routed) = polished(&edges, &need, count, &on_bounds, &empty_weak, Some(&made_at))
-        {
+        if let Some(routed) = polished(
+            &edges,
+            &need,
+            count,
+            &on_bounds,
+            &empty_weak,
+            Some(&made_at),
+        ) {
             let max_g = balance(&routed)
                 .into_iter()
                 .map(f64::abs)
@@ -847,7 +851,9 @@ fn polished(
     };
 
     for _round in 0..POLISH_ROUNDS {
-        let free: Vec<usize> = (0..edges.len()).filter(|e| !fixed.contains_key(e)).collect();
+        let free: Vec<usize> = (0..edges.len())
+            .filter(|e| !fixed.contains_key(e))
+            .collect();
         let n_free = free.len();
         let mut at = HashMap::with_capacity(n_free);
         for (i, &e) in free.iter().enumerate() {
@@ -973,14 +979,8 @@ fn polished(
 pub fn max_flow(caps: &OrderedMap<(usize, usize), f64>, source: usize, sink: usize) -> f64 {
     let mut left: HashMap<usize, OrderedMap<usize, f64>> = HashMap::new();
     for (&(a, b), &most) in caps.iter() {
-        *left
-            .entry(a)
-            .or_default()
-            .entry_or_insert_with(b, || 0.0) += most;
-        *left
-            .entry(b)
-            .or_default()
-            .entry_or_insert_with(a, || 0.0) += 0.0;
+        *left.entry(a).or_default().entry_or_insert_with(b, || 0.0) += most;
+        *left.entry(b).or_default().entry_or_insert_with(a, || 0.0) += 0.0;
     }
     let mut total = 0.0f64;
     loop {
@@ -1074,8 +1074,7 @@ pub fn supply_walk(
             .filter(|v| !v.is_empty())
             .map(|v| import_drop_f64(0.0, v) / 7.0)
             .unwrap_or(0.0);
-        brought
-            + steady.get(&n).copied().unwrap_or(0.0)
+        brought + steady.get(&n).copied().unwrap_or(0.0)
             - eats.get(&n).map(|x| x.1).unwrap_or(0.0)
             - leaves.get(&n).map(|x| x.1).unwrap_or(0.0)
     };
@@ -1282,7 +1281,10 @@ pub fn supply_walk(
                 }
             }
             let parts = share_with_room(need, &weights, &caps, self.own(d));
-            parts.into_iter().map(|(s, part)| (s, part / need)).collect()
+            parts
+                .into_iter()
+                .map(|(s, part)| (s, part / need))
+                .collect()
         }
 
         fn total(
@@ -1315,7 +1317,8 @@ pub fn supply_walk(
             let mut next_seen = seen.clone();
             next_seen.insert(n.clone());
             for dest in dests {
-                if &dest == key || !self.index.contains_key(&dest) || !self.index.contains_key(key) {
+                if &dest == key || !self.index.contains_key(&dest) || !self.index.contains_key(key)
+                {
                     continue;
                 }
                 let d = (dest.clone(), item.clone());
@@ -1430,7 +1433,11 @@ pub fn supply_walk(
                         && let Some(&sc) = self.scale.get(&src_node)
                         && let Some(&res) = self.residual_at.get(sender_node)
                     {
-                        let sh = self.shares(sender_node).get(&source).copied().unwrap_or(0.0);
+                        let sh = self
+                            .shares(sender_node)
+                            .get(&source)
+                            .copied()
+                            .unwrap_or(0.0);
                         b = b.min(sc * res * sh);
                     }
                     b
@@ -1543,8 +1550,8 @@ pub fn supply_walk(
             .into_iter()
             .filter_map(|(n, v)| v.map(|val| (n, val)))
             .collect();
-        let keys_diff = levels.len() != ctx.scale.len()
-            || levels.keys().any(|k| !ctx.scale.contains_key(k));
+        let keys_diff =
+            levels.len() != ctx.scale.len() || levels.keys().any(|k| !ctx.scale.contains_key(k));
         let vals_diff = !keys_diff
             && levels
                 .iter()
@@ -1663,7 +1670,11 @@ pub fn supply_walk(
                         .unwrap_or(0.0),
                 );
                 let dn = (d.clone(), item.to_string());
-                let t_dn = self.need_memo.get(&dn).copied().unwrap_or((0.0, 0.0, 0.0, 0.0));
+                let t_dn = self
+                    .need_memo
+                    .get(&dn)
+                    .copied()
+                    .unwrap_or((0.0, 0.0, 0.0, 0.0));
                 let share_f = match self.portions.get(&dn) {
                     Some(p) => p.get(source).copied().unwrap_or(0.0),
                     None => (self.shares_fn)(&dn).get(source).copied().unwrap_or(0.0),
@@ -1682,7 +1693,11 @@ pub fn supply_walk(
                 Some(h) => {
                     let have = h.max(0.0);
                     let asks: f64 = legs.keys().map(|d| want[d]).sum();
-                    let ratio = if asks <= 0.0 { 1.0 } else { (have / asks).min(1.0) };
+                    let ratio = if asks <= 0.0 {
+                        1.0
+                    } else {
+                        (have / asks).min(1.0)
+                    };
                     let mut credit: HashMap<String, f64> = HashMap::new();
                     for (d, &target) in legs.iter() {
                         credit.insert(d.clone(), (target as f64).min(want[d] * ratio));
@@ -1703,7 +1718,11 @@ pub fn supply_walk(
                         (left / lacking).min(1.0)
                     };
                     let raws: f64 = legs.keys().map(|d| raw[d]).sum();
-                    let could = if raws <= 0.0 { 1.0 } else { (have / raws).min(1.0) };
+                    let could = if raws <= 0.0 {
+                        1.0
+                    } else {
+                        (have / raws).min(1.0)
+                    };
                     for d in legs.keys() {
                         result.insert(
                             d.clone(),
@@ -1739,9 +1758,14 @@ pub fn supply_walk(
 
     let mut out = OrderedMap::new();
     for n in &ordered_nodes {
-        let (lu, ln, su, sn) = ctx.need_memo.get(n).copied().unwrap_or((0.0, 0.0, 0.0, 0.0));
+        let (lu, ln, su, sn) = ctx
+            .need_memo
+            .get(n)
+            .copied()
+            .unwrap_or((0.0, 0.0, 0.0, 0.0));
         let legs = senders.get(n).map(|v| v.as_slice()).unwrap_or(&[]);
-        let unique_senders = in_order_str(legs.iter().map(|(s, _)| s.clone()).collect::<HashSet<_>>());
+        let unique_senders =
+            in_order_str(legs.iter().map(|(s, _)| s.clone()).collect::<HashSet<_>>());
         let mut from_each: OrderedMap<String, (f64, f64, f64)> = OrderedMap::new();
         for s in &unique_senders {
             let sent = sctx.sends(s, &n.1, &empty_seen);
@@ -1767,12 +1791,7 @@ pub fn supply_walk(
                 let other_asks: f64 = ctx
                     .asked
                     .get(&sp_node)
-                    .map(|m| {
-                        m.iter()
-                            .filter(|(d, _)| *d != &n.0)
-                            .map(|(_, a)| a.1)
-                            .sum()
-                    })
+                    .map(|m| m.iter().filter(|(d, _)| *d != &n.0).map(|(_, a)| a.1).sum())
                     .unwrap_or(0.0);
                 (v - other_asks).max(0.0)
             });
@@ -1844,9 +1863,7 @@ pub struct DemEats<'a> {
 
 impl<'a> DemEats<'a> {
     pub fn lines_share(&mut self, sizing: &mut DemandSizing<'_>, key: &str, slug: &str) -> f64 {
-        sizing
-            .made_share(key, slug, Some(self))
-            .unwrap_or(1.0)
+        sizing.made_share(key, slug, Some(self)).unwrap_or(1.0)
     }
 
     pub fn dem_output(
@@ -2066,7 +2083,10 @@ impl<'a> DemandSizing<'a> {
             self.raw_edges,
             self.index,
             supplied,
-            |site, item| self.leaves.contains_key(&(site.to_string(), item.to_string())),
+            |site, item| {
+                self.leaves
+                    .contains_key(&(site.to_string(), item.to_string()))
+            },
             surplus,
         );
         let mut senders: OrderedMap<(String, String), Vec<(String, i64)>> = OrderedMap::new();
@@ -2209,8 +2229,14 @@ impl<'a> DemandSizing<'a> {
                 solved.insert(dest, flows.clone());
                 continue;
             }
-            let (more, _) =
-                self.demand(&dest, item, &HashSet::new(), eats.as_deref_mut(), false, "dem");
+            let (more, _) = self.demand(
+                &dest,
+                item,
+                &HashSet::new(),
+                eats.as_deref_mut(),
+                false,
+                "dem",
+            );
             let rshare = self.routed_share(&dest, item, eats.as_deref_mut());
             let own_d = self.own(&dest, item);
             sites.insert(dest, (more * rshare, weights, own_d));
@@ -2272,7 +2298,7 @@ impl<'a> DemandSizing<'a> {
             let mut caps_at: HashMap<(String, String), f64> = HashMap::new();
 
             let compute_through = |start: &str,
-                                       through_at: &mut HashMap<String, Option<f64>>|
+                                   through_at: &mut HashMap<String, Option<f64>>|
              -> Option<f64> {
                 #[allow(clippy::too_many_arguments)]
                 fn rec(
@@ -2550,10 +2576,7 @@ impl<'a> DemandSizing<'a> {
             }
             let mut max_r = 0i64;
             for (s, &w) in legs.iter() {
-                sends
-                    .entry(s.clone())
-                    .or_default()
-                    .insert(dest.clone(), w);
+                sends.entry(s.clone()).or_default().insert(dest.clone(), w);
                 let t = self.max_edge_target(s, &dest, item);
                 target.insert((s.clone(), dest.clone()), t);
                 if t > max_r {
@@ -2694,8 +2717,16 @@ impl<'a> DemandSizing<'a> {
                     dests.iter().map(|(d, &w)| (d.clone(), w)).collect();
                 for (dest, w) in pairs {
                     if !chain.contains(&dest) {
-                        sum +=
-                            w * eval_drawn(self, item, &dest, &sends, &mut eats, &mut use_at, &mut ext, &seen0);
+                        sum += w * eval_drawn(
+                            self,
+                            item,
+                            &dest,
+                            &sends,
+                            &mut eats,
+                            &mut use_at,
+                            &mut ext,
+                            &seen0,
+                        );
                     }
                 }
             }
@@ -2766,7 +2797,8 @@ impl<'a> DemandSizing<'a> {
         } else {
             CHAIN_DRAW_PASSES_LARGE
         };
-        let prod_arg: Vec<(String, f64)> = producers.iter().map(|(s, c, _)| (s.clone(), *c)).collect();
+        let prod_arg: Vec<(String, f64)> =
+            producers.iter().map(|(s, c, _)| (s.clone(), *c)).collect();
 
         let mut settled = false;
         for _pass in 0..cap_passes {
@@ -2822,9 +2854,7 @@ impl<'a> DemandSizing<'a> {
             }
             let mut loads: HashMap<String, f64> = HashMap::new();
             for (site, _, is_line) in &producers {
-                if *is_line
-                    && let Some(Some(sh)) = shares.get(site).copied()
-                {
+                if *is_line && let Some(Some(sh)) = shares.get(site).copied() {
                     let (d, _) = self.demand(
                         site,
                         item,
@@ -2869,8 +2899,7 @@ impl<'a> DemandSizing<'a> {
                 order.len()
             ));
         }
-        self.drawn
-            .retain(|k, _| !(k.1 == item && k.2 == flag));
+        self.drawn.retain(|k, _| !(k.1 == item && k.2 == flag));
         self.restore_levels(&memo, before);
         Some(shares)
     }
@@ -2918,8 +2947,7 @@ impl<'a> DemandSizing<'a> {
                 lines_make.insert(site.clone(), f);
             }
         }
-        let mut handed: HashMap<String, f64> =
-            draws.iter().map(|(k, &v)| (k.clone(), v)).collect();
+        let mut handed: HashMap<String, f64> = draws.iter().map(|(k, &v)| (k.clone(), v)).collect();
         let mut inflow: HashMap<String, f64> = HashMap::new();
         let mut imported: HashMap<String, f64> = HashMap::new();
         for ((up, there, _, _), &f) in routes.iter().zip(flow.iter()) {
@@ -2952,8 +2980,8 @@ impl<'a> DemandSizing<'a> {
                     part_of[site].clone(),
                 );
             }
-            let whole =
-                inflow.get(site).copied().unwrap_or(0.0) + imported.get(site).copied().unwrap_or(0.0);
+            let whole = inflow.get(site).copied().unwrap_or(0.0)
+                + imported.get(site).copied().unwrap_or(0.0);
             if senders.contains_key(site) {
                 let mut rmap = HashMap::new();
                 let mut smap = HashMap::new();
@@ -2971,8 +2999,9 @@ impl<'a> DemandSizing<'a> {
         }
         for site in order {
             if senders.contains_key(site) && self.is_made(site, item) {
-                let carried =
-                    Self::carried(site, senders, producers, routes, &flow, &handed, target, reach);
+                let carried = Self::carried(
+                    site, senders, producers, routes, &flow, &handed, target, reach,
+                );
                 self.chain_at.insert(
                     (site.clone(), item.to_string(), flag),
                     (
@@ -3070,7 +3099,10 @@ impl<'a> DemandSizing<'a> {
                 let there_id = intern(0, there);
                 let is_j = joint(there);
                 let into_id = if is_j { intern(1, there) } else { there_id };
-                let t = target.get(&(up.clone(), there.clone())).copied().unwrap_or(0);
+                let t = target
+                    .get(&(up.clone(), there.clone()))
+                    .copied()
+                    .unwrap_or(0);
                 let cap_add = if t != 0 {
                     (t as f64) * p
                 } else {
@@ -3178,12 +3210,7 @@ impl<'a> DemandSizing<'a> {
         )
     }
 
-    pub fn routed_share(
-        &mut self,
-        site: &str,
-        item: &str,
-        eats: Option<&mut DemEats<'_>>,
-    ) -> f64 {
+    pub fn routed_share(&mut self, site: &str, item: &str, eats: Option<&mut DemEats<'_>>) -> f64 {
         let made = self.made_share(site, item, eats);
         1.0 - made.unwrap_or(0.0)
     }
@@ -3238,8 +3265,15 @@ impl<'a> DemandSizing<'a> {
             in_order_str(set)
         };
         for dest_key in dest_keys {
-            let (part, behind) =
-                self.sent(key, &dest_key, item, seen, eats.as_deref_mut(), held_down, shelves);
+            let (part, behind) = self.sent(
+                key,
+                &dest_key,
+                item,
+                seen,
+                eats.as_deref_mut(),
+                held_down,
+                shelves,
+            );
             total += part;
             ramp.extend(behind);
         }

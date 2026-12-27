@@ -583,45 +583,124 @@ def shipped_text(root: str, name: str) -> str:
     return strip_copy(text) if name in STRIPPED else text
 
 
-def wasm_sources_mtime(root: str = HERE) -> float:
-    newest = 0.0
-    for name in ("Cargo.toml", "Cargo.lock"):
+def wasm_source_hash(root: str = HERE) -> str:
+    h = hashlib.sha256()
+    for name in ("Cargo.toml", "Cargo.lock", "rust-toolchain.toml"):
         p = os.path.join(root, name)
         if os.path.isfile(p):
-            newest = max(newest, os.path.getmtime(p))
+            with open(p, "rb") as fh:
+                data = fh.read().replace(b"\r\n", b"\n")
+            h.update(name.encode("utf-8") + b"\0" + data + b"\0")
     crates = os.path.join(root, "crates")
     if os.path.isdir(crates):
+        paths = []
         for folder, dirs, files in os.walk(crates):
-            dirs[:] = [d for d in dirs if d != "target"]
-            for f in files:
+            dirs[:] = sorted(d for d in dirs if d != "target")
+            for f in sorted(files):
                 if f.endswith((".rs", ".toml")):
-                    newest = max(newest, os.path.getmtime(os.path.join(folder, f)))
-    return newest
+                    paths.append(os.path.join(folder, f))
+        for p in sorted(paths):
+            rel = os.path.relpath(p, root).replace(os.sep, "/")
+            with open(p, "rb") as fh:
+                data = fh.read().replace(b"\r\n", b"\n")
+            h.update(rel.encode("utf-8") + b"\0" + data + b"\0")
+    return h.hexdigest()
+
+
+def wasm_stamp_path(root: str = HERE) -> str:
+    return os.path.join(root, "build", "ba_wasm.stamp")
+
+
+def read_wasm_stamp(root: str = HERE) -> dict | None:
+    try:
+        with open(wasm_stamp_path(root), encoding="utf-8") as fh:
+            data = json.load(fh)
+        return data if isinstance(data, dict) else None
+    except (OSError, ValueError):
+        return None
+
+
+def write_wasm_stamp(root: str, src_hash: str, wasm_sha: str, optimized: bool) -> None:
+    stamp_file = wasm_stamp_path(root)
+    os.makedirs(os.path.dirname(stamp_file), exist_ok=True)
+    with open(stamp_file, "w", encoding="utf-8", newline="\n") as fh:
+        json.dump({"source": src_hash, "wasm": wasm_sha, "optimized": optimized}, fh, sort_keys=True)
+        fh.write("\n")
+
+
+def wasm_is_fresh(root: str, target: str, require_opt: bool = False) -> bool:
+    if not os.path.isfile(target):
+        return False
+    info = read_wasm_stamp(root)
+    if not info:
+        return False
+    if info.get("source") != wasm_source_hash(root):
+        return False
+    if require_opt and info.get("optimized") is not True:
+        return False
+    with open(target, "rb") as fh:
+        actual = hashlib.sha256(fh.read()).hexdigest()
+    return info.get("wasm") == actual
+
+
+def wasm_remap_rustflags(root: str, env: dict[str, str]) -> str:
+    prefixes = []
+    seen = set()
+
+    def add(path: str | None, to: str) -> None:
+        if not path:
+            return
+        for candidate in (os.path.abspath(path), os.path.realpath(path)):
+            if candidate and candidate not in seen:
+                seen.add(candidate)
+                prefixes.append(f"--remap-path-prefix={candidate}={to}")
+
+    cargo_home = env.get("CARGO_HOME") or os.path.expanduser("~/.cargo")
+    rustup_home = env.get("RUSTUP_HOME") or os.path.expanduser("~/.rustup")
+    add(root, "/src")
+    add(cargo_home, "/cargo")
+    add(rustup_home, "/rustup")
+    add(os.path.expanduser("~"), "/user")
+    existing = env.get("RUSTFLAGS", "").strip()
+    return " ".join(([existing] if existing else []) + prefixes)
+
+
+def find_wasm_opt(path_env: str) -> str | None:
+    found = shutil.which("wasm-opt", path=path_env)
+    if found:
+        return found
+    for candidate in ("/opt/homebrew/bin/wasm-opt", "/usr/local/bin/wasm-opt"):
+        if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+            return candidate
+    return None
 
 
 def ensure_wasm(root: str = HERE) -> str:
     target = os.path.join(root, "web", "py", WASM_CODE[0])
     prebuilt = os.environ.get("BA_WASM_PATH")
-    if prebuilt and os.path.isfile(prebuilt):
-        if os.path.abspath(prebuilt) == os.path.abspath(target):
-            return target
+    if prebuilt:
+        if not os.path.isfile(prebuilt):
+            raise SystemExit(f"BA_WASM_PATH points to a missing file: {prebuilt}")
         os.makedirs(os.path.dirname(target), exist_ok=True)
         with open(prebuilt, "rb") as fh:
             data = fh.read()
-        existing = None
-        if os.path.isfile(target):
-            with open(target, "rb") as fh:
-                existing = fh.read()
-        if existing != data:
-            with open(target, "wb") as fh:
-                fh.write(data)
+        if os.path.abspath(prebuilt) != os.path.abspath(target):
+            existing = None
+            if os.path.isfile(target):
+                with open(target, "rb") as fh:
+                    existing = fh.read()
+            if existing != data:
+                with open(target, "wb") as fh:
+                    fh.write(data)
+        if os.path.isfile(os.path.join(root, "Cargo.toml")):
+            write_wasm_stamp(root, wasm_source_hash(root), hashlib.sha256(data).hexdigest(), True)
         return target
     if not os.path.isfile(os.path.join(root, "Cargo.toml")):
         if os.path.isfile(target):
             return target
         raise SystemExit(f"missing {target} and no Cargo.toml to build it")
-    src_mtime = wasm_sources_mtime(root)
-    if os.path.isfile(target) and os.path.getmtime(target) >= src_mtime:
+    require_opt = os.environ.get("BA_REQUIRE_WASM_OPT") == "1"
+    if wasm_is_fresh(root, target, require_opt=require_opt):
         return target
     cargo = shutil.which("cargo")
     if not cargo:
@@ -629,14 +708,13 @@ def ensure_wasm(root: str = HERE) -> str:
         if os.path.isfile(cargo_home):
             cargo = cargo_home
     if not cargo:
-        if os.path.isfile(target):
-            return target
-        raise SystemExit("cargo is required to build web/py/ba_wasm.wasm; install Rust with wasm32-unknown-unknown or set BA_WASM_PATH")
+        raise SystemExit("cargo is required to build fresh web/py/ba_wasm.wasm; install Rust with wasm32-unknown-unknown or set BA_WASM_PATH")
     env = dict(os.environ)
     cargo_bin = os.path.dirname(cargo)
     env["PATH"] = cargo_bin + os.pathsep + env.get("PATH", "")
+    env["RUSTFLAGS"] = wasm_remap_rustflags(root, env)
     result = subprocess.run(
-        [cargo, "build", "--profile", "release-wasm", "--target", "wasm32-unknown-unknown", "-p", "ba-wasm"],
+        [cargo, "build", "--locked", "--profile", "release-wasm", "--target", "wasm32-unknown-unknown", "-p", "ba-wasm"],
         cwd=root, env=env, check=False,
     )
     if result.returncode != 0:
@@ -646,7 +724,9 @@ def ensure_wasm(root: str = HERE) -> str:
     if not os.path.isfile(built):
         raise SystemExit(f"expected WASM binary not found at {built}")
     os.makedirs(os.path.dirname(target), exist_ok=True)
-    wasm_opt = shutil.which("wasm-opt", path=env["PATH"])
+    wasm_opt = find_wasm_opt(env["PATH"])
+    if require_opt and not wasm_opt:
+        raise SystemExit("wasm-opt is required for deployment builds; install binaryen")
     tmp = target + ".tmp"
     if wasm_opt:
         opt = subprocess.run(
@@ -658,6 +738,9 @@ def ensure_wasm(root: str = HERE) -> str:
     else:
         shutil.copyfile(built, tmp)
     os.replace(tmp, target)
+    with open(target, "rb") as fh:
+        wasm_sha = hashlib.sha256(fh.read()).hexdigest()
+    write_wasm_stamp(root, wasm_source_hash(root), wasm_sha, bool(wasm_opt))
     return target
 
 
@@ -797,8 +880,17 @@ def check(root: str = HERE) -> list[str]:
 
     for name in WASM_CODE:
         copied = "web/py/" + name
-        if not os.path.isfile(os.path.join(root, copied)):
+        target = os.path.join(root, copied)
+        if not os.path.isfile(target):
             return [copied]
+        if os.path.isfile(os.path.join(root, "Cargo.toml")) and not os.environ.get("BA_WASM_PATH"):
+            require_opt = os.environ.get("BA_REQUIRE_WASM_OPT") == "1"
+            if not wasm_is_fresh(root, target, require_opt=require_opt):
+                return [copied]
+    for name in PY_CODE:
+        leftover = os.path.join(root, "web", "py", name)
+        if os.path.isfile(leftover):
+            stale.append("web/py/" + name)
     for name in PY_COPIED:
         copied = "web/py/" + name
         if differs(copied, shipped_text(root, name)):
@@ -898,6 +990,10 @@ def assemble(root: str = HERE) -> None:
     pages = wiki_pages.write(web)
     print(f"web/wiki/: {pages} static pages, sitemap.xml and robots.txt")
     os.makedirs(os.path.join(web, "py"), exist_ok=True)
+    for name in PY_CODE:
+        leftover = os.path.join(web, "py", name)
+        if os.path.isfile(leftover):
+            os.remove(leftover)
     ensure_wasm(root)
     for name in PY_COPIED:
         with open(os.path.join(web, "py", name), "w", encoding="utf-8", newline="\n") as fh:

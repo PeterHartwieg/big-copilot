@@ -171,7 +171,10 @@ impl DemandRuleKind {
     }
 
     pub fn is_company(&self) -> bool {
-        matches!(self, DemandRuleKind::Insurance(_) | DemandRuleKind::Happiness(_))
+        matches!(
+            self,
+            DemandRuleKind::Insurance(_) | DemandRuleKind::Happiness(_)
+        )
     }
 }
 
@@ -513,11 +516,7 @@ fn character(save: &Save, instance: u32) -> CharacterData {
         let (level, is_float) = match save.prop_deref(s.payload, "value") {
             Some(v) if matches!(v.tag, TAG_F32 | TAG_F64) => {
                 let f = save.value_as_f64(v).unwrap_or(0.0);
-                if f == 0.0 {
-                    (0.0, false)
-                } else {
-                    (f, true)
-                }
+                if f == 0.0 { (0.0, false) } else { (f, true) }
             }
             Some(v) if matches!(v.tag, TAG_I32 | TAG_I64) => {
                 (save.value_as_i64(v).unwrap_or(0) as f64, false)
@@ -616,7 +615,10 @@ pub fn staff(
     save: &Save,
     names: &Names,
     mod_rules: &ModRules,
-) -> (HashMap<Option<(String, i64)>, Vec<JsonValue>>, Vec<JsonValue>) {
+) -> (
+    HashMap<Option<(String, i64)>, Vec<JsonValue>>,
+    Vec<JsonValue>,
+) {
     let mut by_addr: HashMap<Option<(String, i64)>, Vec<JsonValue>> = HashMap::new();
     let mut out = Vec::new();
     for e_val in save.root_items("EmployeeInstances") {
@@ -709,7 +711,9 @@ pub fn staff(
         rec.insert("hours".to_string(), hours_json);
         rec.insert(
             "satisfaction".to_string(),
-            ji(py_round_int(save.prop_f64(e, "satisfaction").unwrap_or(0.0))),
+            ji(py_round_int(
+                save.prop_f64(e, "satisfaction").unwrap_or(0.0),
+            )),
         );
         rec.insert(
             "hired".to_string(),
@@ -722,7 +726,10 @@ pub fn staff(
                 None => JsonValue::Null,
             },
         );
-        rec.insert("absent".to_string(), jb(val_truthy_prop(save, e, "isAbsent")));
+        rec.insert(
+            "absent".to_string(),
+            jb(val_truthy_prop(save, e, "isAbsent")),
+        );
         rec.insert("complaining".to_string(), jb(complaining));
         rec.insert("daily".to_string(), jf(wage * hours_f64 / 7.0));
         if is_sf {
@@ -786,8 +793,10 @@ pub fn candidates(save: &Save, mod_rules: &ModRules) -> Vec<JsonValue> {
                         let pi = save.value_as_i64(pv).unwrap_or(1);
                         let q = if pi > 0 {
                             ai.div_euclid(pi)
+                        } else if let (Some(na), Some(np)) = (ai.checked_neg(), pi.checked_neg()) {
+                            na.div_euclid(np)
                         } else {
-                            (-ai).div_euclid(-pi)
+                            (ai as f64 / pi as f64).floor() as i64
                         };
                         ji(q)
                     } else if let Some(af) = save.value_as_f64(av) {
@@ -837,7 +846,10 @@ pub fn candidates(save: &Save, mod_rules: &ModRules) -> Vec<JsonValue> {
 
         let mut rec = Map::new();
         rec.insert("id".to_string(), id_json);
-        rec.insert("name".to_string(), ch.name.map(js).unwrap_or(JsonValue::Null));
+        rec.insert(
+            "name".to_string(),
+            ch.name.map(js).unwrap_or(JsonValue::Null),
+        );
         rec.insert("age".to_string(), age_json);
         rec.insert("skill".to_string(), top_skill);
         rec.insert("level".to_string(), ji(top_level));
@@ -1353,7 +1365,11 @@ pub fn job_demands(
     unmet_by_id
 }
 
-fn station_shifts<'a>(save: &Save, reg_obj: u32, crew: &'a [JsonValue]) -> Vec<(u32, &'a JsonValue)> {
+fn station_shifts<'a>(
+    save: &Save,
+    reg_obj: u32,
+    crew: &'a [JsonValue],
+) -> Vec<(u32, &'a JsonValue)> {
     let mut by_id: HashMap<&str, &'a JsonValue> = HashMap::new();
     for p in crew {
         if let Some(id) = p.get("id").and_then(|v| v.as_str()) {
@@ -1433,10 +1449,7 @@ fn uniform_gaps(save: &Save, reg_obj: u32, crew: &[JsonValue]) -> Vec<String> {
     gaps.into_iter().collect()
 }
 
-pub fn schedule_entries(
-    save: &Save,
-    reg_obj: u32,
-) -> Vec<(i64, i64, i64, String, String, i64)> {
+pub fn schedule_entries(save: &Save, reg_obj: u32) -> Vec<(i64, i64, i64, String, String, i64)> {
     let mut out = Vec::new();
     for scheduled in save.prop_items(reg_obj, "scheduleDays") {
         if scheduled.tag != TAG_OBJ {
@@ -1571,7 +1584,11 @@ pub fn marketing_agencies(save: &Save, names: &Names) -> Vec<JsonValue> {
                 let stripped = addr.0.strip_prefix("ba:street_").unwrap_or(&addr.0);
                 format!("{} {}", house_number_i64(addr.1), plain_slug_text(stripped))
             });
-        let address = format!("{} {}", house_number_i64(addr.1), names.street(Some(&addr.0)));
+        let address = format!(
+            "{} {}",
+            house_number_i64(addr.1),
+            names.street(Some(&addr.0))
+        );
         let hours_json = JsonValue::Array(
             hours
                 .iter()
@@ -1764,9 +1781,8 @@ fn marketing_for_business(
         if ff_status != "disabled" {
             let current = mod_rules.footfall_map.get(addr);
             let ff_data = mod_rules.data("rlo", "footfall");
-            let ready = current.is_some_and(|c| {
-                c.get("status").and_then(|v| v.as_str()) == Some("ready")
-            });
+            let ready =
+                current.is_some_and(|c| c.get("status").and_then(|v| v.as_str()) == Some("ready"));
             let promo0 = match (current, ff_data) {
                 (Some(c), Some(d)) if ready => promotion_with_row(c, d, 0),
                 _ => None,
@@ -1797,7 +1813,10 @@ fn marketing_for_business(
                 .data("rlo", "prices")
                 .and_then(|d| d.get("livingTransactionTypes"))
                 .and_then(|v| v.as_array())
-                .is_some_and(|arr| arr.iter().any(|x| x.as_str() == Some("ba:transaction_marketing")))
+                .is_some_and(|arr| {
+                    arr.iter()
+                        .any(|x| x.as_str() == Some("ba:transaction_marketing"))
+                })
         {
             use_cost_fn = true;
         }
@@ -1860,7 +1879,9 @@ fn marketing_for_business(
         types
             .iter()
             .zip(MARKETING_TYPES.iter())
-            .any(|(row, (expected, _, _))| row.get("name").and_then(|v| v.as_str()) != Some(*expected))
+            .any(|(row, (expected, _, _))| {
+                row.get("name").and_then(|v| v.as_str()) != Some(*expected)
+            })
     });
     let unavailable = unknown_campaign
         || json_truthy(b_row.get("factsUnavailable"))
@@ -1992,7 +2013,10 @@ fn marketing_for_business(
     );
     out.insert("needsSetup".to_string(), jb(!setup.is_empty()));
     out.insert("setupTypes".to_string(), JsonValue::Array(names_of(&setup)));
-    out.insert("setupAgencies".to_string(), JsonValue::Array(setup_agencies));
+    out.insert(
+        "setupAgencies".to_string(),
+        JsonValue::Array(setup_agencies),
+    );
     out.insert("agencies".to_string(), JsonValue::Array(fresh_agencies));
     out.insert(
         "visit".to_string(),
@@ -2090,10 +2114,7 @@ fn crew_summary(crew: &[JsonValue]) -> Vec<JsonValue> {
         .collect()
 }
 
-pub fn people(
-    crew: &[JsonValue],
-    unmet_by_id: &HashMap<String, Vec<JsonValue>>,
-) -> Vec<JsonValue> {
+pub fn people(crew: &[JsonValue], unmet_by_id: &HashMap<String, Vec<JsonValue>>) -> Vec<JsonValue> {
     let mut ordered: Vec<&JsonValue> = crew.iter().collect();
     ordered.sort_by(|a, b| {
         let ar = a.get("role").and_then(|v| v.as_str()).unwrap_or("");
@@ -2136,7 +2157,10 @@ pub fn people(
             && let Some(demands) = unmet_by_id.get(pid)
             && !demands.is_empty()
         {
-            row.insert("unmetDemands".to_string(), JsonValue::Array(demands.clone()));
+            row.insert(
+                "unmetDemands".to_string(),
+                JsonValue::Array(demands.clone()),
+            );
         }
         out.push(JsonValue::Object(row));
     }
@@ -2244,7 +2268,9 @@ pub fn business(
             if sale_val.tag != TAG_OBJ {
                 continue;
             }
-            let key = save.prop_str(sale_val.payload, "itemName").map(str::to_string);
+            let key = save
+                .prop_str(sale_val.payload, "itemName")
+                .map(str::to_string);
             *units_sold.entry(key.clone()).or_insert(0.0) +=
                 save.prop_f64(sale_val.payload, "amountSold").unwrap_or(0.0);
             *revenue_by_item.entry(key.clone()).or_insert(0.0) +=
@@ -2283,7 +2309,9 @@ pub fn business(
             if sale_val.tag != TAG_OBJ {
                 continue;
             }
-            let key = save.prop_str(sale_val.payload, "itemName").map(str::to_string);
+            let key = save
+                .prop_str(sale_val.payload, "itemName")
+                .map(str::to_string);
             *trade_sold.entry(key.clone()).or_insert(0.0) +=
                 save.prop_f64(sale_val.payload, "amountSold").unwrap_or(0.0);
             *trade_free.entry(key).or_insert(0.0) += free_for_sale(sale_val.payload);
@@ -2300,7 +2328,9 @@ pub fn business(
                 if sale_val.tag != TAG_OBJ {
                     continue;
                 }
-                let key = save.prop_str(sale_val.payload, "itemName").map(str::to_string);
+                let key = save
+                    .prop_str(sale_val.payload, "itemName")
+                    .map(str::to_string);
                 *by_item.entry(key).or_insert(0) +=
                     save.prop_i64(sale_val.payload, "amountSold").unwrap_or(0);
             }
@@ -2320,7 +2350,9 @@ pub fn business(
             if cargo_val.tag != TAG_OBJ {
                 continue;
             }
-            let key = save.prop_str(cargo_val.payload, "itemName").map(str::to_string);
+            let key = save
+                .prop_str(cargo_val.payload, "itemName")
+                .map(str::to_string);
             *stock.entry(key).or_insert(0) +=
                 save.prop_i64(cargo_val.payload, "amount").unwrap_or(0);
         }
@@ -2355,9 +2387,11 @@ pub fn business(
     all_items_set.extend(prices.keys().cloned());
     let mut all_items: Vec<Option<String>> = all_items_set.into_iter().collect();
     all_items.sort_by(|a, b| {
-        a.is_none()
-            .cmp(&b.is_none())
-            .then_with(|| a.as_deref().unwrap_or("None").cmp(b.as_deref().unwrap_or("None")))
+        a.is_none().cmp(&b.is_none()).then_with(|| {
+            a.as_deref()
+                .unwrap_or("None")
+                .cmp(b.as_deref().unwrap_or("None"))
+        })
     });
 
     let mut lines_with_key: Vec<(bool, f64, JsonValue)> = Vec::with_capacity(all_items.len());
@@ -2391,9 +2425,7 @@ pub fn business(
             None
         };
         let price_val = prices.get(&item).copied();
-        let price_f64 = price_val
-            .and_then(|v| save.value_as_f64(v))
-            .unwrap_or(0.0);
+        let price_f64 = price_val.and_then(|v| save.value_as_f64(v)).unwrap_or(0.0);
 
         let mut line = Map::new();
         line.insert("item".to_string(), js(names.label(item.as_deref(), "-")));
@@ -2509,9 +2541,7 @@ pub fn business(
     let promo_marketing = prop_json_or_zero(save, promo_obj, "marketing");
 
     let btype = save.prop_str(reg_obj, "businessTypeName").unwrap_or("");
-    let st_f64 = |field: &str| -> f64 {
-        st.and_then(|o| save.prop_f64(o, field)).unwrap_or(0.0)
-    };
+    let st_f64 = |field: &str| -> f64 { st.and_then(|o| save.prop_f64(o, field)).unwrap_or(0.0) };
     let revenue = money(st_f64("TotalSales"));
     let profit = money(st_f64("TotalProfit"));
 
@@ -2674,10 +2704,9 @@ pub fn business(
     let staff_cost = if crew.is_empty() {
         ji(0)
     } else {
-        jf(py_sum_f64(
-            crew.iter()
-                .map(|c| c.get("daily").and_then(|v| v.as_f64()).unwrap_or(0.0)),
-        ))
+        jf(py_sum_f64(crew.iter().map(|c| {
+            c.get("daily").and_then(|v| v.as_f64()).unwrap_or(0.0)
+        })))
     };
     let has_ordinary_wage = crew
         .iter()
@@ -2794,7 +2823,11 @@ pub fn business(
     );
     out.insert(
         "rhythm".to_string(),
-        rhythm.as_ref().cloned().map(JsonValue::Array).unwrap_or(JsonValue::Null),
+        rhythm
+            .as_ref()
+            .cloned()
+            .map(JsonValue::Array)
+            .unwrap_or(JsonValue::Null),
     );
     out.insert(
         "customerRhythm".to_string(),
@@ -2842,7 +2875,9 @@ pub fn chain_rhythm(save: &Save, buildings: &[u32], daily: &[JsonValue], day: i6
                 continue;
             }
             let dno = save.prop_i64(entry.payload, "dayNumber").unwrap_or(0);
-            let tc = save.prop_f64(entry.payload, "totalCustomers").unwrap_or(0.0);
+            let tc = save
+                .prop_f64(entry.payload, "totalCustomers")
+                .unwrap_or(0.0);
             *customers.entry(dno).or_insert(0.0) += tc;
         }
     }
@@ -2900,7 +2935,10 @@ pub fn chain_rhythm(save: &Save, buildings: &[u32], daily: &[JsonValue], day: i6
             .unwrap_or(JsonValue::Null),
     );
 
-    let end = daily.last().and_then(|d| d.get("day")).and_then(|v| v.as_i64());
+    let end = daily
+        .last()
+        .and_then(|d| d.get("day"))
+        .and_then(|v| v.as_i64());
     let mut recent = Map::new();
     recent.insert("days".to_string(), ji(RHYTHM_RECENT_DAYS));
     recent.insert(
@@ -3153,7 +3191,9 @@ fn daily_series_impl(
             cogs += save.prop_f64(st.payload, "TotalResources").unwrap_or(0.0);
             wages += save.prop_f64(st.payload, "SalaryExpenses").unwrap_or(0.0);
             rent += save.prop_f64(st.payload, "RentExpenses").unwrap_or(0.0);
-            marketing += save.prop_f64(st.payload, "MarketingExpenses").unwrap_or(0.0);
+            marketing += save
+                .prop_f64(st.payload, "MarketingExpenses")
+                .unwrap_or(0.0);
             theft += save.prop_f64(st.payload, "Theft").unwrap_or(0.0);
         }
 
@@ -3171,7 +3211,9 @@ fn daily_series_impl(
         );
         row.insert(
             "business".to_string(),
-            jf(money(save.prop_f64(s, "totalBusinessProfit").unwrap_or(0.0))),
+            jf(money(
+                save.prop_f64(s, "totalBusinessProfit").unwrap_or(0.0),
+            )),
         );
         row.insert("revenue".to_string(), jf(rev_m));
         row.insert("cogs".to_string(), jf(cogs_m));
@@ -3239,10 +3281,19 @@ fn daily_series_impl(
         }
 
         if let Some(food_val) = food {
-            let f_rev = food_val.get("revenue").and_then(|v| v.as_f64()).unwrap_or(0.0);
+            let f_rev = food_val
+                .get("revenue")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(0.0);
             let f_cogs = food_val.get("cogs").and_then(|v| v.as_f64()).unwrap_or(0.0);
-            let f_wages = food_val.get("wages").and_then(|v| v.as_f64()).unwrap_or(0.0);
-            let f_park = food_val.get("parking").and_then(|v| v.as_f64()).unwrap_or(0.0);
+            let f_wages = food_val
+                .get("wages")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(0.0);
+            let f_park = food_val
+                .get("parking")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(0.0);
             rev_m = money(rev_m + f_rev);
             cogs_m = money(cogs_m + f_cogs);
             wages_m = money(wages_m + f_wages);
@@ -3356,8 +3407,15 @@ pub fn products(product_businesses: &[JsonValue]) -> Vec<JsonValue> {
             let rate_or_spd = line
                 .get("rate")
                 .and_then(|v| v.as_f64())
-                .unwrap_or_else(|| line.get("soldPerDay").and_then(|v| v.as_f64()).unwrap_or(0.0));
-            let spw = line.get("soldPerWeek").and_then(|v| v.as_i64()).unwrap_or(0);
+                .unwrap_or_else(|| {
+                    line.get("soldPerDay")
+                        .and_then(|v| v.as_f64())
+                        .unwrap_or(0.0)
+                });
+            let spw = line
+                .get("soldPerWeek")
+                .and_then(|v| v.as_i64())
+                .unwrap_or(0);
 
             let idx = if let Some(&i) = index.get(&slug) {
                 i
@@ -3439,7 +3497,10 @@ pub fn staff_summary(staff: &[JsonValue], businesses: &[JsonValue]) -> JsonValue
             .unwrap_or("")
             .to_string();
         let daily = s.get("daily").and_then(|v| v.as_f64()).unwrap_or(0.0);
-        let sat = s.get("satisfaction").and_then(|v| v.as_f64()).unwrap_or(0.0);
+        let sat = s
+            .get("satisfaction")
+            .and_then(|v| v.as_f64())
+            .unwrap_or(0.0);
         let w_unavail = json_truthy(s.get("wageUnavailable"));
 
         sat_sum += sat;
@@ -3727,7 +3788,10 @@ pub fn goals(
         )),
     );
     out.insert("typesRun".to_string(), ji(types_run.len() as i64));
-    out.insert("typesTotal".to_string(), ji(openable_types(names).len() as i64));
+    out.insert(
+        "typesTotal".to_string(),
+        ji(openable_types(names).len() as i64),
+    );
     out.insert(
         "buildingsOwned".to_string(),
         ji(save.root_items("realEstate").len() as i64),

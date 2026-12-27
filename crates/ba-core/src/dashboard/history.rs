@@ -272,12 +272,20 @@ impl History {
             .collect()
     }
 
-    pub fn ledger(&mut self, character: &str, day: i64, entry: Map<String, JsonValue>) -> Vec<JsonValue> {
+    pub fn ledger(
+        &mut self,
+        character: &str,
+        day: i64,
+        entry: Map<String, JsonValue>,
+    ) -> Vec<JsonValue> {
         let rec = self.record_mut(character);
         if !rec.get("ledger").is_some_and(|v| v.is_object()) {
             rec.insert("ledger".to_string(), JsonValue::Object(Map::new()));
         }
-        let store = rec.get_mut("ledger").and_then(|v| v.as_object_mut()).unwrap();
+        let store = rec
+            .get_mut("ledger")
+            .and_then(|v| v.as_object_mut())
+            .unwrap();
         let mut merged = store
             .get(&day.to_string())
             .and_then(|v| v.as_object())
@@ -447,7 +455,10 @@ impl History {
         let has_retention = self.retention.is_some();
         for (character, record) in &disk {
             if has_retention {
-                let existing = self.book.shift_remove(character).unwrap_or_else(|| record.clone());
+                let existing = self
+                    .book
+                    .shift_remove(character)
+                    .unwrap_or_else(|| record.clone());
                 self.book.insert(character.clone(), existing);
             } else if !self.book.contains_key(character) {
                 self.book.insert(character.clone(), record.clone());

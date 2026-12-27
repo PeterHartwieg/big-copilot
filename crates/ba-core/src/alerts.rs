@@ -7,9 +7,7 @@ use crate::dashboard::util::{
     STAFF_CRITICAL, STAFF_HOURS, TREND_MOVE, hood_label, jf, jf_raw, ji, js, money, py_round,
     py_round_int,
 };
-use crate::msg::{
-    MsgVal, Template, WEEKDAYS, json_text, msg, msg_s, msg_to_sentinel, plain, tok,
-};
+use crate::msg::{MsgVal, Template, WEEKDAYS, json_text, msg, msg_s, msg_to_sentinel, plain, tok};
 
 const HYPE_TIGHT: f64 = 0.90;
 const PHRASE_SHAPES: usize = 2;
@@ -293,11 +291,7 @@ fn shown_f64(v: f64, places: usize) -> JsonValue {
         return ji(0);
     }
     if places == 0 || all_zero_frac {
-        let signed = if neg {
-            format!("-{int_str}")
-        } else {
-            int_str
-        };
+        let signed = if neg { format!("-{int_str}") } else { int_str };
         if let Ok(iv) = signed.parse::<i64>() {
             return ji(iv);
         }
@@ -734,7 +728,11 @@ fn hour_phrase(hours_by_day: &[(usize, HashSet<i64>)], sep: &str) -> MsgVal {
             shapes.push((k, v, vec![*wd]));
         }
     }
-    shapes.sort_by(|a, b| b.2.len().cmp(&a.2.len()).then_with(|| b.1.len().cmp(&a.1.len())));
+    shapes.sort_by(|a, b| {
+        b.2.len()
+            .cmp(&a.2.len())
+            .then_with(|| b.1.len().cmp(&a.1.len()))
+    });
 
     const ORDER: [usize; 7] = [1, 2, 3, 4, 5, 6, 0];
     let order_pos = |d: usize| ORDER.iter().position(|&x| x == d).unwrap_or(7);
@@ -828,7 +826,14 @@ fn idle_parts(parts: &[JsonValue], default: &MsgVal) -> MsgVal {
     }
 }
 
-fn smart_words(level: MsgVal, level_f: f64, plain_after: MsgVal, plain_after_f: f64, plain_before: MsgVal, plain_before_f: f64) -> MsgVal {
+fn smart_words(
+    level: MsgVal,
+    level_f: f64,
+    plain_after: MsgVal,
+    plain_after_f: f64,
+    plain_before: MsgVal,
+    plain_before_f: f64,
+) -> MsgVal {
     let said = || {
         vec![
             ("level", level.clone()),
@@ -1044,10 +1049,7 @@ fn estate_notes(estate: Option<&JsonValue>) -> Vec<Finding> {
         .get("rows")
         .and_then(|v| v.as_array())
         .unwrap_or(&empty_rows);
-    let flagged: Vec<&JsonValue> = rows
-        .iter()
-        .filter(|r| is_truthy(r.get("flag")))
-        .collect();
+    let flagged: Vec<&JsonValue> = rows.iter().filter(|r| is_truthy(r.get("flag"))).collect();
     if !flagged.is_empty() {
         let (gain_mv, gain_f) = sum_nums(flagged.iter().map(|r| r.get("gain")));
         let mut top = flagged.clone();
@@ -1080,19 +1082,31 @@ fn estate_notes(estate: Option<&JsonValue>) -> Vec<Finding> {
             .into_iter()
             .map(|r| {
                 let mut m = Map::new();
-                m.insert("key".to_string(), r.get("key").cloned().unwrap_or(JsonValue::Null));
+                m.insert(
+                    "key".to_string(),
+                    r.get("key").cloned().unwrap_or(JsonValue::Null),
+                );
                 m.insert(
                     "address".to_string(),
                     r.get("address").cloned().unwrap_or(JsonValue::Null),
                 );
-                m.insert("hood".to_string(), r.get("hood").cloned().unwrap_or(JsonValue::Null));
+                m.insert(
+                    "hood".to_string(),
+                    r.get("hood").cloned().unwrap_or(JsonValue::Null),
+                );
                 let price = match r.get("pending") {
                     Some(p) if !p.is_null() => p.clone(),
                     _ => r.get("price").cloned().unwrap_or(JsonValue::Null),
                 };
                 m.insert("price".to_string(), price);
-                m.insert("best".to_string(), r.get("best").cloned().unwrap_or(JsonValue::Null));
-                m.insert("gain".to_string(), r.get("gain").cloned().unwrap_or(JsonValue::Null));
+                m.insert(
+                    "best".to_string(),
+                    r.get("best").cloned().unwrap_or(JsonValue::Null),
+                );
+                m.insert(
+                    "gain".to_string(),
+                    r.get("gain").cloned().unwrap_or(JsonValue::Null),
+                );
                 JsonValue::Object(m)
             })
             .collect();
@@ -1120,10 +1134,7 @@ fn estate_notes(estate: Option<&JsonValue>) -> Vec<Finding> {
     if tax_eve(tax)
         && let Some(t) = tax
     {
-        let n = t
-            .get("pick")
-            .and_then(|v| v.as_array())
-            .map_or(0, Vec::len) as i64;
+        let n = t.get("pick").and_then(|v| v.as_array()).map_or(0, Vec::len) as i64;
         let text = mv_p(
             "f.taxeve",
             "Tax day tomorrow: buy {n} building for {spend:$}, tax \u{2212}{saves:$}. Cash {cash:$}, {after:$} left after",
@@ -1137,8 +1148,14 @@ fn estate_notes(estate: Option<&JsonValue>) -> Vec<Finding> {
             ],
         );
         let mut ev = Map::new();
-        ev.insert("bound".to_string(), t.get("bound").cloned().unwrap_or(JsonValue::Null));
-        ev.insert("day".to_string(), t.get("taxDay").cloned().unwrap_or(JsonValue::Null));
+        ev.insert(
+            "bound".to_string(),
+            t.get("bound").cloned().unwrap_or(JsonValue::Null),
+        );
+        ev.insert(
+            "day".to_string(),
+            t.get("taxDay").cloned().unwrap_or(JsonValue::Null),
+        );
         out.push(make_finding(
             "warn",
             msg_s("f.site.buy", "Buy a building", vec![]),
@@ -1539,17 +1556,17 @@ fn job_demand_notes(businesses: &[JsonValue]) -> Vec<Finding> {
             .filter(|d| !is_truthy(d.get("company")))
             .collect();
         let quitting = i64_or0(b.get("quitWarnings"));
-        let (count_val, shown): (JsonValue, Vec<&JsonValue>) = if quitting != 0 && !demands.is_empty()
-        {
-            (
-                b.get("staffLackingAny").cloned().unwrap_or(ji(0)),
-                demands.iter().collect(),
-            )
-        } else if !wants.is_empty() {
-            (b.get("staffLacking").cloned().unwrap_or(ji(0)), wants)
-        } else {
-            continue;
-        };
+        let (count_val, shown): (JsonValue, Vec<&JsonValue>) =
+            if quitting != 0 && !demands.is_empty() {
+                (
+                    b.get("staffLackingAny").cloned().unwrap_or(ji(0)),
+                    demands.iter().collect(),
+                )
+            } else if !wants.is_empty() {
+                (b.get("staffLacking").cloned().unwrap_or(ji(0)), wants)
+            } else {
+                continue;
+            };
         let mut items = Vec::with_capacity(shown.len());
         for d in shown {
             let mut why = if is_truthy(d.get("company")) {
@@ -2024,7 +2041,10 @@ fn promotion_notes(
                 "f.promotion.save.one",
                 "{site} can save {w:$}/day at the same promotion",
                 vec![
-                    ("site", MsgVal::Str(str_field(saved[0].get("name")).to_string())),
+                    (
+                        "site",
+                        MsgVal::Str(str_field(saved[0].get("name")).to_string()),
+                    ),
                     ("w", w_mv),
                 ],
             )
@@ -2361,7 +2381,9 @@ fn hype_notes(hype: &[JsonValue], grids: &[JsonValue]) -> Vec<Finding> {
                 earliest_wave = w;
             }
         }
-        let base = earliest_wave.get("baseline").filter(|v| is_truthy(Some(*v)));
+        let base = earliest_wave
+            .get("baseline")
+            .filter(|v| is_truthy(Some(*v)));
         if let Some(base_obj) = base {
             let (diff_mv, _, diff_f) = sub_two_nums(top.get("revenue"), base_obj.get("revenue"));
             let (drop_mv, drop_f) = if diff_f < 0.0 {
@@ -2651,11 +2673,7 @@ fn atcap_notes(hours: &[JsonValue], silent: &HashSet<String>) -> Vec<Finding> {
         };
         let limit_raw = first.get("limit").cloned().unwrap_or(js(""));
         let limit_cap = cap_first(MsgVal::from_json(&limit_raw));
-        let several = first
-            .get("limits")
-            .and_then(|v| v.as_i64())
-            .unwrap_or(1)
-            > 1;
+        let several = first.get("limits").and_then(|v| v.as_i64()).unwrap_or(1) > 1;
 
         let said_base = vec![
             ("where", where_mv.clone()),
@@ -2825,7 +2843,9 @@ fn fact_labels(businesses: &[JsonValue], supply: &JsonValue) -> HashMap<(usize, 
             for line in lines {
                 let slug = str_field(line.get("slug")).to_string();
                 let item = str_field(line.get("item")).to_string();
-                labels.entry((i, slug.clone())).or_insert_with(|| item.clone());
+                labels
+                    .entry((i, slug.clone()))
+                    .or_insert_with(|| item.clone());
                 by_slug.entry(slug).or_insert(item);
             }
         }
@@ -2851,7 +2871,9 @@ fn fact_labels(businesses: &[JsonValue], supply: &JsonValue) -> HashMap<(usize, 
                     let slug = str_field(row.get("slug")).to_string();
                     let item = str_field(row.get("item")).to_string();
                     if let Some(s) = site_s {
-                        labels.entry((s, slug.clone())).or_insert_with(|| item.clone());
+                        labels
+                            .entry((s, slug.clone()))
+                            .or_insert_with(|| item.clone());
                     }
                     if let Some(isite) = opt_usize(row.get("importSite")) {
                         labels.entry((isite, slug)).or_insert(item);
@@ -2865,7 +2887,9 @@ fn fact_labels(businesses: &[JsonValue], supply: &JsonValue) -> HashMap<(usize, 
             if let (Ok(s), Some(items)) = (s_key.parse::<usize>(), items_v.as_object()) {
                 for slug in items.keys() {
                     if let Some(lbl) = by_slug.get(slug) {
-                        labels.entry((s, slug.clone())).or_insert_with(|| lbl.clone());
+                        labels
+                            .entry((s, slug.clone()))
+                            .or_insert_with(|| lbl.clone());
                     }
                 }
             }
@@ -3077,7 +3101,8 @@ fn shelf_notes(
                 && matches!(str_field(fact.get("lvl")), "warn" | "critical")
                 && fact.get("via").is_none_or(JsonValue::is_null)
             {
-                let rate = py_round_int(f64_or0(line.get("tradeRate").or_else(|| line.get("rate"))));
+                let rate =
+                    py_round_int(f64_or0(line.get("tradeRate").or_else(|| line.get("rate"))));
                 let text = mv_s(
                     "f.unplanned",
                     "{item} is on no distribution plan: {units:,} left at {rate:,}/day",
@@ -3102,7 +3127,8 @@ fn shelf_notes(
                     Some(amt_val(ji(rate), "/day", None, "", 0)),
                 ));
             } else if st == "short" && str_field(fact.get("cad")) == "weekly" {
-                let rate = py_round_int(f64_or0(line.get("tradeRate").or_else(|| line.get("rate"))));
+                let rate =
+                    py_round_int(f64_or0(line.get("tradeRate").or_else(|| line.get("rate"))));
                 let row = rows.get(&(s, slug.to_string())).copied();
                 let day_raw = if is_truthy(fact.get("day")) {
                     fact.get("day")
@@ -3184,7 +3210,13 @@ fn shelf_notes(
                     ratio
                 };
                 let amt = if why == "shortfall" && !also_short {
-                    amt_val(line.get("units").cloned().unwrap_or(ji(0)), "left", None, "", 0)
+                    amt_val(
+                        line.get("units").cloned().unwrap_or(ji(0)),
+                        "left",
+                        None,
+                        "",
+                        0,
+                    )
                 } else {
                     amt_val(
                         fact.get("use").cloned().unwrap_or(ji(0)),
@@ -3267,7 +3299,11 @@ fn shelf_notes(
 fn runs_dry_when(row: &JsonValue) -> MsgVal {
     if is_truthy(row.get("runsOut")) {
         let wd = weekday_index(str_field(row.get("runsOut"))).unwrap_or(0);
-        mv_s("f.dry.on", "on {d:day}", vec![("d", MsgVal::Int(wd as i64))])
+        mv_s(
+            "f.dry.on",
+            "on {d:day}",
+            vec![("d", MsgVal::Int(wd as i64))],
+        )
     } else {
         mv_p(
             "f.dry.in",
@@ -3494,7 +3530,10 @@ fn order_text(
     (text, short_json)
 }
 
-fn import_rows_map<'a>(supply: &'a JsonValue, mode: &str) -> HashMap<(usize, String), &'a JsonValue> {
+fn import_rows_map<'a>(
+    supply: &'a JsonValue,
+    mode: &str,
+) -> HashMap<(usize, String), &'a JsonValue> {
     let arr = if mode == "dem" {
         supply
             .get("importsDem")
@@ -4804,10 +4843,7 @@ fn idle_notes(
                         .and_then(|idx| businesses.get(idx))
                 })
                 .collect();
-            let types: HashSet<&str> = sites
-                .iter()
-                .map(|b| str_field(b.get("type")))
-                .collect();
+            let types: HashSet<&str> = sites.iter().map(|b| str_field(b.get("type"))).collect();
             let who = if sites.len() == 1 {
                 MsgVal::Str(str_field(sites[0].get("name")).to_string())
             } else if types.len() == 1 {
@@ -4840,11 +4876,7 @@ fn idle_notes(
                 .iter()
                 .filter_map(|u| u.as_array().and_then(|a| a.get(2)).and_then(|v| v.as_f64()))
                 .collect();
-            let (per_mv, _) = sum_nums(
-                unfed
-                    .iter()
-                    .map(|u| u.as_array().and_then(|a| a.get(1))),
-            );
+            let (per_mv, _) = sum_nums(unfed.iter().map(|u| u.as_array().and_then(|a| a.get(1))));
             let per_json = mv_to_json(per_mv.clone());
             let days_mv = if !days.is_empty() {
                 let avg = days.iter().sum::<f64>() / (days.len() as f64);
@@ -4896,7 +4928,10 @@ fn idle_notes(
                         ("stock", mv_from_opt(row.get("stock"))),
                         ("item", MsgVal::Str(item.clone())),
                         ("target", mv_from_opt(row.get("target"))),
-                        ("src", MsgVal::Str(str_field(businesses[rf].get("name")).to_string())),
+                        (
+                            "src",
+                            MsgVal::Str(str_field(businesses[rf].get("name")).to_string()),
+                        ),
                     ],
                 )
             } else {
@@ -5145,9 +5180,7 @@ fn idle_notes(
                 let rk = (f64_or0(r.get("stock")), -i64_or0(r.get("s")));
                 let better = match best_key {
                     None => true,
-                    Some((bs, bneg)) => {
-                        rk.0 > bs || (rk.0 == bs && rk.1 > bneg)
-                    }
+                    Some((bs, bneg)) => rk.0 > bs || (rk.0 == bs && rk.1 > bneg),
                 };
                 if better {
                     best_key = Some(rk);

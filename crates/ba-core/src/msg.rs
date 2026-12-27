@@ -480,7 +480,9 @@ fn format_half_away(val: &MsgVal, places: usize, with_commas: bool) -> Result<St
                 with_commas,
             ))
         }
-        MsgVal::Bool(b) => format_half_away(&MsgVal::Int(if *b { 1 } else { 0 }), places, with_commas),
+        MsgVal::Bool(b) => {
+            format_half_away(&MsgVal::Int(if *b { 1 } else { 0 }), places, with_commas)
+        }
         _ => Err(MsgError::InvalidValue("expected numeric value".to_string())),
     }
 }
@@ -822,12 +824,7 @@ pub fn msg_s(key: &str, en: &str, params: Vec<(&str, MsgVal)>) -> JsonValue {
     msg_json(key, Template::Single(en), owned)
 }
 
-pub fn msg_p(
-    key: &str,
-    one: &str,
-    other: &str,
-    params: Vec<(&str, MsgVal)>,
-) -> JsonValue {
+pub fn msg_p(key: &str, one: &str, other: &str, params: Vec<(&str, MsgVal)>) -> JsonValue {
     let owned = params
         .into_iter()
         .map(|(k, v)| (k.to_string(), v))
@@ -851,9 +848,7 @@ pub fn json_text(v: &JsonValue) -> Option<&str> {
 
 pub fn wire_msgs_json(val: JsonValue) -> JsonValue {
     match val {
-        JsonValue::Array(arr) => {
-            JsonValue::Array(arr.into_iter().map(wire_msgs_json).collect())
-        }
+        JsonValue::Array(arr) => JsonValue::Array(arr.into_iter().map(wire_msgs_json).collect()),
         JsonValue::Object(map) => {
             if map.len() == 1
                 && let Some(arr) = map.get(MSG_SENTINEL).and_then(|x| x.as_array())

@@ -11,8 +11,8 @@ use super::history::{History, TREND_WINDOW};
 use super::util::{
     DELIVERY_LOG_SIZE, HYPE_BASELINE_DAYS, INSTALL_FEE_PER_M2, ISSUED_ITEMS, PRICE_DAYS, Ratio,
     SUPPLY_ROUND_TO, TREND_MIN_DAYS, address_of, configured_price, find_markdown_links,
-    find_sells_header, hood_key, importer_name, is_office_type, item_instances, jb, jf, jf_raw,
-    ji, js, money, money_json, py_round, py_round_int, site_key, type_catalogue_from_help,
+    find_sells_header, hood_key, importer_name, is_office_type, item_instances, jb, jf, jf_raw, ji,
+    js, money, money_json, py_round, py_round_int, site_key, type_catalogue_from_help,
     workstations,
 };
 
@@ -24,14 +24,7 @@ pub const PAYBACK_REMEMBER_SLACK: f64 = 0.01;
 pub const PAYBACK_TRAIL_DAYS: usize = 180;
 pub const PAYBACK_TRAIL_AFTER: i64 = 30;
 
-pub const COST_KEYS: [&str; 6] = [
-    "cogs",
-    "wages",
-    "rent",
-    "marketing",
-    "theft",
-    "licensing",
-];
+pub const COST_KEYS: [&str; 6] = ["cogs", "wages", "rent", "marketing", "theft", "licensing"];
 
 const ENDS_A_CHAIN: [&str; 2] = ["retail", "office"];
 
@@ -77,11 +70,7 @@ const ORDINAL_WORDS: [(&str, &str); 20] = [
 
 #[inline]
 fn py_money_json(x: f64) -> JsonValue {
-    if x == 0.0 {
-        jf(0.0)
-    } else {
-        money_json(x)
-    }
+    if x == 0.0 { jf(0.0) } else { money_json(x) }
 }
 
 fn py_sum_f64(iter: impl IntoIterator<Item = f64>) -> f64 {
@@ -169,10 +158,9 @@ pub fn contract_list(contracts: &[JsonValue]) -> Vec<JsonValue> {
         .map(|(idx, c)| {
             let r = c.get("rank").and_then(|v| v.as_array());
             let k = match r {
-                Some(arr) if arr.len() >= 2 => (
-                    arr[0].as_i64().unwrap_or(0),
-                    arr[1].as_i64().unwrap_or(0),
-                ),
+                Some(arr) if arr.len() >= 2 => {
+                    (arr[0].as_i64().unwrap_or(0), arr[1].as_i64().unwrap_or(0))
+                }
                 _ => (0, 0),
             };
             (idx, k, c)
@@ -438,7 +426,10 @@ pub fn market_event_active(save: &Save, event_obj: u32, day: i64) -> bool {
     start <= day && day < start + duration
 }
 
-type WikiMarketPrices = (HashMap<(String, String), f64>, HashMap<String, &'static str>);
+type WikiMarketPrices = (
+    HashMap<(String, String), f64>,
+    HashMap<String, &'static str>,
+);
 type SiteItem = (String, Option<String>);
 type EndsMap = HashMap<SiteItem, BTreeSet<SiteItem>>;
 type MineProducts = (Vec<String>, HashMap<String, Vec<f64>>);
@@ -454,7 +445,10 @@ fn wiki_market_prices(
         if ev.tag != TAG_OBJ {
             continue;
         }
-        let Some(item) = save.prop_str(ev.payload, "itemName").filter(|s| !s.is_empty()) else {
+        let Some(item) = save
+            .prop_str(ev.payload, "itemName")
+            .filter(|s| !s.is_empty())
+        else {
             continue;
         };
         let ev_type = save.prop_i64(ev.payload, "type").unwrap_or(0);
@@ -467,7 +461,10 @@ fn wiki_market_prices(
         if b.tag != TAG_OBJ {
             continue;
         }
-        if save.prop_bool(b.payload, "temporarilyClosed").unwrap_or(false) {
+        if save
+            .prop_bool(b.payload, "temporarilyClosed")
+            .unwrap_or(false)
+        {
             continue;
         }
         if save
@@ -536,7 +533,10 @@ impl MarketCell {
         m.insert("providers".to_string(), ji(self.providers));
         m.insert("monopoly".to_string(), jb(self.monopoly));
         m.insert("sell".to_string(), jb(self.sell));
-        m.insert("hype".to_string(), self.hype.map(ji).unwrap_or(JsonValue::Null));
+        m.insert(
+            "hype".to_string(),
+            self.hype.map(ji).unwrap_or(JsonValue::Null),
+        );
         m.insert(
             "marketPrice".to_string(),
             self.market_price.map(jf).unwrap_or(JsonValue::Null),
@@ -544,7 +544,10 @@ impl MarketCell {
         if let Some(note) = self.market_price_note {
             m.insert("marketPriceNote".to_string(), js(note));
         }
-        m.insert("delta".to_string(), self.delta.map(ji).unwrap_or(JsonValue::Null));
+        m.insert(
+            "delta".to_string(),
+            self.delta.map(ji).unwrap_or(JsonValue::Null),
+        );
         JsonValue::Object(m)
     }
 }
@@ -574,7 +577,11 @@ impl MarketRow {
             JsonValue::Array(
                 self.cells
                     .iter()
-                    .map(|c| c.as_ref().map(MarketCell::to_json).unwrap_or(JsonValue::Null))
+                    .map(|c| {
+                        c.as_ref()
+                            .map(MarketCell::to_json)
+                            .unwrap_or(JsonValue::Null)
+                    })
                     .collect(),
             ),
         );
@@ -990,7 +997,10 @@ pub fn market(
     let trading: Vec<&JsonValue> = businesses
         .iter()
         .filter(|b| {
-            let hood = b.get("neighbourhood").and_then(|v| v.as_str()).unwrap_or("");
+            let hood = b
+                .get("neighbourhood")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
             let st = b.get("status").and_then(|v| v.as_str()).unwrap_or("");
             !hood.is_empty() && matches!(st, "retail" | "office")
         })
@@ -1075,9 +1085,9 @@ pub fn market(
             hype.insert(key.clone(), left);
             starts.insert(key, start);
         } else if let Some(kind) = supplier_event_kind(ev_type) {
-            let has_addr = save.prop_obj(event.payload, "address").is_some_and(|o| {
-                save.obj_prop_len(o, save.objects[o as usize]) > 0
-            });
+            let has_addr = save
+                .prop_obj(event.payload, "address")
+                .is_some_and(|o| save.obj_prop_len(o, save.objects[o as usize]) > 0);
             let addr = save
                 .get_prop_by_name(event.payload, "address")
                 .and_then(|v| save.address(v));
@@ -1250,11 +1260,7 @@ pub fn market(
             hoods.iter().map(|h| by_hood.remove(h)).collect();
         let live: Vec<&MarketCell> = ordered_cells.iter().filter_map(|c| c.as_ref()).collect();
         let peak = live.iter().map(|c| c.demand).max().unwrap_or(0);
-        let rising = live
-            .iter()
-            .map(|c| c.delta.unwrap_or(0))
-            .max()
-            .unwrap_or(0);
+        let rising = live.iter().map(|c| c.delta.unwrap_or(0)).max().unwrap_or(0);
         let hyped = live.iter().any(|c| c.hype.is_some_and(|h| h != 0));
         let mut best: Option<&MarketCell> = None;
         for c in live.iter().copied().filter(|c| !c.sell) {
@@ -1345,7 +1351,10 @@ pub fn market(
                     .and_then(|v| v.as_str())
                     .unwrap_or("")
                     .to_string();
-                opened_in.entry((hood, btype)).or_default().push((name, opened));
+                opened_in
+                    .entry((hood, btype))
+                    .or_default()
+                    .push((name, opened));
             }
         }
     }
@@ -1370,10 +1379,7 @@ pub fn market(
         .filter(|(k, _)| is_office_type(k))
         .map(|(k, v)| (k.clone(), v.clone()))
         .collect();
-    let fees: HashSet<String> = offices
-        .values()
-        .flat_map(|s| s.iter().cloned())
-        .collect();
+    let fees: HashSet<String> = offices.values().flat_map(|s| s.iter().cloned()).collect();
     for row in &mut rows {
         row.office = fees.contains(&row.slug);
     }
@@ -1419,7 +1425,14 @@ pub fn market(
     out.insert("movers".to_string(), JsonValue::Array(movers));
     out.insert(
         "hype".to_string(),
-        JsonValue::Array(group_hype(&hype_order, &hype, &starts, names, &sells, &makes)),
+        JsonValue::Array(group_hype(
+            &hype_order,
+            &hype,
+            &starts,
+            names,
+            &sells,
+            &makes,
+        )),
     );
     out.insert(
         "shortages".to_string(),
@@ -1438,7 +1451,11 @@ pub fn cash_flow(ledger: &[JsonValue], daily: &[JsonValue], day: i64) -> Option<
     let latest = ledger.last()?;
     let earlier: Vec<&JsonValue> = ledger
         .iter()
-        .filter(|e| e.get("day").and_then(|v| v.as_i64()).is_some_and(|d| d < day))
+        .filter(|e| {
+            e.get("day")
+                .and_then(|v| v.as_i64())
+                .is_some_and(|d| d < day)
+        })
         .collect();
     if earlier.is_empty() {
         return None;
@@ -1464,7 +1481,10 @@ pub fn cash_flow(ledger: &[JsonValue], daily: &[JsonValue], day: i64) -> Option<
             })
             .map(|d| d.get("profit").and_then(|v| v.as_f64()).unwrap_or(0.0)),
     );
-    let cash_from = ref_entry.get("cash").and_then(|v| v.as_f64()).unwrap_or(0.0);
+    let cash_from = ref_entry
+        .get("cash")
+        .and_then(|v| v.as_f64())
+        .unwrap_or(0.0);
     let cash_to = latest.get("cash").and_then(|v| v.as_f64()).unwrap_or(0.0);
     let change = cash_to - cash_from;
     let mut flow = Map::new();
@@ -1643,7 +1663,11 @@ fn build_chain_row(
         .collect();
     let trend_rows: Vec<&JsonValue> = earners
         .iter()
-        .filter_map(|b| b.get("key").and_then(|v| v.as_str()).and_then(|k| by_trend.get(k).copied()))
+        .filter_map(|b| {
+            b.get("key")
+                .and_then(|v| v.as_str())
+                .and_then(|k| by_trend.get(k).copied())
+        })
         .collect();
     let ready = !trend_rows.is_empty()
         && trend_rows.len() == earners.len()
@@ -1651,20 +1675,16 @@ fn build_chain_row(
             .iter()
             .all(|r| r.get("ready").and_then(|v| v.as_bool()).unwrap_or(false));
     let last7_raw: Option<f64> = if ready {
-        Some(py_sum_f64(
-            trend_rows
-                .iter()
-                .map(|r| r.get("last7").and_then(|v| v.as_f64()).unwrap_or(0.0)),
-        ))
+        Some(py_sum_f64(trend_rows.iter().map(|r| {
+            r.get("last7").and_then(|v| v.as_f64()).unwrap_or(0.0)
+        })))
     } else {
         None
     };
     let prev7_raw: Option<f64> = if ready {
-        Some(py_sum_f64(
-            trend_rows
-                .iter()
-                .map(|r| r.get("prev7").and_then(|v| v.as_f64()).unwrap_or(0.0)),
-        ))
+        Some(py_sum_f64(trend_rows.iter().map(|r| {
+            r.get("prev7").and_then(|v| v.as_f64()).unwrap_or(0.0)
+        })))
     } else {
         None
     };
@@ -1693,7 +1713,10 @@ fn build_chain_row(
     );
     out.insert("count".to_string(), ji(members.len() as i64));
     out.insert("revenue".to_string(), py_money_json(revenue));
-    out.insert("retailRevenue".to_string(), py_money_json(revenue - external));
+    out.insert(
+        "retailRevenue".to_string(),
+        py_money_json(revenue - external),
+    );
     out.insert("external".to_string(), py_money_json(external));
     out.insert("cost".to_string(), py_money_json(cost));
     out.insert("profit".to_string(), py_money_json(profit));
@@ -1727,10 +1750,10 @@ fn build_chain_row(
         );
         out.insert(k.to_string(), py_money_json(sum_k));
     }
-    if members
-        .iter()
-        .any(|b| b.as_object().is_some_and(|m| m.contains_key("economyExpansion")))
-    {
+    if members.iter().any(|b| {
+        b.as_object()
+            .is_some_and(|m| m.contains_key("economyExpansion"))
+    }) {
         let ee_cost = py_sum_f64(members.iter().map(|b| {
             b.get("economyExpansion")
                 .and_then(|e| e.get("cost"))
@@ -1774,7 +1797,11 @@ fn build_chain_row(
 pub fn chains(save: &Save, businesses: &[JsonValue], trends: &[JsonValue]) -> Vec<JsonValue> {
     let by_key: HashMap<String, &JsonValue> = businesses
         .iter()
-        .filter_map(|b| b.get("key").and_then(|v| v.as_str()).map(|k| (k.to_string(), b)))
+        .filter_map(|b| {
+            b.get("key")
+                .and_then(|v| v.as_str())
+                .map(|k| (k.to_string(), b))
+        })
         .collect();
 
     let mut line_sources: Vec<String> = Vec::new();
@@ -1890,9 +1917,7 @@ pub fn chains(save: &Save, businesses: &[JsonValue], trends: &[JsonValue]) -> Ve
                     if is_end(t) {
                         return true;
                     }
-                    if makers.contains(t)
-                        && !ships.get(t).is_some_and(|s| s.contains(i))
-                    {
+                    if makers.contains(t) && !ships.get(t).is_some_and(|s| s.contains(i)) {
                         return true;
                     }
                     carries.contains(&(t.clone(), i.clone()))
@@ -1908,20 +1933,18 @@ pub fn chains(save: &Save, businesses: &[JsonValue], trends: &[JsonValue]) -> Ve
     let mut ends: EndsMap = HashMap::new();
     let mut made: HashMap<String, BTreeSet<SiteItem>> = HashMap::new();
 
-    let carried_set = |target: &str,
-                       item: &Option<String>,
-                       known: &EndsMap|
-     -> BTreeSet<SiteItem> {
-        if is_end(target) {
-            let mut s = BTreeSet::new();
-            s.insert((target.to_string(), item.clone()));
-            return s;
-        }
-        known
-            .get(&(target.to_string(), item.clone()))
-            .cloned()
-            .unwrap_or_default()
-    };
+    let carried_set =
+        |target: &str, item: &Option<String>, known: &EndsMap| -> BTreeSet<SiteItem> {
+            if is_end(target) {
+                let mut s = BTreeSet::new();
+                s.insert((target.to_string(), item.clone()));
+                return s;
+            }
+            known
+                .get(&(target.to_string(), item.clone()))
+                .cloned()
+                .unwrap_or_default()
+        };
 
     let readings: usize = arriving.values().map(|v| v.len()).sum();
     let mut passes = readings + 2;
@@ -1993,9 +2016,7 @@ pub fn chains(save: &Save, businesses: &[JsonValue], trends: &[JsonValue]) -> Ve
             let reach: i128 = kinds.values().sum();
             for (slug, count) in kinds {
                 let r = Ratio::new(count, reach);
-                cast.entry(slug)
-                    .and_modify(|cur| *cur += r)
-                    .or_insert(r);
+                cast.entry(slug).and_modify(|cur| *cur += r).or_insert(r);
             }
         }
         if cast.is_empty() {
@@ -2048,7 +2069,11 @@ pub fn chains(save: &Save, businesses: &[JsonValue], trends: &[JsonValue]) -> Ve
 
     let by_trend: HashMap<String, &JsonValue> = trends
         .iter()
-        .filter_map(|t| t.get("key").and_then(|v| v.as_str()).map(|k| (k.to_string(), t)))
+        .filter_map(|t| {
+            t.get("key")
+                .and_then(|v| v.as_str())
+                .map(|k| (k.to_string(), t))
+        })
         .collect();
 
     let mut out: Vec<JsonValue> = Vec::with_capacity(group_order.len());
@@ -2150,7 +2175,11 @@ pub fn setup_cost(
     vehicles: f64,
     occupancy_setup: f64,
 ) -> JsonValue {
-    let furniture = py_sum_f64(items.iter().map(|&(name, paid)| item_cost(name, paid, prices)));
+    let furniture = py_sum_f64(
+        items
+            .iter()
+            .map(|&(name, paid)| item_cost(name, paid, prices)),
+    );
     let mat_table = prices.get("materials");
     let walls = py_sum_f64(materials.iter().map(|&m| {
         mat_table
@@ -2188,10 +2217,7 @@ pub fn vehicle_type(save: &Save, vehicle_obj: u32) -> Option<String> {
         .map(str::to_string)
 }
 
-fn vehicle_deliveries(
-    save: &Save,
-    table: &Map<String, JsonValue>,
-) -> HashMap<String, f64> {
+fn vehicle_deliveries(save: &Save, table: &Map<String, JsonValue>) -> HashMap<String, f64> {
     let mut bought: HashMap<String, Vec<f64>> = HashMap::new();
     for t in save.root_items("Transactions") {
         if t.tag != TAG_OBJ {
@@ -2304,10 +2330,8 @@ fn site_setup(
             }
         }
     }
-    let items_ref: Vec<(&str, Option<f64>)> = items_owned
-        .iter()
-        .map(|(n, p)| (n.as_str(), *p))
-        .collect();
+    let items_ref: Vec<(&str, Option<f64>)> =
+        items_owned.iter().map(|(n, p)| (n.as_str(), *p)).collect();
     let mats_ref: Vec<&str> = materials_owned.iter().map(String::as_str).collect();
     let m2 = buildings
         .get(addr)
@@ -2519,11 +2543,8 @@ fn payback_trail(
             for item in arr {
                 if let Some(row) = item.as_array()
                     && row.len() == 3
-                    && let (Some(d), Some(p), Some(s)) = (
-                        row[0].as_i64(),
-                        row[1].as_f64(),
-                        row[2].as_f64(),
-                    )
+                    && let (Some(d), Some(p), Some(s)) =
+                        (row[0].as_i64(), row[1].as_f64(), row[2].as_f64())
                 {
                     kept.push((d, p, s));
                 } else {
@@ -2575,7 +2596,11 @@ fn payback_trail(
         {
             break;
         }
-        capped.push(JsonValue::Array(vec![ji(d), py_money_json(p), py_money_json(s)]));
+        capped.push(JsonValue::Array(vec![
+            ji(d),
+            py_money_json(p),
+            py_money_json(s),
+        ]));
     }
     memory.insert("trail".to_string(), JsonValue::Array(capped));
     memory.insert("before".to_string(), py_money_json(before));
@@ -2615,10 +2640,7 @@ fn payback_row(
     for mode in ["firm", "self"] {
         let inv = cost.get(mode).and_then(|v| v.as_f64()).unwrap_or(0.0);
         let mut outcome = payback_outcome(inv, &pairs, exact, opened, rate, not_before);
-        let state = outcome
-            .get("state")
-            .and_then(|v| v.as_str())
-            .unwrap_or("");
+        let state = outcome.get("state").and_then(|v| v.as_str()).unwrap_or("");
         if state == "reached" {
             let rday = outcome.get("day").and_then(|v| v.as_i64()).unwrap_or(0);
             memory.insert(
@@ -2648,7 +2670,10 @@ fn payback_row(
 fn default_mod_accounting() -> JsonValue {
     let mut m = Map::new();
     m.insert("coverage".to_string(), js("unavailable"));
-    m.insert("knownOmittedCategories".to_string(), JsonValue::Array(Vec::new()));
+    m.insert(
+        "knownOmittedCategories".to_string(),
+        JsonValue::Array(Vec::new()),
+    );
     m.insert("rows".to_string(), JsonValue::Array(Vec::new()));
     m.insert("statementAdjustment".to_string(), js("none"));
     m.insert("balancesAreSeparate".to_string(), jb(true));
@@ -2788,9 +2813,8 @@ pub fn payback(
             })
             .collect();
         let opened = b.get("opened").and_then(|v| v.as_i64()).unwrap_or(0);
-        let mut exact = days.is_empty()
-            || whole
-            || start.is_none_or(|st| days[0].0 > st || opened > st);
+        let mut exact =
+            days.is_empty() || whole || start.is_none_or(|st| days[0].0 > st || opened > st);
         if let Some(last_prior) = days
             .iter()
             .enumerate()
@@ -2869,11 +2893,8 @@ pub fn payback(
                 for entry in arr {
                     if let Some(row) = entry.as_array()
                         && row.len() == 3
-                        && let (Some(stamp), Some(amt), Some(ded)) = (
-                            row[0].as_i64(),
-                            row[1].as_f64(),
-                            row[2].as_f64(),
-                        )
+                        && let (Some(stamp), Some(amt), Some(ded)) =
+                            (row[0].as_i64(), row[1].as_f64(), row[2].as_f64())
                         && stamp <= today_day
                     {
                         fees.insert(stamp, (amt, ded));
@@ -2898,7 +2919,9 @@ pub fn payback(
             if !fees.is_empty() {
                 let ee_list: Vec<JsonValue> = fees
                     .iter()
-                    .map(|(&stamp, &(amt, ded))| JsonValue::Array(vec![ji(stamp), jf(amt), jf(ded)]))
+                    .map(|(&stamp, &(amt, ded))| {
+                        JsonValue::Array(vec![ji(stamp), jf(amt), jf(ded)])
+                    })
                     .collect();
                 memory.insert("eeSetup".to_string(), JsonValue::Array(ee_list));
                 let sum_amt = py_sum_f64(fees.values().map(|&(a, _)| a));
@@ -3108,10 +3131,7 @@ pub fn payback(
                 e.1 += s;
             }
         }
-        let days: Vec<(i64, f64, f64)> = by_day
-            .into_iter()
-            .map(|(d, (p, s))| (d, p, s))
-            .collect();
+        let days: Vec<(i64, f64, f64)> = by_day.into_iter().map(|(d, (p, s))| (d, p, s)).collect();
         let opened = members
             .iter()
             .filter_map(|k| site_opened.get(k).copied())
@@ -3289,7 +3309,11 @@ pub fn hype_exposure(businesses: &[JsonValue], market: &JsonValue) -> Vec<JsonVa
 
         let mut sites: Vec<(String, String, f64, f64, JsonValue)> = Vec::new();
         for &b in &retail {
-            if b.get("neighbourhood").and_then(|v| v.as_str()).unwrap_or("") != wave_hood {
+            if b.get("neighbourhood")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                != wave_hood
+            {
                 continue;
             }
             let lines = b
@@ -3418,7 +3442,10 @@ pub fn hype_exposure(businesses: &[JsonValue], market: &JsonValue) -> Vec<JsonVa
             let mut other_rev = f64::NEG_INFINITY;
             for &b in &retail {
                 let ts = b.get("typeSlug").and_then(|v| v.as_str()).unwrap_or("");
-                let h = b.get("neighbourhood").and_then(|v| v.as_str()).unwrap_or("");
+                let h = b
+                    .get("neighbourhood")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
                 if site_types.contains(ts) && !hyped_hoods.contains(h) {
                     let rev = b.get("revenue").and_then(|v| v.as_f64()).unwrap_or(0.0);
                     if other.is_none() || rev > other_rev {
@@ -3494,7 +3521,12 @@ pub fn ingredient_prices(
         .root_items("financialSummaries")
         .into_iter()
         .filter(|v| v.tag == TAG_OBJ)
-        .map(|v| (save.prop_i64(v.payload, "dayNumber").unwrap_or(0), v.payload))
+        .map(|v| {
+            (
+                save.prop_i64(v.payload, "dayNumber").unwrap_or(0),
+                v.payload,
+            )
+        })
         .collect();
     summaries.sort_by_key(|&(d, _)| d);
     if summaries.is_empty() {
@@ -3567,8 +3599,7 @@ pub fn ingredient_prices(
             .iter()
             .copied()
             .filter(|&d| {
-                d + 1 >= reach
-                    && (today != Some(d + 1) || today.is_some_and(|t| days.contains(&t)))
+                d + 1 >= reach && (today != Some(d + 1) || today.is_some_and(|t| days.contains(&t)))
             })
             .collect();
         for tx in log {
@@ -3642,7 +3673,11 @@ pub fn ingredient_prices(
         if got <= 0.0 {
             continue;
         }
-        let p_sum = py_sum_f64(cov_days.iter().map(|d| by_day.get(d).copied().unwrap_or(0.0)));
+        let p_sum = py_sum_f64(
+            cov_days
+                .iter()
+                .map(|d| by_day.get(d).copied().unwrap_or(0.0)),
+        );
         *paid.entry(slug.clone()).or_insert(0.0) += p_sum;
         *units.entry(slug).or_insert(0.0) += got;
     }
@@ -3777,9 +3812,7 @@ pub fn plan(
                 }
             }
             let has_issued = ISSUED_ITEMS.iter().any(|it| sold.contains(*it));
-            if has_issued
-                && let (Some(t), Some((_, end))) = (text, header)
-            {
+            if has_issued && let (Some(t), Some((_, end))) = (text, header) {
                 const EXTRAS: &str = "can additionally sell:";
                 if let Some(rel) = t[end..].find(EXTRAS) {
                     let ex_start = end + rel + EXTRAS.len();
@@ -3804,7 +3837,11 @@ pub fn plan(
             let prod_set: HashSet<String> = physical.iter().cloned().collect();
             let mut plan_set: HashSet<String> = prod_set.clone();
             for ex in &extra {
-                if let Some(s) = ex.as_array().and_then(|a| a.first()).and_then(|v| v.as_str()) {
+                if let Some(s) = ex
+                    .as_array()
+                    .and_then(|a| a.first())
+                    .and_then(|v| v.as_str())
+                {
                     plan_set.insert(s.to_string());
                 }
             }
@@ -3936,7 +3973,10 @@ pub fn plan(
         }
         if let Some(arr) = entry.get("extra").and_then(|v| v.as_array()) {
             for pair in arr {
-                if let Some(slug) = pair.as_array().and_then(|a| a.first()).and_then(|v| v.as_str())
+                if let Some(slug) = pair
+                    .as_array()
+                    .and_then(|a| a.first())
+                    .and_then(|v| v.as_str())
                     && !labels.contains_key(slug)
                 {
                     labels.insert(slug.to_string(), js(names.label(Some(slug), "-")));
@@ -4057,10 +4097,7 @@ pub fn plan(
     let rank_key = |d: &JsonValue| -> (i64, i64) {
         let r = d.get("rank").and_then(|v| v.as_array());
         match r {
-            Some(a) if a.len() >= 2 => (
-                a[0].as_i64().unwrap_or(0),
-                a[1].as_i64().unwrap_or(0),
-            ),
+            Some(a) if a.len() >= 2 => (a[0].as_i64().unwrap_or(0), a[1].as_i64().unwrap_or(0)),
             _ => (0, 0),
         }
     };
@@ -4102,9 +4139,7 @@ pub fn plan(
                 any_smart = true;
             }
             let at_idx = held.get("at").and_then(|v| v.as_u64()).map(|u| u as usize);
-            let (imp_val, name_val) = if is_smart
-                && let Some(ai) = at_idx
-            {
+            let (imp_val, name_val) = if is_smart && let Some(ai) = at_idx {
                 let imp_str = counted[ai]
                     .get("importer")
                     .and_then(|v| v.as_str())
@@ -4196,10 +4231,7 @@ pub fn plan(
         .get("unit")
         .cloned()
         .unwrap_or_else(|| JsonValue::Object(Map::new()));
-    let price_count = unit_prices
-        .as_object()
-        .map(|m| m.len() as i64)
-        .unwrap_or(0);
+    let price_count = unit_prices.as_object().map(|m| m.len() as i64).unwrap_or(0);
 
     let mut station_keys: Vec<&String> = stations.keys().collect();
     station_keys.sort();

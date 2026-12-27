@@ -27,7 +27,7 @@ pub use common::{
 };
 pub use factories::take_posts;
 pub use facts::supply_fact;
-pub use imports::{import_drop, smart_words, wholesale_shopping, wholesale_shopping_with_rules};
+pub use imports::{import_drop, smart_words, wholesale_shopping_with_rules};
 pub use rows::supply_roles;
 
 use common::{
@@ -108,7 +108,8 @@ impl DeliveryLog {
                             continue;
                         }
                         let eobj = entry.payload;
-                        if let Some(iname) = save.prop_str(eobj, "itemName").filter(|s| !s.is_empty())
+                        if let Some(iname) =
+                            save.prop_str(eobj, "itemName").filter(|s| !s.is_empty())
                             && save.prop_f64(eobj, "amountDelivered").unwrap_or(0.0) != 0.0
                         {
                             first_seen
@@ -128,7 +129,8 @@ impl DeliveryLog {
                             continue;
                         }
                         let eobj = entry.payload;
-                        if let Some(iname) = save.prop_str(eobj, "itemName").filter(|s| !s.is_empty())
+                        if let Some(iname) =
+                            save.prop_str(eobj, "itemName").filter(|s| !s.is_empty())
                             && save.prop_f64(eobj, "amountDelivered").unwrap_or(0.0) < 0.0
                         {
                             rounds_today.insert((key.clone(), iname.to_string()));
@@ -216,10 +218,7 @@ impl DeliveryLog {
     }
 
     pub fn first_fill(&self, dest: &str, item: &str) -> (Option<i64>, f64) {
-        let Some(&first) = self
-            .first_seen
-            .get(&(dest.to_string(), item.to_string()))
-        else {
+        let Some(&first) = self.first_seen.get(&(dest.to_string(), item.to_string())) else {
             return (None, 0.0);
         };
         if first < self.day - SHIPPED_WINDOW || first >= self.day {
@@ -239,9 +238,7 @@ impl DeliveryLog {
                     .fold(0.0f64, f64::max)
             })
             .unwrap_or(0.0);
-        let at_first = arrived
-            .and_then(|m| m.get(&first).copied())
-            .unwrap_or(0.0);
+        let at_first = arrived.and_then(|m| m.get(&first).copied()).unwrap_or(0.0);
         (Some(first), (at_first - later).max(0.0))
     }
 
@@ -361,11 +358,16 @@ pub fn supply_plans(save: &Save, businesses: &[JsonValue]) -> (EdgesMap, TargetM
                     continue;
                 }
                 let tobj = target.payload;
-                let item = save.prop_str(tobj, "itemName").unwrap_or(NULL_ITEM).to_string();
+                let item = save
+                    .prop_str(tobj, "itemName")
+                    .unwrap_or(NULL_ITEM)
+                    .to_string();
                 let amount = save.prop_i64(tobj, "targetAmount").unwrap_or(0);
-                edges
-                    .entry_or_insert_with(source.clone(), Vec::new)
-                    .push((dest_key.clone(), item.clone(), amount));
+                edges.entry_or_insert_with(source.clone(), Vec::new).push((
+                    dest_key.clone(),
+                    item.clone(),
+                    amount,
+                ));
                 offers_map
                     .entry_or_insert_with((dest_key.clone(), item), Vec::new)
                     .push((amount, source.clone()));
@@ -446,10 +448,7 @@ pub fn supply_plans(save: &Save, businesses: &[JsonValue]) -> (EdgesMap, TargetM
 
     let mut target_at: HashMap<(String, String), (i64, String)> = HashMap::new();
     for (line, offers) in offers_map {
-        let able: Vec<&(i64, String)> = offers
-            .iter()
-            .filter(|o| has_it(&o.1, &line.1))
-            .collect();
+        let able: Vec<&(i64, String)> = offers.iter().filter(|o| has_it(&o.1, &line.1)).collect();
         let pool: Vec<&(i64, String)> = if able.is_empty() {
             offers.iter().collect()
         } else {
@@ -937,7 +936,12 @@ fn supply_reconcile(
 
     let mut have_row: HashSet<(usize, String)> = shop_rows
         .iter()
-        .map(|r| (json_i64(r.get("s")) as usize, json_str(r.get("slug")).to_string()))
+        .map(|r| {
+            (
+                json_i64(r.get("s")) as usize,
+                json_str(r.get("slug")).to_string(),
+            )
+        })
         .collect();
     if let Some(fmap) = facts.as_object() {
         for (s_key, items_val) in fmap {
@@ -1010,9 +1014,7 @@ fn supply_reconcile(
 
     let own_paused = |own: Option<&JsonValue>| -> bool {
         own.is_some_and(|o| {
-            o.is_object()
-                && json_str(o.get("st")) == "paused"
-                && json_str(o.get("lvl")) != "info"
+            o.is_object() && json_str(o.get("st")) == "paused" && json_str(o.get("lvl")) != "info"
         })
     };
 
@@ -1054,13 +1056,12 @@ fn supply_reconcile(
                 {
                     robj.insert("via".to_string(), via.clone());
                 }
-                let raise_target = if json_i64(robj.get("target")) != 0
-                    && json_str(fact.get("cad")) == "daily"
-                {
-                    fact.get("setTo").cloned().unwrap_or(JsonValue::Null)
-                } else {
-                    JsonValue::Null
-                };
+                let raise_target =
+                    if json_i64(robj.get("target")) != 0 && json_str(fact.get("cad")) == "daily" {
+                        fact.get("setTo").cloned().unwrap_or(JsonValue::Null)
+                    } else {
+                        JsonValue::Null
+                    };
                 robj.insert("raiseTarget".to_string(), raise_target);
                 let paused_cap = own_paused(fact.get("import"));
                 let dem_imp = match fact.get("dem").and_then(|d| d.as_object()) {
@@ -1076,16 +1077,15 @@ fn supply_reconcile(
                     .and_then(|v| v.as_i64())
                     .unwrap_or(site_s);
                 let upstream_fact = facts.get(at.to_string()).and_then(|m| m.get(&rslug));
-                let raise_import = if upstream_fact
-                    .is_some_and(|uf| json_str(uf.get("cad")) == "weekly")
-                {
-                    upstream_fact
-                        .and_then(|uf| uf.get("setTo"))
-                        .cloned()
-                        .unwrap_or(JsonValue::Null)
-                } else {
-                    JsonValue::Null
-                };
+                let raise_import =
+                    if upstream_fact.is_some_and(|uf| json_str(uf.get("cad")) == "weekly") {
+                        upstream_fact
+                            .and_then(|uf| uf.get("setTo"))
+                            .cloned()
+                            .unwrap_or(JsonValue::Null)
+                    } else {
+                        JsonValue::Null
+                    };
                 robj.insert("raiseImport".to_string(), raise_import);
                 if let Some(dem) = fact.get("dem").and_then(|v| v.as_object())
                     && !dem.is_empty()
@@ -1277,18 +1277,20 @@ pub fn supply(
         .import_rows
         .into_iter()
         .filter(|r| {
-            !idle
-                .still
-                .contains(&(json_i64(r.get("s")) as usize, json_str(r.get("slug")).to_string()))
+            !idle.still.contains(&(
+                json_i64(r.get("s")) as usize,
+                json_str(r.get("slug")).to_string(),
+            ))
         })
         .collect();
     let import_rows_dem: Vec<JsonValue> = sized
         .import_rows_dem
         .into_iter()
         .filter(|r| {
-            !idle
-                .still
-                .contains(&(json_i64(r.get("s")) as usize, json_str(r.get("slug")).to_string()))
+            !idle.still.contains(&(
+                json_i64(r.get("s")) as usize,
+                json_str(r.get("slug")).to_string(),
+            ))
         })
         .collect();
 

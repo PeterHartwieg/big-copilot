@@ -313,11 +313,7 @@ pub fn read(save: &Save) -> Option<StreetFoodData> {
         }
 
         let empty_obj = JsonValue::Object(Map::new());
-        let Some(commissary) = state
-            .get("commissary")
-            .unwrap_or(&empty_obj)
-            .as_object()
-        else {
+        let Some(commissary) = state.get("commissary").unwrap_or(&empty_obj).as_object() else {
             return Err("Invalid commissaries".to_string());
         };
         let mut sites: BTreeSet<String> = BTreeSet::new();
@@ -669,7 +665,10 @@ fn extract_point_json(value: &JsonValue) -> Option<Map<String, JsonValue>> {
     Some(out)
 }
 
-fn extract_point_save(save: &Save, val: crate::save::arena::Value) -> Option<Map<String, JsonValue>> {
+fn extract_point_save(
+    save: &Save,
+    val: crate::save::arena::Value,
+) -> Option<Map<String, JsonValue>> {
     let d = save.deref(val);
     if d.tag != TAG_OBJ {
         return None;
@@ -761,7 +760,10 @@ fn parse_schedule(value: &JsonValue) -> Result<Option<JsonValue>, String> {
             };
             stop_days.insert(day);
             let mut s = Map::new();
-            s.insert("id".to_string(), JsonValue::String(format!("{day}:{index}")));
+            s.insert(
+                "id".to_string(),
+                JsonValue::String(format!("{day}:{index}")),
+            );
             let spot_key = row.get("spotKey").cloned().unwrap_or(JsonValue::Null);
             let spot_name = match &spot_key {
                 JsonValue::String(t) => t.clone(),
@@ -1000,7 +1002,10 @@ pub fn planner(
             item.insert("type".to_string(), JsonValue::String(type_label));
             item.insert("typeSlug".to_string(), JsonValue::String(kind.to_string()));
             item.insert("hood".to_string(), JsonValue::String(row_h.to_string()));
-            item.insert("kind".to_string(), JsonValue::String("building".to_string()));
+            item.insert(
+                "kind".to_string(),
+                JsonValue::String("building".to_string()),
+            );
             item.insert(
                 "categories".to_string(),
                 JsonValue::Array(categories.into_iter().map(JsonValue::String).collect()),
@@ -1023,7 +1028,10 @@ pub fn planner(
             .cloned()
             .unwrap_or_else(|| (r_addr.to_string(), String::new()));
         let mut out = Map::new();
-        out.insert("key".to_string(), JsonValue::String(format!("{kind}:{r_id}")));
+        out.insert(
+            "key".to_string(),
+            JsonValue::String(format!("{kind}:{r_id}")),
+        );
         out.insert(
             "buildingKey".to_string(),
             JsonValue::String(r_addr.to_string()),
@@ -1125,9 +1133,8 @@ pub fn planner(
                 if ann > today || eday < today {
                     continue;
                 }
-                let mut hours_arr: Vec<JsonValue> = (0..7)
-                    .map(|_| JsonValue::Array(Vec::new()))
-                    .collect();
+                let mut hours_arr: Vec<JsonValue> =
+                    (0..7).map(|_| JsonValue::Array(Vec::new())).collect();
                 let slot = JsonValue::Array(vec![
                     JsonValue::Number(Number::from(estart)),
                     JsonValue::Number(Number::from(eend)),
@@ -1149,14 +1156,21 @@ pub fn planner(
                 }
                 let mut extra = Map::new();
                 extra.insert("hours".to_string(), JsonValue::Array(hours_arr));
-                extra.insert("eventDay".to_string(), JsonValue::Number(Number::from(eday)));
+                extra.insert(
+                    "eventDay".to_string(),
+                    JsonValue::Number(Number::from(eday)),
+                );
                 extra.insert(
                     "booked".to_string(),
                     eobj.get("booked")
                         .cloned()
                         .unwrap_or_else(|| JsonValue::Number(Number::from(0))),
                 );
-                opportunities.push(make_place(&JsonValue::Object(synthetic_row), "event", extra));
+                opportunities.push(make_place(
+                    &JsonValue::Object(synthetic_row),
+                    "event",
+                    extra,
+                ));
             }
         }
 
@@ -1209,9 +1223,7 @@ pub fn planner(
         let revisions = snapshot
             .and_then(|s| s.get("routeRevisions"))
             .and_then(|r| r.as_object());
-        let numbers = state_val
-            .get("vehicleNumbers")
-            .and_then(|v| v.as_array());
+        let numbers = state_val.get("vehicleNumbers").and_then(|v| v.as_array());
         if let Some(sv_rows) = state_val.get("vehicles").and_then(|v| v.as_array()) {
             for row in sv_rows {
                 let Some(ident) = row.get("vehicleId").and_then(|v| v.as_str()) else {
@@ -1362,16 +1374,10 @@ pub fn planner(
     );
     output.insert(
         "rules".to_string(),
-        published
-            .get("rules")
-            .cloned()
-            .unwrap_or(JsonValue::Null),
+        published.get("rules").cloned().unwrap_or(JsonValue::Null),
     );
     output.insert("vehicles".to_string(), JsonValue::Array(out_vehicles));
-    output.insert(
-        "opportunities".to_string(),
-        JsonValue::Array(opportunities),
-    );
+    output.insert("opportunities".to_string(), JsonValue::Array(opportunities));
     output.insert(
         "stopLocations".to_string(),
         normalize_stop_locations(Some(stops)),

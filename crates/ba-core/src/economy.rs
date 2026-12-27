@@ -226,11 +226,8 @@ impl EconomyContext {
                 .and_then(|m| m.as_object_mut())
         {
             let mut ff_obj = ff_data.as_object().cloned().unwrap_or_default();
-            let paired_sites: Vec<JsonValue> = self
-                .footfall(save)
-                .into_iter()
-                .map(|(_, v)| v)
-                .collect();
+            let paired_sites: Vec<JsonValue> =
+                self.footfall(save).into_iter().map(|(_, v)| v).collect();
             ff_obj.insert("sites".to_string(), JsonValue::Array(paired_sites));
             let mut ff_mod = Map::new();
             ff_mod.insert("status".to_string(), JsonValue::String("ready".to_string()));
@@ -258,7 +255,9 @@ impl EconomyContext {
             for row in rows {
                 if let (Some(id), Ok(p), Ok(w)) = (
                     row.get("itemId").and_then(|v| v.as_str()),
-                    facts::catalogue_amount(row.get("defaultMarketAmount").unwrap_or(&JsonValue::Null)),
+                    facts::catalogue_amount(
+                        row.get("defaultMarketAmount").unwrap_or(&JsonValue::Null),
+                    ),
                     facts::catalogue_amount(row.get("wholesaleAmount").unwrap_or(&JsonValue::Null)),
                 ) {
                     out.insert(id.to_string(), (p, w));

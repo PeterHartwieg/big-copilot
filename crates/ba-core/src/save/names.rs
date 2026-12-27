@@ -205,7 +205,11 @@ impl Names {
         }
     }
 
-    pub fn update_from_ordered(&mut self, other: HashMap<String, String>, other_order: Vec<String>) {
+    pub fn update_from_ordered(
+        &mut self,
+        other: HashMap<String, String>,
+        other_order: Vec<String>,
+    ) {
         for k in other_order {
             if let Some(v) = other.get(&k) {
                 if !self.locale.contains_key(&k) {
@@ -284,6 +288,10 @@ impl Names {
         let Some(street) = street else {
             return "-".to_string();
         };
-        format!("{} {}", house_number_json(number), self.street(Some(street)))
+        format!(
+            "{} {}",
+            house_number_json(number),
+            self.street(Some(street))
+        )
     }
 }

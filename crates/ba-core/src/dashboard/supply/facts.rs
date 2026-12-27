@@ -159,14 +159,20 @@ pub fn supply_facts(ctx: &FactsContext<'_>) -> JsonValue {
     let mut import_rows_cap: HashMap<(usize, String), &JsonValue> = HashMap::new();
     for r in ctx.import_rows {
         import_rows_cap.insert(
-            (json_i64(r.get("s")) as usize, json_str(r.get("slug")).to_string()),
+            (
+                json_i64(r.get("s")) as usize,
+                json_str(r.get("slug")).to_string(),
+            ),
             r,
         );
     }
     let mut import_rows_dem: HashMap<(usize, String), &JsonValue> = HashMap::new();
     for r in ctx.import_rows_dem {
         import_rows_dem.insert(
-            (json_i64(r.get("s")) as usize, json_str(r.get("slug")).to_string()),
+            (
+                json_i64(r.get("s")) as usize,
+                json_str(r.get("slug")).to_string(),
+            ),
             r,
         );
     }
@@ -190,34 +196,35 @@ pub fn supply_facts(ctx: &FactsContext<'_>) -> JsonValue {
         }
     }
 
-    let behind = |node: Option<&WalkNode>, slug: &str, stock: i64, per_day: f64| -> (f64, Option<String>) {
-        let mut passing = Vec::new();
-        if let Some(n) = node {
-            for sender in &n.passing {
-                if ctx
-                    .held
-                    .get(sender)
-                    .and_then(|m| m.get(slug))
-                    .copied()
-                    .unwrap_or(0)
-                    > 0
-                {
-                    passing.push(sender.clone());
+    let behind =
+        |node: Option<&WalkNode>, slug: &str, stock: i64, per_day: f64| -> (f64, Option<String>) {
+            let mut passing = Vec::new();
+            if let Some(n) = node {
+                for sender in &n.passing {
+                    if ctx
+                        .held
+                        .get(sender)
+                        .and_then(|m| m.get(slug))
+                        .copied()
+                        .unwrap_or(0)
+                        > 0
+                    {
+                        passing.push(sender.clone());
+                    }
                 }
             }
-        }
-        let held_here: i64 = stock
-            + passing
-                .iter()
-                .map(|sender| ctx.held[sender][slug])
-                .sum::<i64>();
-        let days = if per_day > 0.0 {
-            (held_here as f64) / per_day
-        } else {
-            999.0
+            let held_here: i64 = stock
+                + passing
+                    .iter()
+                    .map(|sender| ctx.held[sender][slug])
+                    .sum::<i64>();
+            let days = if per_day > 0.0 {
+                (held_here as f64) / per_day
+            } else {
+                999.0
+            };
+            (days, passing.into_iter().next())
         };
-        (days, passing.into_iter().next())
-    };
 
     let graded = |days: f64| -> String {
         if days < LASTS_WEEK {
@@ -375,11 +382,7 @@ pub fn supply_facts(ctx: &FactsContext<'_>) -> JsonValue {
             fwd.min(rev)
         };
 
-        let top = capable
-            .iter()
-            .map(|s| targets[s])
-            .max()
-            .unwrap_or(0);
+        let top = capable.iter().map(|s| targets[s]).max().unwrap_or(0);
         let held_lv = replay(targets);
         let short =
             use_v != 0 && (below(top as f64, use_v as f64) || (enough && below(held_lv, use_day)));
@@ -404,10 +407,7 @@ pub fn supply_facts(ctx: &FactsContext<'_>) -> JsonValue {
                 room_sum += cap[&sender];
                 chosen.push(sender);
             }
-            let raise_: Vec<String> = chosen
-                .into_iter()
-                .filter(|s| targets[s] < level)
-                .collect();
+            let raise_: Vec<String> = chosen.into_iter().filter(|s| targets[s] < level).collect();
             if !raise_.is_empty() {
                 let mut p = StatusPred::default();
                 if short {
@@ -516,9 +516,11 @@ pub fn supply_facts(ctx: &FactsContext<'_>) -> JsonValue {
             return false;
         };
         let entry = depot_entry(s, slug);
-        if entry.is_some_and(|e| {
-            json_i64(e.get("weekly")) != 0 || json_i64(e.get("pausedWeekly")) != 0
-        }) || ctx.wholesale.contains_key(&(dest.to_string(), slug.to_string()))
+        if entry
+            .is_some_and(|e| json_i64(e.get("weekly")) != 0 || json_i64(e.get("pausedWeekly")) != 0)
+            || ctx
+                .wholesale
+                .contains_key(&(dest.to_string(), slug.to_string()))
         {
             return false;
         }
@@ -537,10 +539,10 @@ pub fn supply_facts(ctx: &FactsContext<'_>) -> JsonValue {
             .iter()
             .filter(|x| !node.passing.contains(*x))
             .collect();
-        !( !able.is_empty()
+        !(!able.is_empty()
             && able
                 .iter()
-                .all(|x| upstream_asks(ctx, depots, x, slug, mode, &HashSet::new())) )
+                .all(|x| upstream_asks(ctx, depots, x, slug, mode, &HashSet::new())))
     };
 
     let daily_route = |key: &str,
@@ -581,7 +583,10 @@ pub fn supply_facts(ctx: &FactsContext<'_>) -> JsonValue {
         fields.insert("use".to_string(), ji(use_v));
         fields.insert("need".to_string(), ji(need_v));
         fields.insert("have".to_string(), ji(top));
-        fields.insert("setTo".to_string(), set_to.map(ji).unwrap_or(JsonValue::Null));
+        fields.insert(
+            "setTo".to_string(),
+            set_to.map(ji).unwrap_or(JsonValue::Null),
+        );
         fields.insert("imp".to_string(), jb(false));
         fields.insert(
             "from".to_string(),
@@ -604,9 +609,7 @@ pub fn supply_facts(ctx: &FactsContext<'_>) -> JsonValue {
         let use_day = node.use_val;
         let need_day = node.need;
         let several = node.route_targets.len() > 1;
-        if several
-            && let Some(got) = multi_route(key, slug, node, use_day, need_day)
-        {
+        if several && let Some(got) = multi_route(key, slug, node, use_day, need_day) {
             return got;
         }
         if route_short(key, slug, node, mode) {
@@ -723,7 +726,10 @@ pub fn supply_facts(ctx: &FactsContext<'_>) -> JsonValue {
             let mut fields = Map::new();
             fields.insert("use".to_string(), ji(use_v));
             fields.insert("need".to_string(), ji(need_v));
-            fields.insert("setTo".to_string(), set_to.map(ji).unwrap_or(JsonValue::Null));
+            fields.insert(
+                "setTo".to_string(),
+                set_to.map(ji).unwrap_or(JsonValue::Null),
+            );
             fields.insert("have".to_string(), have);
             fields.insert("parts".to_string(), JsonValue::Object(parts));
             fields.insert(
@@ -819,9 +825,7 @@ pub fn supply_facts(ctx: &FactsContext<'_>) -> JsonValue {
                 .iter()
                 .all(|x| upstream_asks(ctx, depots, x, slug, mode, &HashSet::new()));
         let mut routed_use = routed;
-        if upstream
-            && let Some(n) = node
-        {
+        if upstream && let Some(n) = node {
             let ask_use: f64 = able
                 .iter()
                 .map(|x| n.demand.get(x.as_str()).map(|a| a.0).unwrap_or(0.0))
@@ -849,7 +853,15 @@ pub fn supply_facts(ctx: &FactsContext<'_>) -> JsonValue {
         let inbound = node.is_some_and(|n| n.inbound);
         let deal = ctx.wholesale.get(&pair);
         if inbound && !live && deal.is_none() {
-            return route_fed(key, slug, node.unwrap(), entry, stock, lines_use != 0.0, mode);
+            return route_fed(
+                key,
+                slug,
+                node.unwrap(),
+                entry,
+                stock,
+                lines_use != 0.0,
+                mode,
+            );
         }
         let use_v = py_round_int((gross - routed_use - made).max(0.0));
         let need_v = py_round_int((gross_need - routed - made).max(0.0));
@@ -881,13 +893,19 @@ pub fn supply_facts(ctx: &FactsContext<'_>) -> JsonValue {
             fields.insert("use".to_string(), ji(use_v));
             fields.insert("need".to_string(), ji(need_v));
             fields.insert("have".to_string(), ji(brings));
-            fields.insert("setTo".to_string(), set_to.map(ji).unwrap_or(JsonValue::Null));
+            fields.insert(
+                "setTo".to_string(),
+                set_to.map(ji).unwrap_or(JsonValue::Null),
+            );
             fields.insert("parts".to_string(), JsonValue::Object(parts));
             fields.insert("imp".to_string(), jb(false));
             fields.insert("wholesale".to_string(), jb(true));
             fields.insert(
                 "day".to_string(),
-                d.day.as_ref().map(|x| js(x.clone())).unwrap_or(JsonValue::Null),
+                d.day
+                    .as_ref()
+                    .map(|x| js(x.clone()))
+                    .unwrap_or(JsonValue::Null),
             );
             return (p, fields, "weekly");
         }
@@ -918,15 +936,22 @@ pub fn supply_facts(ctx: &FactsContext<'_>) -> JsonValue {
                         > 0
                 })
             });
-            let shelves_say =
-                lines_use == 0.0 && !(ctx.sourced)(key, slug) && !any_dest_stock;
+            let shelves_say = lines_use == 0.0 && !(ctx.sourced)(key, slug) && !any_dest_stock;
             let said = shelves_say || said_downstream(node, slug, use_v as f64);
             let (days, _) = behind(node, slug, stock, (use_v as f64) / 7.0);
             p.noplan = Some("order".to_string());
-            p.noplan_lvl = Some(if said { "info".to_string() } else { graded(days) });
+            p.noplan_lvl = Some(if said {
+                "info".to_string()
+            } else {
+                graded(days)
+            });
             lasts = days;
         }
-        if entry.is_some() && !paused && use_v != 0 && !covered && below(brought as f64, use_v as f64)
+        if entry.is_some()
+            && !paused
+            && use_v != 0
+            && !covered
+            && below(brought as f64, use_v as f64)
         {
             p.short.push("order".to_string());
             let (l, ps) = behind(node, slug, stock, ((use_v - brought) as f64) / 7.0);
@@ -978,7 +1003,10 @@ pub fn supply_facts(ctx: &FactsContext<'_>) -> JsonValue {
         fields.insert("use".to_string(), ji(use_v));
         fields.insert("need".to_string(), ji(need_v));
         fields.insert("have".to_string(), have);
-        fields.insert("setTo".to_string(), set_to.map(ji).unwrap_or(JsonValue::Null));
+        fields.insert(
+            "setTo".to_string(),
+            set_to.map(ji).unwrap_or(JsonValue::Null),
+        );
         fields.insert("parts".to_string(), JsonValue::Object(parts));
         fields.insert(
             "imp".to_string(),
@@ -1011,86 +1039,90 @@ pub fn supply_facts(ctx: &FactsContext<'_>) -> JsonValue {
         (p, fields, "weekly")
     };
 
-    let daily_input = |key: &str, row: &JsonValue, mode: &str| -> (StatusPred, Map<String, JsonValue>) {
-        let cap_day = json_f64(row.get("perDay"));
-        let use_day = if mode == "cap" {
-            cap_day
-        } else {
-            row.get("demDay")
-                .map(|v| json_f64(Some(v)))
-                .unwrap_or(cap_day)
-        };
-        let need_day = if mode == "cap" {
-            use_day
-        } else {
-            (use_day * (1.0 + SUPPLY_MARGIN)).min(cap_day)
-        };
-        let use_v = py_round_int(use_day);
-        let need_v = py_round_int(need_day);
-        let target = json_i64(row.get("target"));
-        let mut p = StatusPred::default();
-        let has_made_here = row
-            .get("madeAt")
-            .and_then(|v| v.as_array())
-            .is_some_and(|a| a.iter().any(|x| x.as_i64() == Some(index[key] as i64)));
-        if target == 0 {
-            if has_made_here {
-                p.made = true;
+    let daily_input =
+        |key: &str, row: &JsonValue, mode: &str| -> (StatusPred, Map<String, JsonValue>) {
+            let cap_day = json_f64(row.get("perDay"));
+            let use_day = if mode == "cap" {
+                cap_day
             } else {
-                p.noplan = Some("target".to_string());
-                p.noplan_lvl = Some("critical".to_string());
-            }
-        } else if below(target as f64, use_v as f64) {
-            p.short.push("target".to_string());
-        }
-        let young = json_bool(row.get("firstFill"));
-        if target != 0 && young && p.short.is_empty() {
-            p.young = Some("firstFill".to_string());
-        }
-        let arrives_v = json_f64(row.get("arrives"));
-        if target != 0
-            && !young
-            && json_bool(row.get("known"))
-            && arrives_v < use_day * LINE_STARVED
-        {
-            let staffed_share = row
-                .get("staffedShare")
-                .and_then(|v| v.as_f64())
-                .unwrap_or(1.0);
-            let staffed = use_day * staffed_share;
-            let has_waiting = row
-                .get("waitingOn")
+                row.get("demDay")
+                    .map(|v| json_f64(Some(v)))
+                    .unwrap_or(cap_day)
+            };
+            let need_day = if mode == "cap" {
+                use_day
+            } else {
+                (use_day * (1.0 + SUPPLY_MARGIN)).min(cap_day)
+            };
+            let use_v = py_round_int(use_day);
+            let need_v = py_round_int(need_day);
+            let target = json_i64(row.get("target"));
+            let mut p = StatusPred::default();
+            let has_made_here = row
+                .get("madeAt")
                 .and_then(|v| v.as_array())
-                .is_some_and(|a| !a.is_empty());
-            if has_waiting {
-                p.stalled = Some("waiting".to_string());
-            } else if arrives_v >= staffed * 0.85 {
-                p.covered = Some("staffing".to_string());
-            } else if json_f64(row.get("depotStock")) < use_day {
-                p.short.push("dry".to_string());
-            } else if json_bool(row.get("limited")) {
-                p.covered = Some("limit".to_string());
-            } else {
-                p.stalled = Some("notDrawn".to_string());
+                .is_some_and(|a| a.iter().any(|x| x.as_i64() == Some(index[key] as i64)));
+            if target == 0 {
+                if has_made_here {
+                    p.made = true;
+                } else {
+                    p.noplan = Some("target".to_string());
+                    p.noplan_lvl = Some("critical".to_string());
+                }
+            } else if below(target as f64, use_v as f64) {
+                p.short.push("target".to_string());
             }
-        }
-        if target != 0 && below(target as f64, need_v as f64) {
-            p.tight = Some("target".to_string());
-        }
-        let set_to = if need_v != 0 && (target == 0 || below(target as f64, need_v as f64)) && !p.made
-        {
-            Some(ceil_ten(need_v as f64))
-        } else {
-            None
+            let young = json_bool(row.get("firstFill"));
+            if target != 0 && young && p.short.is_empty() {
+                p.young = Some("firstFill".to_string());
+            }
+            let arrives_v = json_f64(row.get("arrives"));
+            if target != 0
+                && !young
+                && json_bool(row.get("known"))
+                && arrives_v < use_day * LINE_STARVED
+            {
+                let staffed_share = row
+                    .get("staffedShare")
+                    .and_then(|v| v.as_f64())
+                    .unwrap_or(1.0);
+                let staffed = use_day * staffed_share;
+                let has_waiting = row
+                    .get("waitingOn")
+                    .and_then(|v| v.as_array())
+                    .is_some_and(|a| !a.is_empty());
+                if has_waiting {
+                    p.stalled = Some("waiting".to_string());
+                } else if arrives_v >= staffed * 0.85 {
+                    p.covered = Some("staffing".to_string());
+                } else if json_f64(row.get("depotStock")) < use_day {
+                    p.short.push("dry".to_string());
+                } else if json_bool(row.get("limited")) {
+                    p.covered = Some("limit".to_string());
+                } else {
+                    p.stalled = Some("notDrawn".to_string());
+                }
+            }
+            if target != 0 && below(target as f64, need_v as f64) {
+                p.tight = Some("target".to_string());
+            }
+            let set_to =
+                if need_v != 0 && (target == 0 || below(target as f64, need_v as f64)) && !p.made {
+                    Some(ceil_ten(need_v as f64))
+                } else {
+                    None
+                };
+            let mut fields = Map::new();
+            fields.insert("use".to_string(), ji(use_v));
+            fields.insert("need".to_string(), ji(need_v));
+            fields.insert("have".to_string(), ji(target));
+            fields.insert(
+                "setTo".to_string(),
+                set_to.map(ji).unwrap_or(JsonValue::Null),
+            );
+            fields.insert("imp".to_string(), jb(false));
+            (p, fields)
         };
-        let mut fields = Map::new();
-        fields.insert("use".to_string(), ji(use_v));
-        fields.insert("need".to_string(), ji(need_v));
-        fields.insert("have".to_string(), ji(target));
-        fields.insert("setTo".to_string(), set_to.map(ji).unwrap_or(JsonValue::Null));
-        fields.insert("imp".to_string(), jb(false));
-        (p, fields)
-    };
 
     let shelf = |business: &JsonValue,
                  line: &JsonValue|
@@ -1154,13 +1186,19 @@ pub fn supply_facts(ctx: &FactsContext<'_>) -> JsonValue {
             fields.insert("use".to_string(), ji(use_v));
             fields.insert("need".to_string(), ji(need_v));
             fields.insert("have".to_string(), ji(have));
-            fields.insert("setTo".to_string(), set_to.map(ji).unwrap_or(JsonValue::Null));
+            fields.insert(
+                "setTo".to_string(),
+                set_to.map(ji).unwrap_or(JsonValue::Null),
+            );
             fields.insert("parts".to_string(), JsonValue::Object(parts));
             fields.insert("imp".to_string(), jb(false));
             fields.insert("wholesale".to_string(), jb(true));
             fields.insert(
                 "day".to_string(),
-                d.day.as_ref().map(|x| js(x.clone())).unwrap_or(JsonValue::Null),
+                d.day
+                    .as_ref()
+                    .map(|x| js(x.clone()))
+                    .unwrap_or(JsonValue::Null),
             );
             if has_sf {
                 let cu = (rate * d.days.unwrap_or(0.0) - (units as f64)).ceil() as i64;
@@ -1188,8 +1226,8 @@ pub fn supply_facts(ctx: &FactsContext<'_>) -> JsonValue {
             .get("typeSlug")
             .and_then(|v| v.as_str())
             .and_then(|ts| catalogue.get(ts));
-        let added = own_range.is_some_and(|r| !r.is_empty() && !r.contains(&slug))
-            && goods.contains(&slug);
+        let added =
+            own_range.is_some_and(|r| !r.is_empty() && !r.contains(&slug)) && goods.contains(&slug);
         let priced = if let Some(cp) = line.get("configuredPrice") {
             !cp.is_null()
         } else {
@@ -1240,18 +1278,25 @@ pub fn supply_facts(ctx: &FactsContext<'_>) -> JsonValue {
             p.young = Some("young".to_string());
         }
         let noplan_no_set = matches!(p.noplan.as_deref(), Some("source") | Some("priced"));
-        let set_to =
-            if need_v != 0 && (target == 0 || below(target as f64, need_v as f64)) && !noplan_no_set
-            {
-                Some(ceil_ten(need_v as f64))
-            } else {
-                None
-            };
+        let set_to = if need_v != 0
+            && (target == 0 || below(target as f64, need_v as f64))
+            && !noplan_no_set
+        {
+            Some(ceil_ten(need_v as f64))
+        } else {
+            None
+        };
         let mut fields = Map::new();
         fields.insert("use".to_string(), ji(use_v));
         fields.insert("need".to_string(), ji(need_v));
-        fields.insert("have".to_string(), ji(if target != 0 { target } else { units }));
-        fields.insert("setTo".to_string(), set_to.map(ji).unwrap_or(JsonValue::Null));
+        fields.insert(
+            "have".to_string(),
+            ji(if target != 0 { target } else { units }),
+        );
+        fields.insert(
+            "setTo".to_string(),
+            set_to.map(ji).unwrap_or(JsonValue::Null),
+        );
         fields.insert("imp".to_string(), jb(false));
         for (k, v) in extra_fields {
             fields.insert(k, v);
@@ -1276,8 +1321,8 @@ pub fn supply_facts(ctx: &FactsContext<'_>) -> JsonValue {
         let (factor, _) = (ctx.peak)(business);
         let days = source.map(|s| (ctx.round_gap)(s)).unwrap_or(1);
         let need_f = json_f64(fields.get("need"));
-        let lowered = ceil_ten(rate * factor * (days as f64) * (1.0 + SUPPLY_MARGIN))
-            .max(ceil_ten(need_f));
+        let lowered =
+            ceil_ten(rate * factor * (days as f64) * (1.0 + SUPPLY_MARGIN)).max(ceil_ten(need_f));
         if lowered > 0 && lowered < target {
             Some(lowered)
         } else {
@@ -1294,7 +1339,10 @@ pub fn supply_facts(ctx: &FactsContext<'_>) -> JsonValue {
         let bkey = json_str(business.get("key")).to_string();
         if let Some(lines) = business.get("lines").and_then(|v| v.as_array()) {
             for line in lines {
-                let slug_opt = line.get("slug").and_then(|v| v.as_str()).map(str::to_string);
+                let slug_opt = line
+                    .get("slug")
+                    .and_then(|v| v.as_str())
+                    .map(str::to_string);
                 let pair = (bkey.clone(), slug_opt);
                 keys.insert(pair.clone());
                 held_lines.insert(pair, line.clone());
@@ -1348,7 +1396,10 @@ pub fn supply_facts(ctx: &FactsContext<'_>) -> JsonValue {
             let mut synth = Map::new();
             synth.insert(
                 "slug".to_string(),
-                slug_opt.as_ref().map(|x| js(x.clone())).unwrap_or(JsonValue::Null),
+                slug_opt
+                    .as_ref()
+                    .map(|x| js(x.clone()))
+                    .unwrap_or(JsonValue::Null),
             );
             synth.insert(
                 "item".to_string(),
@@ -1404,8 +1455,7 @@ pub fn supply_facts(ctx: &FactsContext<'_>) -> JsonValue {
             } else if slug_opt.is_some() && inputs.contains_key(&pair) {
                 let (p, f, c) = weekly(&key, &slug, mode, stock);
                 (p, f, "input", c)
-            } else if made_line.is_some()
-                && !entry.is_some_and(|e| json_i64(e.get("weekly")) != 0)
+            } else if made_line.is_some() && !entry.is_some_and(|e| json_i64(e.get("weekly")) != 0)
             {
                 let p = StatusPred {
                     made: true,
@@ -1433,7 +1483,12 @@ pub fn supply_facts(ctx: &FactsContext<'_>) -> JsonValue {
             }
             let mut fact = Map::new();
             fact.insert("st".to_string(), js(st));
-            fact.insert("why".to_string(), why.as_ref().map(|w| js(w.clone())).unwrap_or(JsonValue::Null));
+            fact.insert(
+                "why".to_string(),
+                why.as_ref()
+                    .map(|w| js(w.clone()))
+                    .unwrap_or(JsonValue::Null),
+            );
             fact.insert("lvl".to_string(), js(lvl));
             fact.insert("role".to_string(), js(role));
             fact.insert("cad".to_string(), js(cad));
@@ -1462,9 +1517,7 @@ pub fn supply_facts(ctx: &FactsContext<'_>) -> JsonValue {
             if role == "input"
                 && cad != "weekly"
                 && let Some(&row) = inputs.get(&pair)
-                && row
-                    .get("factoryImportSite")
-                    .is_some_and(|v| !v.is_null())
+                && row.get("factoryImportSite").is_some_and(|v| !v.is_null())
                 && let Some(e) = entry
             {
                 let (ip, mut ifields, _icad) = weekly(&key, &slug, mode, stock);

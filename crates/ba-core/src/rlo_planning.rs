@@ -108,7 +108,10 @@ const S_UTILITIES: Shape = Shape::Obj(&[
             ("contractInstallFeeCents", Shape::Int),
             ("contractDays", Shape::Int),
             ("needs", Shape::Array(&S_TEXT)),
-            ("futureOutageAssumption", Shape::EnumStr(&["no-outage-days"])),
+            (
+                "futureOutageAssumption",
+                Shape::EnumStr(&["no-outage-days"]),
+            ),
             ("dailyRounding", Shape::Text),
             ("accrualIncludesOtherProviderSeatCharges", Shape::Bool),
         ]),
@@ -143,7 +146,10 @@ const S_PRICES: Shape = Shape::Obj(&[
         "defaultMarketBasis",
         Shape::EnumStr(&["item-field-before-market-index-and-multiplier"]),
     ),
-    ("defaultMarketSource", Shape::EnumStr(&["live-registered-item"])),
+    (
+        "defaultMarketSource",
+        Shape::EnumStr(&["live-registered-item"]),
+    ),
     ("levelThousandths", Shape::Int),
     ("quietBand", Shape::Int),
     ("adjustmentQuiet", Shape::Int),
@@ -346,7 +352,10 @@ const S_EDU_QUOTE: Shape = Shape::Obj(&[
     ("installmentsTotal", Shape::Int),
     ("installments", Shape::Array(&S_EDU_INSTALLMENT)),
     ("futurePriceBasis", Shape::EnumStr(&["captured-level"])),
-    ("quoteStatus", Shape::EnumStr(&["ok", "ineligible", "unknown"])),
+    (
+        "quoteStatus",
+        Shape::EnumStr(&["ok", "ineligible", "unknown"]),
+    ),
     ("reason", Shape::Nullable(&S_TEXT)),
     ("feeNowCents", Shape::Int),
     ("grantCents", Shape::Int),
@@ -558,7 +567,10 @@ const S_BANK: Shape = Shape::Obj(&[
     ("annualRatePercent", Shape::Decimal),
     ("termDays", Shape::Int),
     ("debtBasis", Shape::EnumStr(&["native-loans"])),
-    ("wealthBasis", Shape::EnumStr(&["native-wealth-before-loans"])),
+    (
+        "wealthBasis",
+        Shape::EnumStr(&["native-wealth-before-loans"]),
+    ),
     (
         "profitBasis",
         Shape::EnumStr(&["native-statement-daily-income"]),
@@ -614,7 +626,10 @@ const S_DEDUCTION_LABEL: Shape = Shape::Obj(&[
 ]);
 const S_OUTSIDE_STATEMENTS: Shape = Shape::Obj(&[
     ("rows", Shape::Array(&S_OUTSIDE_ROW)),
-    ("coverage", Shape::EnumStr(&["partial", "complete", "unavailable"])),
+    (
+        "coverage",
+        Shape::EnumStr(&["partial", "complete", "unavailable"]),
+    ),
     ("knownOmittedCategories", Shape::Array(&S_TEXT)),
     ("recurringDeductionLabels", Shape::Array(&S_DEDUCTION_LABEL)),
     ("unclassifiedDeductionLabels", Shape::Array(&S_TEXT)),

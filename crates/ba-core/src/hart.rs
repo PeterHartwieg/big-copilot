@@ -155,7 +155,10 @@ fn nested(
 fn validate_runtime(data: &JsonValue) -> Result<JsonValue, String> {
     let obj = as_object(data)?;
     let active = boolean(obj.get("gameplayActive").ok_or("Missing gameplayActive")?)?;
-    let blocked = boolean(obj.get("blockedByLegacy").ok_or("Missing blockedByLegacy")?)?;
+    let blocked = boolean(
+        obj.get("blockedByLegacy")
+            .ok_or("Missing blockedByLegacy")?,
+    )?;
     if active && blocked {
         return Err("Inconsistent HART owner".to_string());
     }
@@ -189,7 +192,13 @@ fn validate_runtime(data: &JsonValue) -> Result<JsonValue, String> {
         );
         let st = enum_str(
             robj.get("state").ok_or("Missing state")?,
-            &["missing", "verified", "compatible", "refused", "incompatible"],
+            &[
+                "missing",
+                "verified",
+                "compatible",
+                "refused",
+                "incompatible",
+            ],
         )?;
         t.insert("state".to_string(), JsonValue::String(st.to_string()));
         targets.push(JsonValue::Object(t));
@@ -298,7 +307,9 @@ fn validate_costs(data: &JsonValue) -> Result<JsonValue, String> {
         item.insert("itemId".to_string(), robj["itemId"].clone());
         item.insert(
             "officeSeat".to_string(),
-            JsonValue::Bool(boolean(robj.get("officeSeat").ok_or("Missing officeSeat")?)?),
+            JsonValue::Bool(boolean(
+                robj.get("officeSeat").ok_or("Missing officeSeat")?,
+            )?),
         );
         for k in load_keys {
             let v = integer(robj.get(k).ok_or("Missing load")?, 0, MAX_INT)?;
@@ -321,9 +332,7 @@ fn validate_costs(data: &JsonValue) -> Result<JsonValue, String> {
             robj.get("itStatus").ok_or("Missing itStatus")?,
             &["ready", "unavailable"],
         )?;
-        let cents_val = robj
-            .get("itSeatDayCents")
-            .ok_or("Missing itSeatDayCents")?;
+        let cents_val = robj.get("itSeatDayCents").ok_or("Missing itSeatDayCents")?;
         let cents = if status == "ready" {
             JsonValue::Number(Number::from(integer(cents_val, 0, MAX_INT)?))
         } else {
@@ -353,7 +362,10 @@ fn validate_costs(data: &JsonValue) -> Result<JsonValue, String> {
 
         let mut addr_m = Map::new();
         addr_m.insert("street".to_string(), JsonValue::String(street));
-        addr_m.insert("number".to_string(), JsonValue::Number(Number::from(number)));
+        addr_m.insert(
+            "number".to_string(),
+            JsonValue::Number(Number::from(number)),
+        );
         let mut s = Map::new();
         s.insert("address".to_string(), JsonValue::Object(addr_m));
         s.insert("equipmentApplies".to_string(), eq_applies);
@@ -366,7 +378,10 @@ fn validate_costs(data: &JsonValue) -> Result<JsonValue, String> {
             JsonValue::Number(Number::from(office_seats)),
         );
         s.insert("itSeatDayCents".to_string(), cents);
-        s.insert("itStatus".to_string(), JsonValue::String(status.to_string()));
+        s.insert(
+            "itStatus".to_string(),
+            JsonValue::String(status.to_string()),
+        );
         s.insert("itDay".to_string(), JsonValue::Number(Number::from(it_day)));
         s.insert(
             "itBasis".to_string(),
@@ -479,7 +494,10 @@ fn validate_factory(data: &JsonValue) -> Result<JsonValue, String> {
                     text(robj.get("courseKey").ok_or("Missing courseKey")?)?.to_string(),
                 ),
             );
-            c.insert("itemIds".to_string(), JsonValue::Array(item_ids_json.clone()));
+            c.insert(
+                "itemIds".to_string(),
+                JsonValue::Array(item_ids_json.clone()),
+            );
             let campus = enum_str(robj.get("campus").ok_or("Missing campus")?, &["school"])?;
             c.insert("campus".to_string(), JsonValue::String(campus.to_string()));
             c.insert(
@@ -586,9 +604,7 @@ fn validate_cafe(data: &JsonValue) -> Result<JsonValue, String> {
             robj.get("status").ok_or("Missing status")?,
             &["ready", "unavailable"],
         )?;
-        let st_val = robj
-            .get("usableStations")
-            .ok_or("Missing usableStations")?;
+        let st_val = robj.get("usableStations").ok_or("Missing usableStations")?;
         let stations = if status == "ready" {
             JsonValue::Number(Number::from(integer(st_val, 0, MAX_INT)?))
         } else {
@@ -600,7 +616,10 @@ fn validate_cafe(data: &JsonValue) -> Result<JsonValue, String> {
         let reason = nullable_text(Some(robj.get("reason").ok_or("Missing reason")?))?;
         let mut addr_m = Map::new();
         addr_m.insert("street".to_string(), JsonValue::String(street));
-        addr_m.insert("number".to_string(), JsonValue::Number(Number::from(number)));
+        addr_m.insert(
+            "number".to_string(),
+            JsonValue::Number(Number::from(number)),
+        );
         let mut s = Map::new();
         s.insert("address".to_string(), JsonValue::Object(addr_m));
         s.insert("status".to_string(), JsonValue::String(status.to_string()));
@@ -682,7 +701,10 @@ pub fn metadata(save: &Save) -> Option<JsonValue> {
     let robj = report.as_object()?;
     let mut out = Map::new();
     for k in ["status", "source", "version"] {
-        out.insert(k.to_string(), robj.get(k).cloned().unwrap_or(JsonValue::Null));
+        out.insert(
+            k.to_string(),
+            robj.get(k).cloned().unwrap_or(JsonValue::Null),
+        );
     }
     let mut caps = Map::new();
     if let Some(mods) = robj.get("modules").and_then(|v| v.as_object()) {

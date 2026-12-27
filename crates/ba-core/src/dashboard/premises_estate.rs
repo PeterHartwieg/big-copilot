@@ -41,12 +41,8 @@ pub const GAIN_SHARE: f64 = 0.05;
 pub const GAIN_FLOOR: f64 = 100.0;
 pub const TAX_DEDUCTIBLE_TYPES: [&str; 5] = ["retail", "office", "cinema", "theater", "warehouse"];
 pub const TAX_THRESHOLD: i64 = 150_000;
-pub const TAX_RECURRING_PREFIXES: [&str; 4] = [
-    "tax_",
-    "econoview_",
-    "ba:transaction_",
-    "oc:tax_expense_",
-];
+pub const TAX_RECURRING_PREFIXES: [&str; 4] =
+    ["tax_", "econoview_", "ba:transaction_", "oc:tax_expense_"];
 pub const TAX_ONCE_KEYS: [&str; 1] = ["tax_vehicle"];
 pub const TAX_PICK_SLACK: f64 = 0.002;
 pub const TAX_PICK_NODES: usize = 20_000;
@@ -358,7 +354,9 @@ pub fn deposit_check(save: &Save, mod_rules: &ModRules) -> JsonValue {
         }
         for r in save.root_items("BuildingRegistrations") {
             if r.tag == TAG_OBJ
-                && save.prop_bool(r.payload, "BuildingOwnedByPlayer").unwrap_or(false)
+                && save
+                    .prop_bool(r.payload, "BuildingOwnedByPlayer")
+                    .unwrap_or(false)
                 && let Some(addr) = address_of(save, r.payload)
             {
                 owned.insert(addr);
@@ -718,10 +716,7 @@ fn building_marketing_rules(row: &JsonValue) -> Option<JsonValue> {
     let mr = row.get("marketingRules").filter(|v| json_truthy(v))?;
     let mut out = Map::new();
     for k in ["reachMultiplier", "strength"] {
-        out.insert(
-            k.to_string(),
-            mr.get(k).cloned().unwrap_or(JsonValue::Null),
-        );
+        out.insert(k.to_string(), mr.get(k).cloned().unwrap_or(JsonValue::Null));
     }
     Some(JsonValue::Object(out))
 }
@@ -1553,7 +1548,10 @@ pub fn estate_owned(save: &Save, names: &Names, mod_rules: &ModRules) -> Option<
                 .unwrap_or(JsonValue::Null),
         );
         r.insert("tax".to_string(), py_money_json(tax));
-        r.insert("fill".to_string(), ji(fill_days(item.occ as f64, item.ceiling)));
+        r.insert(
+            "fill".to_string(),
+            ji(fill_days(item.occ as f64, item.ceiling)),
+        );
         r.insert("rented".to_string(), jb(rented.contains(&item.addr)));
         r.insert("flag".to_string(), jb(flag));
         r.insert("risk".to_string(), jb(risk));
@@ -1596,8 +1594,11 @@ pub fn tax_period(save: &Save, mod_rules: &ModRules) -> JsonValue {
     if day < 0 {
         day = 0;
     }
-    let tax_day = (day.div_euclid(per_year) + 1) * per_year;
-    let start = tax_day - per_year + 1;
+    let tax_day = day
+        .div_euclid(per_year)
+        .saturating_add(1)
+        .saturating_mul(per_year);
+    let start = tax_day.saturating_sub(per_year).saturating_add(1);
 
     let mut sales = 0.0f64;
     let mut held: HashSet<i64> = HashSet::new();
@@ -1787,7 +1788,10 @@ pub fn tax_period(save: &Save, mod_rules: &ModRules) -> JsonValue {
             reasons.push(js("mod-tax-effects-outside-native-forecast"));
         }
         if !reasons.is_empty() {
-            result.insert("projectionIncomplete".to_string(), JsonValue::Array(reasons));
+            result.insert(
+                "projectionIncomplete".to_string(),
+                JsonValue::Array(reasons),
+            );
         }
         if !unclassified_mod_deductions.is_empty() {
             result.insert(
@@ -1919,10 +1923,7 @@ fn tax_pick(items: &[(String, i64)], target: i64, slack: i64) -> (Vec<String>, i
     }
 
     let threshold = best - slack;
-    let chosen_count = totals
-        .iter()
-        .position(|&t| t >= threshold)
-        .unwrap_or(0);
+    let chosen_count = totals.iter().position(|&t| t >= threshold).unwrap_or(0);
     let mut indices = Vec::new();
     let mut cur = paths[chosen_count];
     while let Some(node_idx) = cur {
@@ -1966,17 +1967,19 @@ fn tax_shelter(save: &Save, period: &JsonValue, candidates: &[(String, i64)]) ->
 
     let base_now = (sales + gambling - deductions).max(0.0);
     let base = (sales_end + gambling - deductions_end).max(0.0);
-    let assessed = !unavailable
-        && !incomplete
-        && !fresh
-        && (sales_end + gambling) >= TAX_THRESHOLD as f64;
+    let assessed =
+        !unavailable && !incomplete && !fresh && (sales_end + gambling) >= TAX_THRESHOLD as f64;
     let target = if assessed {
         cash.min(base).max(0.0) as i64
     } else {
         0
     };
     let (pick, spend) = if target != 0 {
-        tax_pick(candidates, target, ((target as f64) * TAX_PICK_SLACK) as i64)
+        tax_pick(
+            candidates,
+            target,
+            ((target as f64) * TAX_PICK_SLACK) as i64,
+        )
     } else {
         (Vec::new(), 0)
     };
@@ -2026,7 +2029,11 @@ fn tax_shelter(save: &Save, period: &JsonValue, candidates: &[(String, i64)]) ->
     if unavailable && let Some(u) = period.get("unavailable") {
         result.insert("unavailable".to_string(), u.clone());
     }
-    for field in ["projectionIncomplete", "taxEffects", "unclassifiedDeductions"] {
+    for field in [
+        "projectionIncomplete",
+        "taxEffects",
+        "unclassifiedDeductions",
+    ] {
         if let Some(v) = period.get(field) {
             result.insert(field.to_string(), v.clone());
         }
@@ -2038,7 +2045,9 @@ pub fn rent_paid(save: &Save) -> HashMap<(String, i64), f64> {
     let mut rent = HashMap::new();
     for reg in save.root_items("BuildingRegistrations") {
         if reg.tag == TAG_OBJ
-            && save.prop_bool(reg.payload, "RentedByPlayer").unwrap_or(false)
+            && save
+                .prop_bool(reg.payload, "RentedByPlayer")
+                .unwrap_or(false)
             && let Some(r) = save.prop_f64(reg.payload, "RentPerDay")
             && r > 0.0
             && let Some(addr) = address_of(save, reg.payload)
@@ -2211,10 +2220,7 @@ pub fn estate_notes(estate: Option<&JsonValue>) -> Vec<JsonValue> {
     };
     let mut out = Vec::new();
     let empty = Vec::new();
-    let rows = est
-        .get("rows")
-        .and_then(|v| v.as_array())
-        .unwrap_or(&empty);
+    let rows = est.get("rows").and_then(|v| v.as_array()).unwrap_or(&empty);
     let mut flagged: Vec<&JsonValue> = rows
         .iter()
         .filter(|r| r.get("flag").is_some_and(json_truthy))
@@ -2502,7 +2508,11 @@ fn rival_weekly_incomes(
                 let s = if let Some(inc_val) = incomes_opt {
                     let items = save.items(*inc_val);
                     let start = items.len().saturating_sub(RIVAL_WINDOW as usize);
-                    py_fsum(items[start..].iter().map(|v| save.value_as_f64(*v).unwrap_or(0.0)))
+                    py_fsum(
+                        items[start..]
+                            .iter()
+                            .map(|v| save.value_as_f64(*v).unwrap_or(0.0)),
+                    )
                 } else {
                     0.0
                 };
@@ -2585,12 +2595,11 @@ fn rival_standing(
         let num = numbers.get(r).copied().unwrap_or(0);
         let better = match best {
             None => true,
-            Some((br, bv, bnum)) => {
-                (-v).total_cmp(&(-bv))
-                    .then_with(|| num.cmp(&bnum))
-                    .then_with(|| r.cmp(br))
-                    .is_lt()
-            }
+            Some((br, bv, bnum)) => (-v)
+                .total_cmp(&(-bv))
+                .then_with(|| num.cmp(&bnum))
+                .then_with(|| r.cmp(br))
+                .is_lt(),
         };
         if better {
             best = Some((r, v, num));
@@ -2710,11 +2719,7 @@ pub fn rivalry(
         }
     }
 
-    let number = today
-        .best
-        .as_deref()
-        .and_then(|b| numbers.get(b))
-        .copied();
+    let number = today.best.as_deref().and_then(|b| numbers.get(b)).copied();
     let names_map = rival_names(save, &numbers);
     let mut rival_obj = Map::new();
     rival_obj.insert(
@@ -2913,7 +2918,9 @@ fn rival_intel_available(
     let mut special: HashSet<&str> = HashSet::new();
     for s in save.root_items("specialRivalStates") {
         if s.tag == TAG_OBJ
-            && let Some(rid) = save.prop_str(s.payload, "rivalId").filter(|x| !x.is_empty())
+            && let Some(rid) = save
+                .prop_str(s.payload, "rivalId")
+                .filter(|x| !x.is_empty())
         {
             special.insert(rid);
         }
@@ -2994,7 +3001,8 @@ fn rival_intel_shares(mut products: Vec<ShareItem>) -> Vec<JsonValue> {
             } else {
                 0.0
             };
-            p.fields.insert("revenueShare".to_string(), jf_raw(rev_share));
+            p.fields
+                .insert("revenueShare".to_string(), jf_raw(rev_share));
             p.fields
                 .insert("marginShare".to_string(), jf_raw(margin_share));
             JsonValue::Object(p.fields)
@@ -3162,7 +3170,8 @@ fn rival_intel_site(
             ratio = mods::sales_ratio(ratio, &item, Some(cal), day);
         }
         let count = listed.get(&Some(item.clone())).copied().unwrap_or(0) as f64;
-        let mut factor = impacts.get(&item).copied().unwrap_or(0.025) * quantity * ratio * avail * count;
+        let mut factor =
+            impacts.get(&item).copied().unwrap_or(0.025) * quantity * ratio * avail * count;
         if has_demand && physical.is_some_and(json_truthy) {
             let dem = demand
                 .get(&(item.clone(), hood.clone()))

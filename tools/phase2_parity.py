@@ -136,6 +136,101 @@ def _run_snapshots(binary: str, data_dir: str) -> list[dict]:
     return results
 
 
+def _run_field_removals(binary: str, data_dir: str) -> tuple[int, list[dict]]:
+    import copy
+    from tests import es3_fixture, save_fixtures
+
+    base = save_fixtures.data_company()
+    names = save_fixtures.data_names()
+
+    def fields_of(obj):
+        if isinstance(obj, es3_fixture.Instance):
+            return obj.fields
+        if isinstance(obj, es3_fixture.Shared):
+            return fields_of(obj.value)
+        if isinstance(obj, dict):
+            return obj
+        return None
+
+    def collect_paths(obj, prefix=(), seen=None, out=None):
+        if seen is None:
+            seen = set()
+        if out is None:
+            out = []
+        if id(obj) in seen:
+            return out
+        seen.add(id(obj))
+        d = fields_of(obj)
+        if d is not None:
+            for k, v in d.items():
+                out.append((prefix, k))
+                collect_paths(v, prefix + (k,), seen, out)
+        elif isinstance(obj, list):
+            for idx, item in enumerate(obj):
+                if fields_of(item) is not None:
+                    collect_paths(item, prefix + (idx,), seen, out)
+        return out
+
+    seen_shapes = set()
+    dedup = []
+    for prefix, key in collect_paths(base):
+        shape = tuple("*" if isinstance(p, int) else p for p in prefix) + (key,)
+        if shape not in seen_shapes:
+            seen_shapes.add(shape)
+            dedup.append((prefix, key, ".".join(str(x) for x in shape)))
+
+    mismatches = []
+    with tempfile.TemporaryDirectory() as tmp:
+        loc_path = os.path.join(tmp, "names.json")
+        with open(loc_path, "w", encoding="utf-8") as fh:
+            json.dump(names, fh)
+        proc = subprocess.Popen(
+            [binary, "--phase2-batch", "--data-dir", data_dir],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            bufsize=1,
+        )
+        assert proc.stdin is not None and proc.stdout is not None
+        try:
+            for i, (prefix, key, label) in enumerate(dedup):
+                doc = copy.deepcopy(base)
+                cur = doc
+                for p in prefix:
+                    d = fields_of(cur)
+                    cur = d[p] if d is not None else cur[p]
+                del fields_of(cur)[key]
+                hsg = os.path.join(tmp, f"f{i}.hsg")
+                with open(hsg, "wb") as fh:
+                    fh.write(es3_fixture.encode(doc))
+                py_err = None
+                try:
+                    ba_dashboard.safe_extract(load_save(hsg), Names(dict(names)), None)
+                except Exception as exc:
+                    py_err = f"{type(exc).__name__}: {exc}"
+                proc.stdin.write(json.dumps({
+                    "path": hsg,
+                    "localePath": loc_path,
+                    "factsPath": None,
+                    "historyPath": None,
+                }) + "\n")
+                proc.stdin.flush()
+                line = proc.stdout.readline()
+                if not line:
+                    err = proc.stderr.read() if proc.stderr else ""
+                    raise RuntimeError(f"ba-cli exited unexpectedly: {err}")
+                rs = json.loads(line)
+                if py_err is not None and rs.get("ok"):
+                    mismatches.append({"field": label, "detail": f"python rejected ({py_err}) but rust accepted"})
+                elif py_err is None and not rs.get("ok"):
+                    mismatches.append({"field": label, "detail": f"python accepted but rust rejected ({rs.get('error')})"})
+        finally:
+            proc.stdin.close()
+            proc.wait()
+    return len(dedup), mismatches
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--binary", required=True)
@@ -145,6 +240,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--limit", type=int, default=0)
     parser.add_argument("--workers", type=int, default=6)
     parser.add_argument("--snapshots-only", action="store_true")
+    parser.add_argument("--field-removals", action="store_true")
     args = parser.parse_args(argv)
 
     os.environ["PYTHONHASHSEED"] = "0"
@@ -156,8 +252,15 @@ def main(argv: list[str] | None = None) -> int:
         if not r["ok"]:
             print(r["detail"])
 
+    field_mismatches = []
+    if args.field_removals:
+        checked, field_mismatches = _run_field_removals(args.binary, args.data_dir)
+        print(f"field-removals: checked={checked} mismatches={len(field_mismatches)}")
+        for m in field_mismatches[:20]:
+            print(f"  {m['field']}: {m['detail']}")
+
     if args.snapshots_only or not args.saves_root:
-        return 1 if failures else 0
+        return 1 if (failures or field_mismatches) else 0
 
     locale_path = args.locale
     if locale_path and os.path.isfile(locale_path):
@@ -176,6 +279,8 @@ def main(argv: list[str] | None = None) -> int:
     tasks = [(p, locale_path, None, None) for p in saves]
     py_cpu = 0.0
     rs_cpu = 0.0
+    matched = 0
+    both_errored = 0
     save_failures = []
     t_wall = time.perf_counter()
     with ProcessPoolExecutor(
@@ -191,12 +296,19 @@ def main(argv: list[str] | None = None) -> int:
                 save_failures.append(res)
                 if len(save_failures) <= 20:
                     print(f"DIFF {res['path']}:\n{res['detail']}")
+            elif res.get("bothErr"):
+                both_errored += 1
+            else:
+                matched += 1
 
     wall = time.perf_counter() - t_wall
     summary = {
         "snapshots": len(snap_results),
         "snapshotFailures": len(failures),
+        "fieldRemovalFailures": len(field_mismatches),
         "realSaves": len(saves),
+        "matched": matched,
+        "bothErrored": both_errored,
         "realSaveFailures": len(save_failures),
         "wallSeconds": round(wall, 2),
         "pythonCpuSeconds": round(py_cpu, 3),
@@ -204,7 +316,7 @@ def main(argv: list[str] | None = None) -> int:
         "speedup": round(py_cpu / rs_cpu, 2) if rs_cpu > 0 else None,
     }
     print(json.dumps(summary, indent=2))
-    return 1 if (failures or save_failures) else 0
+    return 1 if (failures or field_mismatches or save_failures) else 0
 
 
 if __name__ == "__main__":

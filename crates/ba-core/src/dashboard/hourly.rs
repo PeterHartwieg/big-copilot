@@ -5,7 +5,9 @@ use serde_json::{Map, Value as JsonValue};
 
 use crate::economy;
 use crate::msg::{MsgVal, WEEKDAYS, json_text, msg_p, msg_s, tok};
-use crate::save::arena::{Save, TAG_BOOL, TAG_F32, TAG_F64, TAG_I32, TAG_I64, TAG_NULL, TAG_OBJ, TAG_STR, Value};
+use crate::save::arena::{
+    Save, TAG_BOOL, TAG_F32, TAG_F64, TAG_I32, TAG_I64, TAG_NULL, TAG_OBJ, TAG_STR, Value,
+};
 use crate::save::names::Names;
 use crate::street_food;
 
@@ -51,8 +53,16 @@ enum DemandSetting {
 }
 
 const JOB_DEMANDS: &[(&str, &str, DemandSetting)] = &[
-    ("ba:jobdemand_bronzehealthinsurance", "insurance", DemandSetting::Threshold(0)),
-    ("ba:jobdemand_cleanworkplace", "clean", DemandSetting::Threshold(80)),
+    (
+        "ba:jobdemand_bronzehealthinsurance",
+        "insurance",
+        DemandSetting::Threshold(0),
+    ),
+    (
+        "ba:jobdemand_cleanworkplace",
+        "clean",
+        DemandSetting::Threshold(80),
+    ),
     (
         "ba:jobdemand_coffeemachine",
         "building",
@@ -60,17 +70,37 @@ const JOB_DEMANDS: &[(&str, &str, DemandSetting)] = &[
     ),
     ("ba:jobdemand_fivedaysweek", "days", DemandSetting::Schedule),
     ("ba:jobdemand_fourdaysweek", "days", DemandSetting::Schedule),
-    ("ba:jobdemand_freeweekends", "daysoff", DemandSetting::Schedule),
+    (
+        "ba:jobdemand_freeweekends",
+        "daysoff",
+        DemandSetting::Schedule,
+    ),
     ("ba:jobdemand_fulltime", "hours", DemandSetting::Schedule),
-    ("ba:jobdemand_goldhealthinsurance", "insurance", DemandSetting::Threshold(2)),
-    ("ba:jobdemand_hascalculator", "desk", DemandSetting::Items(&["calculator"])),
+    (
+        "ba:jobdemand_goldhealthinsurance",
+        "insurance",
+        DemandSetting::Threshold(2),
+    ),
+    (
+        "ba:jobdemand_hascalculator",
+        "desk",
+        DemandSetting::Items(&["calculator"]),
+    ),
     (
         "ba:jobdemand_hascomputermonitor",
         "desk",
         DemandSetting::Items(&["computermonitor"]),
     ),
-    ("ba:jobdemand_hasdeskcalendar", "desk", DemandSetting::Items(&["deskcalendar"])),
-    ("ba:jobdemand_hasdeskglobe", "desk", DemandSetting::Items(&["deskglobe"])),
+    (
+        "ba:jobdemand_hasdeskcalendar",
+        "desk",
+        DemandSetting::Items(&["deskcalendar"]),
+    ),
+    (
+        "ba:jobdemand_hasdeskglobe",
+        "desk",
+        DemandSetting::Items(&["deskglobe"]),
+    ),
     (
         "ba:jobdemand_hasgraphictablet",
         "desk",
@@ -81,8 +111,16 @@ const JOB_DEMANDS: &[(&str, &str, DemandSetting)] = &[
         "desk",
         DemandSetting::Items(&["graphictabletwithscreen"]),
     ),
-    ("ba:jobdemand_hasmousepad", "desk", DemandSetting::Items(&["mousepad"])),
-    ("ba:jobdemand_hasofficephone", "desk", DemandSetting::Items(&["officephone"])),
+    (
+        "ba:jobdemand_hasmousepad",
+        "desk",
+        DemandSetting::Items(&["mousepad"]),
+    ),
+    (
+        "ba:jobdemand_hasofficephone",
+        "desk",
+        DemandSetting::Items(&["officephone"]),
+    ),
     (
         "ba:jobdemand_hasphone",
         "desk",
@@ -98,13 +136,33 @@ const JOB_DEMANDS: &[(&str, &str, DemandSetting)] = &[
         "building",
         DemandSetting::Items(&["largemeetingtable"]),
     ),
-    ("ba:jobdemand_noafternoons", "noshift", DemandSetting::Schedule),
-    ("ba:jobdemand_nocleaning", "nocleaning", DemandSetting::Schedule),
-    ("ba:jobdemand_noevenings", "noshift", DemandSetting::Schedule),
-    ("ba:jobdemand_nomornings", "noshift", DemandSetting::Schedule),
+    (
+        "ba:jobdemand_noafternoons",
+        "noshift",
+        DemandSetting::Schedule,
+    ),
+    (
+        "ba:jobdemand_nocleaning",
+        "nocleaning",
+        DemandSetting::Schedule,
+    ),
+    (
+        "ba:jobdemand_noevenings",
+        "noshift",
+        DemandSetting::Schedule,
+    ),
+    (
+        "ba:jobdemand_nomornings",
+        "noshift",
+        DemandSetting::Schedule,
+    ),
     ("ba:jobdemand_nonights", "noshift", DemandSetting::Schedule),
     ("ba:jobdemand_parttime", "hours", DemandSetting::Schedule),
-    ("ba:jobdemand_peacefulworkenvironment", "happiness", DemandSetting::Threshold(50)),
+    (
+        "ba:jobdemand_peacefulworkenvironment",
+        "happiness",
+        DemandSetting::Threshold(50),
+    ),
     (
         "ba:jobdemand_seatedatmultipurposechair",
         "desk",
@@ -113,7 +171,12 @@ const JOB_DEMANDS: &[(&str, &str, DemandSetting)] = &[
     (
         "ba:jobdemand_seatedatofficechair",
         "desk",
-        DemandSetting::Items(&["officechair", "multipurposechair", "officechair2", "eameschair"]),
+        DemandSetting::Items(&[
+            "officechair",
+            "multipurposechair",
+            "officechair2",
+            "eameschair",
+        ]),
     ),
     (
         "ba:jobdemand_seatedatofficechair2",
@@ -130,7 +193,11 @@ const JOB_DEMANDS: &[(&str, &str, DemandSetting)] = &[
         "desk",
         DemandSetting::Items(&["officedesk2left", "officedesk2right"]),
     ),
-    ("ba:jobdemand_silverhealthinsurance", "insurance", DemandSetting::Threshold(1)),
+    (
+        "ba:jobdemand_silverhealthinsurance",
+        "insurance",
+        DemandSetting::Threshold(1),
+    ),
     (
         "ba:jobdemand_sofa",
         "building",
@@ -198,11 +265,9 @@ pub fn assign_skills(type_slug: &str) -> Option<&'static [&'static str]> {
             "ba:skill_securityguard",
             CLEANING_SKILL,
         ]),
-        "ba:businesstype_nightclub" => Some(&[
-            "ba:skill_dj",
-            "ba:skill_customerservice",
-            CLEANING_SKILL,
-        ]),
+        "ba:businesstype_nightclub" => {
+            Some(&["ba:skill_dj", "ba:skill_customerservice", CLEANING_SKILL])
+        }
         "ba:businesstype_cinema" => Some(&[
             "ba:skill_projectionist",
             "ba:skill_customerservice",
@@ -292,10 +357,7 @@ impl IdKey {
                 .value_as_str(v)
                 .map(|s| IdKey::Str(s.to_string()))
                 .unwrap_or(IdKey::Null),
-            TAG_I32 | TAG_I64 => save
-                .value_as_i64(v)
-                .map(IdKey::Int)
-                .unwrap_or(IdKey::Null),
+            TAG_I32 | TAG_I64 => save.value_as_i64(v).map(IdKey::Int).unwrap_or(IdKey::Null),
             _ => IdKey::Null,
         }
     }
@@ -369,9 +431,11 @@ fn cmp_id_in_order(a: &IdKey, b: &IdKey) -> Ordering {
 }
 
 fn cmp_opt_in_order(a: &Option<String>, b: &Option<String>) -> Ordering {
-    a.is_none()
-        .cmp(&b.is_none())
-        .then_with(|| a.as_deref().unwrap_or("None").cmp(b.as_deref().unwrap_or("None")))
+    a.is_none().cmp(&b.is_none()).then_with(|| {
+        a.as_deref()
+            .unwrap_or("None")
+            .cmp(b.as_deref().unwrap_or("None"))
+    })
 }
 
 fn json_truthy(v: Option<&JsonValue>) -> bool {
@@ -710,7 +774,10 @@ pub fn hourly(
         let Some(&business) = by_key.get(key.as_str()) else {
             continue;
         };
-        let status = business.get("status").and_then(|v| v.as_str()).unwrap_or("");
+        let status = business
+            .get("status")
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
         if status != "retail" && status != "office" {
             continue;
         }
@@ -831,10 +898,7 @@ pub fn hourly(
                     .or_else(|| role_of.get(item_name).cloned())
                     .or_else(|| post_skill.map(str::to_string))
             };
-            here.insert(
-                post_id.clone(),
-                (post_skill.map(str::to_string), post_rate),
-            );
+            here.insert(post_id.clone(), (post_skill.map(str::to_string), post_rate));
             slugs.insert(post_id.clone(), item_name.to_string());
             labels.insert(post_id.clone(), names.label(Some(item_name), ""));
             keys.insert(post_id, rk);
@@ -1025,11 +1089,8 @@ pub fn hourly(
                     }
                 }
                 for hour in 0..24 {
-                    staffed[wd][hour] = roles
-                        .iter()
-                        .map(|r| r.staffed[wd][hour])
-                        .min()
-                        .unwrap_or(0);
+                    staffed[wd][hour] =
+                        roles.iter().map(|r| r.staffed[wd][hour]).min().unwrap_or(0);
                     on_shift[wd][hour] = roles
                         .iter()
                         .map(|r| r.on_shift[wd][hour])
@@ -1064,10 +1125,7 @@ pub fn hourly(
             .into_iter()
             .map(|r| {
                 let mut m = Map::new();
-                m.insert(
-                    "key".to_string(),
-                    r.key.map(js).unwrap_or(JsonValue::Null),
-                );
+                m.insert("key".to_string(), r.key.map(js).unwrap_or(JsonValue::Null));
                 m.insert(
                     "skill".to_string(),
                     r.skill.map(js).unwrap_or(JsonValue::Null),
@@ -1374,7 +1432,10 @@ fn unstaffed_now(row: &JsonValue) -> UnstaffedNow {
     if let Some(roles) = row.get("roles").and_then(|v| v.as_array()) {
         for entry in roles {
             let rk = if entry.as_object().is_some_and(|m| m.contains_key("key")) {
-                entry.get("key").and_then(|v| v.as_str()).map(str::to_string)
+                entry
+                    .get("key")
+                    .and_then(|v| v.as_str())
+                    .map(str::to_string)
             } else {
                 entry
                     .get("skill")
@@ -1493,7 +1554,11 @@ fn unstaffed(
 
     let mut gap: HashMap<Option<String>, i64> = HashMap::new();
     for ((role, day, hour), &n) in &want {
-        let cur = read.now.get(&(role.clone(), *day, *hour)).copied().unwrap_or(0);
+        let cur = read
+            .now
+            .get(&(role.clone(), *day, *hour))
+            .copied()
+            .unwrap_or(0);
         let diff = (n - cur).max(0);
         *gap.entry(role.clone()).or_insert(0) += diff;
     }
@@ -1540,10 +1605,7 @@ fn unstaffed(
         let idle_n = idle_of.get(&name).map(|s| s.len() as i64).unwrap_or(0);
         total += hrs;
         let mut m = Map::new();
-        m.insert(
-            "skill".to_string(),
-            name.map(js).unwrap_or(JsonValue::Null),
-        );
+        m.insert("skill".to_string(), name.map(js).unwrap_or(JsonValue::Null));
         m.insert("hours".to_string(), ji(hrs));
         m.insert("idle".to_string(), ji(idle_n));
         roles_json.push(JsonValue::Object(m));
@@ -1575,10 +1637,7 @@ pub fn holds_demanded_item(
                         && save
                             .prop_str(cargo.payload, "itemName")
                             .is_some_and(|s| !s.is_empty())
-                        && save
-                            .prop_f64(cargo.payload, "amount")
-                            .unwrap_or(0.0)
-                            > 0.0
+                        && save.prop_f64(cargo.payload, "amount").unwrap_or(0.0) > 0.0
                     {
                         return true;
                     }
@@ -1645,11 +1704,7 @@ fn station_facts_ids(save: &Save, reg_obj: u32, stations: &[IdKey]) -> Map<Strin
     out
 }
 
-pub fn station_facts(
-    save: &Save,
-    reg_obj: u32,
-    stations: &[JsonValue],
-) -> Map<String, JsonValue> {
+pub fn station_facts(save: &Save, reg_obj: u32, stations: &[JsonValue]) -> Map<String, JsonValue> {
     let ids: Vec<IdKey> = stations
         .iter()
         .filter_map(IdKey::from_json_non_null)
@@ -1781,9 +1836,7 @@ fn read_character(save: &Save, emp_obj: u32) -> CharInfo {
 fn skill_rows(char_info: &CharInfo) -> Vec<JsonValue> {
     let mut indexed: Vec<(usize, &(Option<String>, f64))> =
         char_info.skills.iter().enumerate().collect();
-    indexed.sort_by(|(ia, (_, la)), (ib, (_, lb))| {
-        lb.total_cmp(la).then_with(|| ia.cmp(ib))
-    });
+    indexed.sort_by(|(ia, (_, la)), (ib, (_, lb))| lb.total_cmp(la).then_with(|| ia.cmp(ib)));
     indexed
         .into_iter()
         .map(|(_, (sname, level))| {
@@ -1817,7 +1870,9 @@ fn lookup_hire<'a>(
     if let Some(v) = hires.get(&(section_kind.to_string(), row_idx, part_name.to_string())) {
         return Some(v);
     }
-    part_val.and_then(|v| v.get("_hire")).filter(|v| !v.is_null())
+    part_val
+        .and_then(|v| v.get("_hire"))
+        .filter(|v| !v.is_null())
 }
 
 pub fn hiring(
@@ -1883,7 +1938,13 @@ pub fn hiring(
     let employees: Vec<u32> = save
         .root_items("EmployeeInstances")
         .into_iter()
-        .filter_map(|v| if v.tag == TAG_OBJ { Some(v.payload) } else { None })
+        .filter_map(|v| {
+            if v.tag == TAG_OBJ {
+                Some(v.payload)
+            } else {
+                None
+            }
+        })
         .collect();
 
     let mut own: HashMap<String, HashSet<IdKey>> = HashMap::new();
@@ -1937,9 +1998,7 @@ pub fn hiring(
                     let has_open = row
                         .get("open")
                         .and_then(|v| v.as_array())
-                        .is_some_and(|days| {
-                            days.iter().any(|d| json_truthy(Some(d)))
-                        });
+                        .is_some_and(|days| days.iter().any(|d| json_truthy(Some(d))));
                     if !has_open {
                         no_hours = true;
                     } else if let Some(op) = opened
@@ -1993,7 +2052,10 @@ pub fn hiring(
                 vec![
                     (
                         "demand",
-                        base_row.get("shifts").and_then(|v| v.as_array()).map(|a| a.as_slice()),
+                        base_row
+                            .get("shifts")
+                            .and_then(|v| v.as_array())
+                            .map(|a| a.as_slice()),
                     ),
                     (
                         "full",
@@ -2016,7 +2078,10 @@ pub fn hiring(
                 vec![
                     (
                         "office",
-                        base_row.get("shifts").and_then(|v| v.as_array()).map(|a| a.as_slice()),
+                        base_row
+                            .get("shifts")
+                            .and_then(|v| v.as_array())
+                            .map(|a| a.as_slice()),
                     ),
                     (
                         "open",
@@ -2192,7 +2257,10 @@ pub fn hiring(
     let mut display_ids: HashSet<IdKey> = HashSet::new();
     let collect_people = |row: &JsonValue, set: &mut HashSet<IdKey>| {
         for plan in [Some(row), row.get("fullCover"), row.get("openCover")] {
-            if let Some(ppl) = plan.and_then(|p| p.get("people")).and_then(|v| v.as_array()) {
+            if let Some(ppl) = plan
+                .and_then(|p| p.get("people"))
+                .and_then(|v| v.as_array())
+            {
                 for p in ppl {
                     if let Some(id) = p.get("id").and_then(IdKey::from_json_non_null) {
                         set.insert(id);
@@ -2247,9 +2315,7 @@ pub fn hiring(
             .prop_deref(emp_obj, "assignedAddress")
             .and_then(|v| save.address(v));
         let hours_json = match save.prop_deref(emp_obj, "assignedWeeklyHours") {
-            Some(v) if matches!(v.tag, TAG_I32 | TAG_I64) => {
-                ji(save.value_as_i64(v).unwrap_or(0))
-            }
+            Some(v) if matches!(v.tag, TAG_I32 | TAG_I64) => ji(save.value_as_i64(v).unwrap_or(0)),
             Some(v) if matches!(v.tag, TAG_F32 | TAG_F64) => {
                 let f = save.value_as_f64(v).unwrap_or(0.0);
                 if f == 0.0 { ji(0) } else { jf(f) }
@@ -2327,7 +2393,10 @@ pub fn hiring(
         "company".to_string(),
         JsonValue::Object(company_facts(save)),
     );
-    out.insert("recruiting".to_string(), JsonValue::Object(recruiting(save)));
+    out.insert(
+        "recruiting".to_string(),
+        JsonValue::Object(recruiting(save)),
+    );
     JsonValue::Object(out)
 }
 
@@ -2466,9 +2535,7 @@ pub fn hour_phrase(hours_by_day: &[(usize, BTreeSet<usize>)], sep: &str) -> Json
             let present = hours.contains(&h);
             if present && start.is_none() {
                 start = Some(h);
-            } else if !present
-                && let Some(s) = start.take()
-            {
+            } else if !present && let Some(s) = start.take() {
                 runs.push((s, h));
             }
         }
@@ -3026,7 +3093,11 @@ pub fn hour_findings(
                     let staff_words: Vec<(JsonValue, JsonValue)> = limits
                         .iter()
                         .filter(|e| e.kind == LimitKind::Staffing)
-                        .filter_map(|e| roles_map.get(&e.skill).map(|r| role_words_for(r, office).staffing))
+                        .filter_map(|e| {
+                            roles_map
+                                .get(&e.skill)
+                                .map(|r| role_words_for(r, office).staffing)
+                        })
                         .collect();
                     if !staff_words.is_empty() {
                         let mut lim_parts = Vec::with_capacity(1 + staff_words.len());
@@ -3083,17 +3154,17 @@ pub fn hour_findings(
                         })
                         .collect();
                     let noun_msg = if said.len() == 1 {
-                        sp_station_noun(said[0].0.noun.as_deref(), said[0].0.station_name.as_deref())
+                        sp_station_noun(
+                            said[0].0.noun.as_deref(),
+                            said[0].0.station_name.as_deref(),
+                        )
                     } else {
                         let nouns: Vec<JsonValue> = said
                             .iter()
                             .map(|(w, _)| {
-                                let n = sp_station_noun(w.noun.as_deref(), w.station_name.as_deref());
-                                if n.is_null() {
-                                    sp_counters(office)
-                                } else {
-                                    n
-                                }
+                                let n =
+                                    sp_station_noun(w.noun.as_deref(), w.station_name.as_deref());
+                                if n.is_null() { sp_counters(office) } else { n }
                             })
                             .collect();
                         sp_list(&nouns, " and ")
@@ -3195,8 +3266,10 @@ pub fn hour_findings(
                             let piece = &run[start_idx..idx];
                             let spare: i64 = piece.iter().map(|r| r.1).sum();
                             let words = role_words_for(role, office);
-                            let noun =
-                                sp_station_noun(words.noun.as_deref(), words.station_name.as_deref());
+                            let noun = sp_station_noun(
+                                words.noun.as_deref(),
+                                words.station_name.as_deref(),
+                            );
                             runs_here.push(IdleRun {
                                 noun,
                                 wd,
@@ -3249,7 +3322,10 @@ pub fn hour_findings(
             m.insert("staff".to_string(), ji(b.staff));
             m.insert("seen".to_string(), ji(b.seen));
             m.insert("spare".to_string(), ji(b.spare));
-            m.insert("worth".to_string(), jf(money((b.spare as f64) * b.wage / 7.0)));
+            m.insert(
+                "worth".to_string(),
+                jf(money((b.spare as f64) * b.wage / 7.0)),
+            );
             m.insert("week".to_string(), idle_week(&runs_here));
             out.push(JsonValue::Object(m));
         }

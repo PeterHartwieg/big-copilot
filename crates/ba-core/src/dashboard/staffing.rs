@@ -74,9 +74,10 @@ fn job_demand(slug: &str) -> Option<JobDemand> {
         "ba:jobdemand_hascomputermonitor" => Some(JobDemand::Desk(&["computermonitor"])),
         "ba:jobdemand_hasdeskcalendar" => Some(JobDemand::Desk(&["deskcalendar"])),
         "ba:jobdemand_hasdeskglobe" => Some(JobDemand::Desk(&["deskglobe"])),
-        "ba:jobdemand_hasgraphictablet" => {
-            Some(JobDemand::Desk(&["graphictablet", "graphictabletwithscreen"]))
-        }
+        "ba:jobdemand_hasgraphictablet" => Some(JobDemand::Desk(&[
+            "graphictablet",
+            "graphictabletwithscreen",
+        ])),
         "ba:jobdemand_hasgraphictabletwithscreen" => {
             Some(JobDemand::Desk(&["graphictabletwithscreen"]))
         }
@@ -162,9 +163,11 @@ fn assign_skills(type_slug: &str) -> Option<&'static [&'static str]> {
         "ba:businesstype_coffeeshop" | "ba:businesstype_fastfoodrestaurant" => {
             Some(&["ba:skill_customerservice", CLEANING_SKILL])
         }
-        "ba:businesstype_gym" => {
-            Some(&["ba:skill_gymtrainer", "ba:skill_securityguard", CLEANING_SKILL])
-        }
+        "ba:businesstype_gym" => Some(&[
+            "ba:skill_gymtrainer",
+            "ba:skill_securityguard",
+            CLEANING_SKILL,
+        ]),
         "ba:businesstype_hairdresser" => Some(&[
             "ba:skill_hairstylist",
             "ba:skill_customerservice",
@@ -185,17 +188,11 @@ fn assign_skills(type_slug: &str) -> Option<&'static [&'static str]> {
             "ba:skill_customerservice",
             CLEANING_SKILL,
         ]),
-        "ba:businesstype_eventplanningagency" => {
-            Some(&["ba:skill_eventplanner", CLEANING_SKILL])
-        }
-        "ba:businesstype_graphicdesigner" => {
-            Some(&["ba:skill_graphicdesigner", CLEANING_SKILL])
-        }
+        "ba:businesstype_eventplanningagency" => Some(&["ba:skill_eventplanner", CLEANING_SKILL]),
+        "ba:businesstype_graphicdesigner" => Some(&["ba:skill_graphicdesigner", CLEANING_SKILL]),
         "ba:businesstype_lawfirm" => Some(&["ba:skill_lawyer", CLEANING_SKILL]),
         "ba:businesstype_travelagency" => Some(&["ba:skill_travelagent", CLEANING_SKILL]),
-        "ba:businesstype_webdevelopmentagency" => {
-            Some(&["ba:skill_programmer", CLEANING_SKILL])
-        }
+        "ba:businesstype_webdevelopmentagency" => Some(&["ba:skill_programmer", CLEANING_SKILL]),
         "ba:businesstype_headquarters" => Some(&[
             "ba:skill_purchasingagent",
             "ba:skill_logisticsmanager",
@@ -289,10 +286,7 @@ impl IdVal {
         let d = save.deref(v);
         match d.tag {
             TAG_NULL => IdVal::Null,
-            TAG_I32 | TAG_I64 => save
-                .value_as_i64(d)
-                .map(IdVal::Int)
-                .unwrap_or(IdVal::Null),
+            TAG_I32 | TAG_I64 => save.value_as_i64(d).map(IdVal::Int).unwrap_or(IdVal::Null),
             TAG_STR => save
                 .value_as_str(d)
                 .map(|s| IdVal::Str(s.to_string()))
@@ -358,18 +352,18 @@ fn range_mask(start: i64, end: i64) -> u32 {
         0
     } else {
         let len = e - s;
-        let bits = if len >= 32 { u32::MAX } else { (1u32 << len) - 1 };
+        let bits = if len >= 32 {
+            u32::MAX
+        } else {
+            (1u32 << len) - 1
+        };
         bits << s
     }
 }
 
 #[inline]
 fn ceil_div(a: i64, b: i64) -> i64 {
-    if a <= 0 {
-        0
-    } else {
-        (a + b - 1) / b
-    }
+    if a <= 0 { 0 } else { (a + b - 1) / b }
 }
 
 #[inline]
@@ -384,7 +378,9 @@ fn opt_str_in_order_key(k: &Option<String>) -> (bool, &str) {
     }
 }
 
-fn in_order_opt_strings<'a>(iter: impl IntoIterator<Item = &'a Option<String>>) -> Vec<Option<String>> {
+fn in_order_opt_strings<'a>(
+    iter: impl IntoIterator<Item = &'a Option<String>>,
+) -> Vec<Option<String>> {
     let mut v: Vec<Option<String>> = iter.into_iter().cloned().collect();
     v.sort_by(|a, b| opt_str_in_order_key(a).cmp(&opt_str_in_order_key(b)));
     v
@@ -470,7 +466,10 @@ fn all_day_open() -> Vec<Vec<[i64; 2]>> {
 fn role_key_json(role: &JsonValue) -> Option<String> {
     match role.get("key") {
         Some(v) => v.as_str().map(str::to_string),
-        None => role.get("skill").and_then(|v| v.as_str()).map(str::to_string),
+        None => role
+            .get("skill")
+            .and_then(|v| v.as_str())
+            .map(str::to_string),
     }
 }
 
@@ -708,10 +707,8 @@ impl GridData {
                 let skill = r.get("skill").and_then(|x| x.as_str()).map(str::to_string);
                 let label = r.get("label").cloned().unwrap_or(JsonValue::Null);
                 let counters = r.get("counters").and_then(|x| x.as_f64()).unwrap_or(0.0);
-                let station_count = r
-                    .get("stationCount")
-                    .and_then(|x| x.as_u64())
-                    .unwrap_or(0) as usize;
+                let station_count =
+                    r.get("stationCount").and_then(|x| x.as_u64()).unwrap_or(0) as usize;
                 roles.push(GridRole {
                     key: key_opt,
                     skill,
@@ -1441,9 +1438,16 @@ impl PlacementRank {
     }
 }
 
-fn placement_rank(person: &Person, state: &WeekState, slot: &Slot, here: &HereCtx) -> PlacementRank {
+fn placement_rank(
+    person: &Person,
+    state: &WeekState,
+    slot: &Slot,
+    here: &HereCtx,
+) -> PlacementRank {
     let floor = person.band.map(|b| b.0 as f64).unwrap_or(0.0);
-    let wants_day = person.days.is_some_and(|d| !state.has_day(slot.wd) && state.day_count() < d);
+    let wants_day = person
+        .days
+        .is_some_and(|d| !state.has_day(slot.wd) && state.day_count() < d);
     let prev_wd = (slot.wd + 6) % 7;
     let next_wd = (slot.wd + 1) % 7;
     let adjacent = state.stations.contains(&(slot.station.clone(), prev_wd))
@@ -1498,7 +1502,11 @@ fn placement_rank(person: &Person, state: &WeekState, slot: &Slot, here: &HereCt
     }
 }
 
-fn cover_runs(need: &[[i64; 24]; 7], count: usize, open_hours: &[u32; 7]) -> BTreeMap<usize, [u32; 7]> {
+fn cover_runs(
+    need: &[[i64; 24]; 7],
+    count: usize,
+    open_hours: &[u32; 7],
+) -> BTreeMap<usize, [u32; 7]> {
     let mut out = BTreeMap::new();
     for index in 0..count {
         let mut wanted = [0u32; 7];
@@ -1532,7 +1540,10 @@ fn bridge_troughs(
                     for pair in runs.windows(2) {
                         let start = pair[0].1;
                         let end = pair[1].0;
-                        if !slots[wd].iter().any(|&[low, high]| low <= start && end <= high) {
+                        if !slots[wd]
+                            .iter()
+                            .any(|&[low, high]| low <= start && end <= high)
+                        {
                             continue;
                         }
                         gaps.push(((end - start) as f64 * wage, wd, start, rank, index, end));
@@ -1667,18 +1678,18 @@ const WEEKEND_FIRST: Packing = (HireOrder::WeekendFirst, false);
 
 fn cmp_shift_order(a: &Shift, b: &Shift, order: HireOrder) -> Ordering {
     match order {
-        HireOrder::Clock => a
-            .wd
-            .cmp(&b.wd)
-            .then_with(|| a.from.cmp(&b.from))
-            .then_with(|| a.to.cmp(&b.to))
-            .then_with(|| a.station.py_str().cmp(&b.station.py_str())),
-        HireOrder::LongestFirst => a
-            .wd
-            .cmp(&b.wd)
-            .then_with(|| (-(a.to - a.from)).cmp(&(-(b.to - b.from))))
-            .then_with(|| a.from.cmp(&b.from))
-            .then_with(|| a.station.py_str().cmp(&b.station.py_str())),
+        HireOrder::Clock => {
+            a.wd.cmp(&b.wd)
+                .then_with(|| a.from.cmp(&b.from))
+                .then_with(|| a.to.cmp(&b.to))
+                .then_with(|| a.station.py_str().cmp(&b.station.py_str()))
+        }
+        HireOrder::LongestFirst => {
+            a.wd.cmp(&b.wd)
+                .then_with(|| (-(a.to - a.from)).cmp(&(-(b.to - b.from))))
+                .then_with(|| a.from.cmp(&b.from))
+                .then_with(|| a.station.py_str().cmp(&b.station.py_str()))
+        }
         HireOrder::WeekendFirst => (!is_weekend(a.wd))
             .cmp(&(!is_weekend(b.wd)))
             .then_with(|| a.wd.cmp(&b.wd))
@@ -1760,14 +1771,12 @@ fn deal_hires_indices(
             }
             best_hi
         } else {
-            mine.iter()
-                .copied()
-                .find(|&hi| {
-                    let week = &state[&hires[hi].id];
-                    week.hours + (hours as f64) <= ceiling
-                        && (week.busy[wd].count_ones() as i64) + hours <= SHIFT_CAP
-                        && (week.busy[wd] & span) == 0
-                })
+            mine.iter().copied().find(|&hi| {
+                let week = &state[&hires[hi].id];
+                week.hours + (hours as f64) <= ceiling
+                    && (week.busy[wd].count_ones() as i64) + hours <= SHIFT_CAP
+                    && (week.busy[wd] & span) == 0
+            })
         };
         let Some(hi) = picked else {
             continue;
@@ -1893,15 +1902,14 @@ fn cut_role(
         .collect();
     let snap_rostered = here.rostered.clone();
 
-    let restore = |rows: &mut Vec<Shift>,
-                   state: &mut HashMap<IdVal, WeekState>,
-                   here: &mut HereCtx| {
-        *rows = snap_rows.clone();
-        for (pid, entry) in &snap_state {
-            state.insert(pid.clone(), entry.clone());
-        }
-        here.rostered = snap_rostered.clone();
-    };
+    let restore =
+        |rows: &mut Vec<Shift>, state: &mut HashMap<IdVal, WeekState>, here: &mut HereCtx| {
+            *rows = snap_rows.clone();
+            for (pid, entry) in &snap_state {
+                state.insert(pid.clone(), entry.clone());
+            }
+            here.rostered = snap_rostered.clone();
+        };
 
     let run = |at_opt: Option<i64>,
                rows: &mut Vec<Shift>,
@@ -2193,8 +2201,8 @@ fn spread_open(
                     if !can_work(person, &trial, &open_slot) {
                         continue;
                     }
-                    let days_after = ((trial.days | (1u8 << wd)).count_ones() as isize)
-                        - (bef.1 as isize);
+                    let days_after =
+                        ((trial.days | (1u8 << wd)).count_ones() as isize) - (bef.1 as isize);
                     if let Some(want_days) = person.days {
                         let cur_days = (state[pid].day_count() as isize) - (bef.1 as isize);
                         if days_after < (want_days as isize).min(cur_days) {
@@ -2237,10 +2245,7 @@ fn working_here<'a>(
     hires: &'a [Person],
     leave: &[&IdVal],
 ) -> Vec<&'a Person> {
-    let working: HashSet<&IdVal> = rows
-        .iter()
-        .filter_map(|r| r.employee.as_ref())
-        .collect();
+    let working: HashSet<&IdVal> = rows.iter().filter_map(|r| r.employee.as_ref()).collect();
     pool.iter()
         .copied()
         .chain(hires.iter())
@@ -2699,11 +2704,8 @@ struct PlaceHiresCtx<'a> {
 
 impl<'a> PlaceHiresCtx<'a> {
     fn counted(&self) -> CountKey {
-        let mut items: Vec<(Option<String>, usize)> = self
-            .count
-            .iter()
-            .map(|(k, &v)| (k.clone(), v))
-            .collect();
+        let mut items: Vec<(Option<String>, usize)> =
+            self.count.iter().map(|(k, &v)| (k.clone(), v)).collect();
         items.sort_by(|a, b| {
             a.0.as_deref()
                 .unwrap_or("None")
@@ -2871,11 +2873,8 @@ impl<'a> PlaceHiresCtx<'a> {
                     .filter(|&pos| rows[open_indices[pos]].skill == skill)
                     .collect();
                 let mine_row_idx: Vec<usize> = mine_pos.iter().map(|&p| open_indices[p]).collect();
-                let skill_hires: Vec<Person> = hires
-                    .iter()
-                    .filter(|h| h.skill == skill)
-                    .cloned()
-                    .collect();
+                let skill_hires: Vec<Person> =
+                    hires.iter().filter(|h| h.skill == skill).cloned().collect();
                 deal_hires_indices(
                     rows,
                     &mine_row_idx,
@@ -3017,7 +3016,8 @@ impl<'a> PlaceHiresCtx<'a> {
                         .iter()
                         .zip(self.first.iter())
                         .all(|(r, w)| r.employee == w.employee);
-                self.spreads_done.insert(key.clone(), (rows.clone(), snap_state));
+                self.spreads_done
+                    .insert(key.clone(), (rows.clone(), snap_state));
                 if same {
                     self.moot.insert(key.clone(), true);
                 }
@@ -3148,7 +3148,8 @@ impl<'a> PlaceHiresCtx<'a> {
             if let Some(ref s) = sig
                 && let Some((left, near, kept)) = self.same_deal.get(s)
             {
-                self.known.insert((key.clone(), settle), (left.clone(), *near));
+                self.known
+                    .insert((key.clone(), settle), (left.clone(), *near));
                 if let Some(k) = kept {
                     self.swapped.insert(key, k.clone());
                 }
@@ -3157,7 +3158,8 @@ impl<'a> PlaceHiresCtx<'a> {
             let (hires, rows, left) =
                 self.attempt_now(packing, spread, split, settle, None, state, here, uids);
             let near = !left.is_empty() && may_split(&rows, &hires, state);
-            self.known.insert((key.clone(), settle), (left.clone(), near));
+            self.known
+                .insert((key.clone(), settle), (left.clone(), near));
             if near && settle == SettleMode::Swaps && !split {
                 let mut snap_state: HashMap<IdVal, WeekState> = self
                     .saved
@@ -3344,9 +3346,7 @@ fn place_hires(
     let by_id: HashMap<IdVal, &Person> = pool.iter().map(|&p| (p.id.clone(), p)).collect();
     let mut cut_rows: HashMap<Option<String>, Vec<usize>> = HashMap::new();
     for (index, row) in first.iter().enumerate() {
-        if row.employee.is_none()
-            && allowed.get(&row.shape()).is_none_or(|v| v.is_empty())
-        {
+        if row.employee.is_none() && allowed.get(&row.shape()).is_none_or(|v| v.is_empty()) {
             cut_rows.entry(row.skill.clone()).or_default().push(index);
         }
     }
@@ -3393,10 +3393,8 @@ fn place_hires(
         .iter()
         .map(|(sk, &c)| (sk.clone(), c as isize - 1))
         .collect();
-    let mut enough: HashMap<Option<String>, Option<usize>> = count
-        .keys()
-        .map(|sk| (sk.clone(), None))
-        .collect();
+    let mut enough: HashMap<Option<String>, Option<usize>> =
+        count.keys().map(|sk| (sk.clone(), None)).collect();
     let mut step: HashMap<Option<String>, usize> =
         count.keys().map(|sk| (sk.clone(), 1usize)).collect();
 
@@ -3791,7 +3789,10 @@ fn hold_rows(
         if !shape.contains_key(&slot.station) {
             shape_order.push(slot.station.clone());
         }
-        shape.insert(slot.station.clone(), (slot.skill.clone(), slot.kind.clone()));
+        shape.insert(
+            slot.station.clone(),
+            (slot.skill.clone(), slot.kind.clone()),
+        );
     }
     for row in taken {
         if let Some(m) = wanted.get_mut(&(row.station.clone(), row.wd)) {
@@ -3918,10 +3919,7 @@ fn hold_rows(
             let rk = role_keys.get(&row.station).cloned();
             if let Some(candidates) = by_role.get(&rk) {
                 for station in candidates {
-                    let wm = wanted
-                        .get(&(station.clone(), row.wd))
-                        .copied()
-                        .unwrap_or(0);
+                    let wm = wanted.get(&(station.clone(), row.wd)).copied().unwrap_or(0);
                     if station != &row.station && (run_mask & wm) == run_mask {
                         hold_place(
                             person,
@@ -4126,7 +4124,15 @@ fn by_fewest_eligible<'a>(
                 .and_then(|m| m.get(&slot.station).copied())
                 .unwrap_or(0);
             let e = eligible[&slot.shape()];
-            (l, e, slot.wd, slot.from, slot.to, slot.station.py_str(), slot)
+            (
+                l,
+                e,
+                slot.wd,
+                slot.from,
+                slot.to,
+                slot.station.py_str(),
+                slot,
+            )
         })
         .collect();
     counted.sort_by(|a, b| {
@@ -4375,7 +4381,9 @@ fn fill_by_exchange(
         if by_person.is_none() {
             let mut bp: HashMap<Option<IdVal>, Vec<(usize, SlotShape)>> = HashMap::new();
             for (i, s) in shifts.iter().enumerate() {
-                bp.entry(s.employee.clone()).or_default().push((i, s.shape()));
+                bp.entry(s.employee.clone())
+                    .or_default()
+                    .push((i, s.shape()));
             }
             for entries in bp.values_mut() {
                 entries.sort_by(|&(a, _), &(b, _)| {
@@ -4640,9 +4648,7 @@ fn top_up_short(
                 if spare < length as f64 {
                     continue;
                 }
-                if giver.days.is_some()
-                    && giver_week.busy[row.wd] == range_mask(row.from, row.to)
-                {
+                if giver.days.is_some() && giver_week.busy[row.wd] == range_mask(row.from, row.to) {
                     continue;
                 }
                 if allowed_fn(row, row.from, row.to, &weeks[pid]) {
@@ -4734,7 +4740,14 @@ fn top_up_short(
                 && taker.hire
                 && state[&pid].hours < PART_TIME_FLOOR as f64
             {
-                settle(taker, Some(PART_TIME_FLOOR as f64), roster, shifts, state, uids);
+                settle(
+                    taker,
+                    Some(PART_TIME_FLOOR as f64),
+                    roster,
+                    shifts,
+                    state,
+                    uids,
+                );
             }
         }
     };
@@ -4825,7 +4838,13 @@ fn top_up_short(
         if !can_work(taker, &zero_week, &slot) {
             return false;
         }
-        week_take(weeks.get_mut(&giver.id).unwrap(), shift.wd, start, shift.to, false);
+        week_take(
+            weeks.get_mut(&giver.id).unwrap(),
+            shift.wd,
+            start,
+            shift.to,
+            false,
+        );
         let theirs = weeks.get_mut(&taker.id).unwrap();
         theirs.hours += take as f64;
         theirs.busy[shift.wd] |= range_mask(start, shift.to);
@@ -5092,12 +5111,9 @@ fn fill_week<'a>(
     };
     for slot in eff_slots.iter().chain(eff_cover.iter()) {
         let shape = slot.shape();
-        allowed.entry(shape).or_insert_with(|| {
-            pool.iter()
-                .copied()
-                .filter(|p| may_take(p, slot))
-                .collect()
-        });
+        allowed
+            .entry(shape)
+            .or_insert_with(|| pool.iter().copied().filter(|p| may_take(p, slot)).collect());
     }
     let mut shifts: Vec<Shift> = Vec::new();
     let mut room: HashMap<SlotShape, HashMap<IdVal, bool>> = HashMap::new();
@@ -5190,33 +5206,30 @@ fn index_table(
     let mut stations: Vec<JsonValue> = Vec::new();
     let mut station_index: HashMap<IdVal, usize> = HashMap::new();
 
-    let mut add_station = |post_id: &IdVal, name: JsonValue, skill: Option<String>, rate: JsonValue| {
-        if !station_index.contains_key(post_id) {
-            let idx = stations.len();
-            station_index.insert(post_id.clone(), idx);
-            let mut m = Map::new();
-            m.insert("id".to_string(), post_id.to_json());
-            m.insert("name".to_string(), name);
-            m.insert(
-                "skill".to_string(),
-                skill.map(js).unwrap_or(JsonValue::Null),
-            );
-            m.insert("rate".to_string(), rate);
-            stations.push(JsonValue::Object(m));
-        }
-    };
+    let mut add_station =
+        |post_id: &IdVal, name: JsonValue, skill: Option<String>, rate: JsonValue| {
+            if !station_index.contains_key(post_id) {
+                let idx = stations.len();
+                station_index.insert(post_id.clone(), idx);
+                let mut m = Map::new();
+                m.insert("id".to_string(), post_id.to_json());
+                m.insert("name".to_string(), name);
+                m.insert(
+                    "skill".to_string(),
+                    skill.map(js).unwrap_or(JsonValue::Null),
+                );
+                m.insert("rate".to_string(), rate);
+                stations.push(JsonValue::Object(m));
+            }
+        };
 
     for post in posts {
-        let skill = post
-            .skill
-            .clone()
-            .filter(|s| !s.is_empty())
-            .or_else(|| {
-                post.slug
-                    .as_deref()
-                    .and_then(cover_station)
-                    .map(|(_, sk)| sk.to_string())
-            });
+        let skill = post.skill.clone().filter(|s| !s.is_empty()).or_else(|| {
+            post.slug
+                .as_deref()
+                .and_then(cover_station)
+                .map(|(_, sk)| sk.to_string())
+        });
         add_station(&post.id, post.name.clone(), skill, post.rate.clone());
     }
     for sid in station_ids {
@@ -5395,13 +5408,15 @@ fn mod_staffing_issues(
     }
     let addr = building_obj.and_then(|b| address_of(save, b));
     let mut issues = match &addr {
-        Some((st, num)) => mod_rules.economy.staffing_issues((st.as_str(), *num), opening),
+        Some((st, num)) => mod_rules
+            .economy
+            .staffing_issues((st.as_str(), *num), opening),
         None => mod_rules.economy.staffing_issues(("", i64::MIN), opening),
     };
     if let Some(ref target) = addr
-        && staff
-            .iter()
-            .any(|p| json_truthy(p.get("wageUnavailable")) && staff_addr(p).as_ref() == Some(target))
+        && staff.iter().any(|p| {
+            json_truthy(p.get("wageUnavailable")) && staff_addr(p).as_ref() == Some(target)
+        })
     {
         issues.push("ordinary-wage-unavailable".to_string());
     }
@@ -5428,10 +5443,7 @@ fn mod_staffing_blocked(business: &JsonValue, issues: &[String]) -> JsonValue {
     );
     m.insert(
         "typeSlug".to_string(),
-        business
-            .get("typeSlug")
-            .cloned()
-            .unwrap_or(JsonValue::Null),
+        business.get("typeSlug").cloned().unwrap_or(JsonValue::Null),
     );
     m.insert("failed".to_string(), jb(true));
     m.insert("unavailable".to_string(), js("modCompatibility"));
@@ -5476,10 +5488,8 @@ fn full_cover_in_game(
     if stations.is_empty() || !any_open {
         return false;
     }
-    let mut covered: HashMap<IdVal, [u32; 7]> = stations
-        .iter()
-        .map(|s| (s.id.clone(), [0u32; 7]))
-        .collect();
+    let mut covered: HashMap<IdVal, [u32; 7]> =
+        stations.iter().map(|s| (s.id.clone(), [0u32; 7])).collect();
     for row in current {
         if row.kind == "serve"
             && let Some(days) = covered.get_mut(&row.station)
@@ -5575,9 +5585,7 @@ fn open_day_average(save: &Save, building_obj: u32, slots: &[Vec<[i64; 2]>]) -> 
     let mut days = [0i64; 7];
     for (number, reports) in entries {
         let wd = number.rem_euclid(7) as usize;
-        if min_served.is_none_or(|ms| number < ms)
-            || slots.get(wd).is_none_or(|d| d.is_empty())
-        {
+        if min_served.is_none_or(|ms| number < ms) || slots.get(wd).is_none_or(|d| d.is_empty()) {
             continue;
         }
         days[wd] += 1;
@@ -5645,11 +5653,7 @@ fn unmeasured(grid: &GridData, run: i64) -> Vec<Vec<i64>> {
 fn full_need(grid: &GridData) -> HashMap<Option<String>, NeedEntry> {
     let mut out = HashMap::new();
     for role in &grid.roles {
-        let count = grid
-            .stations
-            .iter()
-            .filter(|s| s.role == role.key)
-            .count() as i64;
+        let count = grid.stations.iter().filter(|s| s.role == role.key).count() as i64;
         out.insert(
             role.key.clone(),
             NeedEntry {
@@ -5906,17 +5910,16 @@ fn lift_layers(
             .filter_map(|rows| {
                 let mut best: Option<usize> = None;
                 for &i in rows {
-                    let better = match best {
-                        None => true,
-                        Some(bi) => {
-                            let c = layer_of(&shifts[i])
-                                .cmp(&layer_of(&shifts[bi]))
-                                .then_with(|| {
-                                    cmp_shift_order(&shifts[i], &shifts[bi], HireOrder::Clock)
-                                });
-                            c == Ordering::Greater
-                        }
-                    };
+                    let better =
+                        match best {
+                            None => true,
+                            Some(bi) => {
+                                let c = layer_of(&shifts[i]).cmp(&layer_of(&shifts[bi])).then_with(
+                                    || cmp_shift_order(&shifts[i], &shifts[bi], HireOrder::Clock),
+                                );
+                                c == Ordering::Greater
+                            }
+                        };
                     if better {
                         best = Some(i);
                     }
@@ -6037,7 +6040,10 @@ fn blackout_cuts(week: &WeekResult, pool: &[&Person]) -> HashMap<Option<String>,
                 for p in &inside {
                     points.remove(p);
                 }
-                useful.entry(shift.skill.clone()).or_default().extend(inside);
+                useful
+                    .entry(shift.skill.clone())
+                    .or_default()
+                    .extend(inside);
             }
         }
     }
@@ -6317,14 +6323,9 @@ fn week_f_cover_slots(ctx: &mut CutWeekCtx<'_>) {
         let sk_opt = Some(skill.to_string());
         for wd in 0..7 {
             for (start, end) in runs_from_mask(ctx.open_hours[wd]) {
-                for (cut_start, cut_end) in week_cut_piece(
-                    ctx.cuts,
-                    ctx.snap,
-                    &mut ctx.snap_moved,
-                    start,
-                    end,
-                    &sk_opt,
-                ) {
+                for (cut_start, cut_end) in
+                    week_cut_piece(ctx.cuts, ctx.snap, &mut ctx.snap_moved, start, end, &sk_opt)
+                {
                     cover_slots.push(Slot {
                         wd,
                         station: post.id.clone(),
@@ -6489,7 +6490,10 @@ fn week_d_fill(
             }
         }
         for slot in &ctx.cover_slots {
-            stations_ok.insert(slot.station.clone(), (slot.skill.clone(), slot.kind.clone()));
+            stations_ok.insert(
+                slot.station.clone(),
+                (slot.skill.clone(), slot.kind.clone()),
+            );
         }
         pins = pin_weeks(
             &kept,
@@ -6619,7 +6623,10 @@ fn week_d_place(
             .iter()
             .filter(|row| {
                 owned.contains(&row.station)
-                    && row.employee.as_ref().is_some_and(|e| ctx.now.contains_key(e))
+                    && row
+                        .employee
+                        .as_ref()
+                        .is_some_and(|e| ctx.now.contains_key(e))
             })
             .cloned()
             .collect()
@@ -7656,10 +7663,7 @@ fn finish_site(
     measure_map.insert("need".to_string(), ji(HOUR_WEEKS_THIN));
     measure_map.insert(
         "open".to_string(),
-        business
-            .get("daysOpen")
-            .cloned()
-            .unwrap_or(JsonValue::Null),
+        business.get("daysOpen").cloned().unwrap_or(JsonValue::Null),
     );
 
     let mut out = Map::new();
@@ -7670,13 +7674,13 @@ fn finish_site(
     );
     out.insert(
         "typeSlug".to_string(),
-        business
-            .get("typeSlug")
-            .cloned()
-            .unwrap_or(JsonValue::Null),
+        business.get("typeSlug").cloned().unwrap_or(JsonValue::Null),
     );
     out.insert("open".to_string(), open_hours_to_json(&grid.open));
-    out.insert("stations".to_string(), JsonValue::Array(table.stations.clone()));
+    out.insert(
+        "stations".to_string(),
+        JsonValue::Array(table.stations.clone()),
+    );
     out.insert("people".to_string(), JsonValue::Array(table.people.clone()));
     out.insert("roles".to_string(), JsonValue::Array(roles_arr));
     out.insert("ceiling".to_string(), ceiling_json);
@@ -7828,12 +7832,7 @@ pub fn staffing(
         let grid = &site.grid;
         let opens: Vec<usize> = (0..7).filter(|&wd| !grid.open[wd].is_empty()).collect();
         let thin = opens.is_empty()
-            || opens
-                .iter()
-                .map(|&wd| grid.weeks[wd])
-                .min()
-                .unwrap_or(0)
-                < HOUR_WEEKS_THIN;
+            || opens.iter().map(|&wd| grid.weeks[wd]).min().unwrap_or(0) < HOUR_WEEKS_THIN;
         if (thin && site.run < DEMAND_RUN_DAYS)
             || (open_all_hours(&grid.open)
                 && full_cover_in_game(&site.current.list, &grid.stations, &grid.open))
@@ -8314,10 +8313,8 @@ fn factory_site_plan(
         },
     );
 
-    let mut station_slugs: HashMap<IdVal, Option<String>> = stations
-        .iter()
-        .map(|s| (s.id.clone(), None))
-        .collect();
+    let mut station_slugs: HashMap<IdVal, Option<String>> =
+        stations.iter().map(|s| (s.id.clone(), None)).collect();
     for idl in &idle {
         station_slugs.insert(idl.id.clone(), None);
     }
@@ -8368,10 +8365,7 @@ fn factory_site_plan(
             let mut trial_state: HashMap<IdVal, WeekState> = trial
                 .iter()
                 .map(|p| {
-                    let ws = state
-                        .get(&p.id)
-                        .cloned()
-                        .unwrap_or_else(WeekState::fresh);
+                    let ws = state.get(&p.id).cloned().unwrap_or_else(WeekState::fresh);
                     (p.id.clone(), ws)
                 })
                 .collect();
@@ -8573,7 +8567,10 @@ fn factory_site_plan(
     out.insert("current".to_string(), JsonValue::Object(cur_map));
     out.insert("placed".to_string(), JsonValue::Array(placed_json));
     out.insert("shortHours".to_string(), JsonValue::Array(short_hours_json));
-    out.insert("addPeople".to_string(), add_people(&week, people, names, None));
+    out.insert(
+        "addPeople".to_string(),
+        add_people(&week, people, names, None),
+    );
     out.insert("_hire".to_string(), hire_fields(&week));
 
     Some((JsonValue::Object(out), took))
@@ -8624,10 +8621,7 @@ pub fn factory_staffing(
             );
             m.insert(
                 "typeSlug".to_string(),
-                business
-                    .get("typeSlug")
-                    .cloned()
-                    .unwrap_or(JsonValue::Null),
+                business.get("typeSlug").cloned().unwrap_or(JsonValue::Null),
             );
             m.insert("failed".to_string(), jb(true));
             m.insert("unavailable".to_string(), js("streetFood"));
@@ -8750,7 +8744,8 @@ pub fn factory_staffing(
 }
 
 fn office_always_on(computers: usize, door: i64) -> usize {
-    let wanted = ((OFFICE_ALWAYS_ON * door) as f64 / (OFFICE_FULL_DOOR as f64) + 0.5).floor() as i64;
+    let wanted =
+        ((OFFICE_ALWAYS_ON * door) as f64 / (OFFICE_FULL_DOOR as f64) + 0.5).floor() as i64;
     computers.min(wanted.max(1) as usize)
 }
 
@@ -8799,7 +8794,8 @@ fn office_runs(
 
 fn office_recent(save: &Save, building_obj: u32) -> [[Vec<f64>; 24]; 7] {
     let today = save.root_i64("Day");
-    let mut recent: [[Vec<f64>; 24]; 7] = std::array::from_fn(|_| std::array::from_fn(|_| Vec::new()));
+    let mut recent: [[Vec<f64>; 24]; 7] =
+        std::array::from_fn(|_| std::array::from_fn(|_| Vec::new()));
     let mut days: Vec<(i64, u32)> = Vec::new();
     for entry in save.prop_items(building_obj, "orderHistory") {
         if entry.tag != TAG_OBJ {
@@ -9155,7 +9151,11 @@ fn office_site_plan(
     };
     let usable_bench: Vec<IdVal> = bench
         .iter()
-        .filter(|pid| people.get(*pid).is_some_and(|p| usable(p, Some(skill), "serve")))
+        .filter(|pid| {
+            people
+                .get(*pid)
+                .is_some_and(|p| usable(p, Some(skill), "serve"))
+        })
         .cloned()
         .collect();
     let station_slugs: HashMap<IdVal, Option<String>> = stations
@@ -9351,7 +9351,10 @@ fn office_site_plan(
     out.insert("openAllHours".to_string(), jb(false));
     out.insert("stations".to_string(), JsonValue::Array(table.stations));
     out.insert("people".to_string(), JsonValue::Array(table.people));
-    out.insert("roles".to_string(), JsonValue::Array(vec![JsonValue::Object(role_m)]));
+    out.insert(
+        "roles".to_string(),
+        JsonValue::Array(vec![JsonValue::Object(role_m)]),
+    );
     for (k, v) in fields {
         out.insert(k, v);
     }

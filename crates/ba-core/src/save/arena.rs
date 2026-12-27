@@ -492,7 +492,8 @@ impl Save {
         self.elem_vals.reserve_exact(est_elems);
         self.refs.dense.reserve_exact(est_refs);
         self.str_bytes.reserve_exact(est_str_bytes);
-        self.str_offsets.reserve_exact((est_str_bytes / 20).max(256));
+        self.str_offsets
+            .reserve_exact((est_str_bytes / 20).max(256));
     }
 
     #[inline(always)]
@@ -737,6 +738,11 @@ impl Save {
     #[inline]
     pub fn find_key_id(&self, name: &[u8]) -> Option<u32> {
         self.key_index.get(name).copied()
+    }
+
+    #[inline]
+    pub fn prop_exists(&self, obj_id: u32, name: &str) -> bool {
+        self.get_prop_by_name(obj_id, name).is_some()
     }
 
     #[inline]
@@ -1012,7 +1018,10 @@ impl Save {
             ),
             TAG_REF => {
                 let mut m = Map::new();
-                m.insert("$ref".to_string(), JsonValue::Number(Number::from(val.payload as i32)));
+                m.insert(
+                    "$ref".to_string(),
+                    JsonValue::Number(Number::from(val.payload as i32)),
+                );
                 JsonValue::Object(m)
             }
             TAG_OBJ => {
@@ -1022,11 +1031,16 @@ impl Save {
                 if let Some(tid) = self.obj_type_id(obj_id, obj) {
                     map.insert(
                         "$type".to_string(),
-                        JsonValue::String(String::from_utf8_lossy(self.get_type_bytes(tid)).into_owned()),
+                        JsonValue::String(
+                            String::from_utf8_lossy(self.get_type_bytes(tid)).into_owned(),
+                        ),
                     );
                 }
                 if obj.has_ref_id() {
-                    map.insert("$id".to_string(), JsonValue::Number(Number::from(obj.ref_id)));
+                    map.insert(
+                        "$id".to_string(),
+                        JsonValue::Number(Number::from(obj.ref_id)),
+                    );
                 }
                 let start = obj.prop_start as usize;
                 let end = start + self.obj_prop_len(obj_id, obj);
@@ -1221,9 +1235,8 @@ impl Save {
                 let prop_start = self.props.len() as u32;
                 let prop_len = collected_props.len() as u32;
                 self.props.extend_from_slice(&collected_props);
-                let obj_id = self.push_object(
-                    type_id, ref_id, prop_start, prop_len, items_arr, vals_arr,
-                );
+                let obj_id =
+                    self.push_object(type_id, ref_id, prop_start, prop_len, items_arr, vals_arr);
                 if let Some(rid) = ref_id {
                     self.refs.insert(rid, obj_id);
                 }

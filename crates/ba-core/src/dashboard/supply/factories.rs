@@ -13,16 +13,14 @@ use super::super::util::{
     address_of, fit, item_instances, jb, jf, ji, js, py_round, py_round_int, recipe_item_by_id,
     site_key,
 };
+use super::DeliveryLog;
 use super::common::{
     EatsByMode, LINE_FULL_SLACK, OrderedMap, Pair, STAFF_HOURS_INT, ceil_ten, in_order_str,
     json_f64, json_i64, json_str, off_hours, prop_json_or_null, py_casefold, station_name,
     switched_off,
 };
 use super::flow::{DemEats, DemandSizing, EdgesMap};
-use super::imports::{
-    ContractRec, ImportSupply, import_setting, level_name, raise_import_supply,
-};
-use super::DeliveryLog;
+use super::imports::{ContractRec, ImportSupply, import_setting, level_name, raise_import_supply};
 
 pub fn take_posts(factories: &mut JsonValue) -> HashMap<String, Vec<JsonValue>> {
     let mut posts = HashMap::new();
@@ -253,9 +251,7 @@ fn line_hours(
 ) -> Map<String, JsonValue> {
     let mut posted: Vec<PostedMachine> = posted_in.to_vec();
     posted.sort_by(|a, b| a.slot.cmp(&b.slot).then_with(|| a.id_str.cmp(&b.id_str)));
-    let least = posted
-        .iter()
-        .min_by_key(|m| m.days.iter().sum::<i64>());
+    let least = posted.iter().min_by_key(|m| m.days.iter().sum::<i64>());
     let weekly: i64 = least.map(|m| m.days.iter().sum::<i64>()).unwrap_or(0);
     let now = weekly / 7;
     let thin = least.map(|m| {
@@ -677,7 +673,9 @@ where
             };
             let priority = save.prop_i64(item_obj, "priority").unwrap_or(0);
             let slot = priority + 1;
-            let rid = save.prop_str(item_obj, "selectedRecipeId").map(str::to_string);
+            let rid = save
+                .prop_str(item_obj, "selectedRecipeId")
+                .map(str::to_string);
             let id_json = prop_json_or_null(save, item_obj, "id");
             if switched_off(save, item_obj) {
                 switched_off_map
@@ -861,9 +859,7 @@ where
                 has_unread = true;
             }
         }
-        if has_unread
-            && let Some(h) = held.get(key)
-        {
+        if has_unread && let Some(h) = held.get(key) {
             for (item, &units) in h {
                 if units > 0 {
                     unread_pairs.insert((key.clone(), item.clone()));
@@ -877,10 +873,7 @@ where
         for (slug, _) in named_lines {
             if let Some(ings) = recipes[slug].get("ingredients").and_then(|v| v.as_array()) {
                 for ing in ings {
-                    feeds
-                        .entry(resolve(ing))
-                        .or_default()
-                        .insert(slug.clone());
+                    feeds.entry(resolve(ing)).or_default().insert(slug.clone());
                 }
             }
         }
@@ -1032,7 +1025,9 @@ where
                 let mut um = Map::new();
                 um.insert(
                     "rid".to_string(),
-                    rid.as_ref().map(|r| js(r.clone())).unwrap_or(JsonValue::Null),
+                    rid.as_ref()
+                        .map(|r| js(r.clone()))
+                        .unwrap_or(JsonValue::Null),
                 );
                 um.insert("workstation".to_string(), js(station_name(names, station)));
                 um.insert(
@@ -1120,8 +1115,14 @@ where
 
             let cap_slug = capacity.get(&slug).copied().unwrap_or(0.0);
             let here = dem_eats.lines_share(sizing, key, &slug);
-            let (wanted_raw, ramp) =
-                sizing.demand(key, &slug, &HashSet::new(), Some(&mut dem_eats), true, "dem");
+            let (wanted_raw, ramp) = sizing.demand(
+                key,
+                &slug,
+                &HashSet::new(),
+                Some(&mut dem_eats),
+                true,
+                "dem",
+            );
             let wanted = wanted_raw * here;
             let split = if cap_slug != 0.0 {
                 here * makes / cap_slug
@@ -1171,28 +1172,22 @@ where
                         "sales",
                     )
                     .0;
-                let mut from_sites: Vec<String> = via
-                    .into_iter()
-                    .filter(|v| index.contains_key(v))
-                    .collect();
+                let mut from_sites: Vec<String> =
+                    via.into_iter().filter(|v| index.contains_key(v)).collect();
                 from_sites.sort_by_cached_key(|v| named_by(v));
                 let link_makes = py_round_int(py_round(brings, 6));
                 let link_need = py_round_int(py_round(drawn * (1.0 + SUPPLY_MARGIN), 6));
                 let link_diff = link_makes - link_need;
                 let replace = match &chain_key {
                     None => true,
-                    Some(ck) => {
-                        (chain_diff, named_by(ck)) > (link_diff, named_by(&at))
-                    }
+                    Some(ck) => (chain_diff, named_by(ck)) > (link_diff, named_by(&at)),
                 };
                 if replace {
                     let mut lm = Map::new();
                     lm.insert("at".to_string(), ji(index[&at] as i64));
                     lm.insert(
                         "from".to_string(),
-                        JsonValue::Array(
-                            from_sites.iter().map(|v| ji(index[v] as i64)).collect(),
-                        ),
+                        JsonValue::Array(from_sites.iter().map(|v| ji(index[v] as i64)).collect()),
                     );
                     lm.insert("makes".to_string(), ji(link_makes));
                     lm.insert("need".to_string(), ji(link_need));
@@ -1202,9 +1197,8 @@ where
                 }
             }
 
-            *dem_out
-                .entry((key.clone(), slug.clone()))
-                .or_insert(0.0) += makes.min(dem_makes * (1.0 + SUPPLY_MARGIN));
+            *dem_out.entry((key.clone(), slug.clone())).or_insert(0.0) +=
+                makes.min(dem_makes * (1.0 + SUPPLY_MARGIN));
 
             let make_back = ships
                 .min(makes / 24.0 * hours_today)
@@ -1215,7 +1209,9 @@ where
             let mut lm = Map::new();
             lm.insert(
                 "rid".to_string(),
-                rid.as_ref().map(|r| js(r.clone())).unwrap_or(JsonValue::Null),
+                rid.as_ref()
+                    .map(|r| js(r.clone()))
+                    .unwrap_or(JsonValue::Null),
             );
             lm.insert("item".to_string(), js(json_str(rec.get("item"))));
             lm.insert("slug".to_string(), js(slug.clone()));
@@ -1248,7 +1244,10 @@ where
                 "piling".to_string(),
                 jb((stock as f64) > makes * PILE_DAYS && ships < makes * share * 0.8),
             );
-            lm.insert("limit".to_string(), limit.map(ji).unwrap_or(JsonValue::Null));
+            lm.insert(
+                "limit".to_string(),
+                limit.map(ji).unwrap_or(JsonValue::Null),
+            );
             lm.insert("limitHeld".to_string(), jb(limit_held));
             lm.insert("atRoster".to_string(), ji(py_round_int(makes * share)));
             lm.insert("hoursWeek".to_string(), ji(hours_week));
@@ -1386,12 +1385,14 @@ where
                     .and_then(|v| v.as_array())
                     .map(|a| a.iter().map(|x| json_str(Some(x)).to_string()).collect())
                     .unwrap_or_default();
-                let pairs: Vec<(String, String)> =
-                    missing.iter().cloned().zip(mslugs).collect();
+                let pairs: Vec<(String, String)> = missing.iter().cloned().zip(mslugs).collect();
                 stopped_lines.insert(litem.clone(), missing);
                 stopped_pairs.insert(litem.clone(), pairs);
             }
-            let lh = line.get("limitHeld").and_then(|v| v.as_bool()).unwrap_or(false);
+            let lh = line
+                .get("limitHeld")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
             let entry = held_lines.entry(litem).or_insert(true);
             *entry = *entry && lh;
             if !lh {
@@ -1445,9 +1446,8 @@ where
                 } else {
                     (0.0, ji(0))
                 };
-            let direct = own_import.is_some()
-                && warehouse_need_f == 0.0
-                && !(mixed && direct_weekly == 0);
+            let direct =
+                own_import.is_some() && warehouse_need_f == 0.0 && !(mixed && direct_weekly == 0);
             let import_source: Option<String> = if direct {
                 Some(key.clone())
             } else if let Some(ref src) = source_opt
@@ -1458,10 +1458,7 @@ where
                 None
             };
 
-            let all_stopped = row
-                .lines
-                .iter()
-                .all(|ln| stopped_lines.contains_key(ln));
+            let all_stopped = row.lines.iter().all(|ln| stopped_lines.contains_key(ln));
             let mut waiting: Vec<(String, String)> = if all_stopped {
                 let mut set: HashSet<(String, String)> = HashSet::new();
                 for ln in &row.lines {
@@ -1536,13 +1533,9 @@ where
             };
             row.stalled = row.known && row.arrives_n == 0 && row.depot_stock > 0;
             if own_import.is_some() {
-                *depot_need
-                    .entry((key.clone(), slug.clone()))
-                    .or_insert(0.0) += direct_need_f;
+                *depot_need.entry((key.clone(), slug.clone())).or_insert(0.0) += direct_need_f;
             }
-            if has_source
-                && let Some(ref isrc) = import_source
-            {
+            if has_source && let Some(ref isrc) = import_source {
                 *depot_need
                     .entry((isrc.clone(), slug.clone()))
                     .or_insert(0.0) += warehouse_need_f;
@@ -1552,9 +1545,7 @@ where
                     .entry((key.clone(), slug.clone()))
                     .or_default()
                     .extend(row.ramp.iter().copied());
-                if has_source
-                    && let Some(ref isrc) = import_source
-                {
+                if has_source && let Some(ref isrc) = import_source {
                     ramp_at
                         .entry((isrc.clone(), slug.clone()))
                         .or_default()
@@ -1752,8 +1743,8 @@ where
             } else {
                 (weekly_need - to_factories).max(0.0)
             };
-            let import_paused = supply
-                .is_some_and(|s| s.weekly == 0 && s.paused_weekly != 0 && !covered);
+            let import_paused =
+                supply.is_some_and(|s| s.weekly == 0 && s.paused_weekly != 0 && !covered);
             let import_fit = supply.map(|s| {
                 if weekly_need != 0.0 && s.weekly == 0 {
                     "short"
@@ -1763,11 +1754,7 @@ where
             });
             let mut made_at_vec: Vec<usize> = made_by
                 .get(&row.slug)
-                .map(|set| {
-                    set.iter()
-                        .filter_map(|k| index.get(k).copied())
-                        .collect()
-                })
+                .map(|set| set.iter().filter_map(|k| index.get(k).copied()).collect())
                 .unwrap_or_default();
             made_at_vec.sort_unstable();
 
@@ -1989,15 +1976,12 @@ where
         sm.insert("running".to_string(), ji(site.running));
         sm.insert(
             "lines".to_string(),
-            JsonValue::Array(
-                site.lines
-                    .iter()
-                    .cloned()
-                    .map(JsonValue::Object)
-                    .collect(),
-            ),
+            JsonValue::Array(site.lines.iter().cloned().map(JsonValue::Object).collect()),
         );
-        sm.insert("unnamed".to_string(), JsonValue::Array(site.unnamed.clone()));
+        sm.insert(
+            "unnamed".to_string(),
+            JsonValue::Array(site.unnamed.clone()),
+        );
         sm.insert(
             "needs".to_string(),
             JsonValue::Array(needs_vec.into_iter().map(JsonValue::Object).collect()),
@@ -2046,7 +2030,10 @@ where
             if let Some(arr) = site.get("lines").and_then(|v| v.as_array()) {
                 for (li, line) in arr.iter().enumerate() {
                     let slug = json_str(line.get("slug")).to_string();
-                    lines_at.entry((key.clone(), slug)).or_default().push((si, li));
+                    lines_at
+                        .entry((key.clone(), slug))
+                        .or_default()
+                        .push((si, li));
                 }
             }
         }
@@ -2109,13 +2096,15 @@ where
         }
     }
 
-    let total_machines: i64 = sites_json
-        .iter()
-        .map(|s| json_i64(s.get("machines")))
-        .sum();
+    let total_machines: i64 = sites_json.iter().map(|s| json_i64(s.get("machines"))).sum();
     let total_unnamed: i64 = sites_json
         .iter()
-        .flat_map(|s| s.get("unnamed").and_then(|v| v.as_array()).into_iter().flatten())
+        .flat_map(|s| {
+            s.get("unnamed")
+                .and_then(|v| v.as_array())
+                .into_iter()
+                .flatten()
+        })
         .map(|u| json_i64(u.get("machines")))
         .sum();
     let mut aliases = Map::new();

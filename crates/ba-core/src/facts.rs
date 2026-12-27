@@ -261,8 +261,8 @@ pub fn validate(
     {
         return Err("Unsupported building facts schema or calculation model".to_string());
     }
-    let serialized = serde_json::to_string(facts)
-        .map_err(|_| "Building facts are too large".to_string())?;
+    let serialized =
+        serde_json::to_string(facts).map_err(|_| "Building facts are too large".to_string())?;
     if serialized.len() > MAX_FACTS {
         return Err("Building facts are too large".to_string());
     }
@@ -426,10 +426,8 @@ pub fn validate(
             let Some(mobj) = mkt.as_object() else {
                 return Err("Invalid marketing multipliers".to_string());
             };
-            if !number(
-                mobj.get("reachMultiplier").unwrap_or(&JsonValue::Null),
-                0.0,
-            ) || !number(mobj.get("strength").unwrap_or(&JsonValue::Null), 0.0)
+            if !number(mobj.get("reachMultiplier").unwrap_or(&JsonValue::Null), 0.0)
+                || !number(mobj.get("strength").unwrap_or(&JsonValue::Null), 0.0)
             {
                 return Err("Invalid marketing multipliers".to_string());
             }
@@ -728,10 +726,7 @@ pub fn pack(raw: &[u8], facts: &JsonValue) -> Result<Vec<u8>, String> {
         JsonValue::String("big-copilot-save".to_string()),
     );
     obj.insert("version".to_string(), JsonValue::Number(Number::from(1)));
-    obj.insert(
-        "save".to_string(),
-        JsonValue::String(STANDARD.encode(raw)),
-    );
+    obj.insert("save".to_string(), JsonValue::String(STANDARD.encode(raw)));
     obj.insert("facts".to_string(), facts.clone());
     serde_json::to_vec(&JsonValue::Object(obj)).map_err(|_| "Failed to pack save".to_string())
 }
@@ -845,9 +840,7 @@ pub fn alcware(value: &str) -> Result<Vec<AlcwareRecord>, String> {
     };
 
     let version = read_i32(&mut pos)?;
-    if value.get(..5) != Some(format!("RCR{version}:").as_str())
-        || !matches!(version, 3..=5)
-    {
+    if value.get(..5) != Some(format!("RCR{version}:").as_str()) || !matches!(version, 3..=5) {
         return Err("Unsupported renovation version".to_string());
     }
     let _ = read_i32(&mut pos)?;
@@ -882,11 +875,7 @@ pub fn alcware(value: &str) -> Result<Vec<AlcwareRecord>, String> {
             let _ = read_u8(&mut pos)?;
             let _ = read_f32(&mut pos)?;
         }
-        if street.is_empty()
-            || number_ < 0
-            || version_ < 0
-            || size.is_empty()
-            || original_area < 0
+        if street.is_empty() || number_ < 0 || version_ < 0 || size.is_empty() || original_area < 0
         {
             return Err("Invalid renovation record".to_string());
         }
@@ -1058,9 +1047,7 @@ pub fn resolve(
                 )
                 .to_string();
             let cap_val = iobj.get("capacity").unwrap_or(&JsonValue::Null);
-            let layout_cap = if !cap_val.is_null()
-                && cap_val.as_f64().is_some_and(|c| c >= 0.0)
-            {
+            let layout_cap = if !cap_val.is_null() && cap_val.as_f64().is_some_and(|c| c >= 0.0) {
                 cap_val.clone()
             } else {
                 JsonValue::Null
@@ -1104,7 +1091,10 @@ pub fn resolve(
                 let mut rules = mobj.clone();
                 rules.insert("types".to_string(), ts.clone());
                 if cap_is_zero {
-                    rules.insert("reachMultiplier".to_string(), JsonValue::Number(Number::from(0)));
+                    rules.insert(
+                        "reachMultiplier".to_string(),
+                        JsonValue::Number(Number::from(0)),
+                    );
                 }
                 robj.insert("marketingRules".to_string(), JsonValue::Object(rules));
             } else {

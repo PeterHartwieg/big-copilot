@@ -155,7 +155,7 @@ with patch("builtins.open", changed):
       const leaf = pathname.split('/').at(-1);
       const entry=current.manifest.files[leaf];
       if(entry) bytes=current.assets.get('/'+entry.url);
-      else if(leaf.endsWith('.py') && fs.existsSync(path.join(root, leaf))) bytes = fs.readFileSync(path.join(root, leaf));
+      else if(current.oldBytes && leaf.endsWith('.py') && fs.existsSync(path.join(root, leaf))) bytes = fs.readFileSync(path.join(root, leaf));
       if(current.oldBytes && pathname==='/py/ba_dashboard.py') bytes=oldDashboard;
       if(current.oldBytes) headers['Cache-Control']='public, max-age=31536000, immutable';
     }
@@ -416,7 +416,7 @@ for (const broken of ['missingStyle','badStyleIntegrity']) {
   });
 }
 
-test('actual pre-manifest worker starting across deploy with a partial old cache exposes the documented migration window',async t=>{
+test('pre-manifest worker starting across the WASM deploy fails cleanly instead of mixing Python and WASM assets',async t=>{
   const ctx=await context(t),page=await ctx.newPage();
   active='oldBytes'; phase='legacy-bytes-prime';
   await page.goto(base+'/legacy-bootstrap');
@@ -435,27 +435,24 @@ test('actual pre-manifest worker starting across deploy with a partial old cache
   t.after(()=>{release(); legacyHold=null; legacyRequestArrived=null;});
   phase='legacy-bytes-start';
   await page.evaluate(()=>{
-    window.legacyReady=new Promise((resolve,reject)=>{
+    window.legacyFailure=new Promise((resolve,reject)=>{
       const worker=new Worker('/worker.js?v=legacy-A',{type:'module'});
       window.legacyWorker=worker;
       worker.onmessage=({data})=>{
-        if(data.kind==='startup-failed') reject(new Error(data.error));
-        if(data.kind==='progress' && data.stage==='ready') resolve();
+        if(data.kind==='startup-failed') resolve(data.error);
+        if(data.kind==='progress' && data.stage==='ready') reject(new Error('legacy worker unexpectedly booted on clean WASM deploy'));
       };
-      worker.onerror=event=>reject(new Error(event.message));
+      worker.onerror=event=>resolve(event.message);
     });
   });
   await requested;
   assert.ok(traffic('legacy-bytes-start').some(row=>row.url==='/worker.js?v=legacy-A' && row.status===200));
   active='data'; phase='legacy-bytes-after-deploy'; release();
-  await page.evaluate(()=>window.legacyReady);
+  const err=await page.evaluate(()=>window.legacyFailure);
+  assert.match(err,/404/);
   const rows=traffic('legacy-bytes-after-deploy');
-  assert.equal([...traffic('legacy-bytes-start'),...rows].filter(row=>row.url.startsWith('/py/ba_save.py') || row.url.startsWith('/py/ba_dashboard.py')).length,0,
-    'actual running worker A reused its cached code despite the new no-store headers');
-  const data=rows.find(row=>row.url==='/py/ba_item_prices.json?v=legacy-A');
-  assert.equal(data?.status,200);
-  assert.equal(data.digest,variants.data.manifest.files['ba_item_prices.json'].sha256,
-    'uncached old stamped data URL serves the current B bytes: this historical caller has no digest check');
+  assert.ok(rows.some(row=>row.url.startsWith('/py/ba_facts.py') && row.status===404),
+    'clean WASM deploy serves no /py/*.py files, forcing a clean reload instead of mixing releases');
   await page.evaluate(()=>window.legacyWorker.terminate());
 });
 

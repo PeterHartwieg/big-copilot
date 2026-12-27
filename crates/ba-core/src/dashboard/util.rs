@@ -229,10 +229,22 @@ pub const RECIPE_ITEMS: [(&str, &str); 62] = [
     ("2ovCFgDUpUaXYWlwGNBA9w==", "ba:itemname_cheeseplatter"),
     ("spcAv9c2SU2D88vyBHT0iA==", "ba:itemname_cigar"),
     ("SAgLVvhYkUaeLryoFEtneQ==", "ba:itemname_cigarette"),
-    ("vVvk67SwE0uGGv5fIFdfwQ==", "ba:itemname_classiccheapfemaleclothing"),
-    ("adOIn3ReSUaZtmeMVOJg1A==", "ba:itemname_classiccheapmaleclothing"),
-    ("xKnvtsotTE6OgAYki+7pKA==", "ba:itemname_classicexpensivefemaleclothing"),
-    ("dUXBvSJiU0KNFDdrLVMpg==", "ba:itemname_classicexpensivemaleclothing"),
+    (
+        "vVvk67SwE0uGGv5fIFdfwQ==",
+        "ba:itemname_classiccheapfemaleclothing",
+    ),
+    (
+        "adOIn3ReSUaZtmeMVOJg1A==",
+        "ba:itemname_classiccheapmaleclothing",
+    ),
+    (
+        "xKnvtsotTE6OgAYki+7pKA==",
+        "ba:itemname_classicexpensivefemaleclothing",
+    ),
+    (
+        "dUXBvSJiU0KNFDdrLVMpg==",
+        "ba:itemname_classicexpensivemaleclothing",
+    ),
     ("UnFkOENySk2hnZTdhlEPpg==", "ba:itemname_cottoncandy"),
     ("P+91dxSpz0OKelineyYEuA==", "ba:itemname_croissant"),
     ("Rvh1C8xMXESQqWKUQSCWOQ==", "ba:itemname_cupcake"),
@@ -256,10 +268,22 @@ pub const RECIPE_ITEMS: [(&str, &str); 62] = [
     ("iCfnLPkwnkiYKcatlxDfw==", "ba:itemname_limitededitionbook"),
     ("teJUZQgihU2Lw5eFGL8bYQ==", "ba:itemname_margarita"),
     ("XMndnWD5o0SgWbgdUecVw==", "ba:itemname_martini"),
-    ("i7Bt1uozD0KhiKPIVvYYJw==", "ba:itemname_moderncheapfemaleclothing"),
-    ("PqztEZTuVEyfrK5vDJJJ1w==", "ba:itemname_moderncheapmaleclothing"),
-    ("GITZ2ncOGUaNEesypJrLcA==", "ba:itemname_modernexpensivefemaleclothing"),
-    ("+YCYRm8Ct0eqxFBFD1+2g==", "ba:itemname_modernexpensivemaleclothing"),
+    (
+        "i7Bt1uozD0KhiKPIVvYYJw==",
+        "ba:itemname_moderncheapfemaleclothing",
+    ),
+    (
+        "PqztEZTuVEyfrK5vDJJJ1w==",
+        "ba:itemname_moderncheapmaleclothing",
+    ),
+    (
+        "GITZ2ncOGUaNEesypJrLcA==",
+        "ba:itemname_modernexpensivefemaleclothing",
+    ),
+    (
+        "+YCYRm8Ct0eqxFBFD1+2g==",
+        "ba:itemname_modernexpensivemaleclothing",
+    ),
     ("T4wN5+QR6ESpDVZRWvHdBg==", "ba:itemname_motivationalbook"),
     ("3ItGMbz99kiYApVBzNOx5Q==", "ba:itemname_novel"),
     ("bP2tJxM8mkO+wCyz0qvJQ==", "ba:itemname_paperbag"),
@@ -726,10 +750,7 @@ pub fn find_markdown_links(text: &str, prefix: &str) -> Vec<(String, String)> {
             if let Some(open_bracket) = text[..close_bracket].rfind('[') {
                 let label = &text[open_bracket + 1..close_bracket];
                 if !label.is_empty() && !label.contains(']') {
-                    out.push((
-                        label.to_string(),
-                        text[slug_start..slug_end].to_string(),
-                    ));
+                    out.push((label.to_string(), text[slug_start..slug_end].to_string()));
                 }
             }
             pos = slug_end + 1;
@@ -768,10 +789,7 @@ pub fn service_stations(names: &Names) -> HashMap<String, (String, i64)> {
             continue;
         }
         let skill_tail = &after_st[mid + "](skill-".len()..];
-        let skill_len = skill_tail
-            .bytes()
-            .take_while(|&b| is_slug_char(b))
-            .count();
+        let skill_len = skill_tail.bytes().take_while(|&b| is_slug_char(b)).count();
         if skill_len == 0 || skill_tail.as_bytes().get(skill_len) != Some(&b')') {
             continue;
         }
@@ -990,7 +1008,10 @@ pub fn recipes(names: &Names) -> Map<String, JsonValue> {
                 continue;
             }
             let after_num = trimmed[num_len..].trim_start();
-            let after_x = match after_num.strip_prefix('X').or_else(|| after_num.strip_prefix('x')) {
+            let after_x = match after_num
+                .strip_prefix('X')
+                .or_else(|| after_num.strip_prefix('x'))
+            {
                 Some(r) => r.trim_start(),
                 None => continue,
             };
@@ -1056,7 +1077,11 @@ pub fn find_sold_links(block: &str) -> Vec<(String, String, bool)> {
         let Some((close_bracket, is_prod)) = next else {
             break;
         };
-        let prefix_len = if is_prod { "](products-".len() } else { "](fees-".len() };
+        let prefix_len = if is_prod {
+            "](products-".len()
+        } else {
+            "](fees-".len()
+        };
         let slug_start = close_bracket + prefix_len;
         let mut slug_end = slug_start;
         while slug_end < bytes.len() && is_slug_char(bytes[slug_end]) {
@@ -1157,7 +1182,12 @@ pub fn type_ranges(names: &Names) -> (BTreeMap<String, BTreeSet<String>>, BTreeS
             let Some((close_b, is_prod)) = next else {
                 break;
             };
-            let start = close_b + if is_prod { "](products-".len() } else { "](fees-".len() };
+            let start = close_b
+                + if is_prod {
+                    "](products-".len()
+                } else {
+                    "](fees-".len()
+                };
             let mut slug_end = start;
             while slug_end < bytes.len() && is_slug_char(bytes[slug_end]) {
                 slug_end += 1;
@@ -1214,7 +1244,11 @@ pub fn workstations(names: &Names) -> Map<String, JsonValue> {
         let Some(ws) = rest.strip_suffix("_content") else {
             continue;
         };
-        if ws.is_empty() || !ws.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit()) {
+        if ws.is_empty()
+            || !ws
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+        {
             continue;
         }
         let (machines_s, rest_s) = match text.split_once("To an Assembly Machine") {
@@ -1424,7 +1458,10 @@ pub fn profile_peak_day(profile: Option<&[JsonValue]>) -> Option<String> {
     let mut best_idx = 0;
     let mut best_val = i64::MIN;
     for (i, row) in p.iter().enumerate() {
-        let idx = row.get("index").and_then(|v| v.as_i64()).unwrap_or(i64::MIN);
+        let idx = row
+            .get("index")
+            .and_then(|v| v.as_i64())
+            .unwrap_or(i64::MIN);
         if idx > best_val {
             best_val = idx;
             best_idx = i;
@@ -1629,7 +1666,10 @@ pub fn deposit_estimate(
             .and_then(|v| v.as_bool())
             == Some(true)
     {
-        let days = occ.get("depositDays").and_then(|v| v.as_i64()).unwrap_or(15);
+        let days = occ
+            .get("depositDays")
+            .and_then(|v| v.as_i64())
+            .unwrap_or(15);
         return Some(r * days);
     }
     let r = rent.filter(|&v| v != 0)?;
@@ -1692,7 +1732,10 @@ pub fn marketing_score(
                 if i < 6 {
                     seen[i] = true;
                 }
-                reach += types[i].get("reach").and_then(|v| v.as_f64()).unwrap_or(0.0);
+                reach += types[i]
+                    .get("reach")
+                    .and_then(|v| v.as_f64())
+                    .unwrap_or(0.0);
             }
         }
     } else {
@@ -2044,7 +2087,7 @@ pub fn house_rule(save: &Save, gv_obj: Option<u32>, key: &str) -> f64 {
 
 pub fn days_per_year(save: &Save, gv_obj: Option<u32>) -> i64 {
     match gv_obj.and_then(|g| save.prop_i64(g, "daysPerYear")) {
-        Some(v) if v != 0 => v,
+        Some(v) if v > 0 => v,
         _ => DAYS_PER_YEAR,
     }
 }
@@ -2052,8 +2095,9 @@ pub fn days_per_year(save: &Save, gv_obj: Option<u32>) -> i64 {
 pub fn city_date(save: &Save, day: i64) -> String {
     let gv = save.root_obj("gameVariables");
     let per_year = days_per_year(save, gv);
-    let year = (day - 1).div_euclid(per_year) + 1;
-    let d = (day - 1).rem_euclid(per_year) + 1;
+    let zero_based = day.saturating_sub(1);
+    let year = zero_based.div_euclid(per_year).saturating_add(1);
+    let d = zero_based.rem_euclid(per_year).saturating_add(1);
     format!("Year {year}, day {d} of {per_year}")
 }
 
@@ -2142,7 +2186,10 @@ pub fn net_worth(
     }
     let entries = history.ledger_entries(character);
     for entry in entries.into_iter().rev() {
-        let eday = entry.get("day").and_then(|v| v.as_i64()).unwrap_or(i64::MAX);
+        let eday = entry
+            .get("day")
+            .and_then(|v| v.as_i64())
+            .unwrap_or(i64::MAX);
         if eday <= day
             && let Some(nw) = entry.get("netWorth").and_then(|v| v.as_f64())
             && nw != 0.0

@@ -311,30 +311,53 @@ pub fn ee_office(save: &Save, addr: (&str, i64), business_type: &str) -> Option<
     let forced_closed = location.get("ConnectivityForcedClosed") == Some(&JsonValue::Bool(true));
 
     let mut out = Map::new();
-    out.insert("internet".to_string(), JsonValue::Number(Number::from(internet)));
+    out.insert(
+        "internet".to_string(),
+        JsonValue::Number(Number::from(internet)),
+    );
     out.insert(
         "workspace".to_string(),
         JsonValue::Number(Number::from(workspace)),
     );
-    out.insert("software".to_string(), JsonValue::Number(Number::from(software)));
-    out.insert("required".to_string(), JsonValue::Bool(!providers.is_empty()));
+    out.insert(
+        "software".to_string(),
+        JsonValue::Number(Number::from(software)),
+    );
+    out.insert(
+        "required".to_string(),
+        JsonValue::Bool(!providers.is_empty()),
+    );
     out.insert("cloud".to_string(), JsonValue::String(cloud));
     out.insert("forcedClosed".to_string(), JsonValue::Bool(forced_closed));
     Some(JsonValue::Object(out))
 }
 
-pub fn ee_office_capacity(save: &Save, addr: (&str, i64), business_type: &str, capacity: i64) -> i64 {
+pub fn ee_office_capacity(
+    save: &Save,
+    addr: (&str, i64),
+    business_type: &str,
+    capacity: i64,
+) -> i64 {
     let Some(office) = ee_office(save, addr, business_type) else {
         return capacity;
     };
     let forced = office.get("forcedClosed") == Some(&JsonValue::Bool(true));
-    let internet = office.get("internet").and_then(json_strict_int).unwrap_or(0);
+    let internet = office
+        .get("internet")
+        .and_then(json_strict_int)
+        .unwrap_or(0);
     if forced || internet == 0 {
         return 0;
     }
     let required = office.get("required") == Some(&JsonValue::Bool(true));
-    let sw = office.get("software").and_then(json_strict_int).unwrap_or(0);
-    let ws = office.get("workspace").and_then(json_strict_int).unwrap_or(0);
+    let sw = office
+        .get("software")
+        .and_then(json_strict_int)
+        .unwrap_or(0);
+    let ws = office
+        .get("workspace")
+        .and_then(json_strict_int)
+        .unwrap_or(0);
     let cloud = office.get("cloud").and_then(|v| v.as_str()).unwrap_or("");
     let software_ok = !required || sw > 0;
     let factor = (1.0_f64
@@ -406,7 +429,12 @@ pub fn ee_multiplier(row: &JsonValue) -> f64 {
     base * dist
 }
 
-pub fn ee_rent(vanilla: Option<f64>, row: &JsonValue, inputs: &JsonValue, owned: bool) -> Option<f64> {
+pub fn ee_rent(
+    vanilla: Option<f64>,
+    row: &JsonValue,
+    inputs: &JsonValue,
+    owned: bool,
+) -> Option<f64> {
     if owned {
         return Some(0.0);
     }
@@ -545,7 +573,14 @@ where
     );
     rent_m.insert(
         "source".to_string(),
-        JsonValue::String(if votes.is_empty() { "preference" } else { "leases" }.to_string()),
+        JsonValue::String(
+            if votes.is_empty() {
+                "preference"
+            } else {
+                "leases"
+            }
+            .to_string(),
+        ),
     );
     rent_m.insert(
         "leases".to_string(),
@@ -644,12 +679,7 @@ where
             }
         }
         let all_days: Vec<i64> = day_set.into_iter().collect();
-        let last7: HashSet<i64> = all_days
-            .iter()
-            .rev()
-            .take(7)
-            .copied()
-            .collect();
+        let last7: HashSet<i64> = all_days.iter().rev().take(7).copied().collect();
         let mut total_amt = 0.0f64;
         let mut total_area = 0.0f64;
         let mut sites: HashSet<(String, i64)> = HashSet::new();
@@ -673,7 +703,10 @@ where
                     .map(JsonValue::Number)
                     .unwrap_or(JsonValue::Null),
             );
-            obs.insert("source".to_string(), JsonValue::String("charges".to_string()));
+            obs.insert(
+                "source".to_string(),
+                JsonValue::String("charges".to_string()),
+            );
             obs.insert(
                 "sites".to_string(),
                 JsonValue::Number(Number::from(sites.len() as u64)),

@@ -12,12 +12,14 @@ const BEGIN_ITEMS: u8 = 0x06;
 const END_ITEMS: u8 = 0x07;
 const PACKED_ITEMS: u8 = 0x08;
 const STRING_CACHE_CHARS: usize = 64;
+const MAX_DECODED_ELEMENTS: usize = 16_000_000;
+const MAX_RAW_SPANS: usize = 500_000;
 
 const IS_PROP_TAG: [bool; 256] = {
     let mut t = [false; 256];
     let tags = [
-        0x01u8, 0x03, 0x09, 0x0B, 0x0D, 0x0F, 0x11, 0x13, 0x15, 0x17, 0x19, 0x1B, 0x1D, 0x1F,
-        0x21, 0x23, 0x25, 0x27, 0x29, 0x2B, 0x2D, 0x32,
+        0x01u8, 0x03, 0x09, 0x0B, 0x0D, 0x0F, 0x11, 0x13, 0x15, 0x17, 0x19, 0x1B, 0x1D, 0x1F, 0x21,
+        0x23, 0x25, 0x27, 0x29, 0x2B, 0x2D, 0x32,
     ];
     let mut i = 0;
     while i < tags.len() {
@@ -55,11 +57,7 @@ pub fn decode_save(compressed: &[u8], limit: usize) -> Result<Save, DecodeError>
             compressed[compressed.len() - 2],
             compressed[compressed.len() - 1],
         ]) as usize;
-        Some(
-            isize_le
-                .min(limit)
-                .min(compressed.len().saturating_mul(20)),
-        )
+        Some(isize_le.min(limit).min(compressed.len().saturating_mul(20)))
     } else {
         None
     };
@@ -373,14 +371,22 @@ impl<R: BufRead> Decoder<R> {
         let mut large_key_map: Option<FxHashMap<u32, usize>> = None;
 
         loop {
+            if self
+                .save
+                .elem_tags
+                .len()
+                .saturating_add(self.scratch_elems.len())
+                >= MAX_DECODED_ELEMENTS
+            {
+                return Err(DecodeError::Format("save exceeds decoded memory budget"));
+            }
             let avail = self.stream.buffered();
             if avail.len() >= 144 {
                 let tag = avail[0];
                 if tag == END_OBJECT {
                     self.stream.advance(1);
-                    return self.finish_body(
-                        type_id, ref_id, prop_base, val_base, items_arr, has_vals,
-                    );
+                    return self
+                        .finish_body(type_id, ref_id, prop_base, val_base, items_arr, has_vals);
                 }
                 if IS_PROP_TAG[tag as usize] && avail[1] == 1 {
                     let n = i32::from_le_bytes([avail[2], avail[3], avail[4], avail[5]]);
@@ -443,14 +449,14 @@ impl<R: BufRead> Decoder<R> {
                                 Value::i32_val(v)
                             }
                             0x13 => {
-                                let v = i16::from_le_bytes([avail[key_end], avail[key_end + 1]])
-                                    as i32;
+                                let v =
+                                    i16::from_le_bytes([avail[key_end], avail[key_end + 1]]) as i32;
                                 self.stream.advance(key_end + 2);
                                 Value::i32_val(v)
                             }
                             0x15 => {
-                                let v = u16::from_le_bytes([avail[key_end], avail[key_end + 1]])
-                                    as i32;
+                                let v =
+                                    u16::from_le_bytes([avail[key_end], avail[key_end + 1]]) as i32;
                                 self.stream.advance(key_end + 2);
                                 Value::i32_val(v)
                             }
@@ -585,9 +591,7 @@ impl<R: BufRead> Decoder<R> {
                 continue;
             }
             if tag == END_OBJECT {
-                return self.finish_body(
-                    type_id, ref_id, prop_base, val_base, items_arr, has_vals,
-                );
+                return self.finish_body(type_id, ref_id, prop_base, val_base, items_arr, has_vals);
             }
             if tag == BEGIN_ITEMS {
                 items_arr = Some(self.read_items(depth)?);
@@ -731,6 +735,15 @@ impl<R: BufRead> Decoder<R> {
         let _ = self.stream.read_i64()?;
         let elem_base = self.scratch_elems.len();
         loop {
+            if self
+                .save
+                .elem_tags
+                .len()
+                .saturating_add(self.scratch_elems.len())
+                >= MAX_DECODED_ELEMENTS
+            {
+                return Err(DecodeError::Format("save exceeds decoded memory budget"));
+            }
             let avail = self.stream.buffered();
             if avail.len() >= 9 {
                 let mark = avail[0];
@@ -803,8 +816,14 @@ impl<R: BufRead> Decoder<R> {
         let slice = &self.scratch_elems[elem_base..];
         let len = slice.len() as u32;
         if !slice.is_empty() {
-            self.save.elem_tags.reserve(slice.len());
-            self.save.elem_vals.reserve(slice.len());
+            self.save
+                .elem_tags
+                .try_reserve(slice.len())
+                .map_err(|_| DecodeError::Format("save exceeds decoded memory budget"))?;
+            self.save
+                .elem_vals
+                .try_reserve(slice.len())
+                .map_err(|_| DecodeError::Format("save exceeds decoded memory budget"))?;
             for &v in slice {
                 self.save.elem_tags.push(v.tag);
                 self.save.elem_vals.push(v.payload);
@@ -832,6 +851,9 @@ impl<R: BufRead> Decoder<R> {
         if total_bytes > self.stream.remaining_limit() {
             return Err(DecodeError::Format("packed array exceeds stream bounds"));
         }
+        if count > MAX_DECODED_ELEMENTS.saturating_sub(self.save.elem_tags.len()) {
+            return Err(DecodeError::Format("save exceeds decoded memory budget"));
+        }
 
         let start = self.save.elem_tags.len() as u32;
         let elem_kind = match type_id {
@@ -853,9 +875,19 @@ impl<R: BufRead> Decoder<R> {
             None => 0u8,
         };
 
+        if elem_kind == 0 && count > MAX_RAW_SPANS.saturating_sub(self.save.raw_spans.len()) {
+            return Err(DecodeError::Format("save exceeds decoded memory budget"));
+        }
+
         let init_cap = count.min(4096);
-        self.save.elem_tags.reserve(init_cap);
-        self.save.elem_vals.reserve(init_cap);
+        self.save
+            .elem_tags
+            .try_reserve(init_cap)
+            .map_err(|_| DecodeError::Format("save exceeds decoded memory budget"))?;
+        self.save
+            .elem_vals
+            .try_reserve(init_cap)
+            .map_err(|_| DecodeError::Format("save exceeds decoded memory budget"))?;
 
         match elem_kind {
             1 => {

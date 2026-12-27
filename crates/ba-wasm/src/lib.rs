@@ -269,7 +269,7 @@ pub unsafe extern "C" fn wasm_browser_build(
         Ok(s) => s,
         Err(e) => {
             let msg = format!(
-                "{} is not a Big Ambitions save this board can read (ValueError: {e})",
+                "SaveFormatError: {} is not a Big Ambitions save this board can read ({e})",
                 meta.source
             );
             set_result(msg.into_bytes());
@@ -295,7 +295,7 @@ pub unsafe extern "C" fn wasm_browser_build(
     let build = match dashboard::build_core(save, names, static_data, &mut history, meta, gen_opt) {
         Ok(b) => b,
         Err(e) => {
-            set_result(e.to_string().into_bytes());
+            set_result(format!("SaveShapeError: {e}").into_bytes());
             return -1;
         }
     };
@@ -371,31 +371,30 @@ pub unsafe extern "C" fn wasm_browser_section(
         None
     };
 
-    HELD_BUILD.with(|cell| {
-        let mut borrow = cell.borrow_mut();
-        let Some(ref mut build) = *borrow else {
-            let g = gen_opt
-                .map(|n| n.to_string())
-                .unwrap_or_else(|| "None".to_string());
-            set_result(format!("build {g} is no longer held").into_bytes());
-            return -2;
-        };
-        let mut cb = |stage: &str, detail: &str| emit_progress(stage, detail);
-        match build.browser_section_json(name, gen_opt, have.as_deref(), Some(&mut cb)) {
-            Ok(json) => {
-                set_result(json.into_bytes());
-                0
-            }
-            Err(Ok(stale)) => {
-                set_result(stale.to_string().into_bytes());
-                -2
-            }
-            Err(Err(err)) => {
-                set_result(err.to_string().into_bytes());
-                -1
-            }
+    let Some(mut build) = HELD_BUILD.with(|cell| cell.borrow_mut().take()) else {
+        let g = gen_opt
+            .map(|n| n.to_string())
+            .unwrap_or_else(|| "None".to_string());
+        set_result(format!("build {g} is no longer held").into_bytes());
+        return -2;
+    };
+    let mut cb = |stage: &str, detail: &str| emit_progress(stage, detail);
+    let outcome = build.browser_section_json(name, gen_opt, have.as_deref(), Some(&mut cb));
+    HELD_BUILD.with(|cell| *cell.borrow_mut() = Some(build));
+    match outcome {
+        Ok(json) => {
+            set_result(json.into_bytes());
+            0
         }
-    })
+        Err(Ok(stale)) => {
+            set_result(stale.to_string().into_bytes());
+            -2
+        }
+        Err(Err(err)) => {
+            set_result(format!("SaveShapeError: {err}").into_bytes());
+            -1
+        }
+    }
 }
 
 #[unsafe(no_mangle)]

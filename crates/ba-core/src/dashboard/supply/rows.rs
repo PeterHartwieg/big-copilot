@@ -63,11 +63,7 @@ pub fn supply_depot_rows(
             };
             let node = walked.get(&pair);
             let mut per_day = node.map(|n| n.use_val).unwrap_or(0.0);
-            let eaten = eats
-                .get(&pair)
-                .map(|x| x.0)
-                .unwrap_or(0.0)
-                .min(per_day);
+            let eaten = eats.get(&pair).map(|x| x.0).unwrap_or(0.0).min(per_day);
             let onward = per_day - eaten;
             if per_day <= 0.0 {
                 continue;
@@ -94,10 +90,7 @@ pub fn supply_depot_rows(
                         .map(|dn| dn.demand.values().map(|x| x.0).sum())
                         .unwrap_or(0.0);
                     let there = imports.get(&dp);
-                    if plain <= 0.0
-                        || routes_use <= 0.0
-                        || there.is_none_or(|t| !t.active)
-                    {
+                    if plain <= 0.0 || routes_use <= 0.0 || there.is_none_or(|t| !t.active) {
                         continue;
                     }
                     let dest_use = dnode.map(|dn| dn.use_val).unwrap_or(0.0);
@@ -140,7 +133,12 @@ pub fn supply_depot_rows(
                     })
                     .unwrap_or(0);
                 let mut charged = 0.0f64;
-                let last = if serves_more { arrives + 1 } else { arrives };
+                let last = if serves_more {
+                    arrives.saturating_add(1)
+                } else {
+                    arrives
+                }
+                .min(day.saturating_add(36_500));
                 for when in day..day.max(last) {
                     let draw = dest_use * dest_week[when.rem_euclid(7) as usize];
                     let fill = if serves_more {
@@ -181,8 +179,7 @@ pub fn supply_depot_rows(
             let routed = (node.map(|n| n.credit).unwrap_or(0.0)
                 + made.get(&pair).copied().unwrap_or(0.0))
             .min(gross);
-            let week_draw: f64 =
-                py_sum_f64((0..7).map(|wd| onward * weekly[wd])) + 7.0 * eaten;
+            let week_draw: f64 = py_sum_f64((0..7).map(|wd| onward * weekly[wd])) + 7.0 * eaten;
             let covered = node.is_some_and(|n| n.covered);
             let import_avg = if routed != 0.0 {
                 if covered {
@@ -271,11 +268,7 @@ pub fn supply_depot_rows(
                     let wd = (day + ahead).rem_euclid(7) as usize;
                     let add = extra.get(&(day + ahead)).copied().unwrap_or(0.0);
                     let today_use = (walk_per_day * walk_weekly[wd] + add) * share
-                        + super::imports::steady_on(
-                            steady,
-                            ahead,
-                            landing != Some(day + ahead),
-                        );
+                        + super::imports::steady_on(steady, ahead, landing != Some(day + ahead));
                     if today_use <= 0.0 {
                         remaining -= today_use;
                         cover += share;
@@ -307,8 +300,9 @@ pub fn supply_depot_rows(
             } else if walk_routed != 0.0 {
                 week_draw
             } else {
-                py_sum_f64((0..7).map(|ahead| per_day * weekly[(start + ahead).rem_euclid(7) as usize]))
-                    + 7.0 * eaten
+                py_sum_f64(
+                    (0..7).map(|ahead| per_day * weekly[(start + ahead).rem_euclid(7) as usize]),
+                ) + 7.0 * eaten
             };
 
             let mut due = if supply.active {
@@ -394,11 +388,18 @@ pub fn supply_depot_rows(
                 ("ok", None)
             } else if covered {
                 (
-                    if cover_fit == "short" { "critical" } else { "warn" },
+                    if cover_fit == "short" {
+                        "critical"
+                    } else {
+                        "warn"
+                    },
                     Some("shortfall"),
                 )
             } else if !supply.active {
-                (if cover < 7.0 { "critical" } else { "warn" }, Some("paused"))
+                (
+                    if cover < 7.0 { "critical" } else { "warn" },
+                    Some("paused"),
+                )
             } else if order_fit == "short" {
                 ("critical", Some("order"))
             } else if cover_fit == "short" {
@@ -440,7 +441,11 @@ pub fn supply_depot_rows(
                 walk_per_day,
                 &walk_weekly,
                 day,
-                if supply.active { supply.arrives } else { week_on },
+                if supply.active {
+                    supply.arrives
+                } else {
+                    week_on
+                },
                 today,
                 rounds,
                 Some(&before),
@@ -531,7 +536,10 @@ pub fn supply_depot_rows(
                 catch_up.map(ji).unwrap_or(JsonValue::Null),
             );
             rm.insert("coverageUntil".to_string(), ji(until));
-            rm.insert("carry".to_string(), carry.map(ji).unwrap_or(JsonValue::Null));
+            rm.insert(
+                "carry".to_string(),
+                carry.map(ji).unwrap_or(JsonValue::Null),
+            );
             rm.insert("paused".to_string(), jb(!supply.active));
             rm.insert("arrives".to_string(), ji(supply.arrives));
             rm.insert("from".to_string(), js(supply.from.clone()));
@@ -544,9 +552,7 @@ pub fn supply_depot_rows(
         }
     }
 
-    rows.sort_by(|a, b| {
-        json_f64(a.get("stockCover")).total_cmp(&json_f64(b.get("stockCover")))
-    });
+    rows.sort_by(|a, b| json_f64(a.get("stockCover")).total_cmp(&json_f64(b.get("stockCover"))));
     (rows, weekly_use)
 }
 
@@ -763,7 +769,11 @@ pub fn supply_graph(
         }
     }
 
-    for (order, partnership) in save.root_items("importPartnerships").into_iter().enumerate() {
+    for (order, partnership) in save
+        .root_items("importPartnerships")
+        .into_iter()
+        .enumerate()
+    {
         if partnership.tag != TAG_OBJ {
             continue;
         }
@@ -804,10 +814,7 @@ pub fn supply_graph(
             if !nodes.contains_key(&warehouse) || amount == 0 {
                 continue;
             }
-            let item_name = save
-                .prop_str(pr_obj, "itemName")
-                .unwrap_or("")
-                .to_string();
+            let item_name = save.prop_str(pr_obj, "itemName").unwrap_or("").to_string();
             let add = expected
                 .get(&(order, (warehouse.clone(), item_name.clone())))
                 .copied()
@@ -825,7 +832,12 @@ pub fn supply_graph(
             lm.insert("items".to_string(), ji(count));
             lm.insert(
                 "slugs".to_string(),
-                JsonValue::Array(in_order_items(slugs).into_iter().map(|s| item_to_json(&s)).collect()),
+                JsonValue::Array(
+                    in_order_items(slugs)
+                        .into_iter()
+                        .map(|s| item_to_json(&s))
+                        .collect(),
+                ),
             );
             lm.insert("cadence".to_string(), js("weekly"));
             lm.insert("paused".to_string(), jb(!active));
@@ -857,7 +869,12 @@ pub fn supply_graph(
             lm.insert("items".to_string(), ji(count));
             lm.insert(
                 "slugs".to_string(),
-                JsonValue::Array(in_order_items(slugs).into_iter().map(|s| item_to_json(&s)).collect()),
+                JsonValue::Array(
+                    in_order_items(slugs)
+                        .into_iter()
+                        .map(|s| item_to_json(&s))
+                        .collect(),
+                ),
             );
             lm.insert("cadence".to_string(), js("daily"));
             lm.insert("paused".to_string(), jb(false));
@@ -927,10 +944,7 @@ pub fn supply_graph(
                     .unwrap_or_else(|| "null".to_string());
                 let lslug = json_str(line.get("slug")).to_string();
                 let lunits = json_i64(line.get("units"));
-                let shop = shop_need
-                    .get(&bkey)
-                    .and_then(|m| m.get(litem))
-                    .copied();
+                let shop = shop_need.get(&bkey).and_then(|m| m.get(litem)).copied();
                 let mut depot = depot_need
                     .get(&bkey)
                     .and_then(|m| m.get(litem))
@@ -960,8 +974,11 @@ pub fn supply_graph(
                     depot = None;
                     depot_dem = None;
                 }
-                let made =
-                    feed.is_none() && shop.is_none() && depot.is_none() && ordered == 0 && made_here.contains(&own);
+                let made = feed.is_none()
+                    && shop.is_none()
+                    && depot.is_none()
+                    && ordered == 0
+                    && made_here.contains(&own);
 
                 let mut sized = |dep_opt: Option<&JsonValue>,
                                  mode: &'static str|
@@ -1193,10 +1210,7 @@ pub fn supply_graph(
             .iter()
             .filter(|i| json_str(i.get("fit")) == "tight")
             .count() as i64;
-        let low_cnt = items_out
-            .iter()
-            .filter(|i| json_bool(i.get("low")))
-            .count() as i64;
+        let low_cnt = items_out.iter().filter(|i| json_bool(i.get("low"))).count() as i64;
         let stock_sum: i64 = items_out.iter().map(|i| json_i64(i.get("stock"))).sum();
 
         let entry = nodes.get_mut(&bkey).unwrap();
@@ -1337,10 +1351,7 @@ pub fn supply_idle(
         let mut next_seen = seen.clone();
         next_seen.insert(key.to_string());
         for (dest, dest_item, _amount) in legs {
-            if dest_item != item
-                || !index.contains_key(dest)
-                || seen.contains(dest)
-                || dest == key
+            if dest_item != item || !index.contains_key(dest) || seen.contains(dest) || dest == key
             {
                 continue;
             }
@@ -1376,16 +1387,7 @@ pub fn supply_idle(
                 }
             }
             let (onward, later) = plan_draw(
-                businesses,
-                index,
-                edges,
-                sold,
-                sold_week,
-                need_rows,
-                dest,
-                item,
-                mode,
-                &next_seen,
+                businesses, index, edges, sold, sold_week, need_rows, dest, item, mode, &next_seen,
             );
             total += onward;
             waits = if waits == WaitState::Fresh || later == WaitState::Fresh {
@@ -1734,10 +1736,7 @@ pub fn supply_idle(
         }
         idle_rows.push(JsonValue::Object(row));
 
-        if by_mode
-            .get("cap")
-            .is_some_and(|c| json_bool(c.get("dead")))
-        {
+        if by_mode.get("cap").is_some_and(|c| json_bool(c.get("dead"))) {
             still.insert((s_idx, item.clone()));
         }
         let fm = idle_facts.entry((key.clone(), item.clone())).or_default();
@@ -1759,7 +1758,11 @@ pub fn supply_idle(
                 .insert("unfed".to_string(), JsonValue::Array(unfed.clone()));
             let u_here = held[key][item];
             for entry in unfed {
-                if let Some(target_s) = entry.as_array().and_then(|a| a.first()).and_then(|v| v.as_i64()) {
+                if let Some(target_s) = entry
+                    .as_array()
+                    .and_then(|a| a.first())
+                    .and_then(|v| v.as_i64())
+                {
                     let k = (target_s as usize, item.clone());
                     let replace = match via.get(&k) {
                         None => true,
@@ -1806,7 +1809,10 @@ struct PersonInfo {
     gone: bool,
 }
 
-fn read_character_skills(save: &Save, emp_obj: u32) -> (Option<String>, Vec<(Option<String>, f64)>) {
+fn read_character_skills(
+    save: &Save,
+    emp_obj: u32,
+) -> (Option<String>, Vec<(Option<String>, f64)>) {
     let source = save.prop_obj(emp_obj, "characterData").unwrap_or(emp_obj);
     let name = save.prop_str(source, "name").map(str::to_string);
     let mut skills = Vec::new();
@@ -1867,7 +1873,9 @@ pub fn supply_roles(
         );
     }
 
-    let person = |pid: Option<&str>, skill: &str, replaced_counts: bool|
+    let person = |pid: Option<&str>,
+                  skill: &str,
+                  replaced_counts: bool|
      -> (Option<String>, Option<String>, Option<i64>) {
         let Some(id) = pid else {
             return (None, None, None);
@@ -1884,7 +1892,11 @@ pub fn supply_roles(
 
     let mut regs: HashMap<String, u32> = HashMap::new();
     for reg in save.root_items("BuildingRegistrations") {
-        if reg.tag == TAG_OBJ && save.prop_bool(reg.payload, "RentedByPlayer").unwrap_or(false) {
+        if reg.tag == TAG_OBJ
+            && save
+                .prop_bool(reg.payload, "RentedByPlayer")
+                .unwrap_or(false)
+        {
             let addr = address_of(save, reg.payload);
             regs.insert(site_key(addr.as_ref()), reg.payload);
         }
@@ -1928,10 +1940,7 @@ pub fn supply_roles(
             };
             sum_reach += reach;
             let mut vm = Map::new();
-            vm.insert(
-                "type".to_string(),
-                kind.map(js).unwrap_or(JsonValue::Null),
-            );
+            vm.insert("type".to_string(), kind.map(js).unwrap_or(JsonValue::Null));
             vm.insert(
                 "name".to_string(),
                 js(match kind {
@@ -1996,7 +2005,10 @@ pub fn supply_roles(
                 mm.insert("plan".to_string(), prop_json_or_null(save, pobj, "id"));
                 mm.insert("who".to_string(), who.map(js).unwrap_or(JsonValue::Null));
                 mm.insert("id".to_string(), js(id));
-                mm.insert("skill".to_string(), skill.map(ji).unwrap_or(JsonValue::Null));
+                mm.insert(
+                    "skill".to_string(),
+                    skill.map(ji).unwrap_or(JsonValue::Null),
+                );
                 mm.insert("idle".to_string(), jb(true));
                 managers.push(JsonValue::Object(mm));
             }
@@ -2079,7 +2091,10 @@ pub fn supply_roles(
         mm.insert("plan".to_string(), prop_json_or_null(save, pobj, "id"));
         mm.insert("who".to_string(), who.map(js).unwrap_or(JsonValue::Null));
         mm.insert("id".to_string(), pid.map(js).unwrap_or(JsonValue::Null));
-        mm.insert("skill".to_string(), skill.map(ji).unwrap_or(JsonValue::Null));
+        mm.insert(
+            "skill".to_string(),
+            skill.map(ji).unwrap_or(JsonValue::Null),
+        );
         mm.insert(
             "s".to_string(),
             index
@@ -2267,11 +2282,19 @@ pub fn supply_roles(
         am.insert("contract".to_string(), prop_json_or_null(save, pobj, "id"));
         am.insert("who".to_string(), who.map(js).unwrap_or(JsonValue::Null));
         am.insert("id".to_string(), pid.map(js).unwrap_or(JsonValue::Null));
-        am.insert("skill".to_string(), skill.map(ji).unwrap_or(JsonValue::Null));
-        am.insert("importer".to_string(), js(importer_name(names, pier.as_ref())));
+        am.insert(
+            "skill".to_string(),
+            skill.map(ji).unwrap_or(JsonValue::Null),
+        );
+        am.insert(
+            "importer".to_string(),
+            js(importer_name(names, pier.as_ref())),
+        );
         am.insert(
             "importerKey".to_string(),
-            importer_key(pier.as_ref()).map(js).unwrap_or(JsonValue::Null),
+            importer_key(pier.as_ref())
+                .map(js)
+                .unwrap_or(JsonValue::Null),
         );
         am.insert(
             "pier".to_string(),

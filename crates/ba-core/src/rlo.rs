@@ -184,7 +184,10 @@ pub fn metadata(save: &Save) -> Option<JsonValue> {
     let robj = report.as_object()?;
     let mut out = Map::new();
     for k in ["status", "source", "version"] {
-        out.insert(k.to_string(), robj.get(k).cloned().unwrap_or(JsonValue::Null));
+        out.insert(
+            k.to_string(),
+            robj.get(k).cloned().unwrap_or(JsonValue::Null),
+        );
     }
     let mut caps = Map::new();
     let mods = robj.get("modules").and_then(|v| v.as_object());

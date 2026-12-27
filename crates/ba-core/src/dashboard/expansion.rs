@@ -463,11 +463,10 @@ fn cheapest_material(materials: &JsonValue, kind: i64) -> Option<(f64, JsonValue
         }
         let better = match &best {
             None => true,
-            Some((bp, _, bu)) => {
-                p.total_cmp(bp)
-                    .then_with(|| uuid.as_str().cmp(bu.as_str()))
-                    .is_lt()
-            }
+            Some((bp, _, bu)) => p
+                .total_cmp(bp)
+                .then_with(|| uuid.as_str().cmp(bu.as_str()))
+                .is_lt(),
         };
         if better {
             best = Some((p, p_val.clone(), uuid.clone()));
@@ -803,8 +802,7 @@ impl<'a> OutfitCatalogue<'a> {
         let fits_ok = !typed
             || fits.is_none_or(|a| a.is_empty())
             || fits.is_some_and(|a| a.iter().any(|v| v.as_str() == Some(kind.as_str())));
-        let result =
-            self.price(name) > 0.0 && has_vendors && works_in(facts, &kind) && fits_ok;
+        let result = self.price(name) > 0.0 && has_vendors && works_in(facts, &kind) && fits_ok;
         self.types
             .get_mut(slug)
             .unwrap()
@@ -820,30 +818,31 @@ impl<'a> OutfitCatalogue<'a> {
         }
         let kind = self.types[slug].kind.clone();
         let facts = self.facts(name);
-        let groups_vec: Vec<Vec<String>> = match facts.and_then(|f| f.get("m")).and_then(|v| v.as_array()) {
-            Some(arr) if !arr.is_empty() => {
-                if arr[0].is_array() {
-                    arr.iter()
-                        .map(|g| {
-                            g.as_array()
-                                .map(|ga| {
-                                    ga.iter()
-                                        .filter_map(|x| x.as_str().map(str::to_string))
-                                        .collect()
-                                })
-                                .unwrap_or_default()
-                        })
-                        .collect()
-                } else {
-                    vec![
+        let groups_vec: Vec<Vec<String>> =
+            match facts.and_then(|f| f.get("m")).and_then(|v| v.as_array()) {
+                Some(arr) if !arr.is_empty() => {
+                    if arr[0].is_array() {
                         arr.iter()
-                            .filter_map(|x| x.as_str().map(str::to_string))
-                            .collect(),
-                    ]
+                            .map(|g| {
+                                g.as_array()
+                                    .map(|ga| {
+                                        ga.iter()
+                                            .filter_map(|x| x.as_str().map(str::to_string))
+                                            .collect()
+                                    })
+                                    .unwrap_or_default()
+                            })
+                            .collect()
+                    } else {
+                        vec![
+                            arr.iter()
+                                .filter_map(|x| x.as_str().map(str::to_string))
+                                .collect(),
+                        ]
+                    }
                 }
-            }
-            _ => Vec::new(),
-        };
+                _ => Vec::new(),
+            };
         let stores: HashSet<String> = facts
             .and_then(|f| f.get("v"))
             .and_then(|v| v.as_array())
@@ -1188,11 +1187,7 @@ fn outfit_lines_inner(
                     let pa = pair.as_array()?;
                     let d = pa.first()?.as_str()?;
                     let w = pa.get(1)?.as_f64()?;
-                    if w > 0.0 {
-                        Some(d.to_string())
-                    } else {
-                        None
-                    }
+                    if w > 0.0 { Some(d.to_string()) } else { None }
                 })
                 .collect()
         })
@@ -1425,7 +1420,14 @@ fn outfit_lines_inner(
             } else {
                 OutfitWhy::List(held_products.clone())
             };
-            add_line(&mut lines, catalogue, Some(item.clone()), *qty, "shelf", why);
+            add_line(
+                &mut lines,
+                catalogue,
+                Some(item.clone()),
+                *qty,
+                "shelf",
+                why,
+            );
             for p in held_products {
                 covered.insert(p.clone());
             }
@@ -1499,9 +1501,9 @@ fn outfit_lines_inner(
     let has_weighted = lines.iter().any(|l| {
         l.group == "shelf"
             && match &l.why {
-                OutfitWhy::List(ps) => ps
-                    .iter()
-                    .any(|p| json_truthy(products.and_then(|m| m.get(p)).and_then(|r| r.get("wg")))),
+                OutfitWhy::List(ps) => ps.iter().any(|p| {
+                    json_truthy(products.and_then(|m| m.get(p)).and_then(|r| r.get("wg")))
+                }),
                 OutfitWhy::Str(_) => false,
             }
     });
@@ -1711,9 +1713,7 @@ fn outfit_optional_inner(
         }
         let cam_list: Vec<String> = SECURITY_CAMERAS.iter().map(|s| (*s).to_string()).collect();
         let has_cam = SECURITY_CAMERAS.iter().any(|c| held.contains(*c));
-        if !has_cam
-            && let Some(cam) = catalogue.cheapest(type_slug, &cam_list, true)
-        {
+        if !has_cam && let Some(cam) = catalogue.cheapest(type_slug, &cam_list, true) {
             add_opt(
                 &mut out,
                 catalogue,
@@ -1756,7 +1756,13 @@ fn outfit_optional_inner(
     }
     for (item, held_products) in shelves {
         let qty = held_products.len() as i64;
-        add_opt(&mut out, catalogue, item, qty, OutfitWhy::List(held_products));
+        add_opt(
+            &mut out,
+            catalogue,
+            item,
+            qty,
+            OutfitWhy::List(held_products),
+        );
     }
     out
 }
@@ -1958,9 +1964,7 @@ pub fn required_placed(
             }
             if json_truthy(req.get("any")) {
                 let mut have = holding(&sells);
-                if have == 0
-                    && available.is_some_and(|av| sells.iter().any(|p| av.contains(p)))
-                {
+                if have == 0 && available.is_some_and(|av| sells.iter().any(|p| av.contains(p))) {
                     have = 1;
                 }
                 out.push(JsonValue::Array(vec![js(req_name), ji(1), ji(have)]));
@@ -2059,8 +2063,7 @@ pub fn required_placed(
         })
         .unwrap_or_default();
     if json_truthy(t.and_then(|x| x.get("ss"))) && !seen_scale {
-        let sells_produce: HashSet<String> =
-            sells.intersection(&produce).cloned().collect();
+        let sells_produce: HashSet<String> = sells.intersection(&produce).cloned().collect();
         let any_held = holding(&sells_produce) != 0;
         let any_avail = sells_produce.iter().any(|p| {
             available.is_some_and(|av| av.contains(p)) || stocked.is_some_and(|st| st.contains(p))
@@ -2131,7 +2134,8 @@ fn opened_stores(
         let Some(type_slug) = b.get("typeSlug").and_then(|v| v.as_str()) else {
             continue;
         };
-        if !types.contains_key(type_slug) || b.get("status").and_then(|v| v.as_str()) == Some("vacant")
+        if !types.contains_key(type_slug)
+            || b.get("status").and_then(|v| v.as_str()) == Some("vacant")
         {
             continue;
         }
@@ -2218,15 +2222,13 @@ fn store_market(
             }
             let prov = save.prop_f64(val.payload, "providers").unwrap_or(0.0) as i64;
             sellers.insert((name.to_string(), hood.to_string()), prov);
-            let last = save
-                .prop_deref(val.payload, "lastDaySold")
-                .and_then(|v| {
-                    if matches!(v.tag, TAG_I32 | TAG_I64 | TAG_F32 | TAG_F64) {
-                        save.value_as_f64(v).map(|f| f as i64)
-                    } else {
-                        None
-                    }
-                });
+            let last = save.prop_deref(val.payload, "lastDaySold").and_then(|v| {
+                if matches!(v.tag, TAG_I32 | TAG_I64 | TAG_F32 | TAG_F64) {
+                    save.value_as_f64(v).map(|f| f as i64)
+                } else {
+                    None
+                }
+            });
             last_sold.insert((name.to_string(), hood.to_string()), last);
         }
     }
@@ -2239,7 +2241,9 @@ fn store_market(
         }
         let reg = reg_val.payload;
         if save.prop_str(reg, "BusinessName").is_none_or(str::is_empty)
-            || save.prop_deref(reg, "temporarilyClosed").is_some_and(|v| val_truthy(save, v))
+            || save
+                .prop_deref(reg, "temporarilyClosed")
+                .is_some_and(|v| val_truthy(save, v))
         {
             continue;
         }
@@ -2799,7 +2803,9 @@ fn finance_facts(
             .get_prop_by_name(loan.payload, "bankAddress")
             .and_then(|v| save.address(v))
             .and_then(|a| bank_id_by_site(&site_key(Some(&a))).map(str::to_string));
-        let rem = save.prop_f64(loan.payload, "remainingAmount").unwrap_or(0.0);
+        let rem = save
+            .prop_f64(loan.payload, "remainingAmount")
+            .unwrap_or(0.0);
         *owed.entry(bank_id).or_insert(0.0) += rem;
     }
 
@@ -3024,7 +3030,8 @@ pub fn open_store(
     if !json_truthy(static_data.store_rules.get("types")) {
         return JsonValue::Object(Map::new());
     }
-    let (rules, prices) = mod_rules.tables(save, &static_data.store_rules, &static_data.item_prices);
+    let (rules, prices) =
+        mod_rules.tables(save, &static_data.store_rules, &static_data.item_prices);
     let mut catalogue = OutfitCatalogue::new(&rules, &prices);
     let day = save.root_day().unwrap_or(0);
     let gv = save.root_obj("gameVariables");
@@ -3041,9 +3048,7 @@ pub fn open_store(
     let agent = if agent_levels.is_empty() {
         100
     } else {
-        agent_levels
-            .into_iter()
-            .fold(f64::NEG_INFINITY, f64::max) as i64
+        agent_levels.into_iter().fold(f64::NEG_INFINITY, f64::max) as i64
     };
 
     let mut regs: HashMap<String, u32> = HashMap::new();
@@ -3087,7 +3092,13 @@ pub fn open_store(
     }
 
     type OutfitKey = (String, i64, u64, Vec<(String, i64, Vec<String>)>);
-    type OutfitVal = (Vec<OutfitLine>, JsonValue, JsonValue, Vec<OutfitLine>, JsonValue);
+    type OutfitVal = (
+        Vec<OutfitLine>,
+        JsonValue,
+        JsonValue,
+        Vec<OutfitLine>,
+        JsonValue,
+    );
     let mut outfits: HashMap<OutfitKey, OutfitVal> = HashMap::new();
 
     let mut rule_types: Vec<(&String, &JsonValue)> = rules
@@ -3172,10 +3183,7 @@ pub fn open_store(
                         let better = match best_key {
                             None => true,
                             Some((bp, bk)) => {
-                                profit_sum
-                                    .total_cmp(&bp)
-                                    .then_with(|| bkey.cmp(bk))
-                                    .is_gt()
+                                profit_sum.total_cmp(&bp).then_with(|| bkey.cmp(bk)).is_gt()
                             }
                         };
                         if better {
@@ -3191,62 +3199,63 @@ pub fn open_store(
                 });
                 let source_key = source.and_then(|s| s.get("key").and_then(|v| v.as_str()));
 
-                let mut build_entry = |cap_val: Option<&JsonValue>, m2_val: Option<&JsonValue>| -> JsonValue {
-                    let cap_i = cap_val.and_then(|v| v.as_f64()).unwrap_or(0.0) as i64;
-                    let m2_f = m2_val.and_then(|v| v.as_f64()).unwrap_or(0.0);
-                    let m2_norm = if m2_f == 0.0 { 0.0 } else { m2_f };
-                    let okey: OutfitKey = (
-                        slug.clone(),
-                        cap_i,
-                        m2_norm.to_bits(),
-                        copied.clone().unwrap_or_default(),
-                    );
-                    if !outfits.contains_key(&okey) {
-                        let lines = outfit_lines_inner(
-                            slug,
-                            &rules,
+                let mut build_entry =
+                    |cap_val: Option<&JsonValue>, m2_val: Option<&JsonValue>| -> JsonValue {
+                        let cap_i = cap_val.and_then(|v| v.as_f64()).unwrap_or(0.0) as i64;
+                        let m2_f = m2_val.and_then(|v| v.as_f64()).unwrap_or(0.0);
+                        let m2_norm = if m2_f == 0.0 { 0.0 } else { m2_f };
+                        let okey: OutfitKey = (
+                            slug.clone(),
                             cap_i,
-                            m2_f,
-                            copied.as_deref(),
-                            &mut catalogue,
+                            m2_norm.to_bits(),
+                            copied.clone().unwrap_or_default(),
                         );
-                        let opt = outfit_optional_inner(slug, &rules, &lines, &mut catalogue);
-                        let (furn, fee) = setup_cost_furniture_fee(&lines, m2_f, &prices);
-                        let (opt_furn, _) = setup_cost_furniture_fee(&opt, 0.0, &prices);
-                        outfits.insert(okey.clone(), (lines, furn, fee, opt, opt_furn));
-                    }
-                    let (lines, furn, fee, opt, opt_furn) = &outfits[&okey];
-                    for line in lines.iter().chain(opt.iter()) {
-                        items_used.insert(line.item.clone());
-                    }
-                    let encode_rows = |rows: &[OutfitLine]| -> JsonValue {
-                        JsonValue::Array(
-                            rows.iter()
-                                .map(|l| {
-                                    JsonValue::Array(vec![
-                                        js(&l.item),
-                                        ji(l.qty),
-                                        js(l.group),
-                                        l.why.to_json(),
-                                    ])
-                                })
-                                .collect(),
-                        )
+                        if !outfits.contains_key(&okey) {
+                            let lines = outfit_lines_inner(
+                                slug,
+                                &rules,
+                                cap_i,
+                                m2_f,
+                                copied.as_deref(),
+                                &mut catalogue,
+                            );
+                            let opt = outfit_optional_inner(slug, &rules, &lines, &mut catalogue);
+                            let (furn, fee) = setup_cost_furniture_fee(&lines, m2_f, &prices);
+                            let (opt_furn, _) = setup_cost_furniture_fee(&opt, 0.0, &prices);
+                            outfits.insert(okey.clone(), (lines, furn, fee, opt, opt_furn));
+                        }
+                        let (lines, furn, fee, opt, opt_furn) = &outfits[&okey];
+                        for line in lines.iter().chain(opt.iter()) {
+                            items_used.insert(line.item.clone());
+                        }
+                        let encode_rows = |rows: &[OutfitLine]| -> JsonValue {
+                            JsonValue::Array(
+                                rows.iter()
+                                    .map(|l| {
+                                        JsonValue::Array(vec![
+                                            js(&l.item),
+                                            ji(l.qty),
+                                            js(l.group),
+                                            l.why.to_json(),
+                                        ])
+                                    })
+                                    .collect(),
+                            )
+                        };
+                        let mut em = Map::new();
+                        em.insert("lines".to_string(), encode_rows(lines));
+                        em.insert("furniture".to_string(), furn.clone());
+                        em.insert("fee".to_string(), fee.clone());
+                        em.insert(
+                            "from".to_string(),
+                            source_key.map(js).unwrap_or(JsonValue::Null),
+                        );
+                        if !opt.is_empty() {
+                            em.insert("opt".to_string(), encode_rows(opt));
+                            em.insert("optFurniture".to_string(), opt_furn.clone());
+                        }
+                        JsonValue::Object(em)
                     };
-                    let mut em = Map::new();
-                    em.insert("lines".to_string(), encode_rows(lines));
-                    em.insert("furniture".to_string(), furn.clone());
-                    em.insert("fee".to_string(), fee.clone());
-                    em.insert(
-                        "from".to_string(),
-                        source_key.map(js).unwrap_or(JsonValue::Null),
-                    );
-                    if !opt.is_empty() {
-                        em.insert("opt".to_string(), encode_rows(opt));
-                        em.insert("optFurniture".to_string(), opt_furn.clone());
-                    }
-                    JsonValue::Object(em)
-                };
 
                 let cap = sample.get("cap");
                 let sample_m2 = sample.get("m2");
@@ -3317,8 +3326,10 @@ pub fn open_store(
                     for field in ["lines", "extra"] {
                         if let Some(pairs) = option.get(field).and_then(|v| v.as_array()) {
                             for pair in pairs {
-                                if let Some(item) =
-                                    pair.as_array().and_then(|a| a.first()).and_then(|v| v.as_str())
+                                if let Some(item) = pair
+                                    .as_array()
+                                    .and_then(|a| a.first())
+                                    .and_then(|v| v.as_str())
                                 {
                                     items_used.insert(item.to_string());
                                 }
@@ -3513,10 +3524,9 @@ pub fn open_store(
             let u = h.get("u").and_then(|v| v.as_f64()).unwrap_or(0.0);
             let sum_shares = w + m_share + u;
             let total = if sum_shares == 0.0 { 1.0 } else { sum_shares };
-            let idx_val = (PRICE_ACCEPTANCE[0] * w
-                + PRICE_ACCEPTANCE[1] * m_share
-                + PRICE_ACCEPTANCE[2] * u)
-                / total;
+            let idx_val =
+                (PRICE_ACCEPTANCE[0] * w + PRICE_ACCEPTANCE[1] * m_share + PRICE_ACCEPTANCE[2] * u)
+                    / total;
             let mut hm = Map::new();
             hm.insert("idx".to_string(), jf_raw(py_round(idx_val, 4)));
             hm.insert("strength".to_string(), json_or_zero_int(h.get("ms")));
@@ -3654,7 +3664,10 @@ pub fn open_store(
         "wages".to_string(),
         gv_rule_round(save, gv, "employeeHourlySalaryMultiplier", 4),
     );
-    game.insert("tax".to_string(), gv_prop_or_zero(save, gv, "taxPercentage"));
+    game.insert(
+        "tax".to_string(),
+        gv_prop_or_zero(save, gv, "taxPercentage"),
+    );
     game.insert(
         "capInitial".to_string(),
         jb(build_at_start.unwrap_or(0) >= CAPPED_INITIAL_BUILD),
@@ -3917,7 +3930,8 @@ pub fn open_factory(
     if !json_truthy(static_data.store_rules.get("products")) {
         return JsonValue::Object(Map::new());
     }
-    let (rules, prices) = mod_rules.tables(save, &static_data.store_rules, &static_data.item_prices);
+    let (rules, prices) =
+        mod_rules.tables(save, &static_data.store_rules, &static_data.item_prices);
     let products = rules.get("products").and_then(|v| v.as_object());
     let gv = save.root_obj("gameVariables");
 
@@ -3942,7 +3956,10 @@ pub fn open_factory(
         if slug.starts_with("ba:itemname_")
             && products.is_some_and(|p| p.contains_key(slug.as_str()))
         {
-            by_label.entry(label.as_str()).or_default().push(slug.as_str());
+            by_label
+                .entry(label.as_str())
+                .or_default()
+                .push(slug.as_str());
         }
     }
     for list in by_label.values_mut() {
@@ -4164,9 +4181,7 @@ pub fn open_factory(
                 && let Some(vk) = save_scalar_key(save, vid_val)
                 && let Some(&vobj) = instances.get(&vk)
             {
-                let vtype = vehicle_type(save, vobj)
-                    .map(js)
-                    .unwrap_or(JsonValue::Null);
+                let vtype = vehicle_type(save, vobj).map(js).unwrap_or(JsonValue::Null);
                 let has_driver = save
                     .prop_deref(slot.payload, "employeeDriverId")
                     .is_some_and(|v| val_truthy(save, v));
@@ -4300,9 +4315,7 @@ pub fn open_factory(
                             arr.iter()
                                 .map(|g| {
                                     g.as_array()
-                                        .map(|ga| {
-                                            ga.iter().filter_map(|x| x.as_str()).collect()
-                                        })
+                                        .map(|ga| ga.iter().filter_map(|x| x.as_str()).collect())
                                         .unwrap_or_default()
                                 })
                                 .collect()
@@ -4382,10 +4395,7 @@ pub fn open_factory(
     game.insert("agent".to_string(), ji(agent));
     game.insert(
         "agentName".to_string(),
-        agents
-            .first()
-            .map(|a| js(&a.1))
-            .unwrap_or(JsonValue::Null),
+        agents.first().map(|a| js(&a.1)).unwrap_or(JsonValue::Null),
     );
     game.insert("installFee".to_string(), ji(INSTALL_FEE_PER_M2));
     game.insert("delivery".to_string(), ji(FURNITURE_DELIVERY_FEE));
@@ -4463,10 +4473,7 @@ pub fn open_factory(
     hq_support.insert("contracts".to_string(), ji(partnerships.len() as i64));
     hq_support.insert(
         "managers".to_string(),
-        ji(roles
-            .get("ba:skill_logisticsmanager")
-            .copied()
-            .unwrap_or(0)),
+        ji(roles.get("ba:skill_logisticsmanager").copied().unwrap_or(0)),
     );
     hq_support.insert("managed".to_string(), ji(sites.len() as i64));
 

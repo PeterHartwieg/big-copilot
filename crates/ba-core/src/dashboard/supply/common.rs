@@ -8,9 +8,7 @@ use crate::msg::{MsgVal, json_text, msg_from_sentinel, msg_p, msg_s};
 use crate::save::arena::{Save, TAG_F32, TAG_F64, TAG_I32, TAG_I64, Value};
 use crate::save::names::Names;
 
-use super::super::util::{
-    FIT_FLOOR, FIT_NOISE, SUPPLY_ROUND_TO, py_round_int,
-};
+use super::super::util::{FIT_FLOOR, FIT_NOISE, SUPPLY_ROUND_TO, py_round_int};
 
 pub const FIT_ORDER: [&str; 3] = ["ok", "tight", "short"];
 pub const FLAT_WEEK: [f64; 7] = [1.0; 7];
@@ -246,13 +244,11 @@ pub fn item_to_json(s: &str) -> JsonValue {
 pub fn in_order_items<I: IntoIterator<Item = String>>(keys: I) -> Vec<String> {
     let mut v: Vec<String> = keys.into_iter().collect();
     v.sort_by(|a, b| {
-        is_null_item(a)
-            .cmp(&is_null_item(b))
-            .then_with(|| {
-                let sa = if is_null_item(a) { "None" } else { a.as_str() };
-                let sb = if is_null_item(b) { "None" } else { b.as_str() };
-                sa.cmp(sb)
-            })
+        is_null_item(a).cmp(&is_null_item(b)).then_with(|| {
+            let sa = if is_null_item(a) { "None" } else { a.as_str() };
+            let sb = if is_null_item(b) { "None" } else { b.as_str() };
+            sa.cmp(sb)
+        })
     });
     v
 }
@@ -582,7 +578,10 @@ pub fn sp_station_noun(noun: Option<&str>, station_name: Option<&str>) -> Option
     Some(msg_s(
         "sp.py.noun.station",
         "{stations}",
-        vec![("stations", MsgVal::Str(n.to_string())), ("station_name", sn)],
+        vec![
+            ("stations", MsgVal::Str(n.to_string())),
+            ("station_name", sn),
+        ],
     ))
 }
 
@@ -625,12 +624,8 @@ pub fn cap_first(value: &JsonValue) -> JsonValue {
                 .map(|(_, v)| v.clone())
                 .unwrap_or(MsgVal::Null)
         };
-        let rest = || -> Vec<(String, MsgVal)> {
-            m.p.iter()
-                .filter(|(k, _)| k != "a")
-                .cloned()
-                .collect()
-        };
+        let rest =
+            || -> Vec<(String, MsgVal)> { m.p.iter().filter(|(k, _)| k != "a").cloned().collect() };
         match key {
             "sp.py.list.and" => {
                 let mut params = vec![("a".to_string(), cap_first_msgval(&find_p("a")))];
@@ -714,8 +709,7 @@ pub fn hour_phrase(hours_by_day: &BTreeMap<i64, HashSet<i64>>, sep: &str) -> Jso
         let entry = shapes.entry_or_insert_with(run_keys, || (run_msgs, Vec::new()));
         entry.1.push(wd);
     }
-    let mut ranked: Vec<(Vec<JsonValue>, Vec<i64>)> =
-        shapes.into_iter().map(|(_, v)| v).collect();
+    let mut ranked: Vec<(Vec<JsonValue>, Vec<i64>)> = shapes.into_iter().map(|(_, v)| v).collect();
     ranked.sort_by(|a, b| {
         (-(a.1.len() as isize))
             .cmp(&(-(b.1.len() as isize)))
@@ -778,9 +772,7 @@ pub fn off_hours(covered: &HashSet<(i64, i64)>) -> JsonValue {
     let weekdays = [1i64, 2, 3, 4, 5, 6, 0];
     let mut groups: OrderedMap<String, (Vec<usize>, JsonValue)> = OrderedMap::new();
     for (day, &wd) in weekdays.iter().enumerate() {
-        let gaps: Vec<i64> = (0..24)
-            .filter(|&h| !covered.contains(&(wd, h)))
-            .collect();
+        let gaps: Vec<i64> = (0..24).filter(|&h| !covered.contains(&(wd, h))).collect();
         if gaps.is_empty() {
             continue;
         }
