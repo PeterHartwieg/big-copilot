@@ -458,7 +458,7 @@ test('plain community landing help preserves the trusted Workshop link with a sa
   const trusted = await page.locator('#modLink').getAttribute('href');
   assert.equal(trusted, 'https://steamcommunity.com/sharedfiles/filedetails/?id=3806322395');
   await page.evaluate(({wording, label}) => ttSetTable('it', {
-    'land.help.linked': wording, 'app.strip.mod': label,
+    'land.help.linked2': wording, 'app.strip.mod': label,
   }), {wording, label});
   const link = page.locator('#lgHelpLinked a');
   await link.waitFor({state: 'attached'});
@@ -470,7 +470,7 @@ test('plain community landing help preserves the trusted Workshop link with a sa
   assert.equal(await link.locator('*').count(), 0, 'localized action label is written as text');
   assert.equal(await page.locator('#lgHelpLinked').textContent(), wording + ' ' + label);
   await page.evaluate(({wording, label}) => ttSetTable('it', {
-    'land.help.linked': wording, 'app.strip.mod': label,
+    'land.help.linked2': wording, 'app.strip.mod': label,
   }), {wording, label});
   assert.equal(await link.count(), 1);
   await page.evaluate(() => ttSetTable('en', null));

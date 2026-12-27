@@ -376,6 +376,7 @@ test('keyboard access to one file opens the picker during restore', async t => {
   await messages(page, 2);
   await page.evaluate(() => fixture.complete(1));
   assert.equal(await hasBoard(page), true);
+  assert.equal(await page.locator('#updateBtn').textContent(), en("app.update.file"), 'one file is replaced, not updated');
   assert.match(await page.locator('#srcMeta').innerText(), /keyboard/i);
 });
 
@@ -545,6 +546,9 @@ test('a remembered folder is never offered as a file to choose again', async t =
 test('the landing save-folder box has More help, which opens the save help under it', async t => {
   const page = await setup(t);
   const more = page.locator('#saveMoreHelp');
+  assert.equal(await more.isVisible(), false, 'inside Find my save');
+  assert.equal(await page.locator('#savePickLabel').isVisible(), true, 'one file is always a visible button');
+  await page.locator('#saveLocation > summary').click();
   assert.equal(await more.isVisible(), true);
   assert.equal(await page.locator('#help').isVisible(), false);
   await more.click();

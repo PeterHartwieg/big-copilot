@@ -19,7 +19,7 @@ watch a folder for new saves; Firefox and Safari read a snapshot of the files yo
 locally.
 
 **Live from the game.** Install the [Big Copilot Link](https://steamcommunity.com/sharedfiles/filedetails/?id=3806322395)
-mod from the Steam Workshop, start a game, and choose **Link to the game** on the page. The mod
+mod from the Steam Workshop, start a game, and choose **Link running game** on the page. The mod
 serves the running game's save to your own computer only (`http://127.0.0.1:8322`), and asks in
 the game before the board may change anything. While linked, **Download snapshot** saves a
 `.bcsave` holding the save and the game's building values, which the file picker and the CLI

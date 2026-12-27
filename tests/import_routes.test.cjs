@@ -117,9 +117,13 @@ test('every change on the checklist is a fact\'s figure, and sits on its task vi
     assert.equal(await page.locator('#secChanges .sb-tick').count(), 10);
     assert.equal(await page.locator('#secImports .sb-tick, #secDeliveries [data-sb-table="shops"] .sb-tick, #secDeliveries [data-sb-table="warehouses"] .sb-tick, #secProduction .sb-tick').count(), 10);
     assert.equal(await page.locator('#pageSupply .sb-part', {hasText: en("sb.others")}).count(), 0);
-    assert.equal(await page.locator('#planImportsCard .soon').textContent(), en("today.moves.plan.badge.many", {n: 6}));
-    assert.match(await page.locator('#planImportsCard .what').textContent(),
-      new RegExp(enRe("today.moves.plan.changes", {n: 6}).source + ".*\\. " + enRe("today.moves.plan.more.both", {n: 4}).source + "$"));
+    assert.equal(await page.locator('#planImportsCard .soon').textContent(), en("today.moves.plan.badge.many", {n: 2}), 'only what Imports lists');
+    const tasks = () => page.evaluate(() => ['deliveries', 'production'].map(id => { const el = q(`[data-ov-count="${id}"]`); return el.hidden ? null : el.textContent; }));
+    assert.deepEqual(await tasks(), [en("today.task.changes", {n: 5}), en("today.task.changes", {n: 3})]);
+    await page.locator('#secImports tr[data-slug="flour"] .sb-tick').click();
+    await page.locator('#secProduction tr[data-slug="cake"] .sb-tick').click();
+    assert.equal(await page.locator('#planImportsCard .soon').textContent(), en("today.moves.plan.badge.one"), 'a marked row leaves the badge');
+    assert.deepEqual(await tasks(), [en("today.task.changes", {n: 5}), en("today.task.changes", {n: 2})]);
   } finally { await page.close(); }
 });
 

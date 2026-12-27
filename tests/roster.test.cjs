@@ -1677,16 +1677,17 @@ test('Staffing › Schedules summarises the plan the shop shows, and follows a c
       const base = spRosterRow(k), c = spRosterCounts(which === 'full' ? spFullRow(base) : base);
       return {now: c.now, week: c.staffed};
     }, [KEY, which]);
-    const line = () => page.evaluate(k => {
-      const b = document.querySelector(`#secSchedules [data-sched-pick="${CSS.escape(k)}"]`);
-      return b ? b.querySelector('.st').textContent : null;
-    }, KEY);
+    const line = () => page.evaluate(() => document.querySelector('#schDetail .sch-counts').textContent);
+    const row = () => page.evaluate(k => document.querySelector(`#secSchedules [data-sched-pick="${CSS.escape(k)}"] .st`).textContent, KEY);
+    const gap = ({now, week}) => en('co.sched.row.gap', {n: Math.abs(week - now), gap: `${week > now ? '+' : '−'}${Math.abs(week - now)}`});
     const demand = en('co.sched.plan', await counts('demand')), full = en('co.sched.plan', await counts('full'));
     assert.notEqual(demand, full, 'the two plans differ, so the row can tell them apart');
     await page.evaluate(() => { drawSchedules(); openRoute('staffing/schedules'); });
     assert.ok((await line()).startsWith(demand), await line());
+    assert.equal(await row(), gap(await counts('demand')), 'the list says only the difference');
     await page.evaluate(() => q('#sp-roster [data-plan="full"]').click());
     assert.ok((await line()).startsWith(full), `full cover: ${await line()}`);
+    assert.equal(await row(), gap(await counts('full')));
     assert.equal(await page.evaluate(() => document.activeElement && document.activeElement.dataset.plan), 'full', 'the pick keeps the keyboard');
     await page.evaluate(() => q('#sp-roster [data-plan="demand"]').click());
     assert.ok((await line()).startsWith(demand), `back to the demand plan: ${await line()}`);

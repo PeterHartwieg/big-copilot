@@ -26,7 +26,8 @@ test('factory forecasts and opening checks explain unsupported costs while recor
   const row = result.rows.find(r => r.title === 'Unverified opening requirements');
   assert.equal(row.state, 'todo');
   assert.match(row.sub, /course requirements and fees/);
-  assert.match(result.investment, /equipment estimate and opening checklist are incomplete/);
+  assert.match(result.strip, /equipment estimate and opening checklist are incomplete/);
+  assert.doesNotMatch(result.investment, /equipment estimate and opening checklist are incomplete/, 'the strip says it once');
   assert.match(result.records, /Raw material/);
   assert.ok(result.totals);
 });

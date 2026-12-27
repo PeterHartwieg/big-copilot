@@ -41,7 +41,7 @@
     const build = $("lgHelpAutosave") && $("lgHelpAutosave").dataset.build;
     const about = {build, mb: "6"};
     if (build) fill("lgHelpAutosave", tt("land.help.autosave", "The game autosaves every five minutes. Your browser may call folder access an \"upload\" or ask to \"let this site view files\"; the save stays on your computer. Checked on game build {build}; the Python runtime the page needs is about {mb} MB, fetched once and cached.", richParams(about)), about);
-    fill("lgHelpLinked", tt("land.help.linked", "<b>Linked to the game.</b> With the <a>Big Copilot Link mod</a> from the Steam Workshop enabled, click <b>Link to the game</b> and the board reads the running game itself. Chrome and Edge ask once to allow the site to reach your computer; the data still never leaves it."));
+    fill("lgHelpLinked", tt("land.help.linked2", "<b>Linked to the game.</b> With the <a>Big Copilot Link mod</a> from the Steam Workshop enabled, click <b>Link running game</b> and the board reads the running game itself. Chrome and Edge ask once to allow the site to reach your computer; the game is still read in this tab."));
     const linked = $("lgHelpLinked"), mod = $("modLink");
     if (linked && mod && !linked.querySelector("a")) {
       const link = document.createElement("a");
@@ -409,7 +409,7 @@
     btn.disabled = !!readerError || !!attempt || !(dirHandle || lastFile || linkUrl);
     const opens = !board && dirHandle && !lastFile;
     btn.textContent = opens ? (pick.dir || pick.name ? tt("app.update.chosen", "Open chosen save") : tt("app.update.newest", "Open newest save"))
-      : tt("app.update", "Update");
+      : fileAgain() ? tt("app.update.file", "Choose newer file") : tt("app.update", "Update");
     btn.classList.toggle("primary", opens);
     btn.title = linkUrl ? tt("app.update.link.title", "Ask the game for its current state")
       : fileAgain() ? tt("app.update.file.title", "One save file is read as it was when you chose it. If the game has saved since, choose the file again.")
@@ -448,7 +448,7 @@
   }
 
   function linkLabel(lb) {
-    lb.textContent = tt("land.link", "Link to the game");
+    lb.textContent = tt("land.link.mod", "Link running game · mod required");
     const badge = document.createElement("span");
     badge.className = "feature-new";
     badge.dataset.newFeature = "game-link";
@@ -463,19 +463,19 @@
     if (!fb || !controlsHome) return;
     if (controlsHome === "board") {
       fb.textContent = tt("app.menu.folder", "Choose save folder");
-      text.textContent = tt("app.menu.onefile", "One save file");
+      text.textContent = tt("land.file", "Choose .hsg file");
     } else if (controlsHome === "remembered") {
       fb.textContent = tt("land.folder.change", "Change folder");
-      text.textContent = tt("land.onefile.short", "one file");
+      text.textContent = tt("land.file", "Choose .hsg file");
     } else {
       fb.innerHTML = ICON_FOLDER;
-      fb.append(tt("land.folder", "Choose the folder"));
-      text.textContent = tt("land.onefile", "or one save file");
+      fb.append(tt("land.folder.pick", "Choose folder"));
+      text.textContent = tt("land.file", "Choose .hsg file");
     }
     if (!lb) return;
     if (controlsHome !== "fresh") { linkLabel(lb); return; }
     const words = [...lb.childNodes].find((n) => n.nodeType === 3 && n.textContent.trim());
-    if (words) words.textContent = tt("land.link", "Link to the game");
+    if (words) words.textContent = tt("land.link.mod", "Link running game · mod required");
     const badge = lb.querySelector(".feature-new");
     if (badge) badge.textContent = tt("land.new", "New");
   }
@@ -509,6 +509,7 @@
       $("menuChipSlot").append($("localeChip"), $("localeReset"));
       if (typeof tApply === "function") tApply($("srcMenu"));
       if ($("saveLocation")) $("help").querySelector(".help-content").prepend($("saveLocation"));
+      if ($("saveLocation")) $("saveLocation").open = true;
       $("help").open = false;
       $("menuHelpSlot").appendChild($("help"));
       $("forgetHistory").className = "lg-text";
@@ -520,9 +521,9 @@
     } else {
       const ret = !!dirHandle;
       const lb = $("linkBtn");
-      sp.className = "link lg-pick";
       if (ret) {
         fb.className = "btn2";
+        sp.className = "btn2 lg-pick";
         if (lb) lb.className = "btn2";
         controlsHome = "remembered";
         labelControls();
@@ -532,9 +533,10 @@
         if ($("saveLocation")) $("srcSlot").after($("saveLocation"));
       } else {
         fb.className = "btn";
+        sp.className = "btn alt lg-pick";
         controlsHome = "fresh";
         labelControls();
-        $("entryRow").append(...(lb ? [fb, lb, sp] : [fb, sp]));
+        $("entryRow").prepend(...(lb ? [fb, sp, lb] : [fb, sp]));
         $("srcActions").prepend(savePicker);
         $("entryRow").hidden = false;
       }
@@ -692,7 +694,7 @@
     const err = failure(() => tt("app.link.blocked", "Your browser is blocking this site from reaching the game."));
     err.sub = () => tt("app.link.blocked.fix", "Allow local network access for this site in its site settings (the icon left of the address), then click Update.");
     err.blocked = true;
-    err.fallbackSub = () => tt("app.link.blocked.fallback", "Allow local network access for this site in its site settings (the icon left of the address), then choose Link to the game.");
+    err.fallbackSub = () => tt("app.link.blocked.fallback2", "Allow local network access for this site in its site settings (the icon left of the address), then choose Link running game.");
     return err;
   }
 
@@ -795,7 +797,7 @@
     const restoring = !!(attempt && attempt.restoring);
     const next = becomeSource("folder", {handle, keepLink: true});
     $("srcStrip").title = "";
-    const reconnect = (why && why.next) || (() => tt("app.link.fallback.reconnect", "Choose Link to the game to reconnect when the game is ready."));
+    const reconnect = (why && why.next) || (() => tt("app.link.fallback.reconnect2", "Choose Link running game to reconnect when the game is ready."));
     const after = why ? () => `${say(why)} ${say(reconnect)}` : reconnect;
     if (permission !== "granted") {
       state("remembered", () => tt("app.link.fallback.allow", "Game link unavailable · allow folder access"), handle.name);
@@ -2170,6 +2172,7 @@
     return {
       siteBuild: window.LEDGER_BUILD || "dev",
       source: reportSource(),
+      saveName: failed ? failed.name : boardSave ? lastGood.name : "",
       error,
       trace: failed ? failed.trace : section ? section.trace : readerError
         ? String((/^Traceback /.test(readerError.message || "") ? readerError.message : readerError.stack) || "") : "",

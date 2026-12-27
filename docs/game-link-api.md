@@ -1519,7 +1519,7 @@ unverified.
    This applies to the first read, Update and the watcher alike. Its note says the board
    is the local save and keeps any reason the player can act on (the version, the port,
    a browser blocking loopback). The link is not tried again on its own: the player
-   chooses Link to the game, and the next visit starts from the link as before. Without
+   chooses Link running game, and the next visit starts from the link as before. Without
    a remembered folder, or in a browser without folder handles, steps 1 and 5 stand.
    Nothing on the wire changes.
 
