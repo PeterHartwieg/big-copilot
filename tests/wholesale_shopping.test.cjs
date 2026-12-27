@@ -54,6 +54,10 @@ test('the calculator sits below the lines to change, counts its quantities and l
   await panel.locator(':scope > summary').click();
   assert.equal(await panel.locator('[data-sw-slug="new"]').count(), 0);
   assert.match(await panel.innerText(), enRe('sb.wholesale.unused', {n: 1}));
+  assert.match(await panel.innerText(), enRe('sb.wholesale.managed', {n: 1}), 'a product without use is not managed supply');
+  await page.evaluate(() => { D.wholesale.rows = D.wholesale.rows.filter(r => r.reason !== 'route'); drawDeliveriesView(); wireAll(); });
+  assert.match(await panel.innerText(), enRe('sb.wholesale.unused', {n: 1}));
+  assert.doesNotMatch(await panel.innerText(), /already (has|have)/);
   await page.locator('.sbv-mode [data-sb-mode="all"]:visible').click();
   assert.equal(await panel.getAttribute('open'), '', 'a redraw keeps it open');
   assert.equal(await panel.locator('[data-sw-slug="new"]').count(), 1);

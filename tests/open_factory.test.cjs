@@ -190,6 +190,21 @@ test('a new factory\'s investment is one-off and upfront; the running costs stay
   assert.deepEqual(cells, [enText('gr.of.fin.borrow'), enText('gr.os.fin.upfront'), enText('gr.of.fin.daily'), enText('gr.os.fin.interest')]);
 });
 
+test('a new factory shows no total before it has a building', async t => {
+  const page = await board(t);
+  await page.locator('#planFor [data-of-for="new"]').click();
+  assert.equal(await page.evaluate(() => typeof ofRunning(ofPlan(), ofInvestment(ofPlan())).total), 'number', 'the model has a partial figure');
+  const before = await strip(page);
+  for(const cell of [before[2], before[3]]){
+    assert.ok(cell.includes(enText('gr.of.strip.pickFirst')), cell);
+    assert.doesNotMatch(cell, /\$/);
+  }
+  await page.evaluate(() => { ofGo('where'); ofPick(premises().buildings.find(b => b.type === 'warehouse' && b.status === 'vacant').key); });
+  await page.waitForFunction(() => ofStep === 'investment');
+  const after = await strip(page);
+  for(const cell of [after[2], after[3]]) assert.match(cell, /\$[\d,]+/);
+});
+
 test('prices: an import less the agent\'s discount, an export at the export price with none', async t => {
   const page = await board(t);
   const r = await page.evaluate(b => ({imp: ofImportPrice(b), exp: ofExportPrice(b), p: D.openFactory.products[b], g: D.openFactory.game}), BEER);

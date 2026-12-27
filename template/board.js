@@ -2980,6 +2980,7 @@ let ovOrder = null;
 let ovFresh = new Set();
 const OV_FIRST = 5;
 const ovCompany = () => hasData() && D.meta ? `${D.meta.character || ""}|${D.meta.save || ""}` : "";
+function ovStale(){ if(page !== "today") PAGE_DRAWS.forEach(row => { if(row[0] === "today") pageStale.add(row); }); }
 function ovForget(){ ovOrder = null; ovFresh = new Set(); }
 function ovArrange(list){
   const known = ovOrder && ovOrder.company === ovCompany() ? ovOrder : null;
@@ -3195,6 +3196,12 @@ function ovPlanRows(a, b){
   const s = D.businesses.indexOf(b);
   return (d.at.get(`${s}|${slug}`) || []).filter(r => r.proposed !== null && r.proposed !== undefined);
 }
+function ovPlanLeft(a, b){
+  const rows = ovPlanRows(a, b);
+  if(!rows.length) return rows;
+  const d = sbData();
+  return rows.filter(r => !pgDone(d, r));
+}
 function ovRemedy(rows){
   return rows.map(r => {
     const n = r.proposed;
@@ -3212,7 +3219,7 @@ function ovGroupKey(a){
   if(!rows.length) return null;
   const {what, more} = splitFinding(a);
   return JSON.stringify([a.level, a.group, a.ev.slug, what, more, a.worth ?? null,
-    rows.map(r => [r.kind, r.mode ?? null, r.current ?? null, r.proposed, r.source ?? null, r.importer ?? null, !!r.paused, !!r.review])]);
+    ovPlanLeft(a, b).map(r => [r.kind, r.mode ?? null, r.current ?? null, r.proposed, r.source ?? null, r.importer ?? null, !!r.paused, !!r.review])]);
 }
 function ovUnits(bands){
   const units = [];
@@ -3242,12 +3249,12 @@ function ovGroupHtml(u, fresh){
   const own = slugs.size === 1 ? english ? englishName([...slugs][0]).toLowerCase() : gameName([...slugs][0]) || "" : "";
   const where = own && english ? tt("today.group.types", "{n} {type}", {n, type: ovTypesMany(own)})
     : tt("today.group.sites", {one: "{n} site", other: "{n} sites"}, {n});
-  const remedy = ovRemedy(ovPlanRows(a, sites[0]));
-  const todo = own ? tt("today.group.each.type", "{do} at each {type}", {do: remedy, type: own}) : tt("today.group.each", "{do} at each site", {do: remedy});
+  const remedy = ovRemedy(ovPlanLeft(a, sites[0]));
+  const todo = !remedy ? "" : own ? tt("today.group.each.type", "{do} at each {type}", {do: remedy, type: own}) : tt("today.group.each", "{do} at each site", {do: remedy});
   const id = `ov-g${++ssFindSeq}`;
   return `<div class="ov-group ${u.band}${u.later ? " ov-later" : ""}" data-kind="${u.band}" role="group" aria-labelledby="${id}">
     <div class="ov-gh"><h3 id="${id}">${tt("today.group.head", "{what} · {sites}", {what: spEsc(what), sites: `<span class="ov-gn">${spEsc(where)}</span>`})}</h3>
-      <p class="ov-do">${spEsc(todo)}</p>${more ? `<p class="ov-now">${spEsc(more)}</p>` : ""}</div>
+      ${todo ? `<p class="ov-do">${spEsc(todo)}</p>` : ""}${more ? `<p class="ov-now">${spEsc(more)}</p>` : ""}</div>
     ${u.rows.map(x => findingRow(x, {inGroup: true, isNew: fresh.has(x.id)})).join("")}</div>`;
 }
 function ovPlanHtml(a, b){
@@ -3275,7 +3282,7 @@ function findingRow(a, o = {}){
   const det = `ov-x${n}`;
   const g = ALERT_GROUPS.find(x => x.id === a.group);
   const kindTip = `${kindLabel(a.group)}${g && g.note ? `. ${g.note}` : ""}`;
-  const remedy = o.rich && b ? ovRemedy(ovPlanRows(a, b)) : "";
+  const remedy = o.rich && b ? ovRemedy(ovPlanLeft(a, b)) : "";
   return `<div class="find ${band} ov-f${o.rich ? "" : " ov-one"}${o.inGroup ? " ov-in" : ""}${o.later ? " ov-later" : ""}${o.isNew ? " ov-new" : ""}" data-id="${attr(a.id)}" data-kind="${attr(a.group)}">
     <span class="mark" data-tip="${attr(tt("today.find.silence", "Silence this finding"))}"></span>
     <div class="ov-t"><span class="ov-l1"><span class="site">${site}</span>
@@ -6875,6 +6882,7 @@ function pgSupplyStale(){
   if(!hasData()) return;
   const here = page === "supply" ? `supply/${sub.supply}` : "";
   PAGE_DRAWS.forEach(row => { if(/^supply\/\w+$/.test(row[0]) && row[0] !== here) pageStale.add(row); });
+  ovStale();
 }
 function pgScheduleDone(key, last, answer){
   const print = ((answer || {}).after || {}).print;
@@ -7097,7 +7105,7 @@ function orderMarksRead(character){
   rememberJson(ORDER_MARKS_V2 + character, moved);
   return moved;
 }
-const sbSaveMarks = d => { if(d.storageKey) rememberJson(d.storageKey, [...d.marks]); };
+const sbSaveMarks = d => { if(d.storageKey) rememberJson(d.storageKey, [...d.marks]); ovStale(); };
 function sbChk(d, claimed, s, slug, kinds, line){
   const rows = (d.at.get(`${s ?? ""}|${slug}`) || []).filter(r => kinds.includes(r.kind) && !claimed.has(r.i)
     && (line === undefined || r.line === undefined || r.line === line));
@@ -7799,7 +7807,8 @@ function sbShopsPart(d, claimed, view){
   });
   const kept = shelves.filter(r => r.keep);
   const all = sbWhich === "all";
-  const usual = (all ? shelves : kept).slice().sort((a, b) => szRank(a.fact) - szRank(b.fact) || (b.pressure ?? -1) - (a.pressure ?? -1));
+  const pending = r => !all && r.chk.some(c => !pgDone(d, c));
+  const usual = (all ? shelves : kept).slice().sort((a, b) => pending(b) - pending(a) || szRank(a.fact) - szRank(b.fact) || (b.pressure ?? -1) - (a.pressure ?? -1));
   const units = sbGroup(usual, r => r.fact.st === "idle" ? `${r.slug}|${r.fact.why}` : null, kids => {
     const english = typeof ttLang === "undefined" || ttLang === "en";
     const types = new Set(kids.map(k => { const b = D.businesses[k.s] || {};
@@ -8733,7 +8742,7 @@ function swHtml(solo){
   const rows = plan.filter(r => sbMode.deliveries === "all" || !swIdle(r))
     .map((r, i) => [r, i]).sort((a, b) => swRank(a[0]) - swRank(b[0]) || a[1] - b[1]).map(x => x[0]);
   const unused = plan.length - rows.length, amounts = rows.filter(r => r.buy > 0 || r.weekly > 0).length;
-  const managed = scoped.length - rows.length;
+  const managed = scoped.length - plan.length;
   const shops = [...new Set(data.rows.map(r => r.s))].filter(s => D.businesses[s]);
   const options = shops.map(s => { const b = D.businesses[s];
     return `<option value="${attr(b.key)}"${swShop === b.key ? " selected" : ""}>${spEsc(shortName(b))}</option>`; }).join("");
@@ -11931,14 +11940,14 @@ function ofStripHtml(plan){
     : b ? `<b translate="no">${spEsc(b.address)}</b><small>${tt("gr.os.strip.where", "{hood} · {layout} · {m2} m² · rent {rent}/day",
       {hood: hoodName(b.hood), layout: osLayout(b), m2: num(b.m2), rent: mcEstimateMoney(b.rent)})}</small>`
     : `<b class="dim">${tt("gr.os.strip.nowhere", "Not picked yet")}</b><small>${tt("gr.of.strip.anysize", "a warehouse building, any size")}</small>`;
-  const inv = ofInvestment(plan), mode = ofMode(plan);
-  const invest = inv ? `<b class="m">${mcEstimateMoney(inv[mode])}</b><small>${inv.incomplete?.length ? tt("gr.compat.equipment", "Partial estimate") : inv.modEducation?.requirements?.length && Number.isFinite(inv.modEducation.totalCents) ? tt("gr.of.inv.educationTotal", "Includes full course tuition; upfront cash is shown separately") : owned ? tt("gr.of.strip.newOnly", "new machines only · one-off")
+  const inv = ofInvestment(plan), mode = ofMode(plan), sited = owned || !!b;
+  const invest = inv && sited ? `<b class="m">${mcEstimateMoney(inv[mode])}</b><small>${inv.incomplete?.length ? tt("gr.compat.equipment", "Partial estimate") : inv.modEducation?.requirements?.length && Number.isFinite(inv.modEducation.totalCents) ? tt("gr.of.inv.educationTotal", "Includes full course tuition; upfront cash is shown separately") : owned ? tt("gr.of.strip.newOnly", "new machines only · one-off")
       : mode === "self" ? tt("gr.of.strip.self", "Self-installation · one-off, upfront") : tt("gr.of.strip.firm", "Installation firm · one-off, upfront")}</small>`
     : `<b class="dim ff-ask">${tt("gr.of.strip.pickFirst", "Choose a building first")}</b>`;
   const run = ofRunning(plan, inv);
   const parts = (!run ? "" : run.rent ? tt("gr.of.strip.run.rent", "raw {raw} · wages {wages} · rent {rent}", {raw: fmt(run.raw), wages: fmt(run.wages), rent: fmt(run.rent)})
     : tt("gr.of.strip.run", "raw {raw} · wages {wages}", {raw: fmt(run.raw), wages: fmt(run.wages)})) + (run?.occupancyCosts ? " · " + tt("gr.ee.week", "EE {w}/week", {w:fmt(run.occupancyCosts.daily*7)}) : "");
-  const running = !run || run.total == null ? `<b class="dim ff-ask">${owned || b ? tt("gr.os.none.short", "No estimate") : tt("gr.of.strip.pickFirst", "Choose a building first")}</b>` : `<b class="m">${tt("gr.of.strip.week", "{w}/week", {w: fmt(run.total)})}</b><small>${parts}</small><small>${tt("gr.of.strip.notInv", "not in the investment")}</small>`;
+  const running = !sited || !run || run.total == null ? `<b class="dim ff-ask">${sited ? tt("gr.os.none.short", "No estimate") : tt("gr.of.strip.pickFirst", "Choose a building first")}</b>` : `<b class="m">${tt("gr.of.strip.week", "{w}/week", {w: fmt(run.total)})}</b><small>${parts}</small><small>${tt("gr.of.strip.notInv", "not in the investment")}</small>`;
   return `<div class="os-pb ff-pb">${cell(tt("gr.of.strip.make", "Make"), make)}${cell(tt("gr.os.strip.whereLab", "Where"), where)}${
     cell(tt("gr.os.strip.invest", "Investment"), invest)}${cell(owned ? tt("gr.of.strip.runAdded", "Running costs added") : tt("gr.of.strip.runLab", "Running costs"), running, "ff-run")}</div>${ofCompatHtml(inv, run)}${(run?.occupancyCosts?.entries || []).map(eeCostsHtml).join("")}`;
 }
@@ -14733,7 +14742,7 @@ function schedDelta(b){
   return moved ? tt("co.sched.row.changed", "{n} changed", {n: moved}) : tt("co.sched.row.same", "unchanged");
 }
 const SCHED_FIND_MIN = 7;
-let schedOpen = false, schedFind = "";
+let schedOpen = false, schedFind = "", schedFindWho = null;
 const schedNarrow = () => !!(window.matchMedia && matchMedia("(max-width:900px)").matches);
 function schedFindApply(){
   const box = q("#secSchedules .sch-list");
@@ -14797,6 +14806,9 @@ function drawSchedules(){
   }
   const lit = schedChosen(sites), hadList = q("#schPick", host), listAt = hadList ? hadList.scrollTop : null;
   const factories = ((D.supply || {}).factories || {}).sites || [];
+  const findable = sites.length + factories.length >= SCHED_FIND_MIN;
+  if(!findable || schedFindWho !== szWho()) schedFind = "";
+  schedFindWho = szWho();
   const item = b => {
     const pg = schedProgress(b);
     return `<button type="button" class="sch-item${b.key === lit ? " on" : ""}" data-sched-pick="${attr(b.key)}" data-find="${attr(schedFindText(b))}" aria-pressed="${b.key === lit}" data-tip="${attr(schedStatus(b))}">
@@ -14829,7 +14841,7 @@ function drawSchedules(){
   host.innerHTML = `${sechead(tt("co.sched.title.all", "Shop and office schedules"), {sr: true})}
     <div class="sch-grid"><nav class="sch-list${schedOpen ? " open" : ""}" aria-label="${attr(tt("co.sched.list", "Businesses to schedule"))}"><div class="sch-top">
       <button type="button" class="sch-cur" data-sched-open aria-controls="schPick" aria-expanded="${schedOpen || !schedNarrow()}" aria-label="${attr(tt("co.sched.cur", "Selected: {name}. Choose another site", {name: shortName(b)}))}">${
-        hoodHtml(b)}<span class="nm">${spEsc(shortName(b))}</span><span class="st">${spEsc(schedDelta(b))}</span><svg viewBox="0 0 24 24" aria-hidden="true">${PATHS.chevDown}</svg></button>${sites.length + factories.length >= SCHED_FIND_MIN
+        hoodHtml(b)}<span class="nm">${spEsc(shortName(b))}</span><span class="st">${spEsc(schedDelta(b))}</span><svg viewBox="0 0 24 24" aria-hidden="true">${PATHS.chevDown}</svg></button>${findable
         ? `<label class="srch sch-find">${ICON.search || ""}<input type="search" id="schFind" value="${attr(schedFind)}" placeholder="${attr(tt("co.sched.find", "Find a site"))}" aria-label="${attr(tt("co.sched.find.aria", "Find a site by name or neighbourhood"))}"></label>` : ""}</div>
       <div class="sch-scroll" id="schPick">${group(tt("nav.sub.shops", "Shops"), shops)}${
       group(tt("co.sched.offices", "Offices"), offices)}${facs}<p class="quiet sch-nomatch" hidden>${tt("co.sched.find.none", "No site by that name.")}</p></div></nav><div class="sch-detail" id="schDetail">${detail}</div></div>`;

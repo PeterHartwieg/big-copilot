@@ -15,13 +15,15 @@ async function board(t, hash, viewport = {width: 1280, height: 720}){
 
 async function runsOut(page, amounts){
   return page.evaluate(amounts => {
-    const shops = D.businesses.filter(b => b.status === 'retail').slice(0, amounts.length);
+    const retail = () => D.businesses.filter(b => b.status === 'retail');
+    while(retail().length < amounts.length) D.businesses.push({...retail()[0], key: `ba:street_more#${D.businesses.length}`, name: `More Shop ${D.businesses.length}`});
+    const shops = retail().slice(0, amounts.length);
     const ask = {};
     D.alerts = shops.map((b, i) => {
       b.type = 'Gym';
       const a = {group: 'wholesale', level: 'critical', site: b.name, siteKey: b.key, id: `w-${i}`, worth: null, unit: '',
         text: `${b.name} Energy Drink runs out before Monday; 0 left at 17/day`, ev: {slug: 'ba:itemname_energydrink'}};
-      ask[a.id] = [{kind: 'once', mode: null, current: null, proposed: amounts[i]}];
+      ask[a.id] = [{key: `buy-${i}`, kind: 'once', mode: null, current: null, proposed: amounts[i]}];
       return a;
     });
     D.minor = {gate: 0, rows: []};
@@ -50,6 +52,61 @@ test('a different purchase splits its site out of the group', async t => {
   assert.equal(await page.locator('#alerts .ov-group').count(), 0);
   const all = await page.locator('#alerts').innerText();
   assert.ok(all.includes(en('today.do.once', {n: 22})) && all.includes(en('today.do.once', {n: 40})), all);
+});
+
+const markBought = (page, ...keys) => page.evaluate(keys => {
+  const d = sbData(); keys.forEach(k => d.marks.add(k)); drawAlerts(); wireAll();
+}, keys);
+
+test('a marked purchase leaves the group instruction, and a fully marked group gives none', async t => {
+  const page = await board(t, '#overview');
+  await runsOut(page, [22, 22, 22]);
+  await markBought(page, 'buy-0');
+  const group = page.locator('#alerts .ov-group');
+  assert.equal(await group.count(), 1);
+  assert.equal(await group.locator('.find').count(), 2);
+  assert.equal(await group.locator('.find[data-id="w-0"]').count(), 0);
+  assert.ok((await group.locator('.ov-do').innerText()).includes(en('today.do.once', {n: 22})));
+  const marked = page.locator('#alerts .find[data-id="w-0"]');
+  assert.equal(await marked.count(), 1, 'the marked finding stays listed');
+  assert.equal(await marked.locator('.ov-do').count(), 0);
+  await markBought(page, 'buy-1', 'buy-2');
+  assert.equal(await group.locator('.find').count(), 3);
+  assert.equal(await page.locator('#alerts .ov-do').count(), 0);
+});
+
+test('marking a change in Supply redraws Overview on the way back', async t => {
+  const page = await board(t, '#overview');
+  const stale = await page.evaluate(() => {
+    openRoute('supply/deliveries');
+    const d = sbData(); sbSaveMarks(d);
+    return [...pageStale].filter(r => r[0] === 'today').length;
+  });
+  assert.ok(stale > 0);
+  await page.evaluate(() => openRoute('overview'));
+  assert.equal(await page.evaluate(() => [...pageStale].filter(r => r[0] === 'today').length), 0);
+});
+
+test('Needs a change lists open purchases before unplanned shelves; Everything and a chosen sort do not', async t => {
+  const page = await board(t, '#supply/deliveries');
+  const order = (mode, sort, marked = []) => page.evaluate(([mode, sort, marked]) => {
+    const s = D.businesses.findIndex(b => b.status === 'retail');
+    const shelf = (slug, st) => ({s, slug, item: slug, sold: 5, stock: 1, target: 0, st});
+    D.supply.shops = [...Array.from({length: 20}, (_, i) => shelf(`plain${String(i).padStart(2, '0')}`, 'noplan')), shelf('zbuy1', 'tight'), shelf('zbuy2', 'tight')];
+    D.supply.facts = {[s]: Object.fromEntries(D.supply.shops.map(r => [r.slug, {st: r.st, lvl: 'info', why: ''}]))};
+    D.supply.idle = [];
+    const real = sbData(), rows = ['zbuy1', 'zbuy2'].map((slug, i) => ({i, key: slug, kind: 'once', site: s, slug, item: slug, current: null, proposed: 22}));
+    const d = {...real, rows, marks: new Set(marked), at: new Map(rows.map(r => [`${s}|${r.slug}`, [r]]))};
+    sbWhich = mode; supplySort.shops = sort;
+    const box = document.createElement('div');
+    box.innerHTML = sbShopsPart(d, new Set(), 'deliveries').html;
+    return [...box.querySelectorAll('tbody td.nm')].map(td => td.textContent.trim());
+  }, [mode, sort, marked]);
+  assert.deepEqual((await order('changes', null)).slice(0, 3), ['zbuy1', 'zbuy2', 'plain00']);
+  const partly = await order('changes', null, ['zbuy1']);
+  assert.deepEqual([partly[0], partly.at(-1)], ['zbuy2', 'zbuy1']);
+  assert.deepEqual((await order('all', null)).slice(-2), ['zbuy1', 'zbuy2']);
+  assert.equal((await order('changes', {col: 1, dir: 1}))[0], 'plain00');
 });
 
 test('the severity filter says what a press does, in the right number', async t => {
@@ -108,6 +165,31 @@ test('on a phone the chosen site opens the list, and a pick closes it and shows 
   const at = await page.locator('#schDetail h3').boundingBox();
   assert.ok(at.y >= 0 && at.y < 400, `the schedule is in view: ${at.y}`);
   assert.equal(await cur.isVisible(), true, 'the way back');
+});
+
+test('a schedule search does not follow the player into another company or a list without a search field', async t => {
+  const page = await board(t, '#staffing/schedules', {width: 390, height: 844});
+  const small = await page.evaluate(() => D.businesses.length);
+  await manySites(page);
+  const cur = page.locator('[data-sched-open]');
+  const search = async () => {
+    if(await cur.getAttribute('aria-expanded') !== 'true') await cur.click();
+    await page.locator('#schFind').fill('extra shop 7');
+    assert.equal(await page.locator('#schPick .sch-item:visible').count(), 1);
+  };
+  await search();
+  await page.evaluate(() => { D.meta.character = 'another-company'; drawSchedules(); wireAll(); });
+  assert.equal(await page.locator('#schFind').inputValue(), '');
+  assert.ok(await page.locator('#schPick .sch-item:visible').count() > 1);
+  await search();
+  await page.evaluate(small => {
+    D.businesses.length = small; D.supply.factories.sites = [];
+    D.businesses.filter(b => b.status === 'retail' || b.status === 'office').slice(3).forEach(b => { b.status = 'vacant'; });
+    drawSchedules(); wireAll();
+  }, small);
+  assert.equal(await page.locator('#schFind').count(), 0);
+  assert.ok(await page.locator('#schPick .sch-item:visible').count() > 0);
+  assert.equal(await page.locator('#schPick .sch-nomatch').isVisible(), false);
 });
 
 test('an early company gets one sentence and one link in each empty view', async t => {
