@@ -718,10 +718,9 @@ fn validate_core_shape(
                 "'marketEvents' element is not an object",
             ));
         }
-        let stopped = save.prop_bool(ev.payload, "stopped").unwrap_or(false);
-        let start = save.prop_i64(ev.payload, "startDay").unwrap_or(0);
-        let span = save.prop_i64(ev.payload, "durationInDays").unwrap_or(0);
-        if !stopped && day >= start && day < start.saturating_add(span) {
+        market_finance::market_event_timing(save, ev.payload)
+            .map_err(|msg| shape_err(build_num, "TypeError", msg))?;
+        if market_finance::market_event_active(save, ev.payload, day) {
             require_key(save, ev.payload, "type", build_num)?;
         }
     }

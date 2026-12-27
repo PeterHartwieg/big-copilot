@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use serde_json::{Map, Value as JsonValue};
 
 use crate::msg::{MsgVal, json_text, msg_s, tok};
-use crate::save::arena::{Save, TAG_OBJ, Value};
+use crate::save::arena::{Save, TAG_BOOL, TAG_NULL, TAG_OBJ, TAG_STR, Value};
 use crate::save::names::Names;
 
 use super::data::{ModRules, StaticData};
@@ -417,13 +417,39 @@ pub fn smart_words(level: i64, plain_after: i64, plain_before: i64) -> JsonValue
     msg_s("f.smart", "Smart Delivery keeps {level:,} in stock", params)
 }
 
+pub fn market_event_timing(save: &Save, event_obj: u32) -> Result<(f64, f64), &'static str> {
+    let read_num = |key: &str| -> Result<f64, &'static str> {
+        let Some(v) = save.prop_deref(event_obj, key) else {
+            return Ok(0.0);
+        };
+        match v.tag {
+            TAG_NULL => Ok(0.0),
+            TAG_BOOL => Ok(if v.payload != 0 { 1.0 } else { 0.0 }),
+            TAG_STR => {
+                if save.value_as_str(v).is_some_and(|s| s.is_empty()) {
+                    Ok(0.0)
+                } else {
+                    Err("market event timing must be numeric")
+                }
+            }
+            _ => match save.value_as_f64(v) {
+                Some(n) => Ok(n),
+                None => Err("market event timing must be numeric"),
+            },
+        }
+    };
+    Ok((read_num("startDay")?, read_num("durationInDays")?))
+}
+
 pub fn market_event_active(save: &Save, event_obj: u32, day: i64) -> bool {
     if save.prop_bool(event_obj, "stopped").unwrap_or(false) {
         return false;
     }
-    let start = save.prop_i64(event_obj, "startDay").unwrap_or(0);
-    let duration = save.prop_i64(event_obj, "durationInDays").unwrap_or(0);
-    start <= day && day < start + duration
+    let Ok((start, duration)) = market_event_timing(save, event_obj) else {
+        return false;
+    };
+    let d = day as f64;
+    start <= d && d < start + duration
 }
 
 type WikiMarketPrices = (
@@ -1060,8 +1086,9 @@ pub fn market(
         if event.tag != TAG_OBJ {
             continue;
         }
-        let span = save.prop_i64(event.payload, "durationInDays").unwrap_or(0);
-        let start = save.prop_i64(event.payload, "startDay").unwrap_or(0);
+        let (start_f, span_f) = market_event_timing(save, event.payload).unwrap_or((0.0, 0.0));
+        let start = start_f as i64;
+        let span = span_f as i64;
         let left = start + span - day;
         if !market_event_active(save, event.payload, day) {
             continue;

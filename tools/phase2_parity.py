@@ -232,6 +232,8 @@ def _run_field_removals(binary: str, data_dir: str) -> tuple[int, list[dict]]:
                 ("Minute=NaN", lambda d: d.__setitem__("Minute", float("nan"))),
                 ("Hour=invalid", lambda d: d.__setitem__("Hour", "invalid")),
                 ("inactive_market_event_no_type", lambda d: d.__setitem__("marketEvents", [{"stopped": True, "startDay": 1, "durationInDays": 5}])),
+                ("active_float_market_event_no_type", lambda d: d.__setitem__("marketEvents", [{"stopped": False, "startDay": float(d["Day"]), "durationInDays": 5}])),
+                ("invalid_string_market_event_timing", lambda d: d.__setitem__("marketEvents", [{"stopped": False, "startDay": "invalid", "durationInDays": 5}])),
             ]
             for j, (label, mutate) in enumerate(extra_cases):
                 doc = es3_fixture.link_company()
