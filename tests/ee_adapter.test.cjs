@@ -131,10 +131,10 @@ test('office assumptions show translated internet plan names',()=>{
 test('factory running strip separates EE costs with a middle dot',()=>{
   const board=loadBoard();
   vm.runInContext('D={meta:{character:"EE synthetic"},openFactory:{}};planTarget="new"',board);
-  Object.assign(board,{ofLines:()=>[],ofInvestment:()=>null});
+  Object.assign(board,{ofLines:()=>[],ofInvestment:()=>null,premises:()=>({buildings:[{...shop,type:'warehouse'}]})});
   for(const rent of [0,30]){
     board.ofRunning=()=>({raw:10,wages:20,rent,total:100,occupancyCosts:{daily:10}});
-    const html=board.ofStripHtml(null);
+    const html=board.ofStripHtml({key:shop.key});
     assert.match(html,rent ? /wages \$20 · rent \$30 · EE \$70\/week/ : /wages \$20 · EE \$70\/week/);
     assert.ok(!html.includes(' ? '));
   }
